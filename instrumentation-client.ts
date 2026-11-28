@@ -86,6 +86,16 @@ if (dsn) {
       // is full" (OPENPAY-3C)。端末側の状態で自前のバグではなく、自前コードは IndexedDB を使わない
       // (tests/instrumentation-client.test.ts が検査) ので実シグナルは落ちない。
       /database or disk is full/,
+      // サイトのデータへのアクセスが拒否された訪問で、IndexedDB を開けない (Chrome の文言)。
+      // 上の容量不足と同じく、開いただけでウォレット SDK が IndexedDB を開き、拒否が受け止められずに
+      // onunhandledrejection へ漏れる。2026-11-28 mainnet 実観測: /:locale/tip/:address・1 件・
+      // "UnknownError: The user denied permission to access the database."。同じ訪問の 0.25 秒前に
+      // 自前の localStorage の読み込みも SecurityError (Access is denied for this document) で失敗
+      // しており (pimlico.pending.load-failed・自前で受け止めて warn 済み)、この訪問ではサイトのデータへの
+      // アクセスが拒否されていた。端末側の状態で自前のバグではなく、自前コードは IndexedDB を使わない
+      // (tests/instrumentation-client.test.ts が検査) ので実シグナルは落ちない。文全体に固定するのは、
+      // 同じ文を Details: に含む viem の TransactionExecutionError (自前の決済失敗の報告) を落とさないため。
+      /^(?:Error: )?UnknownError: The user denied permission to access the database\.$/,
       // iPhone のアプリ内ブラウザ (WKWebView) で、アプリ側が差し込んだスクリプトがネイティブへ
       // WebKit の message handler で送ったメッセージの返事を待つ間に、利用者がアプリ内ブラウザを
       // 閉じた (WKWebView が破棄された) ときの拒否。2026-09-23 mainnet 実観測: /:locale/create・
@@ -99,6 +109,14 @@ if (dsn) {
       // sign-client 内部の定数で、自前コードはこの文言を使わない (tests/instrumentation-client.test.ts が検査)。
       // 接続の失敗そのものは接続画面と ConnectButton が表示するので、Sentry では非アクショナブル。
       /^(?:Error: )?Proposal expired$/,
+      // WalletConnect の中継 (relay) へのつなぎ直しの途中で接続が切れたときの拒否。@walletconnect/core
+      // (2.21.1) の relayer が、つなぎ直しの待ちの間に切断を受けると
+      // new Error("Connection interrupted while trying to subscribe") で拒否し、SDK 内部の promise が
+      // 受け止められずに onunhandledrejection へ漏れる。2026-11-26 mainnet 実観測: /:locale/scan・1 件・
+      // breadcrumb では 11-23 14:25Z の操作のあと約 3 日開いたままのタブで起きた。文言は WalletConnect の
+      // relayer 内部の文字列で、自前コードはこの文言を使わない (tests/instrumentation-client.test.ts が検査)。
+      // 接続できないときは接続画面と ConnectButton が表示するので、Sentry では非アクショナブル。
+      /^(?:Error: )?Connection interrupted while trying to subscribe$/,
       // ブラウザ拡張 (ウォレット拡張等) が差し込んだスクリプトの拡張機能 API 呼び出しの失敗 (タブが閉じた等)。
       // スタックに拡張の URL が無いと denyUrls をすり抜ける。2026-09〜10 に Sentry で計 21 件 (トップ)。
       // 自前コードと自前バンドルは拡張機能 API を使わない (自前コードは tests/instrumentation-client.test.ts が
