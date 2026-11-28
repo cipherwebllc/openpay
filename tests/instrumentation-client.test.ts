@@ -193,7 +193,7 @@ describe('instrumentation-client telemetry hooks', () => {
     expect(matches('Error: Invalid call to relay settle')).toBe(false);
   });
 
-  it('ignoreErrors が保存を止めた端末の IndexedDB の拒否と WalletConnect の中継の切断を落とす', async () => {
+  it('ignoreErrors がサイトのデータを拒否された訪問の IndexedDB の拒否と WalletConnect の中継の切断を落とす', async () => {
     await import('@/instrumentation-client');
     const options = sentry.init.mock.calls[0][0] as { ignoreErrors: RegExp[] };
     const matches = (msg: string) => options.ignoreErrors.some((re) => re.test(msg));
@@ -207,7 +207,22 @@ describe('instrumentation-client telemetry hooks', () => {
     expect(matches('Connection interrupted while trying to subscribe')).toBe(true);
     // 似て非なる実シグナルは落とさない
     expect(matches('Error: The user denied the payment request.')).toBe(false);
+    // 同じ文を Details: に含む決済の失敗 (viem の TransactionExecutionError の形) は残す
+    expect(
+      matches(
+        'TransactionExecutionError: An unknown RPC error occurred.\n\n' +
+          'Details: UnknownError: The user denied permission to access the database.\n' +
+          'Version: viem@2.0.0',
+      ),
+    ).toBe(false);
     expect(matches('Error: Connection interrupted while trying to settle the order')).toBe(false);
+    // 両端のアンカー: 前に別の文がある・後ろに続きがあるものは残す
+    expect(matches('Error: Checkout failed: Connection interrupted while trying to subscribe')).toBe(
+      false,
+    );
+    expect(
+      matches('Error: Connection interrupted while trying to subscribe to order updates'),
+    ).toBe(false);
     expect(matches('Error: Socket stalled when trying to connect to wss://relay.walletconnect.org')).toBe(
       false,
     );
@@ -216,7 +231,7 @@ describe('instrumentation-client telemetry hooks', () => {
   // 上の環境由来フィルタが自前の失敗を隠さない前提: 自前コードはこれらのブラウザ機能を使わない。
   // 使い始めたらテストが落ちるので、そのときは該当フィルタを見直す。
   it.each([
-    ['IndexedDB (容量不足フィルタ・保存を止めた端末の拒否フィルタ)', /\bindexedDB\b/],
+    ['IndexedDB (容量不足フィルタ・サイトのデータの拒否フィルタ)', /\bindexedDB\b/],
     ['WKWebView のネイティブ宛てメッセージ (WKWebView 破棄フィルタ)', /\bmessageHandlers\b/],
     ['拡張機能 API (runtime.sendMessage フィルタ)', /\b(?:chrome|browser)\.runtime\b/],
     // フィルタ自身 (instrumentation-client.ts の正規表現) は除いて、自前のエラー文言に使っていないことを見る。
@@ -226,7 +241,7 @@ describe('instrumentation-client telemetry hooks', () => {
       /Connection interrupted while trying to subscribe/,
     ],
     [
-      'IndexedDB の拒否の文言 (保存を止めた端末の拒否フィルタ)',
+      'IndexedDB の拒否の文言 (サイトのデータの拒否フィルタ)',
       /denied permission to access the database/,
     ],
   ])('自前コードは %s を使わない', (_label, pattern) => {

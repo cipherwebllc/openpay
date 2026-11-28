@@ -86,15 +86,16 @@ if (dsn) {
       // is full" (OPENPAY-3C)。端末側の状態で自前のバグではなく、自前コードは IndexedDB を使わない
       // (tests/instrumentation-client.test.ts が検査) ので実シグナルは落ちない。
       /database or disk is full/,
-      // 利用者がブラウザの設定でサイトのデータの保存を止めていて、IndexedDB を開けない (Chrome の文言)。
+      // サイトのデータへのアクセスが拒否された訪問で、IndexedDB を開けない (Chrome の文言)。
       // 上の容量不足と同じく、開いただけでウォレット SDK が IndexedDB を開き、拒否が受け止められずに
       // onunhandledrejection へ漏れる。2026-11-28 mainnet 実観測: /:locale/tip/:address・1 件・
       // "UnknownError: The user denied permission to access the database."。同じ訪問の 0.25 秒前に
       // 自前の localStorage の読み込みも SecurityError (Access is denied for this document) で失敗
-      // しており (pimlico.pending.load-failed・自前で受け止めて warn 済み)、保存を止めた端末と分かる。
-      // 端末側の設定で自前のバグではなく、自前コードは IndexedDB を使わない
-      // (tests/instrumentation-client.test.ts が検査) ので実シグナルは落ちない。
-      /The user denied permission to access the database/,
+      // しており (pimlico.pending.load-failed・自前で受け止めて warn 済み)、この訪問ではサイトのデータへの
+      // アクセスが拒否されていた。端末側の状態で自前のバグではなく、自前コードは IndexedDB を使わない
+      // (tests/instrumentation-client.test.ts が検査) ので実シグナルは落ちない。文全体に固定するのは、
+      // 同じ文を Details: に含む viem の TransactionExecutionError (自前の決済失敗の報告) を落とさないため。
+      /^(?:Error: )?UnknownError: The user denied permission to access the database\.$/,
       // iPhone のアプリ内ブラウザ (WKWebView) で、アプリ側が差し込んだスクリプトがネイティブへ
       // WebKit の message handler で送ったメッセージの返事を待つ間に、利用者がアプリ内ブラウザを
       // 閉じた (WKWebView が破棄された) ときの拒否。2026-09-23 mainnet 実観測: /:locale/create・
