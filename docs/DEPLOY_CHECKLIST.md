@@ -94,22 +94,33 @@ vitest (wasmoon)・dev DB・本番 DB への直接 EVAL は全部「ソースの
        - **Sentry へ送らない仕組み**: 送信そのものを止めるのは app の側 (`lib/telemetryRedaction.ts` の
          `SECRET_HEADER_NAMES` と、送る header を残す一覧だけにする絞り込み)。Sentry の project の Additional Sensitive
          Fields の `origin-key` は、受け取った後に伏せる三段目。**このヘッダーを落とすのは 7b092b10 (2026-11-29) 以降の
-         版だけ**。それより前の版へ §4b で本番を戻したとき・Skew Protection で呼べるときは、値が Sentry へ送られうる
-         (戻した後に値を入れ替える。値を付け始める・入れ替える前に Skew Protection Threshold を 7b092b10 以降の本番の
-         デプロイに設定しておく)。
-       - **値の入れ替え** (漏れた疑い・定期)。**入れ替えの間も Vercel の規則は Deny のまま** (Log にすると、その間は
-         合い言葉が無い・違う接続も通り、守りが開く)。全断を避けるためこの順:
+         版だけ**。§4b でそれより前の版を本番に戻している間は、普通のアクセスでも値が Sentry へ送られうる (Skew Protection
+         Threshold は古い画面から古いデプロイへの振り分けを止めるだけで、本番に戻した版には効かない)。**値の入れ替えは、
+         本番が 7b092b10 以降の版に戻ってから行う** (それより前に入れ替えると、新しい値も送られる)。値を付け始める・
+         入れ替える前に、Skew Protection Threshold を 7b092b10 以降の本番のデプロイに設定しておく。
+       - **値の入れ替え**。**入れ替えの間も Vercel の規則は Deny のまま** (Log にすると、その間は合い言葉が無い・違う
+         接続も通り、守りが開く)。下の「確認の 3 本」は、A = Cloudflare 経由 `https://open-pay.jp/api/discovery` → 200・
+         B = origin 直接に `-H 'cf-connecting-ip: 203.0.113.9'` だけを付ける → 403 (第 1 段は通るので、403 なら第 2 段が
+         当たっている)・C = B に `-H 'x-openpay-origin-key: wrong'` も付ける → 403。
+         **ふだんの入れ替え (定期・漏れていない)**:
          ① 新しい値を手元で作る (`openssl rand -hex 32`・このチャットとは別のターミナルで・`!` を付けない)。
-         ② Vercel の規則の条件を「新旧どちらでもない → Deny」(Request Header・**Is not any of**・新旧の 2 つ) にして
-            Publish。確認 = 下の 3 つの curl がどれも 403 のまま・Cloudflare 経由は 200。
-         ③ Cloudflare の変換ルールの値を新しい値にしてデプロイ。続けて、Vercel に**記録だけの規則**を 1 つ足す
-            (Host = `open-pay.jp` AND Request Header `x-openpay-origin-key` **Equals 古い値** → **Log**・「Log request headers」
-            は選ばない) → Publish。
-         ④ その記録の規則の Traffic (`/firewall/traffic/rule/<rule ID>`) を見て、古い値の接続が**15 分続けて 0 件**になったら、
-            Deny の規則の条件から古い値を外し (Does not equal・新しい値だけ)、記録の規則を消して Publish。0 件にならない
-            ときは、Cloudflare の変換ルールが反映されていない経路が残っている (④に進まない)。
-         ⑤ 下の確認。**漏れた疑いのときは、④を Publish するまで古い値が有効**なので、③と④を続けて行う。
-         逆の順 (Cloudflare を先に変える・古い値を先に外す) は、普通のアクセスが全部 403 になる。
+         ② Vercel で 2 つを同時に Publish: Deny の規則の条件を **Is not any of・新旧の 2 つ** にする + **記録だけの規則**を
+            足す (Host = `open-pay.jp` AND Request Header `x-openpay-origin-key` **Equals 古い値** → **Log**・「Log request headers」
+            は選ばない)。進む条件 = 確認の A・B・C が期待どおり + B の接続が Deny の規則の Traffic に記録される + 記録の規則の
+            Traffic に**普通のアクセスが数えられて増える** (条件の入力ミスが無いことの確かめ)。どれかが違えば、Deny の規則を
+            ②の前の条件に戻して止める (③に進まない)。
+         ③ Cloudflare の変換ルールの値を新しい値にしてデプロイ。
+         ④ 進む条件 = ③の後の同じ時間に、確認の A が 200 であり続ける (新しい値で通っている) **かつ** 記録の規則の古い値の
+            接続が **15 分続けて 0 件**。満たしたら、Deny の規則の条件を **Does not equal・新しい値だけ** に戻し、記録の規則を
+            消して Publish。A が 403 になったら Cloudflare の値の入力ミス = ③を直す (④に進まない)。0 件にならないときは、
+            Cloudflare の変換ルールが掛かっていない経路が残っている = 原因を見る (④に進まない)。
+         ⑤ 確認の A・B・C。Rules の一覧で Deny の規則の条件の演算子が **Does not equal** (値が 1 つ) に戻っていることを、
+            運営者が画面で見る (値を声に出したり貼ったりしない)。
+         **漏れた疑いのとき**: 先に漏れた経路を止める (token の失効など)。①〜③は同じ (②の記録の規則は省いてよい)。③の後、
+         確認の A が 200 になったら、古い値の接続の件数にかかわらず**すぐに**④の「Does not equal・新しい値だけ」にして Publish
+         (漏れた値は④の Publish まで有効)。その後 30 分ほど Deny の規則の Traffic を User-Agent で見て、普通のアクセス
+         (ブラウザ・監視の bot) が当たっていないかを見る (当たっていれば Cloudflare の反映待ちの経路があった)。
+         どちらでも、逆の順 (Cloudflare を先に変える・古い値を先に外す) は普通のアクセスが全部 403 になる。
     Vercel cron は `*.vercel.app` 宛てなので、どちらの段にも当たらない (Host の条件の外)。
     確認 = Cloudflare 経由の `https://open-pay.jp/api/discovery` → 200。origin 直接の
     `curl --resolve open-pay.jp:443:<vercel ip> https://open-pay.jp/api/discovery` → 403 (ヘッダーなし)・
