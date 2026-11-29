@@ -109,6 +109,7 @@ import {
   type PayParams,
 } from '@/lib/url';
 import { readBillKeyParam } from '@/lib/url/billKey';
+import { payFormKey } from '@/lib/paymentFormKey';
 import { formatRemaining, isExpired, secondsRemaining } from '@/lib/fx';
 import { formatTokenAmount, shortAddress } from '@/lib/format';
 import {
@@ -155,7 +156,9 @@ export function PaymentForm() {
     );
   }
 
-  return <PaymentDetails params={parsed.params} />;
+  // 送金の中身 (受取先・token・chain・額など) ごとに作り直す。同じ画面のまま別の支払いの URL へ移ったとき、前の支払いの
+  // memory の状態 (入力した金額・保持した署名・署名の途中の試み・完了の表示) を持ち越さない (lib/paymentFormKey.ts)。
+  return <PaymentDetails key={payFormKey(parsed.params)} params={parsed.params} />;
 }
 
 function PaymentDetails({ params }: { params: PayParams }) {

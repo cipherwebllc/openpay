@@ -4,7 +4,7 @@ import { bindingFixture } from '../_helpers/orderBinding';
 import { resolveOrderDelivery, saveOrderDelivery } from '@/lib/orderDelivery';
 import { latestOrderDelivery } from '../_helpers/orderDeliveryView';
 import type { OrderDelivery } from '@/lib/orderDelivery';
-import type { ReactElement } from 'react';
+import { useEffect, type ReactElement } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithIntl as render } from '../_helpers/i18n';
@@ -6362,5 +6362,103 @@ describe('CheckoutForm — 同じタブで別の注文へ移ると、前の注�
     expect(screen.getByText(/受付番号 #order-b/)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: /を支払う/ })).toBeEnabled());
     page.unmount(); client.clear();
+  });
+});
+
+// 注文の受付 (admission) を待つ間に画面を離れた (unmount した) 押下は、送信へ進まない。relay と gasless の hook は自分の
+// 入口で離れた試みを止めるが、通常決済の hook の mutate は止めないので、フォームが受付の後で見る。受付を待つ間は
+// 「通常決済へ切替」も受け付けない (待っている onSubmit は押したときの経路のまま進むため)。
+describe('CheckoutForm — 注文の受付を待つ間に画面を離れた・経路を切り替えた押下', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  function deferredAdmission() {
+    const pending: Array<(response: Response) => void> = [];
+    const fetchSpy = vi.fn((input: RequestInfo | URL) => String(input) === '/api/order/admission'
+      ? new Promise<Response>((resolve) => { pending.push(resolve); })
+      : Promise.resolve(Response.json({})));
+    vi.stubGlobal('fetch', fetchSpy);
+    const admissionCalls = () => fetchSpy.mock.calls.filter(([input]) => String(input) === '/api/order/admission').length;
+    return { admissionCalls, admit: () => pending.shift()!(Response.json({ ok: true })) };
+  }
+  async function settle() {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  }
+  const STANDARD_HANDLE: CheckoutParams = { ...USDC_PARAMS, mode: 'standard', storeHandle: 'coffee_shop', feeKind: 'preorder' };
+  const JPYC_HANDLE: CheckoutParams = { ...JPYC_PARAMS, storeHandle: 'coffee_shop', feeKind: 'storefront' };
+  const SWITCH = /通常支払い（自分でガスを払う）に切り替える/;
+  function standardReady() {
+    setAccount({ connected: true, chainId: baseSepolia.id });
+    setBalance(200_000_000n);
+  }
+
+  it.each([false, true])('通常決済: 受付の await 中に画面を離れたら、送金の要求へ進まない (離れた=%s)', async (left) => {
+    standardReady();
+    const { admissionCalls, admit } = deferredAdmission();
+    const view = render(<CheckoutForm params={STANDARD_HANDLE} />);
+    fireEvent.click(screen.getByRole('button', { name: /を支払う/ }));
+    expect(admissionCalls()).toBe(1);
+    if (left) view.unmount();
+    admit();
+    await settle();
+    expect(standardMutate).toHaveBeenCalledTimes(left ? 0 : 1);
+  });
+
+  it('StrictMode の mount → unmount → mount の後は、画面が出ているものとして受付の後に送る', async () => {
+    standardReady();
+    const { admit } = deferredAdmission();
+    const effectRuns: string[] = [];
+    // 同じ木に置いた見張りの effect で、mount → unmount → mount が実際に起きたことを確かめる。
+    function EffectProbe() {
+      useEffect(() => {
+        effectRuns.push('mount');
+        return () => {
+          effectRuns.push('unmount');
+        };
+      }, []);
+      return null;
+    }
+    render(<><EffectProbe /><CheckoutForm params={STANDARD_HANDLE} /></>, { reactStrictMode: true });
+    expect(effectRuns).toEqual(['mount', 'unmount', 'mount']);
+    fireEvent.click(screen.getByRole('button', { name: /を支払う/ }));
+    admit();
+    await settle();
+    expect(standardMutate).toHaveBeenCalledOnce();
+  });
+
+  function relayDegradedReady() {
+    vi.mocked(resolveJpycGaslessProvider).mockReturnValue('eip3009-relay');
+    setAccount({ connected: true, chainId: polygonAmoy.id });
+    setBalance(10_000n * 10n ** 18n);
+    // relayer の混雑の案内 (署名の前の「通常決済へ切替」) が出ている。
+    vi.mocked(useRelayHealth).mockReturnValue({ degraded: true });
+  }
+
+  it('受付の await 中の「通常決済へ切替」は受け付けず、押したときの経路 (relay) のまま進む', async () => {
+    relayDegradedReady();
+    const { admissionCalls, admit } = deferredAdmission();
+    render(<CheckoutForm params={JPYC_HANDLE} />);
+    fireEvent.click(screen.getByRole('button', { name: /3000 JPYC を支払う/ }));
+    expect(admissionCalls()).toBe(1);
+
+    // 受付を待つ間に切り替えを押す: 画面は relay のまま (切り替えの案内が残る = 通常決済になっていない)。
+    fireEvent.click(screen.getByRole('button', { name: SWITCH }));
+    expect(screen.getByRole('button', { name: SWITCH })).toBeInTheDocument();
+    admit();
+    await settle();
+    expect(relayMutate).toHaveBeenCalledOnce();
+    expect(standardMutate).not.toHaveBeenCalled();
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it('受付が終わった (断られた) 後は、今までどおり通常決済へ切り替えられる', async () => {
+    relayDegradedReady();
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: false }, { status: 409 })));
+    render(<CheckoutForm params={JPYC_HANDLE} />);
+    fireEvent.click(screen.getByRole('button', { name: /3000 JPYC を支払う/ }));
+    await settle();
+    expect(await screen.findByText('ただいま注文を受け付けていません')).toBeInTheDocument();
+    expect(relayMutate).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: SWITCH }));
+    expect(screen.queryByRole('button', { name: SWITCH })).toBeNull();
   });
 });

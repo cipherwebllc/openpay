@@ -418,6 +418,16 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
   const walletSectionRef = useRef<HTMLElement | null>(null);
   const paymentReadyRef = useRef(paymentReady);
   paymentReadyRef.current = paymentReady;
+  // この画面がまだ出ているか。onSubmit が注文の受付 (admission) を待った後で見る。paymentReadyRef は画面を離れても最後の
+  // 値のまま残る (離れたことは分からない) ので、別に持つ。StrictMode の mount → unmount → mount は effect が true に戻す
+  // (決済の hook の mountedRef と同じ形)。
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // お客様がウォレットで署名を拒否した (自分で取り消した) のは失敗ではない。「ガスレス決済を完了
   // できませんでした」や通常決済への切替を出さずに送信前の画面へ戻し、Sentry にも送らない
@@ -948,6 +958,10 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
       }
       // admission 待機中に接続・chain・残高等が変わっていれば、stale な submit を止める。
       if (!paymentReadyRef.current) return;
+      // admission を待つ間に画面を離れた (unmount した) 押下は、ここで終わる。
+      // 何の波及を断つか: 離れた後で、通常決済のウォレットの確認 (送金の要求) が出ること。relay と gasless の hook は
+      // 自分の入口で離れた試みを止めるが、通常決済の hook (useStandardPayment) の mutate は止めない。
+      if (!mountedRef.current) return;
     }
     let order: CanonicalOrder | undefined;
     boundOrderRef.current = null;
@@ -1067,7 +1081,11 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
   function switchToStandard() {
     // fallback-safe な pre-broadcast error 以外では attempt 固定を解かない。特に POST 中と
     // ambiguity latch 中は standard への切替が二重払いへ波及するため、handler 側でも拒否する。
+    // 注文の受付 (admission) を待つ間も切り替えない。何の波及を断つか: 待ちの間に切り替えると画面は通常決済になるが、
+    // 待っている onSubmit は押したときの経路 (relay・gasless) のまま進み、選んだのと違う経路で署名を求める。
+    // 受付が済んだ (または断られた) 後は、今までどおり切り替えられる。
     if (
+      orderAdmissionInFlightRef.current ||
       relay.isPending ||
       relayAmbiguous ||
       (attemptRouteRef.current?.kind === 'relay' &&

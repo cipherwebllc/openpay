@@ -243,6 +243,20 @@ export function useStandardPayment({ enabled = true }: { enabled?: boolean } = {
   // 1 回の writeContract の中のことで、hook からは見えない。
   // null = 予約していない。true・false = 予約している (true は、予約した送信の 4001 で解いてよい接続で送った)。
   const markReservedRef = useRef<boolean | null>(null);
+  // 同じ描画のうちに、ウォレットへの要求を出す入口 (mutate・retryFee) を 2 回通さない。
+  // 何の波及を断つか: 入口の守り (phase・保存された印の有無・receipt) は、どれも描画のときの値で、1 回目の呼び出しが
+  // 書き換えても、次の描画までは 2 回目の呼び出しから古いまま見える。同じ描画のうちに 2 回呼ばれる (同じ tick の二度押し・
+  // 再描画が遅れている間の 2 回目) と、ウォレットへの要求が 2 つ出て、両方承認されると店への送金 (または利用料) が 2 本に
+  // なる。画面は isPending でボタンを止めているが、その値も次の描画まで変わらない。
+  // 印は「最後に要求を出した描画の番号」。番号は描画のたびに進むので、外す処理が無い = ウォレットの拒否・送信の失敗・
+  // receipt の失敗・復元のどれでも、外し忘れで払えなくなる道が無い (要求を出すと wagmi の mutation の状態が変わり、
+  // 必ず次の描画が来る)。途中で捨てられた描画でも番号は進む (そのときは今までどおり 2 回目が通るだけで、止めすぎない)。
+  // 次の描画からは今までどおり: 要求が出たままの間の送り直し (reset → 新しい試み) は、この印では止めない (H-D の登録簿と
+  // K4b の印の予約が前提にしている動きで、画面が isPending で止める)。relay・gasless の hook の「試み中の印」(結果が出る
+  // まで握る) と違うのはここ。
+  const renderSeqRef = useRef(0);
+  renderSeqRef.current += 1;
+  const requestedAtRenderRef = useRef(0);
   // K4b (Fable の最終監査の MUST・全員に付けるときの条件): 4001 で予約を解くのは、この画面で 1 回まで。1 回目の 4001 で解き
   // (2 回目の送信は印つき)、2 回目の印つきも 4001 なら解かない (3 回目からの送信は印なし)。画面 = この hook の 1 つの mount
   // (読み直す・開き直すと新しい画面)。
@@ -545,6 +559,9 @@ export function useStandardPayment({ enabled = true }: { enabled?: boolean } = {
       merchantBlockNumber: bigint,
     ) => {
       setPhase('fee-sending');
+      // 同じ描画のうちの利用料の送り直し (retryFee) を止める印 (上の requestedAtRenderRef)。merchant の確定の後の自動の
+      // 送信もここを通るので、その描画のうちの retryFee も 2 本目にならない。ここでは見ない (立てるだけ)。
+      requestedAtRenderRef.current = renderSeqRef.current;
       const vars = {
         chainId: params.chainId,
         address: params.tokenAddress,
@@ -670,11 +687,15 @@ export function useStandardPayment({ enabled = true }: { enabled?: boolean } = {
     ) {
       return;
     }
+    // 同じ描画のうちの 2 回目は、何も送らず、状態も変えない (上の requestedAtRenderRef)。
+    if (requestedAtRenderRef.current === renderSeqRef.current) return;
     setExternalError(null);
     if (params.merchantAmount <= 0n) {
       setExternalError(new Error('店舗への送金額が 0 のため送金できません'));
       return;
     }
+    // ここから先は必ず下の writeContract まで同期で進む (印を立てて要求を出さない筋を作らない)。
+    requestedAtRenderRef.current = renderSeqRef.current;
     lastParamsRef.current = params;
     lastSubmittedFromRef.current = params.customer ?? customer;
     merchantErrorLoggedKeyRef.current = null;
@@ -756,7 +777,10 @@ export function useStandardPayment({ enabled = true }: { enabled?: boolean } = {
       params.feeAmount <= 0n ||
       !merchantSettledTxHash ||
       merchantBlockNumber === undefined ||
-      standardWalletRequestElsewhere(requestOwner) !== null
+      standardWalletRequestElsewhere(requestOwner) !== null ||
+      // 同じ描画のうちの 2 回目 (利用料の二度押し・自動の送信と同じ描画の送り直し) は送らない (上の requestedAtRenderRef。
+      // 印は下の submitFee が立てる)。
+      requestedAtRenderRef.current === renderSeqRef.current
     ) {
       return;
     }

@@ -291,6 +291,15 @@ export function useStoreDevicePayment(deployment: TokenDeployment, handoffId: st
   const [status, setStatus] = useState<StoreDeviceStatus>({ phase: 'idle' });
   const [tracking, setTracking] = useState<StoreDeviceIntent | null>(null);
   const inFlight = useRef(false);
+  // この hook がまだ画面にあるか。pay() が別タブとの排他とウォレットの署名を待った後で見る (下の 2 か所)。StrictMode の
+  // mount → unmount → mount は effect が true に戻す (決済の hook の mountedRef と同じ形)。
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   // 確認ループと「いま確認する」が共有する最新の tx ヒント。
   const hintRef = useRef<Hex | null>(null);
   // 「いま確認する」を確認ループへ伝える。
@@ -529,6 +538,9 @@ export function useStoreDevicePayment(deployment: TokenDeployment, handoffId: st
             intentSalt: randomAuthorizationNonce(),
           };
           const typed = buildReceiveWithAuthorizationTypedData(params, chainId, deployment.address, forwarder);
+          // 別タブとの排他を待つ間に画面を離れた (unmount した) 押下は、ウォレットに署名を求めない
+          // (何の波及を断つか: 離れた後でウォレットの確認が出ること。署名しても下で送らない)。
+          if (!mountedRef.current) return null;
           setStatus({ phase: 'signing' });
           let signature: Hex;
           try {
@@ -541,6 +553,11 @@ export function useStoreDevicePayment(deployment: TokenDeployment, handoffId: st
             });
             return null;
           }
+          // 署名を待つ間に画面を離れた押下は、署名が返っても保存も送信もしない。
+          // 何の波及を断つか: 離れた = やめたと考えたお客様が別の方法で払った後で、ウォレットに残った確認を承認すると、
+          // この署名がお店の端末へ渡って送られ、同じ会計を二重に払う。未解決の記録を書く前なので、開き直した画面は
+          // 何も引き継がず、新しい署名から始められる (送らない署名は期限で失効する)。
+          if (!mountedRef.current) return null;
           const intent: StoreDeviceIntent = {
             v: 3,
             handoffId,

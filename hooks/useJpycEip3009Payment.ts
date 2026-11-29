@@ -94,6 +94,9 @@ type RetainedRelayPayload = {
   // 初回の POST の前に通常の復旧 slot (saveRelayIntent) へ保存した payload (束縛した注文は付けない)。
   // IP 制限で slot から外したあとの retry は、POST の前に同じ規則で保存し直す。
   savesRelayIntent?: true;
+  // savesRelayIntent の payload に署名したときの請求額 (mutate の value)。intent の merchantValue は recover で利用料を
+  // 引いた後の額なので、再送の前に今の引数と比べるために別に持つ (memory だけ・保存も POST もしない)。
+  bill?: bigint;
   // 束縛した注文の payload の束縛 (第 10 回レビュー H-R): その注文の記録と、署名したときの checkout の文脈。IP 制限で保持した
   // payload の再送の前に毎回、文脈が今と同じかを見て、この記録を書いて読み戻せたときだけ送る。orderDeliveryRef の今の値には
   // 頼らない (文脈の読み直しの effect がそれを null に戻しても、保持した payload は残るため)。
@@ -652,6 +655,22 @@ export function useJpycEip3009Payment(
           orderDeliveryRef.current = bound;
           setOrderDelivery(bound);
         }
+        // 束縛しない支払いの payload の再送: 署名したときの受取先・請求額・チェーンが、今の呼び出し (引数) とこの画面の
+        // チェーン (deployment) と同じときだけ送る。
+        // 何の波及を断つか: 保持した payload は署名したときの受取先・額・チェーンのまま送られるので、同じ hook が別の支払いの
+        // 画面に使い回される (画面を作り直さずに URL の中身だけが変わる) か、呼び出し側が別の引数で mutate すると、画面に
+        // 出している支払いと違う相手・額・チェーンへ送る。今の画面はどれも、保持がある間は再送の専用ボタン (retryRelay =
+        // 署名したときと同じ引数) しか出さず、支払いの中身が変われば画面ごと作り直す (lib/checkoutFormKey.ts・
+        // lib/paymentFormKey.ts) ので、正しい再送はここで止まらない。
+        // 見分けられるのは引数とチェーンの違いだけ: retryRelay は保持した引数をそのまま渡すので、画面の受取先・額が
+        // 変わったことはここからは見えない (それを断つのは画面の作り直し)。
+        // 止めるときは保持を外す (束縛した注文の不一致と同じ扱い・同じ文字列)。この payload は IP 制限 (relay の処理の前の
+        // 拒否) しか受けていない = 送られていないので、次は新しい署名から (送らない署名は期限で失効する)。
+        if (retained.savesRelayIntent && (retained.intent.merchant.toLowerCase() !== merchant.toLowerCase() ||
+          retained.bill !== value || retained.intent.chainId !== deployment.chainId)) {
+          retainedPayloadRef.current = null;
+          throw new Error('order_binding_mismatch');
+        }
         // 何の波及を断つか: IP 制限で intent を外したままの retry が broadcast し、応答が不明・pending の
         // まま reload すると memory の latch が消えて新しい署名 (新 nonce) で二重払いになる。初回の POST と
         // 同じく、POST の前に公開 metadata だけを保存し直す (IP 制限・確定応答でまた消える)。
@@ -720,6 +739,16 @@ export function useJpycEip3009Payment(
       if (canonical && (canonical.chainId !== chainId ||
         canonical.tokenAddress.toLowerCase() !== deployment.address.toLowerCase() ||
         canonical.merchant.toLowerCase() !== merchant.toLowerCase())) throw new Error('order_binding_mismatch');
+      // ウォレットのチェーンが、この画面の支払いのチェーン (deployment) と違うときは、署名を求める前に止める。
+      // 何の波及を断つか: 下の forwarder・typed data・payload は、ウォレットのチェーン (chainId) と deployment の token の
+      // address で組む。JPYC は複数のチェーンで同じ address なので、チェーンが違っても署名は通り、relay は payload の
+      // chainId (= ウォレットのチェーン) で送る = 画面に出しているチェーンと別のチェーンで払う。今の画面はどれも wrongChain で
+      // ボタンを止めているので、ここに届くのは、画面の側のその確かめを通らない呼び出しだけ (hook は画面の確かめに頼らない)。
+      // まだ何も署名も送信もしていないので、relay が対応しないチェーンを断るときと同じ文字列で止める (売上の移動の hook の
+      // 同じ確かめとも同じ・画面は汎用の文を出す・送っていないので fallback-safe)。
+      // 保持した payload の再送・復元した支払いの照会は上で分かれていて、ここを通らない (署名したときのチェーンで続ける)。
+      // 束縛した注文の不一致は、今までどおり上の order_binding_mismatch が先。
+      if (chainId !== deployment.chainId) throw new Error('unsupported_chain');
       const bind = canonical ? { v: 1 as const, secret: randomAuthorizationNonce(), validAfter: '0', validBefore: validBefore.toString() } : null;
       const boundSalt = bind && canonical && bindModule
         ? bindModule.orderBindSalt(bindModule.orderDigest(canonical), bind.secret) : null;
@@ -996,7 +1025,7 @@ export function useJpycEip3009Payment(
         } else if (isRelayIpRateLimitedError(error)) {
           // 束縛した注文は、保存した記録と署名したときの checkout の文脈 (この mutate の時点の orderContext) を束縛として持つ
           // (再送の前の確かめ・第 10 回レビュー H-R)。
-          retainedPayloadRef.current = { payload, intent, ambiguous: false, ...(boundRecord ? { order: boundRecord, orderContext } : { savesRelayIntent: true as const }) };
+          retainedPayloadRef.current = { payload, intent, ambiguous: false, ...(boundRecord ? { order: boundRecord, orderContext } : { savesRelayIntent: true as const, bill: value }) };
           parkUnbroadcastOrder(intent);
           // IP limiter は relay 処理前の確定的拒否。署名 payload は同一 mount の retry 用に
           // memory へ残すが、未 broadcast intent が reload 後の支払いを塞ぐ波及は断つ。
