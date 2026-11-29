@@ -81,10 +81,13 @@ const IP_HEADERS_SDK_KEEPS = {
 // 手で作る。一段目の検査からは外し、送信の中身に残らないことだけを見る (値は上の定数と別にしてある)。
 const HAND_SET_COOKIE = 'hand-set-response-cookie-value-must-not-leak';
 const HAND_SET_IP = '192.0.2.77';
+const HAND_SET_DOTTED = 'dotted-header-value-must-not-leak';
 const HAND_SET_TRACE_DATA = {
   'http.response.header.set-cookie': `NEXT_LOCALE=${HAND_SET_COOKIE}; Path=/`,
   'http.response.header.x_envoy_external_address': HAND_SET_IP,
   'http.response.header.content-type': 'application/json',
+  // header accept.extra か、header accept の副の名前 extra かを区別できない属性 (残す accept の名前で通さない)。
+  'http.request.header.accept.extra': HAND_SET_DOTTED,
 };
 
 type SentEvent = Event & { type?: string };
@@ -97,10 +100,11 @@ function sentEvents(): SentEvent[] {
   );
 }
 
-// span の属性のうち header の形のもの: [向き, header の名前 (小文字・`_` は `-`・`.` の後ろは含めない)]。
+// span の属性のうち header の形のもの: [向き, header の名前 (小文字・`_` は `-`)]。名前は接頭辞の後ろの全部で、scrubber と
+// 同じく `.` で切らない (http.request.header.accept.extra を accept として残す一覧に通さない)。
 function headerAttributes(data: Record<string, unknown> | undefined): Array<[string, string]> {
   return Object.keys(data ?? {}).flatMap((key) => {
-    const match = /^http\.(request|response)\.header\.([^.]*)/.exec(key.toLowerCase());
+    const match = /^http\.(request|response)\.header\.(.*)$/s.exec(key.toLowerCase());
     return match ? [[match[1], match[2].replace(/_/g, '-')] as [string, string]] : [];
   });
 }
@@ -249,7 +253,9 @@ describe('本物の Sentry の SDK を通した、受けた request の header�
 
   it('送信の中身 (二段目の scrubber まで): cookie の値も接続元の IP も残らず、header は残す一覧のものだけ', () => {
     const sent = JSON.stringify(seen.envelopes);
-    for (const leak of [COOKIE, MIDDLEWARE_COOKIE, IP, HAND_SET_COOKIE, HAND_SET_IP]) expect(sent).not.toContain(leak);
+    for (const leak of [COOKIE, MIDDLEWARE_COOKIE, IP, HAND_SET_COOKIE, HAND_SET_IP, HAND_SET_DOTTED]) {
+      expect(sent).not.toContain(leak);
+    }
     for (const event of sentEvents()) {
       expect(event.request?.cookies).toBeUndefined();
       expect(event.user?.ip_address).toBeUndefined();

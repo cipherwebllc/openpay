@@ -614,7 +614,8 @@ describe('残す一覧の header だけを送る (cookie の値と接続元の I
     }
   });
 
-  // ほかの表記の属性 (main では origin 化されなかった) も、1 回だけ origin 化する。
+  // ほかの表記の属性も 1 回だけ origin 化する (main では、表記違いの location は origin 化されず、表記違いの referer は
+  // 小文字にして比べていたので 1 回 origin 化されていた)。
   it('表記の違う referer と location の属性も、1 回だけ origin 化する (about:blank は "null")', () => {
     const event = scrubSentryServerEvent({
       contexts: {
