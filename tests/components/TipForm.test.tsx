@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderWithIntl as render } from '../_helpers/i18n';
@@ -142,6 +143,7 @@ import {
 import { mockHook } from '../_helpers/wagmiMock';
 import { waitForStoredRelayReceipt } from '@/lib/relay/relayStoredReceipt';
 import { RELAY_INTENT_PROBE_KEY, RELAY_INTENT_STORAGE_KEY } from '@/lib/paymentIntentStorage';
+import { standardWalletRequestElsewhere } from '@/lib/standardPaymentOutstanding';
 
 const CREATOR: Address = '0x2222222222222222222222222222222222222222';
 const FAN: Address = '0x9999999999999999999999999999999999999999';
@@ -3486,5 +3488,492 @@ describe('TipForm — 復元した前の支払いの確定を、この画面の�
     expect(screen.queryByText('Tip sent!')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+});
+
+// 混雑 (429) で断られた署名を hook が保持している間は、額の欄 (preset のボタン・カスタム額の欄) とメッセージの欄を閉じる。
+// 再試行は画面の今の値を読まず、保持した署名済みの payload をそのまま送り直すので、欄が開いたままだと「画面に出ている額」と
+// 「送られる額」が食い違う (断られた後は送信の途中ではないので、flowPending だけでは開いていた)。
+// 取り方は上の「額の欄とメッセージの欄は、送信の途中は押せない」と同じ (role・name・placeholder だけ)。操作は userEvent (disabled の欄には届かない = 利用者と同じ)。
+describe('TipForm — 混雑 (429) で断られた署名を保持している間は、額とメッセージを変えられない', () => {
+  const HUNDRED_JPYC = 100n * 10n ** 18n;
+  const amountControls = () => [
+    ...JPYC_PARAMS.presets!.map((amount) => screen.getByRole('button', { name: `${amount} JPYC` })),
+    screen.getByPlaceholderText('例: 2500'),
+  ];
+  const messageBox = () => screen.getByRole('textbox', { name: '応援メッセージ (任意)' });
+  const retryButton = () => screen.getByRole('button', { name: /同じ内容で再試行/ });
+  // state を変えるたびに取り直す (前の node を持ち回らない)。
+  function expectInputsOpen() {
+    const controls = [...amountControls(), messageBox()];
+    expect(controls).toHaveLength(5);
+    for (const control of controls) expect(control).toBeEnabled();
+  }
+  function expectInputsClosed() {
+    const controls = [...amountControls(), messageBox()];
+    expect(controls).toHaveLength(5);
+    for (const control of controls) expect(control).toBeDisabled();
+  }
+
+  beforeEach(() => {
+    vi.mocked(resolveJpycGaslessProvider).mockReturnValue('eip3009-relay');
+    setAccount({ connected: true, chainId: polygonAmoy.id });
+    setBalance(1000n * 10n ** 18n);
+    setTipMessageFlag(true);
+  });
+
+  describe('hook の状態ごと (hook は差し替え)', () => {
+    // 断られたときに hook が持っている試み (保持した payload の引数)。
+    const held = { hasActiveIntent: true, variables: { merchant: CREATOR, value: HUNDRED_JPYC, gasMode: 'customer' as const } };
+
+    it('断られた後は額の欄とメッセージの欄が disabled で、押しても打っても額は変わらない。再試行は hook の再送の入口だけを呼ぶ', async () => {
+      const user = userEvent.setup();
+      const view = render(<TipForm params={JPYC_PARAMS} />);
+      expectInputsOpen();
+      await user.type(messageBox(), '応援しています');
+
+      setRelay('ip-rate-limited', held);
+      view.rerender(<TipForm params={JPYC_PARAMS} />);
+      expectInputsClosed();
+
+      await user.click(screen.getByRole('button', { name: '500 JPYC' }));
+      await user.type(screen.getByPlaceholderText('例: 2500'), '777');
+      await user.type(messageBox(), '別の文');
+      // 額は断られたときのまま (主のボタンの額・内訳の元になる選択が動いていない)。
+      expect(screen.getByRole('button', { name: /100 JPYC を送る/ })).toBeDisabled();
+      expect(screen.queryByRole('button', { name: /(500|777) JPYC を送る/ })).toBeNull();
+      expect(screen.getByPlaceholderText('例: 2500')).toHaveValue('');
+      // 書いた文は消えない (入力を止めるだけ)。
+      expect(messageBox()).toHaveValue('応援しています');
+
+      await user.click(retryButton());
+      expect(relayRetryRelay).toHaveBeenCalledOnce();
+      expect(relayMutate).not.toHaveBeenCalled();
+    });
+
+    it('再試行の送信の途中も閉じたまま', () => {
+      setRelay('ip-rate-limited', held);
+      const view = render(<TipForm params={JPYC_PARAMS} />);
+      expectInputsClosed();
+
+      setRelay('pending', held);
+      view.rerender(<TipForm params={JPYC_PARAMS} />);
+      expectInputsClosed();
+    });
+
+    // 保持が外れる 3 つの終わり方: 成功・429 でない失敗 (hook は保持を捨てる)・何も持たない状態。
+    it.each([
+      ['成功', 'success'],
+      ['429 でない失敗 (やり直しは新しい署名から)', 'error'],
+      ['何も持たない状態', 'idle'],
+    ] as const)('保持が外れる (%s) と入力が戻る', (_name, state) => {
+      setRelay('ip-rate-limited', held);
+      const view = render(<TipForm params={JPYC_PARAMS} />);
+      expectInputsClosed();
+
+      setRelay(state, state === 'error' ? { errMsg: 'relay_failed' } : undefined);
+      view.rerender(<TipForm params={JPYC_PARAMS} />);
+      expectInputsOpen();
+      expect(screen.queryByRole('button', { name: /同じ内容で再試行/ })).toBeNull();
+    });
+  });
+
+  // hook と lib/paymentIntentStorage は実物。差し替えるのは wagmi の署名と fetch (relay の応答) だけ。
+  describe('実物の relay hook', () => {
+    const TX = `0x${'b'.repeat(64)}`;
+    const restores: (() => void)[] = [];
+    let signTypedData: ReturnType<typeof vi.fn>;
+    let busy: boolean;
+    const relayBodies = () =>
+      vi.mocked(fetch).mock.calls
+        .filter(([url]) => url === '/api/relay/jpyc')
+        .map(([, init]) => JSON.parse((init as RequestInit).body as string) as Record<string, unknown>);
+
+    beforeEach(async () => {
+      const real = await vi.importActual<typeof import('@/hooks/useJpycEip3009Payment')>('@/hooks/useJpycEip3009Payment');
+      vi.mocked(useJpycEip3009Payment).mockImplementation(real.useJpycEip3009Payment);
+      signTypedData = vi.fn(async () => `0x${'a'.repeat(130)}`);
+      mockHook(useWalletClient, { data: { signTypedData } } as never);
+      mockHook(usePublicClient, { waitForTransactionReceipt: vi.fn() } as never);
+      window.sessionStorage.clear();
+      window.localStorage.clear();
+      busy = true;
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+        busy
+          ? new Response(JSON.stringify({ error: 'ip_rate_limited', retryAfter: 45 }), {
+              status: 429,
+              headers: { 'content-type': 'application/json' },
+            })
+          : new Response(JSON.stringify({ ok: true, txHash: TX }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            }));
+      restores.push(() => fetchSpy.mockRestore());
+    });
+    afterEach(() => {
+      for (const restore of restores.splice(0)) restore();
+      window.sessionStorage.clear();
+      window.localStorage.clear();
+    });
+
+    it('断られた後に額とメッセージを変えようとしても変わらず、再試行は断られたときと同じ payload (同じ署名・同じ額) を送る。成功すると入力が戻る', async () => {
+      const user = userEvent.setup();
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+      const view = render(<QueryClientProvider client={client}><TipForm params={JPYC_PARAMS} /></QueryClientProvider>);
+      try {
+        // 実物の hook は storage の chunk を読み込むまで「復元中」。
+        await waitFor(() => expect(screen.getByRole('button', { name: /100 JPYC を送る/ })).toBeEnabled());
+        await user.type(messageBox(), '応援しています');
+        await user.click(screen.getByRole('button', { name: /100 JPYC を送る/ }));
+
+        expect(await screen.findByText(/45秒ほど待ってから、同じ内容でもう一度/)).toBeInTheDocument();
+        expect(relayBodies()).toHaveLength(1);
+        expectInputsClosed();
+
+        await user.click(screen.getByRole('button', { name: '500 JPYC' }));
+        await user.type(screen.getByPlaceholderText('例: 2500'), '777');
+        await user.type(messageBox(), '別の文');
+        // 画面の額は、保持した署名の額のまま。
+        expect(screen.getByRole('button', { name: /100 JPYC を送る/ })).toBeDisabled();
+        expect(screen.queryByRole('button', { name: /(500|777) JPYC を送る/ })).toBeNull();
+        expect(messageBox()).toHaveValue('応援しています');
+
+        busy = false;
+        await user.click(retryButton());
+        await waitFor(() => expect(relayBodies()).toHaveLength(2));
+        // 再試行は、断られた POST と同じ payload (署名し直さない)。
+        expect(relayBodies()[1]).toEqual(relayBodies()[0]);
+        expect(relayBodies()[0]).toMatchObject({
+          to: CREATOR,
+          value: HUNDRED_JPYC.toString(),
+          tipMessage: '応援しています',
+          signature: `0x${'a'.repeat(130)}`,
+        });
+        expect(signTypedData).toHaveBeenCalledTimes(1);
+
+        await waitFor(() => expect(screen.getAllByText(/チップを送信しました/).length).toBeGreaterThan(0));
+        // 控えの額も送った額。
+        expect(loadPayerReceipts()).toHaveLength(1);
+        expect(loadPayerReceipts()[0]).toMatchObject({ amount: '100', txHash: TX });
+        // 保持が外れた (成功) ので入力は戻る。
+        expect(screen.queryByRole('button', { name: /同じ内容で再試行/ })).toBeNull();
+        expectInputsOpen();
+      } finally {
+        view.unmount();
+        client.clear();
+      }
+    });
+
+    // 行き止まりが無いこと: 再試行がまた 429 でも閉じたまま再試行でき、送信前の確定のエラーで保持が外れた後は、額を変えて
+    // 新しい署名から払える。
+    it('再試行も 429 → 閉じたまま再試行できる。次の再試行が送信前の確定のエラー → 入力が戻り、額を変えて新しい署名で払える', async () => {
+      const json = (status: number, body: object) =>
+        new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+      const replies = [
+        () => json(429, { error: 'ip_rate_limited', retryAfter: 45 }),
+        () => json(429, { error: 'ip_rate_limited', retryAfter: 45 }),
+        // relay が送信の前に確定させた拒否 (構造化した error)。hook は保持を捨てる。
+        () => json(400, { error: 'insufficient_balance' }),
+        () => json(200, { ok: true, txHash: TX }),
+      ];
+      vi.mocked(fetch).mockImplementation(async () => replies[relayBodies().length - 1]());
+      signTypedData
+        .mockResolvedValueOnce(`0x${'a'.repeat(130)}`)
+        .mockResolvedValueOnce(`0x${'c'.repeat(130)}`);
+      const user = userEvent.setup();
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+      const view = render(<QueryClientProvider client={client}><TipForm params={JPYC_PARAMS} /></QueryClientProvider>);
+      try {
+        await waitFor(() => expect(screen.getByRole('button', { name: /100 JPYC を送る/ })).toBeEnabled());
+        await user.click(screen.getByRole('button', { name: /100 JPYC を送る/ }));
+        expect(await screen.findByText(/45秒ほど待ってから、同じ内容でもう一度/)).toBeInTheDocument();
+        expect(relayBodies()).toHaveLength(1);
+        expectInputsClosed();
+
+        // 1 回目の再試行も 429: 入力は閉じたままで、再試行のボタンはまた押せる。
+        await user.click(retryButton());
+        await waitFor(() => expect(relayBodies()).toHaveLength(2));
+        await waitFor(() => expect(retryButton()).toBeEnabled());
+        expect(screen.getByText(/45秒ほど待ってから、同じ内容でもう一度/)).toBeInTheDocument();
+        expectInputsClosed();
+        expect(screen.getByRole('button', { name: /100 JPYC を送る/ })).toBeDisabled();
+
+        // 2 回目の再試行は確定のエラー: 再試行の欄が消え、エラーの枠が出て、入力と主のボタンが戻る。
+        await user.click(retryButton());
+        await waitFor(() => expect(relayBodies()).toHaveLength(3));
+        expect(await screen.findByText('エラー')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /同じ内容で再試行/ })).toBeNull();
+        expectInputsOpen();
+        // ここまでの 3 本は同じ payload (署名は 1 回)。
+        expect(relayBodies()[1]).toEqual(relayBodies()[0]);
+        expect(relayBodies()[2]).toEqual(relayBodies()[0]);
+        expect(signTypedData).toHaveBeenCalledTimes(1);
+
+        // 額を変えて払う: 新しい署名を求め、変えた額の payload を送る。
+        await user.click(screen.getByRole('button', { name: '500 JPYC' }));
+        await user.click(screen.getByRole('button', { name: /500 JPYC を送る/ }));
+        await waitFor(() => expect(relayBodies()).toHaveLength(4));
+        expect(signTypedData).toHaveBeenCalledTimes(2);
+        expect(relayBodies()[3]).toMatchObject({
+          to: CREATOR,
+          value: (500n * 10n ** 18n).toString(),
+          signature: `0x${'c'.repeat(130)}`,
+        });
+        expect(relayBodies()[3].nonce).not.toBe(relayBodies()[0].nonce);
+        await waitFor(() => expect(screen.getAllByText(/チップを送信しました/).length).toBeGreaterThan(0));
+        expect(loadPayerReceipts()).toHaveLength(1);
+        expect(loadPayerReceipts()[0]).toMatchObject({ amount: '500', txHash: TX });
+      } finally {
+        view.unmount();
+        client.clear();
+      }
+    });
+  });
+});
+
+// 通常決済 (Arc) の二度押し。送信のボタンを止める standard.isPending は、engine (TipStandardEngine・別の component) の effect から
+// 親の state を経て届くので、engine の hook が送信中になってから TipForm が描き直すまでに 1 描画ぶんの間がある。その間の
+// 2 回目の押下が engine の mutate に届くと、ウォレットへの要求がもう 1 つ出る (両方を承認すると二重送金)。
+// 同じ task の中でボタンを 2 回押す (click() を 2 回 = 描き直しより前の 2 回目) で、その間を作る。
+// useStandardPayment と TipStandardEngine は実物。差し替えるのは wagmi (ウォレットへの要求 = writeContract と receipt) だけ。
+// writeContract の差し替えは、実物の wagmi (TanStack Query の Mutation) と同じ順で hook の callback を呼ぶ: 要求の前に hook の
+// options の onMutate (= 出したままの要求の登録簿 lib/standardPaymentOutstanding への登録)、結果が出たら hook の options の
+// onSuccess / onError (画面を離れた後も呼ばれる)、承認のときは続けて呼び出しごとの onSuccess。登録を通さないと、前の要求が
+// ウォレットに出たままでも作り直した engine が送れてしまい、本番と違う順をテストが認めてしまう。
+describe('TipForm — 通常決済 (Arc) の二度押しは、ウォレットへの要求を 1 つにする', () => {
+  const ARC_CHAIN_ID = 5042002;
+  const tx = `0x${'e'.repeat(64)}` as const;
+  const arcParams: TipParams = { ...USDC_PARAMS, mode: 'standard', chain: 'arc', presets: ['0.5', '1'] };
+  // ウォレットに出た要求 (writeContract の 1 回)。approve・reject を呼ぶまで、ウォレットの確認が出たまま。
+  type WalletRequest = { open: boolean; approve: (hash: `0x${string}`) => void; reject: (error: Error) => void };
+  type WriteHookOptions = {
+    mutation?: {
+      onMutate?: (variables: object) => void;
+      onSuccess?: (hash: `0x${string}`, variables: object) => void;
+      onError?: (error: Error, variables: object) => void;
+    };
+  };
+  let walletRequests: WalletRequest[];
+  let walletWrite: ReturnType<typeof vi.fn<(variables: object) => void>>;
+  let writeState: { data: typeof tx | undefined; error: Error | null; isPending: boolean };
+  let receiptState: { data: undefined; error: Error | null; isSuccess: boolean; isError: boolean };
+
+  beforeEach(async () => {
+    window.sessionStorage.clear();
+    window.localStorage.clear();
+    setAccount({ connected: true, chainId: ARC_CHAIN_ID });
+    setBalance(10_000_000n);
+    walletRequests = [];
+    walletWrite = vi.fn<(variables: object) => void>();
+    writeState = { data: undefined, error: null, isPending: false };
+    receiptState = { data: undefined, error: null, isSuccess: false, isError: false };
+    mockHook(usePublicClient, { getTransactionReceipt: vi.fn().mockRejectedValue(new Error('rpc down')) } as never);
+    const wagmi = await import('wagmi');
+    vi.mocked(wagmi.useWriteContract).mockImplementation(((options?: WriteHookOptions) => ({
+      ...writeState,
+      writeContract: (variables: object, callbacks?: { onSuccess?: (hash: `0x${string}`) => void }) => {
+        options?.mutation?.onMutate?.(variables);
+        const request: WalletRequest = {
+          open: true,
+          approve: (hash) => {
+            request.open = false;
+            options?.mutation?.onSuccess?.(hash, variables);
+            callbacks?.onSuccess?.(hash);
+          },
+          reject: (error) => {
+            request.open = false;
+            options?.mutation?.onError?.(error, variables);
+          },
+        };
+        walletRequests.push(request);
+        walletWrite(variables);
+      },
+      // 実物の wagmi と同じく、次の要求の前の reset で前の試みの error を消す。
+      reset: () => {
+        writeState = { data: undefined, error: null, isPending: false };
+      },
+    })) as never);
+    vi.mocked(wagmi.useWaitForTransactionReceipt).mockImplementation(({ query, hash } = {}) => ({
+      ...(query?.enabled && hash ? receiptState : { data: undefined, error: null, isSuccess: false, isError: false }),
+      refetch: vi.fn(),
+    }) as never);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }));
+  });
+  afterEach(() => {
+    // 登録簿は module の範囲なので test をまたぐ。出たままの要求を断って空に戻す (次の test の画面を止めない)。
+    act(() => {
+      for (const request of walletRequests) if (request.open) request.reject(new Error('test end'));
+    });
+    expect(standardWalletRequestElsewhere({})).toBeNull();
+  });
+
+  const sendButton = () => screen.getByRole('button', { name: '0.5 USDC を送る' });
+  // 通常決済の engine (next/dynamic) が届き、復元の確認が終わって送れるようになるまで待つ。
+  async function waitUntilSendable() {
+    await waitFor(() => expect(sendButton()).toBeEnabled());
+  }
+  // 同じ task の中の 2 回の押下 (描き直しより前の 2 回目)。
+  function pressTwiceInOneTask() {
+    const button = sendButton();
+    act(() => {
+      button.click();
+      button.click();
+    });
+  }
+  function expectWalletRequests(count: number) {
+    expect(walletWrite).toHaveBeenCalledTimes(count);
+    for (const [request] of walletWrite.mock.calls) {
+      expect(request).toMatchObject({ chainId: ARC_CHAIN_ID, functionName: 'transfer', args: [CREATOR, 500_000n] });
+    }
+  }
+  // この画面 (今の engine) が出した要求を、ウォレットが断った: hook の onError (登録簿から外す) と、wagmi の error。
+  // この後に描き直すと、engine が失敗を届ける。
+  function rejectOwnRequest(index: number) {
+    const error = new Error('User rejected request');
+    act(() => walletRequests[index].reject(error));
+    writeState = { ...writeState, error };
+  }
+  // 作り直した engine (新しい hook) が描かれ、復元の確認 (storage の読込) まで終わるのを待つ。
+  async function waitForNewEngine(writeHookCallsBefore: number) {
+    const wagmi = await import('wagmi');
+    await waitFor(() =>
+      expect(vi.mocked(wagmi.useWriteContract).mock.calls.length).toBeGreaterThan(writeHookCallsBefore),
+    );
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+  }
+  // 前の engine の要求がウォレットに出たまま (登録簿に載っている) の間は、作り直した engine から要求を足せない。
+  function expectHeldByEarlierRequest() {
+    expect(standardWalletRequestElsewhere({})).toBe('merchant');
+    const sending = screen.getByRole('button', { name: /送信中/ });
+    expect(sending).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '0.5 USDC を送る' })).toBeNull();
+    fireEvent.click(sending);
+    expectWalletRequests(1);
+  }
+
+  it('engine の状態が届く前の 2 回目の押下では、要求は 1 つ。届いた後は今までどおりボタンが閉じる', async () => {
+    render(<TipForm params={arcParams} />);
+    await waitUntilSendable();
+
+    pressTwiceInOneTask();
+    expectWalletRequests(1);
+    // ウォレットの確認が出ている間は、この画面から払い直せない (今までどおり)。
+    const sending = screen.getByRole('button', { name: /送信中/ });
+    expect(sending).toBeDisabled();
+    fireEvent.click(sending);
+    expectWalletRequests(1);
+  });
+
+  it('ウォレットが断った後は、もう一度払える (その押下も二度押しは 1 つ)', async () => {
+    const view = render(<TipForm params={arcParams} />);
+    await waitUntilSendable();
+    pressTwiceInOneTask();
+    expectWalletRequests(1);
+
+    rejectOwnRequest(0);
+    view.rerender(<TipForm params={arcParams} />);
+    await waitUntilSendable();
+
+    pressTwiceInOneTask();
+    expectWalletRequests(2);
+    expect(screen.getByRole('button', { name: /送信中/ })).toBeDisabled();
+  });
+
+  it('送金が revert した (receipt で失敗が確定した) 後は、もう一度払える', async () => {
+    const view = render(<TipForm params={arcParams} />);
+    await waitUntilSendable();
+    pressTwiceInOneTask();
+    expectWalletRequests(1);
+    // ウォレットで承認 (hash が返る)。
+    act(() => walletRequests[0].approve(tx));
+
+    // 実際の wagmi は reverted の receipt を data で返さず throw する。useStandardPayment は生の receipt で確かめてから失敗にする。
+    mockHook(usePublicClient, { getTransactionReceipt: vi.fn().mockResolvedValue({ status: 'reverted', blockNumber: 123n, transactionHash: tx }) } as never);
+    receiptState = { data: undefined, error: new Error('execution reverted'), isSuccess: false, isError: true };
+    view.rerender(<TipForm params={arcParams} />);
+    await waitUntilSendable();
+
+    pressTwiceInOneTask();
+    expectWalletRequests(2);
+  });
+
+  // 本番の順: 前の要求がウォレットに出たままの間は、作り直した engine が登録簿を読んで送信を止める (要求は 1 本のまま)。
+  // 前の要求が断られると止めが外れ、その後の二度押しは新しい要求 1 本だけ (合計 2 本 = 断られた 1 本 + 新しい 1 本)。
+  it('経路を切り替えて戻しても、前の要求が出たままの間は要求を足さない。断られた後は印が残らず払える (二度押しは 1 つ)', async () => {
+    const wagmi = await import('wagmi');
+    const view = render(<TipForm params={arcParams} />);
+    await waitUntilSendable();
+    pressTwiceInOneTask();
+    expectWalletRequests(1);
+
+    // ガスレスの経路へ (engine は unmount)。戻すと engine は作り直される。
+    view.rerender(<TipForm params={USDC_PARAMS} />);
+    expect(screen.queryByRole('button', { name: '0.5 USDC を送る' })).toBeNull();
+    const writeHookCalls = vi.mocked(wagmi.useWriteContract).mock.calls.length;
+    view.rerender(<TipForm params={arcParams} />);
+    await waitForNewEngine(writeHookCalls);
+    expectHeldByEarlierRequest();
+
+    // 前の要求をウォレットで断る (離れた engine の hook の onError が登録簿から外す)。
+    act(() => walletRequests[0].reject(new Error('User rejected request')));
+    await waitUntilSendable();
+    pressTwiceInOneTask();
+    expectWalletRequests(2);
+    expect(walletRequests.map((request) => request.open)).toEqual([false, true]);
+  });
+
+  it('画面を閉じて開き直しても、前の要求が出たままの間は要求を足さない。断られた後は印が残らず払える (二度押しは 1 つ)', async () => {
+    const wagmi = await import('wagmi');
+    const first = render(<TipForm params={arcParams} />);
+    await waitUntilSendable();
+    pressTwiceInOneTask();
+    expectWalletRequests(1);
+    first.unmount();
+
+    const writeHookCalls = vi.mocked(wagmi.useWriteContract).mock.calls.length;
+    render(<TipForm params={arcParams} />);
+    await waitForNewEngine(writeHookCalls);
+    expectHeldByEarlierRequest();
+
+    // 前の要求をウォレットで断る (閉じた画面の hook の onError が登録簿から外す)。
+    act(() => walletRequests[0].reject(new Error('User rejected request')));
+    await waitUntilSendable();
+    pressTwiceInOneTask();
+    expectWalletRequests(2);
+    expect(walletRequests.map((request) => request.open)).toEqual([false, true]);
+  });
+
+  it('StrictMode (mount → unmount → mount) でも 1 回目から払え、二度押しは 1 つ、断った後も払える', async () => {
+    const effects: string[] = [];
+    function Probe() {
+      useEffect(() => {
+        effects.push('mount');
+        return () => {
+          effects.push('unmount');
+        };
+      }, []);
+      return null;
+    }
+    const tree = () => (
+      <>
+        <Probe />
+        <TipForm params={arcParams} />
+      </>
+    );
+    const view = render(tree(), { reactStrictMode: true });
+    // この描画で effect が実際に二重に走っている (StrictMode が効いている) こと。
+    expect(effects).toEqual(['mount', 'unmount', 'mount']);
+    await waitUntilSendable();
+
+    pressTwiceInOneTask();
+    expectWalletRequests(1);
+
+    rejectOwnRequest(0);
+    view.rerender(tree());
+    await waitUntilSendable();
+    pressTwiceInOneTask();
+    expectWalletRequests(2);
   });
 });
