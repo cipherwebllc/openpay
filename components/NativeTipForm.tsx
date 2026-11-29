@@ -17,6 +17,7 @@ import {
   useAccount,
   useBalance,
   useSendTransaction,
+  useTransactionReceipt,
   useWaitForTransactionReceipt,
 } from 'wagmi';
 import { useSwitchChainWithFeedback } from '@/hooks/useSwitchChainWithFeedback';
@@ -97,6 +98,13 @@ export function NativeTipForm({ params }: { params: NativeTipParams }) {
     hash: txHash,
     chainId: requiredChain.id,
   });
+  // wagmi の待ち (上) は、receipt が reverted だと例外を投げる (= isError・data なし)。RPC の失敗と区別が
+  // つかないので、待ちが失敗したときだけ、status を例外にせず返す読み取りで receipt を読み直す。
+  const receiptRecheck = useTransactionReceipt({
+    hash: txHash,
+    chainId: requiredChain.id,
+    query: { enabled: !!txHash && receipt.isError && receipt.data === undefined },
+  });
 
   // プリセット + カスタム金額の選択ステートマシン (ERC20 版 TipForm と共有・挙動不変)。
   // parseEther(x) は定義上 parseUnits(x, 18) と同一で NATIVE_DECIMALS === 18 のため、
@@ -124,13 +132,25 @@ export function NativeTipForm({ params }: { params: NativeTipParams }) {
     amountWei > 0n &&
     amountWei + NATIVE_GAS_RESERVE_WEI > balance.value;
 
-  const confirmed = receipt.isSuccess && receipt.data?.status === 'success';
-  const reverted = receipt.data?.status === 'reverted';
-  const isMining = !!txHash && receipt.isLoading;
-  // 送金は送信済み (txHash あり) だが、receipt の取得 (RPC) が失敗して結果が分からない状態。成功とも
-  // 失敗とも言えないので、再送はさせず (canSubmit は txHash で無効のまま)、エクスプローラで確かめて
-  // もらう。receipt が後から取れたら isError が解け、既存の成功 / revert の表示に切り替わる。
-  const receiptUnknown = !!txHash && receipt.isError && receipt.data === undefined;
+  // 待ちが失敗した後に読み直して分かった結果 (待ちが成功しているとき・読めていないときは undefined)。
+  const recheckedStatus =
+    receipt.isError && receipt.data === undefined ? receiptRecheck.data?.status : undefined;
+  const confirmed =
+    (receipt.isSuccess && receipt.data?.status === 'success') || recheckedStatus === 'success';
+  const reverted = receipt.data?.status === 'reverted' || recheckedStatus === 'reverted';
+  // 読み直しの間も確定待ちの表示のまま (結果が分かる前に「未確認」の枠を出さない)。
+  const isRechecking = !!txHash && receipt.isError && receiptRecheck.isLoading;
+  const isMining = !!txHash && (receipt.isLoading || isRechecking);
+  // 送金は送信済み (txHash あり) だが、待ちも読み直しも失敗して結果が分からない状態。成功とも失敗とも
+  // 言えないので、再送はさせず (canSubmit は txHash で無効のまま)、エクスプローラで確かめてもらう。
+  // revert と分かったときは出さない (既存の revert の表示と再送に進む)。receipt が後から取れたら、
+  // 既存の成功 / revert の表示に切り替わる。
+  const receiptUnknown =
+    !!txHash &&
+    receipt.isError &&
+    receipt.data === undefined &&
+    recheckedStatus === undefined &&
+    !isRechecking;
 
   // 送信中・確定済 (成功) は再送金を禁止し二重チップを防ぐ。ただし revert (チェーン上で失敗)
   // 後は再送を許す: txHash が残るが結果は失敗なので、リロードせずに金額調整→再試行できる。
