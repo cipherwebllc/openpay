@@ -13,6 +13,9 @@
 import type { FeeReceiptLog } from '@/lib/feeVerify';
 import { bindingFixture, BIND_FORWARDER, BIND_PAYER, BIND_TX, bindTransfer } from '../../_helpers/orderBinding';
 import { resolveDeployment } from '@/lib/tokens';
+import { orderBindSalt, orderDigest } from '@/lib/orderBind';
+import { buildForwarderNonce } from '@/lib/relay/forwarderIntent';
+import { encodeAbiParameters, encodeEventTopics, parseAbi, type Address, type Hex } from 'viem';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const JPYC = 10n ** 18n;
@@ -42,6 +45,8 @@ const kv = vi.hoisted(() => ({
   calls: [] as { op: string; key: string; args: unknown[] }[],
   // true を返すと、その呼び出しは何も実行せずに ok:false を返す。
   fail: null as ((op: string, key: string, args: unknown[]) => boolean) | null,
+  // true を返すと、その呼び出しは実行したうえで ok:false を返す (KV には届いたが、応答だけが失われた)。
+  failAfter: null as ((op: string, key: string, args: unknown[]) => boolean) | null,
   // 呼び出しの直前に走る (別の通知や、エージェントの保存を差し込む)。
   before: null as ((op: string, key: string, args: unknown[]) => void | Promise<void>) | null,
 }));
@@ -113,7 +118,9 @@ vi.mock('@/lib/kv', () => {
     kv.calls.push({ op, key, args });
     await kv.before?.(op, key, args);
     if (kv.fail?.(op, key, args)) return { ok: false, reason: 'network_error' };
-    return { ok: true, value: apply() };
+    const value = apply();
+    if (kv.failAfter?.(op, key, args)) return { ok: false, reason: 'network_error' };
+    return { ok: true, value };
   };
   return {
     isKvConfigured: () => hold.kvConfigured,
@@ -173,6 +180,31 @@ function payment(handle: 'alice' | 'mallory', over: Record<string, unknown> = {}
     ...over,
   }, value, feeValue);
 }
+/** base と同じ注文の内容 (digest が同じ) を、別の署名者と別の secret で払った支払い (既存の helper は署名者と secret が固定)。 */
+const SETTLE_ABI = parseAbi([
+  'event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)',
+  'event Settled(address indexed from, bytes32 indexed nonce, address indexed merchant, uint256 merchantValue, address feeReceiver, uint256 feeValue)',
+]);
+function sameOrderPaidBy(base: Fixture, payer: Address, secret: Hex, value = 1000n * JPYC, feeValue = 13n * JPYC) {
+  const bind = { ...base.bind, secret };
+  const nonce = buildForwarderNonce({
+    from: payer, merchant: base.order.merchant, merchantValue: value, feeReceiver: FEE_RECEIVER, feeValue,
+    validAfter: BigInt(bind.validAfter), validBefore: BigInt(bind.validBefore), intentSalt: orderBindSalt(orderDigest(base.order), secret),
+  }, CHAIN, BIND_FORWARDER);
+  const logs: FeeReceiptLog[] = [
+    { address: TOKEN, topics: encodeEventTopics({ abi: SETTLE_ABI, eventName: 'AuthorizationUsed', args: { authorizer: payer, nonce } }) as Hex[], data: '0x' },
+    bindTransfer(TOKEN, payer, BIND_FORWARDER, value + feeValue),
+    bindTransfer(TOKEN, BIND_FORWARDER, base.order.merchant, value),
+    bindTransfer(TOKEN, BIND_FORWARDER, FEE_RECEIVER, feeValue),
+    {
+      address: BIND_FORWARDER,
+      topics: encodeEventTopics({ abi: SETTLE_ABI, eventName: 'Settled', args: { from: payer, nonce, merchant: base.order.merchant } }) as Hex[],
+      data: encodeAbiParameters([{ type: 'uint256' }, { type: 'address' }, { type: 'uint256' }], [value, FEE_RECEIVER, feeValue]),
+    },
+  ];
+  const authKey = `${AUTH_PREFIX}${CHAIN}:${TOKEN.toLowerCase()}:${payer.toLowerCase()}:${nonce.toLowerCase()}`;
+  return { nonce, logs, authKey, body: { ...base.body, bind } };
+}
 const authKeyOf = (f: Fixture) => `${AUTH_PREFIX}${CHAIN}:${TOKEN.toLowerCase()}:${BIND_PAYER.toLowerCase()}:${f.nonce.toLowerCase()}`;
 const reservationKeyOf = (f: Fixture) => `order:agentres:${CHAIN}:${TOKEN.toLowerCase()}:${BIND_PAYER.toLowerCase()}:${f.nonce.toLowerCase()}`;
 const listKeyOf = (merchant: string) => `order:list:${merchant.toLowerCase()}`;
@@ -217,6 +249,7 @@ beforeEach(() => {
   kv.lists.clear();
   kv.calls = [];
   kv.fail = null;
+  kv.failAfter = null;
   kv.before = null;
   spies.after.mockClear();
   spies.warn.mockClear();
@@ -375,6 +408,19 @@ describe('普通の注文は今までと同じ (支払いごとの鍵に触れ�
     expect(orders(MERCHANT)).toEqual([]);
   });
 
+  it('2 つの支払いの receipt・bind なし・30 分を過ぎた取引: 422 tx_too_old (予約の鍵も binding も見ない)', async () => {
+    const victim = payment('alice');
+    const attacker = payment('mallory');
+    receipt([...attacker.logs, ...victim.logs]);
+    kv.strings.set(reservationKeyOf(attacker), '{}');
+    blockAgeSec(30 * 60 + 1);
+    const { bind: _bind, ...body } = victim.body;
+    expect(await post(body)).toEqual({ status: 422, json: { ok: false, error: 'tx_too_old' } });
+    expect(callsOn('order:agentres:')).toEqual([]);
+    expect(opsAndKeys()).toEqual([['SET', TX_KEY], ['DEL', TX_KEY]]);
+    expect(spies.binding).not.toHaveBeenCalled();
+  });
+
   it('KV の無い環境: 2 つの支払いの receipt でも鍵を取らず保存もしない (今までと同じ 200)', async () => {
     hold.kvConfigured = false;
     const victim = payment('alice');
@@ -472,6 +518,36 @@ describe('複数の支払いの receipt: bind で確かめた支払いの注文'
       expect(callsOn(listKeyOf(MERCHANT)).map((call) => call.op)).toEqual(['EVAL', 'LTRIM', 'EXPIRE']);
       expect(orders(MERCHANT)[0]).not.toHaveProperty('feeUncollected');
       expect(kv.strings.get(authKeyOf(victim))).toBe('done');
+    });
+
+    it('同じお店・同じ注文の内容で、署名者と secret が違う 2 つの支払い: 両方が保存され、再送しても 2 件のまま', async () => {
+      const first = payment('alice');
+      const second = sameOrderPaidBy(first, '0x4444444444444444444444444444444444444444', `0x${'34'.repeat(32)}`);
+      receipt([...first.logs, ...second.logs]);
+      // 注文の内容は同じ (bind の secret だけが違う)。支払いごとの鍵は署名者と nonce で分かれる。
+      const { bind: _a, ...firstOrder } = first.body;
+      const { bind: _b, ...secondOrder } = second.body;
+      expect(secondOrder).toEqual(firstOrder);
+      expect(second.nonce).not.toBe(first.nonce);
+      expect(second.authKey).not.toBe(authKeyOf(first));
+      expect(second.authKey).toContain(':0x4444444444444444444444444444444444444444:');
+      expect(authKeyOf(first)).toContain(`:${BIND_PAYER.toLowerCase()}:`);
+
+      expect(await post(first.body)).toEqual({ status: 200, json: { ok: true, orderId: 'alice-order' } });
+      expect(await post(second.body)).toEqual({ status: 200, json: { ok: true, orderId: 'alice-order' } });
+      expect(orders(MERCHANT)).toHaveLength(2);
+      expect(orders(MERCHANT).map((order) => order.bindingDigest)).toEqual([orders(MERCHANT)[0].bindingDigest, orders(MERCHANT)[0].bindingDigest]);
+      expect(kv.strings.get(authKeyOf(first))).toBe('done');
+      expect(kv.strings.get(second.authKey)).toBe('done');
+      expect(callsOn(AUTH_PREFIX).map((call) => [call.op, call.key])).toEqual([
+        ['SET', authKeyOf(first)], ['SET', authKeyOf(first)], ['SET', second.authKey], ['SET', second.authKey],
+      ]);
+
+      // それぞれの再送は duplicate。合計は 2 件のまま。
+      expect(await post(first.body)).toEqual({ status: 200, json: { ok: true, duplicate: true } });
+      expect(await post(second.body)).toEqual({ status: 200, json: { ok: true, duplicate: true } });
+      expect(await post(second.body)).toEqual({ status: 200, json: { ok: true, duplicate: true } });
+      expect(orders(MERCHANT)).toHaveLength(2);
     });
 
     it('status token つきの注文は、注文状況のポインタも今までどおり保存する', async () => {
@@ -676,17 +752,37 @@ describe('複数の支払いの receipt: bind で確かめた支払いの注文'
         expect(orders(MERCHANT)).toEqual([]);
       });
 
-      it('txHash の鍵を消す応答が失敗でも、旗は下りたまま (後始末で消し直さない・done に上げない)', async () => {
+      it('txHash の鍵は消えたが応答だけが失われた → エージェントが done にした → 後始末は消し直さない', async () => {
         const { victim, attacker } = bundled();
         kv.strings.set(reservationKeyOf(attacker), '{}');
-        kv.fail = (op, key) => op === 'DEL' && key === TX_KEY;
+        // 実際の順: (1) 人の側の DEL は KV に届いて鍵は消えるが、応答は失敗で返る。
+        kv.failAfter = (op, key) => op === 'DEL' && key === TX_KEY;
+        // (2) その後、エージェントの保存が txHash の鍵を done にする。(3) 人の側は保存に失敗して後始末をする。
+        let txKeyWhenAgentSaved: string | undefined = 'まだ';
         agentSavesAfterRelease(victim, 'save');
+        const agentSaves = kv.before;
+        kv.before = (op, key, args) => {
+          if (op === 'SET' && key === authKeyOf(victim)) txKeyWhenAgentSaved = kv.strings.get(TX_KEY);
+          return agentSaves?.(op, key, args);
+        };
         expect(await post(victim.body)).toEqual({ status: 503, json: { ok: false, error: 'kv_error' } });
+        expect(txKeyWhenAgentSaved).toBeUndefined(); // エージェントが書く前に、人の側の pending は消えていた
         expect(callsOn(TX_KEY).filter((call) => call.op === 'DEL')).toHaveLength(1);
         expect(kv.strings.get(TX_KEY)).toBe('done');
+        expect(kv.strings.has(authKeyOf(victim))).toBe(false);
       });
 
-      it('txHash の鍵を消す応答が失敗して保存は成功: txHash の鍵に done を書かない', async () => {
+      it('txHash の鍵は消えたが応答だけが失われ、保存は成功: txHash の鍵を作り直さない (done を書かない)', async () => {
+        const { victim, attacker } = bundled();
+        kv.strings.set(reservationKeyOf(attacker), '{}');
+        kv.failAfter = (op, key) => op === 'DEL' && key === TX_KEY;
+        expect(await post(victim.body)).toEqual({ status: 200, json: { ok: true, orderId: 'alice-order' } });
+        expect(kv.strings.has(TX_KEY)).toBe(false);
+        expect(writesOn(TX_KEY).some((call) => call.args[0] === 'done')).toBe(false);
+        expect(kv.strings.get(authKeyOf(victim))).toBe('done');
+      });
+
+      it('txHash の鍵を消す要求が KV に届かず (鍵は pending のまま) 保存は成功: txHash の鍵に done を書かない', async () => {
         const { victim, attacker } = bundled();
         kv.strings.set(reservationKeyOf(attacker), '{}');
         kv.fail = (op, key) => op === 'DEL' && key === TX_KEY;
@@ -733,6 +829,24 @@ describe('複数の支払いの receipt: bind で確かめた支払いの注文'
       });
       expect(kv.strings.get(authKeyOf(victim))).toBe('pending');
       expect(kv.strings.get(TX_KEY)).toBe('done');
+    });
+
+    it('保存を知らせる warn が例外を出しても、2 つの鍵は done に上がっている (再送は duplicate・保存は 1 件)', async () => {
+      const { victim } = bundled();
+      spies.warn.mockImplementation((event: string) => {
+        if (event === 'order.notify.multi_settle_stored') throw new Error('logger down');
+      });
+      try {
+        // 保存の後の例外の応答は今までの catch のまま (503)。鍵の昇格は warn より先に済んでいる。
+        expect(await post(victim.body)).toEqual({ status: 503, json: { ok: false, error: 'internal_error' } });
+      } finally {
+        spies.warn.mockReset();
+      }
+      expect(orders(MERCHANT)).toHaveLength(1);
+      expect(kv.strings.get(TX_KEY)).toBe('done');
+      expect(kv.strings.get(authKeyOf(victim))).toBe('done');
+      expect(await post(victim.body)).toEqual({ status: 200, json: { ok: true, duplicate: true } });
+      expect(orders(MERCHANT)).toHaveLength(1);
     });
 
     it('支払いごとの鍵を取るときの KV の失敗: 503 kv_error・自分が取った txHash の鍵を戻す', async () => {

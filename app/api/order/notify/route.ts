@@ -530,9 +530,11 @@ export async function POST(req: Request): Promise<NextResponse> {
     // しないまま保存されることがある (ほかの支払いのエージェントの予約のために txHash の鍵を消したとき・同じ注文の
     // 2 通が競ったとき)。その注文の再送が窓を過ぎると、txHash の鍵が無いので下の鮮度の検査で tx_too_old になり、
     // 保存済みなのにお客様の画面に失敗が出る。その波及を断つため、保存済みと確かめられたときだけ true を返す。
-    // 確かめられないとき (AuthorizationUsed が 1 つ・multi でない・柵や鍵が読めない・この支払いにエージェントの予約が
+    // 確かめられないとき (bind が無い・AuthorizationUsed が 1 つ・multi でない・柵や鍵が読めない・この支払いにエージェントの予約が
     // ある・鍵が done でない) は false = 今までと同じ tx_too_old。true でも新しく保存はしない。
     const staleMultiAlreadyStored = async (): Promise<boolean> => {
+      // bind の無い通知は multi にならない (支払いごとの鍵で保存済みと認める道が無い)。予約の柵を読む前に返す。
+      if (!Object.hasOwn(o, 'bind')) return false;
       if (!receiptHasMultipleAuthorizations()) return false;
       const fence = await receiptHasAgentReservation(chainId, deployment.address, result.receiptLogs);
       if (fence === 'unavailable') return false;
@@ -869,18 +871,6 @@ export async function POST(req: Request): Promise<NextResponse> {
           orderIdAgentPrefix: orderId.startsWith('agent-'),
         });
       }
-      // 追加のみ (掟 12): 複数の支払いが束ねられた取引の注文を、支払いごとの冪等で保存したことを warn で残す。
-      // OpenPay のリレーは 1 つの取引に 1 つの支払いしか入れないので、この道に入るのは第三者が束ねたときだけ。
-      // 運営が束ねられたことに気づけるようにする (txHash はオンチェーンで公開の値。bind・署名・IP は載せない)。
-      if (multi) {
-        logger.warn('order.notify.multi_settle_stored', {
-          chainId,
-          merchant,
-          txHash,
-          txMarker: existingMarker ?? 'own',
-          foreignReservation,
-        });
-      }
       // 月次メトリクス (運営ヒント・no-throw)。応答後に after() で完了させる (投げっぱなしは凍結で途切れる・第 7 回レビュー F9)。
       recordMetricAfterResponse('order');
       // ステージ2 = pending → done 昇格 (TTL を ORDER_DONE_TTL_SEC = 7 日へ上書き)。**保存確定の後**に昇格するのが肝:
@@ -905,6 +895,19 @@ export async function POST(req: Request): Promise<NextResponse> {
         if (!promoteAuth.ok) {
           logger.warn('order.notify.promote_failed', { reason: promoteAuth.reason, chainId, merchant, key: 'authorization' });
         }
+      }
+      // 追加のみ (掟 12): 複数の支払いが束ねられた取引の注文を、支払いごとの冪等で保存したことを warn で残す。
+      // OpenPay のリレーは 1 つの取引に 1 つの支払いしか入れないので、この道に入るのは第三者が束ねたときだけ。
+      // 運営が束ねられたことに気づけるようにする (txHash はオンチェーンで公開の値。bind・署名・IP は載せない)。
+      // 2 つの鍵の昇格の後に置く: ログの障害 (例外) が昇格に届いて、保存済みの注文の鍵が pending のまま残らないように。
+      if (multi) {
+        logger.warn('order.notify.multi_settle_stored', {
+          chainId,
+          merchant,
+          txHash,
+          txMarker: existingMarker ?? 'own',
+          foreignReservation,
+        });
       }
       await kvLtrim(key, 0, ORDER_LIST_MAX - 1); // 上限 200 (古いものから押し出し)
       await kvExpire(key, ORDER_LIST_TTL_SEC); // LTRIM は TTL を更新しないので毎回張り直す
