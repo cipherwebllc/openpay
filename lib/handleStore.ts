@@ -358,8 +358,8 @@ export async function releaseHandle(input: {
 // 外すと: 枠 (shops:agent-index) と summary から消し、印 (持ち主) と記録を付ける。印の持ち主が今の持ち主と同じ間は、
 // 店主が保存し直しても syncagent が 3 を返して枠に戻らない。お店のページと注文は止めない (record に触れない)。
 // 取り消すと: 印・記録・summary の写しを消す。外したときから保存し直していない (updatedAt が写しと同じ) 同じ持ち主の
-// 掲載を選んでいるお店で、枠に空きがあれば、写しをそのまま戻して枠の先頭へ (外す前と同じ状態)。それ以外のお店は、
-// 店主が次に保存したときに今の形で検索に戻る。
+// 掲載を選んでいるお店で、枠に空きがあれば、写しをそのまま戻して枠の先頭へ (外す前と同じ状態)。枠が満杯なら印・記録・
+// 写しをそのまま残す (空きができてから取り消し直すと戻る)。それ以外のお店は、店主が次に保存したときに今の形で検索に戻る。
 
 export type AgentShopDelistReason = 'flood' | 'content' | 'other';
 export const AGENT_SHOP_DELIST_REASONS: readonly AgentShopDelistReason[] = ['flood', 'content', 'other'];
