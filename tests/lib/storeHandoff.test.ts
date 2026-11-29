@@ -367,6 +367,7 @@ describe('お客様の署名を受け取る', () => {
     balance = 0n;
     expect(await submitHandoffAuth(ID, await signedBody({ validAfter: 1n }), deps())).toMatchObject({
       ok: false,
+      status: 400,
       error: 'insufficient_balance',
     });
     balance = 10_000n * 10n ** 18n;
