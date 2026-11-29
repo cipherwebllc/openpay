@@ -4,10 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getAddress, type Address, type Hex } from 'viem';
 import type { ReactNode } from 'react';
 
-// relay の hook の入口の守り 2 つ:
-//   1. ウォレットのチェーンが画面の支払いのチェーン (deployment) と違うときは、署名を求める前に止める。
-//   2. IP 制限 (429) で保持した束縛しない payload は、署名したときの受取先・請求額・チェーンが今の呼び出しと同じときだけ
-//      送り直す (違えば送らずに保持を外す)。同じ引数の送り直しは今までどおり送る。
+// relay の hook の入口の守り: ウォレットのチェーンが画面の支払いのチェーン (deployment) と違うときは、署名を求める前に
+// 止める。IP 制限 (429) で保持した payload の送り直しは、この確かめを通らない (署名したときのチェーンで送る)。
 // wagmi は境界モック (兄弟の useJpycEip3009Payment.test.tsx と同じ)。
 vi.mock('wagmi', () => ({
   useAccount: vi.fn(),
@@ -53,9 +51,7 @@ import { mockHook } from '../_helpers/wagmiMock';
 const jpycDep = defaultDeploymentForSymbol('jpyc');
 // 別のチェーンの JPYC (この画面の支払いとは別のチェーン)。
 const otherDep = deploymentsForSymbol('jpyc').find((d) => d.chainId !== jpycDep.chainId) as TokenDeployment;
-// checksum に大文字の A–F を含むアドレス (小文字で書いた同じ受取先との比較を確かめるため・数字だけのアドレスは大小文字が無い)。
 const MERCHANT: Address = getAddress('0xd8da6bf26964af9d7eed9e03e53415d37aa96045');
-const OTHER_MERCHANT: Address = getAddress('0x2222222222222222222222222222222222222222');
 const CUSTOMER: Address = getAddress('0x9999999999999999999999999999999999999999');
 const FORWARDER: Address = getAddress('0x3333333333333333333333333333333333333333');
 const VALUE = 300n * 10n ** 18n;
@@ -93,12 +89,6 @@ async function mountHook(deployment: TokenDeployment = jpycDep) {
   return view;
 }
 
-// どの mutation も終わる (pending でない) まで待つ。「送っていない」を待ち時間でなく、終わった後の数で確かめる。
-async function settled() {
-  await waitFor(() =>
-    expect(qc.getMutationCache().getAll().every((m) => m.state.status !== 'pending')).toBe(true),
-  );
-}
 
 beforeEach(() => {
   vi.clearAllMocks();
