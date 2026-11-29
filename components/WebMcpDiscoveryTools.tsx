@@ -49,19 +49,17 @@ function findModelContext(): ModelContext | undefined {
 /** tool 引数の resource を同一 origin の /api/* パスに正規化する。それ以外は null。 */
 export function normalizeResourceArg(raw: unknown, origin: string): string | null {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2048) return null;
-  let path: string;
-  if (raw.startsWith('/')) {
-    path = raw;
-  } else {
-    try {
-      const url = new URL(raw);
-      if (url.origin !== origin) return null;
-      path = url.pathname + url.search;
-    } catch {
-      return null;
-    }
+  // パスだけの形 (`/` で始まる) は origin を基準に、完全な URL はそのまま、URL として解いてから判定する。文字列のまま
+  // `/api/` で始まるかを見ると `/api/../x` が通り、fetch するときにブラウザが /api/ の外に解いてしまう。
+  // 返すのは解いた後の pathname + search (判定した値と fetch する値を同じにする)。
+  let url: URL;
+  try {
+    url = raw.startsWith('/') ? new URL(raw, origin) : new URL(raw);
+  } catch {
+    return null;
   }
-  return path.startsWith('/api/') ? path : null;
+  if (url.origin !== origin || !url.pathname.startsWith('/api/')) return null;
+  return url.pathname + url.search;
 }
 
 export function buildWebMcpTools(

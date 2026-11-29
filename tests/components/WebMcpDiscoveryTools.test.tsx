@@ -115,6 +115,23 @@ describe('normalizeResourceArg (安全境界)', () => {
   ])('%s は拒否', (_label, value) => {
     expect(normalizeResourceArg(value, ORIGIN)).toBeNull();
   });
+
+  // ブラウザは fetch の前に `..` を解く。文字列の先頭だけを見ると /api/ の外に届く。
+  it.each([
+    ['/api/ から上へ出るパス', '/api/../discovery'],
+    ['符号化した .. で上へ出るパス', '/api/%2e%2e/discovery'],
+    ['深い所から /api/ の外へ出るパス', '/api/paid/../../admin/store'],
+    ['バックスラッシュで上へ出るパス', '/api/..\\discovery'],
+    ['完全な URL で /api/ の外へ出るパス', 'https://open-pay.jp/api/../discovery'],
+    ['// で始まる他のホスト', '//evil.example/api/paid/demo'],
+    ['/\\ で始まる他のホスト', '/\\evil.example/api/paid/demo'],
+  ])('%s は拒否', (_label, value) => {
+    expect(normalizeResourceArg(value, ORIGIN)).toBeNull();
+  });
+
+  it('/api/ の中で解ける .. は、解いた後のパスを返す (fetch するのは判定した値)', () => {
+    expect(normalizeResourceArg('/api/paid/x/../demo?a=1', ORIGIN)).toBe('/api/paid/demo?a=1');
+  });
 });
 
 describe('buildWebMcpTools', () => {

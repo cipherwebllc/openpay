@@ -9,7 +9,7 @@
 // Tip widget は gas=customer 固定 (preset セマンティクス: クリエイターが preset 額から運営手数料控除後を受け取る、ファンが gas を上乗せ支払い)。
 import { isArcTipEnabled } from '../env';
 import type { PayMode } from '../fee';
-import { getAddress, isAddress } from 'viem';
+import { getAddress, isAddress, zeroAddress } from 'viem';
 import type { Address } from 'viem';
 import { removeControlChars } from '../sanitize';
 import { isHandleTheme, type HandleTheme } from '../handleThemeKey';
@@ -310,7 +310,9 @@ export function parseNativeTipParams(
   addressParam: string,
   searchParams: SearchParamsLike,
 ): ParsedNativeTipParams {
-  if (!addressParam || !isAddress(addressParam)) {
+  // ゼロアドレスは不正な宛先と同じ扱いにする。ネイティブ通貨の送金は宛先が誰のものでなくても成立し、送った額は
+  // 誰にも取り出せない (ERC-20 はトークンの契約が revert するので、parseTipParams には同じ検査を置かない)。
+  if (!addressParam || !isAddress(addressParam) || addressParam.toLowerCase() === zeroAddress) {
     return { ok: false, ...urlFail('invalidRecipient') };
   }
   const native = searchParams.get('native');
