@@ -8,6 +8,12 @@
 // - 確認待ちの間、端末は保存済みのトークンのまま。保存済みのトークンがもう無効 (読み取りが 401) と
 //   分かったら、呼出側が discardInvalidToken() を呼び、確認なしで URL のトークンに切り替える
 //   (店員用リンクを再発行したお店が新しいリンクを開く、正しい使い方を止めないため)。
+// - **サインイン済みでも、保存済みと違う URL のトークンを確認なしに保存しない。** この hook はサインインの
+//   状態を見ない: 保存するのは「切り替える」を押したとき・保存済みが無効と確かめられたとき・保存済みが
+//   無い / 同じときだけ。サインイン中は SIWE が優先で token モードに入らないので、呼出側はカードを出さず、
+//   URL のトークンは保留のまま (サインイン中に保存すると、サインアウトした後に確認を通らずその人の
+//   お店の注文が出る抜け道になる)。同じ画面でサインアウトしたら token モードに入り、そこで確認のカードか、
+//   保存済みが無効なら切り替え、の通常の道を通る。画面を離れたら保留は消え、保存済みのトークンは残る。
 
 import { useCallback, useEffect, useState } from 'react';
 import { env } from '@/lib/env';
@@ -36,7 +42,7 @@ function stripTokenFromUrl(): void {
   }
 }
 
-export function useOrderStaffToken(initialToken: string | undefined, isSignedIn: boolean) {
+export function useOrderStaffToken(initialToken: string | undefined) {
   const [token, setToken] = useState<string | null>(null);
   // URL のトークン (保存済みと違うので、切り替えの確認を待っている)。確認待ちでなければ null。
   const [pendingToken, setPendingToken] = useState<string | null>(null);
@@ -56,7 +62,8 @@ export function useOrderStaffToken(initialToken: string | undefined, isSignedIn:
       setStoredOrderToken(initialToken);
       setToken(initialToken);
     }
-    // 確認待ちでも URL からは外す (選ぶ前に再読込したら、保存済みのお店のまま = 切り替えない側に倒れる)。
+    // 確認待ち (サインイン中の保留を含む) でも URL からは外す。保留は state に持つので同じ画面の間は
+    // 失わず、選ぶ前に再読込・画面を離れたら保存済みのお店のまま = 切り替えない側に倒れる。
     stripTokenFromUrl();
   }, [initialToken]);
 
@@ -65,11 +72,6 @@ export function useOrderStaffToken(initialToken: string | undefined, isSignedIn:
     setToken(next);
     setPendingToken(null);
   }, []);
-
-  // サインイン済みは SIWE が優先で、確認のカードを出さない。URL のトークンは今までどおり保存する。
-  useEffect(() => {
-    if (isSignedIn && pendingToken !== null) adopt(pendingToken);
-  }, [isSignedIn, pendingToken, adopt]);
 
   /** 「切り替える」: URL のトークンを保存して、そのお店の受注を読む。 */
   const switchToPending = useCallback(() => {

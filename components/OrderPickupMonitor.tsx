@@ -24,9 +24,11 @@ export function OrderPickupMonitor({ initialToken }: { initialToken?: string }) 
   // kitchen / hall と同じ受注閲覧トークンを保持し、URL からは取り込み後に除去する。保存済みと違う
   // 店員用リンクを開いたときは上書きせず、切り替えの確認を待つ (pendingToken)。
   const { token, pendingToken, switchToPending, keepCurrent, discardInvalidToken } =
-    useOrderStaffToken(initialToken, isSignedIn);
+    useOrderStaffToken(initialToken);
 
   // サインイン済みのオーナーは保存済み token より SIWE を優先し、店舗の取り違えを防ぐ。
+  // サインイン中は、保存済みと違う URL のトークンを保存せず保留のまま持つ (確認のカードも出さない)。
+  // 同じ画面でサインアウトすると token モードに入り、下の確認のカード / 失効の切り替えを通る。
   const tokenMode = env.enableOrderToken && Boolean(token) && !isSignedIn;
   const { feed } = useOrderFeed(
     sessionAddress,

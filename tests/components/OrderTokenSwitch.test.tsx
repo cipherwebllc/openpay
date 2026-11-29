@@ -294,17 +294,117 @@ describe.each(SCREENS)('店員用リンクの切り替えの確認: $name', ({ p
     expect(window.location.search).toBe('');
   });
 
-  it('サインイン済み: 確認を出さず SIWE で読む (URL のトークンは今までどおり保存する)', () => {
+  // サインイン中に保存すると、サインアウトした後に確認を通らず URL のお店の注文が出る抜け道になる。
+  const signIn = () => {
     siwe.isSignedIn = true;
     siwe.sessionAddress = '0x52d4901142e2B5680027da5EB47C86CB02a3cA81';
+  };
+  const signOut = () => {
+    siwe.isSignedIn = false;
+    siwe.sessionAddress = null;
+  };
+
+  it('サインイン済み + 保存済みと違うトークン: 確認を出さず SIWE で読み、保存は変えない', () => {
+    signIn();
     tokenHold.stored = STORED;
     openLink(LINK);
     render(LINK);
     expect(card()).toBeNull();
     expect(feedHold.lastToken).toBeNull(); // token は使わず SIWE で読む
     expect(shown(OWNER_ORDER)).toBe(true);
+    expect(tokenHold.stored).toBe(STORED); // 確認なしに URL のトークンを保存しない
+    expect(window.location.search).toBe('');
+  });
+
+  it('サインイン済み + 保存済みと違うトークン → 同じ画面でサインアウト: 確認のカードが出る', () => {
+    signIn();
+    tokenHold.stored = STORED;
+    openLink(LINK);
+    const view = render(LINK);
+    expect(tokenHold.stored).toBe(STORED);
+
+    signOut();
+    view.rerender(element(LINK));
+    expect(card()).not.toBeNull();
+    expect(feedHold.lastToken).toBe(STORED); // 選ぶまでは保存済みのお店のまま
+    expect(tokenHold.stored).toBe(STORED);
+    expect(shown(STORED_ORDER)).toBe(false);
+    expect(shown(LINK_ORDER)).toBe(false);
+    expect(shown(OWNER_ORDER)).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: '切り替える' }));
+    expect(tokenHold.stored).toBe(LINK);
+    expect(shown(LINK_ORDER)).toBe(true);
+  });
+
+  it('サインイン済み + 保存済みと違うトークン → サインアウト →「いまのお店のまま使う」: 保存は変わらない', () => {
+    signIn();
+    tokenHold.stored = STORED;
+    openLink(LINK);
+    const view = render(LINK);
+    signOut();
+    view.rerender(element(LINK));
+    fireEvent.click(screen.getByRole('button', { name: 'いまのお店のまま使う' }));
+    expect(tokenHold.stored).toBe(STORED);
+    expect(shown(STORED_ORDER)).toBe(true);
+    expect(shown(LINK_ORDER)).toBe(false);
+  });
+
+  it('サインイン済み + 保存済みが無効 → サインイン中は保存を変えず、サインアウトしたら確認なしで切り替わる', () => {
+    signIn();
+    tokenHold.stored = STORED;
+    feedHold.byToken[STORED] = { isError: true, error: new Error('invalid_token') };
+    openLink(LINK);
+    const view = render(LINK);
+    // サインイン中は保存済みのトークンで読まない (無効かどうかを確かめる余分な読み取りをしない)。
+    expect(feedHold.lastToken).toBeNull();
+    expect(tokenHold.stored).toBe(STORED);
+
+    signOut();
+    view.rerender(element(LINK));
+    expect(card()).toBeNull();
+    expect(tokenHold.stored).toBe(LINK);
+    expect(shown(LINK_ORDER)).toBe(true);
+    expect(screen.queryByRole('button', { name: 'サインイン' })).toBeNull();
+  });
+
+  it('サインイン済み + 保存済みなし: 今までどおり URL のトークンを保存する (確認なし)', () => {
+    signIn();
+    openLink(LINK);
+    render(LINK);
+    expect(card()).toBeNull();
+    expect(feedHold.lastToken).toBeNull();
+    expect(shown(OWNER_ORDER)).toBe(true);
     expect(tokenHold.stored).toBe(LINK);
     expect(window.location.search).toBe('');
+  });
+
+  it('サインイン済み + 保存済みと同じトークン: 今までどおり (確認なし・保存は同じまま)', () => {
+    signIn();
+    tokenHold.stored = LINK;
+    openLink(LINK);
+    const view = render(LINK);
+    expect(tokenHold.stored).toBe(LINK);
+    signOut();
+    view.rerender(element(LINK));
+    expect(card()).toBeNull();
+    expect(shown(LINK_ORDER)).toBe(true);
+  });
+
+  it('サインイン済みで開いた画面を離れたら保留は消える (開き直すと保存済みのお店のまま・確認なし)', () => {
+    signIn();
+    tokenHold.stored = STORED;
+    openLink(LINK);
+    const view = render(LINK);
+    view.unmount();
+    // ?t= は URL から外れているので、開き直しは ?t= なし。
+    expect(window.location.search).toBe('');
+    signOut();
+    render();
+    expect(card()).toBeNull();
+    expect(tokenHold.stored).toBe(STORED);
+    expect(feedHold.lastToken).toBe(STORED);
+    expect(shown(STORED_ORDER)).toBe(true);
   });
 
   it('?t= なしの再訪: 保存済みのトークンで今までどおり読む (確認なし)', () => {
@@ -324,6 +424,18 @@ describe.each(SCREENS)('店員用リンクの切り替えの確認: $name', ({ p
     expect(card()).toBeNull();
     expect(tokenHold.stored).toBe(STORED);
     expect(screen.getByRole('button', { name: 'サインイン' })).toBeInTheDocument();
+  });
+
+  it('主ボタン (brand 色・先頭) は安全側の「いまのお店のまま使う」', () => {
+    tokenHold.stored = STORED;
+    openLink(LINK);
+    render(LINK);
+    const keep = screen.getByRole('button', { name: 'いまのお店のまま使う' });
+    const switchButton = screen.getByRole('button', { name: '切り替える' });
+    // DOM の順 = 見た目の順 (縦に積むと上・横に並ぶと左)。
+    expect(keep.compareDocumentPosition(switchButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(keep.className).toContain('bg-brand');
+    expect(switchButton.className).not.toContain('bg-brand');
   });
 
   it('en: 同じ確認を英語で出す', () => {

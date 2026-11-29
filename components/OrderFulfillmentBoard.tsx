@@ -42,9 +42,11 @@ export function OrderFulfillmentBoard({
   // 以降は SIWE 無し (資金鍵不要) で受注を閲覧/操作できる。保存済みと違う店員用リンクを開いたときは
   // 上書きせず、切り替えの確認を待つ (pendingToken・取り込みは hooks/useOrderStaffToken.ts)。
   const { token, pendingToken, switchToPending, keepCurrent, discardInvalidToken } =
-    useOrderStaffToken(initialToken, isSignedIn);
+    useOrderStaffToken(initialToken);
   // token モード = 店員端末 (未サインイン)。**サインイン済みなら SIWE を優先**: 別店舗の保存トークンが
   // 残っていても、署名済みオーナーは常に自分の受取アドレスの受注を見る (取り違え防止)。
+  // サインイン中は、保存済みと違う URL のトークンを保存せず保留のまま持つ (確認のカードも出さない)。
+  // 同じ画面でサインアウトすると token モードに入り、下の確認のカード / 失効の切り替えを通る。
   const tokenMode = env.enableOrderToken && Boolean(token) && !isSignedIn;
   // 稼働画面なので少し短めの 8s ポーリング。token があれば SIWE 不要でそのトークンの受注を読む。
   const { feed, update } = useOrderFeed(sessionAddress, isSignedIn, 8_000, tokenMode ? token : null);
