@@ -79,11 +79,60 @@ vitest (wasmoon)・dev DB・本番 DB への直接 EVAL は全部「ソースの
     `cf-connecting-ip` を採用する (`lib/net/cloudflareIps.ts`・Vercel 直叩きでの偽装は通さない)。レンジは
     https://www.cloudflare.com/ips-v4 / ips-v6 から貼り直す (変わっても従来挙動に退化するだけ・fail-safe)。
     修正後の確認 = 同一 IP から 60 秒に 61 回以上 `/api/handle/<存在しない handle>` を叩いて 429 が出ること。
-  - Cloudflare origin 保護: `vercel.json` の WAF route で実装済み (host が `open-pay.jp` AND
-    `cf-connecting-ip` ヘッダーが無い → deny)。Vercel cron は `*.vercel.app` 宛てなので影響なし。
-    deploy 後の確認 = Cloudflare 経由の `https://open-pay.jp/api/discovery` → 200、origin 直接の
-    `curl --resolve open-pay.jp:443:<vercel ip> https://open-pay.jp/api/discovery` → 403。
-    ロールバック = 当該 route を revert して redeploy。
+  - Cloudflare origin 保護 (Cloudflare を通らずに Vercel へ直接つなぐ接続を断る) は 2 段:
+    1. `vercel.json` の WAF route (host が `open-pay.jp` AND `cf-connecting-ip` ヘッダーが無い → deny)。
+       ヘッダーの有無しか見ないので、`cf-connecting-ip` を自分で付ければ通る (2026-11-29 の外部の監査 M-03)。
+    2. **合い言葉のヘッダー `x-openpay-origin-key` (2026-11-30 から)**: Cloudflare の変換ルール `origin-key`
+       (ルール → リクエスト ヘッダー変換ルール・ホスト名 = `open-pay.jp`・静的に設定) が値を付け、Vercel の Firewall の
+       規則 `M-03 require origin key` (Host = `open-pay.jp` AND Request Header `x-openpay-origin-key` が値と
+       Does not equal → **Deny**) が値の一致を求める。「Does not equal」はヘッダーが無いときも当たる (実測)。
+       - **値はこの repo・env・チャット・GitHub に書かない。** 置き場所は Cloudflare と Vercel の規則の中だけ。
+         **どちらか一方の API の token でも、規則の中身として値を読める** (Cloudflare の Rulesets API・Vercel の Firewall
+         の設定の読み取り)。token が漏れた疑いがあるときは、先にその token を失効させてから値を入れ替える (逆だと新しい
+         値も読まれる)。Vercel の規則の「Log request headers」でこのヘッダーを選ばない (値が Vercel の記録に残る)。
+         規則の編集画面には値が出るので、画面の共有やスクリーンショットに注意する。app はこのヘッダーを読まない。
+       - **Sentry へ送らない仕組み**: 送信そのものを止めるのは app の側 (`lib/telemetryRedaction.ts` の
+         `SECRET_HEADER_NAMES` と、送る header を残す一覧だけにする絞り込み)。Sentry の project の Additional Sensitive
+         Fields の `origin-key` は、受け取った後に伏せる三段目。**このヘッダーを落とすのは 7b092b10 (2026-11-29) 以降の
+         版だけ**。§4b でそれより前の版を本番に戻している間は、普通のアクセスでも値が Sentry へ送られうる (Skew Protection
+         Threshold は古い画面から古いデプロイへの振り分けを止めるだけで、本番に戻した版には効かない)。**値の入れ替えは、
+         本番が 7b092b10 以降の版に戻ってから行う** (それより前に入れ替えると、新しい値も送られる)。値を付け始める・
+         入れ替える前に、Skew Protection Threshold を 7b092b10 以降の本番のデプロイに設定しておく。
+       - **値の入れ替え**。**入れ替えの間も Vercel の規則は Deny のまま** (Log にすると、その間は合い言葉が無い・違う
+         接続も通り、守りが開く)。下の「確認の 3 本」は、A = Cloudflare 経由 `https://open-pay.jp/api/discovery` → 200・
+         B = origin 直接に `-H 'cf-connecting-ip: 203.0.113.9'` だけを付ける → 403 (第 1 段は通るので、403 なら第 2 段が
+         当たっている)・C = B に `-H 'x-openpay-origin-key: wrong'` も付ける → 403。
+         **手順 (ふだんも、漏れた疑いのときも同じ・違うのは④の待ち時間だけ)**:
+         ① 新しい値を手元で作る (`openssl rand -hex 32`・このチャットとは別のターミナルで・`!` を付けない)。
+            漏れた疑いのときは、先に漏れた経路を止める (token の失効など)。
+         ② Vercel で 2 つを同時に Publish: Deny の規則の条件を **Is not any of・新旧の 2 つ** にする + **記録だけの規則**を
+            足す (Host = `open-pay.jp` AND Request Header `x-openpay-origin-key` **Equals 新しい値** → **Log**・「Log request
+            headers」は選ばない)。進む条件 = 確認の A・B・C が期待どおり + B の接続が Deny の規則の Traffic に記録される。
+            違えば、Deny の規則を②の前の条件に戻し、記録の規則を消して **Publish** する (③に進まない)。
+         ③ Cloudflare の変換ルールの値を新しい値にしてデプロイ。
+            **確認の A が 403 になったら、すぐ Cloudflare の値を古い値に戻して A の 200 を取り戻す** (②の Vercel 側の新しい
+            値か③の Cloudflare 側の値のどちらかの打ち間違い)。両方の値を見比べ、Vercel 側が違っていれば②の条件を直して
+            Publish してから、③をやり直す。
+         ④ 進む条件 = 確認の A が 200 で、**記録の規則 (Equals 新しい値) に普通のアクセスが数えられ始めた** (= Cloudflare が
+            新しい値を送り、Vercel 側の新しい値とも合っている)。ふだんは、数えられ始めてから **15 分** 待つ (Cloudflare の
+            反映の遅れた経路が古い値で通る間を残す)。漏れた疑いのときは**待たずに**進む。進むとき: Deny の規則の条件を
+            **Does not equal・新しい値だけ** にし、記録の規則を消して Publish。
+         ⑤ 確認の A・B・C。Rules の一覧で Deny の規則の条件の演算子が **Does not equal** (値が 1 つ) に戻っていることを、
+            運営者が画面で見る (値を声に出したり貼ったりしない)。その後 30 分ほど Deny の規則の Traffic を User-Agent で
+            見て、普通のアクセス (ブラウザ・監視の bot) が当たっていないかを見る。当たっていれば古い値を送る経路が残って
+            いた。ふだんの入れ替えなら Deny の規則に古い値を一時的に戻し (Is not any of)、経路を直す。**漏れた疑いのときは
+            古い値を戻さない** (漏れた値がまた有効になる)。新しい値だけを許したまま、その経路を直す。
+         逆の順 (Cloudflare を先に変える・古い値を先に外す) は普通のアクセスが全部 403 になる。
+    Vercel cron は `*.vercel.app` 宛てなので、どちらの段にも当たらない (Host の条件の外)。
+    確認 = Cloudflare 経由の `https://open-pay.jp/api/discovery` → 200。origin 直接の
+    `curl --resolve open-pay.jp:443:<vercel ip> https://open-pay.jp/api/discovery` → 403 (ヘッダーなし)・
+    `-H 'cf-connecting-ip: 203.0.113.9'` を付けても 403・`-H 'x-openpay-origin-key: wrong'` も付けても 403。
+    **初めて入れるとき (規則が無い状態から) だけ**、Vercel の規則を先に **Log** で入れ、Firewall の Traffic を規則で絞って
+    (`/firewall/traffic/rule/<rule ID>?by=clientUserAgent`) 普通のアクセスが当たらないことを 30 分ほど見てから
+    Deny にする (2026-11-30 は約 820 件/時で 0 件)。
+    ロールバック = 1 は当該 route を revert して redeploy。2 は Vercel の規則を Rules の一覧で Deny → Log にして
+    Publish (即時・redeploy 不要)。**2 を Log に戻すのは、守りを一時的に外す緊急の操作** (普通のアクセスが 403 に
+    なったときなど)。戻したら原因を直して、なるべく早く Deny に戻す。
 
 ## 2. Deploy (user-manual)
 
@@ -2448,13 +2497,24 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
   `GET /api/x402/relay/requirements` は、1 回 = 掲載の GET 1 コマンド。IP の制限の判定は INCR + EXPIRE NX の 2 コマンドで、
   制限に当たった後の request でも 2 コマンドを使う = 判定 2 コマンドが、守っている GET 1 コマンドより高いので、この 2 本には
   `checkIpRateLimit` を置いていない (`tests/app/api/x402-public-reads-kv.test.ts`)。2 本は自分では 429 を返さない。
-  - 回数の制限は、open-pay.jp の入口の Cloudflare の rule だけ。**2026-11-16 に運営者が dashboard で確認した値**: rule 名
-    `api-per-ip`・式 `(starts_with(http.request.uri.path, "/api/"))`・同じ特性 = IP・10 秒に 50 を超えたら block・
-    block の期間 10 秒・順序 first・アクティブ (§11.6 の注記の「/api 50 req/10s」はこの rule)。これは確認した日の値で、
-    恒久の保証ではない。**この rule を外す・緩める・式を変えるときは、この 2 本に回数の制限が無くなることを先に見て、
-    ここも書き直す**。
-  - Vercel の Firewall からは Cloudflare の IP しか見えない (本当の IP で数えられない)。app の中では、信頼できる接続元
-    (Cloudflare の公開レンジ) のときだけ `cf-connecting-ip` を採って数えている (`lib/net/ipHash.ts` の `clientIp`)。
+  - 回数の制限は、open-pay.jp の入口の Cloudflare の rule だけ。**今の値 (2026-11-29 に変えた後・運営者が dashboard で
+    保存)**: rule 名 `api-per-ip`・式 `(starts_with(http.request.uri.path, "/api/")) or (starts_with(http.request.uri.path, "/og/"))`・
+    同じ特性 = IP・10 秒に 50 を超えたら block・block の期間 10 秒・順序 first・アクティブ (§11.6 の注記の「/api 50 req/10s」は
+    この rule)。これは確認した日の値で、恒久の保証ではない。**この rule を外す・緩める・式を変えるときは、この 2 本と `/og/` に
+    回数の制限が無くなることを先に見て、ここも書き直す**。復旧で作り直すときも `/og/` を落とさない。
+    - 履歴: 2026-11-16 の確認時の式は `(starts_with(http.request.uri.path, "/api/"))` だけ。2026-11-29 に外部の監査 M-04 で
+      `/og/` を足した (OG 画像の公開 URL `/og/*` は middleware が `/api/og/*` へ書き換えるので、Cloudflare から見た path は
+      `/og/` のままで `/api/` の式に当たらなかった)。`GET /api/shop/live` は前から `/api/` の式の内。`PATCH /api/shop/live`
+      は app の中にも IP ごとに 30 回 / 60 秒の制限がある (`app/api/shop/live/route.ts`)。Free は rate limiting の rule が
+      1 個なので、`/og/` も同じ枠 (IP ごとに 10 秒 50 回)。確認 = `/og/tip?locale=ja` に 8 秒で 80 回 → 56 回目あたりから
+      Cloudflare の 429 (`retry-after`)。効くのは Cloudflare を通る open-pay.jp だけ (下の「Cloudflare を通らない経路」は
+      対象外。open-pay.jp への直接の接続は §1 の origin 保護が断る)。
+  - Vercel の Firewall の **回数制限 (Rate Limit) は、この構成では Cloudflare 越しの接続元ごとには効かなかった** (2026-11-29
+    実測: IP ごとに 60 秒 60 回・後続の動作を 429 にして、1 つの接続元から 40 秒に 141 回送ると、Cloudflare 経由は全部 200・
+    Vercel へ直接は 61 回目から 429)。Cloudflare の edge の IP ごとに数えていると見られるが、Vercel の中の数え方 (key・
+    region ごとのカウンタ) までは確かめていない。Traffic の表示と IP の条件 (IP Address) は本当の接続元の IP を出す。
+    **接続元ごとの回数制限は Cloudflare の rule で置く。** app の中では、信頼できる接続元 (Cloudflare の公開レンジ) の
+    ときだけ `cf-connecting-ip` を採って数えている (`lib/net/ipHash.ts` の `clientIp`)。
     この 2 本で app の中の制限をやめた理由は、上の「判定 2 コマンドが、守っている GET 1 コマンドより高い」。
   - Cloudflare を通らない経路 (`*.vercel.app` など・`vercel.json` の deny は host が open-pay.jp のときだけ) では、この 2 本に
     回数の制限が無い。そこでも KV は 1 回 1 コマンド (制限があったときは、通った request で 3・制限に当たった request で 2)
