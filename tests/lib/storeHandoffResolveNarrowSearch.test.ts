@@ -214,6 +214,16 @@ describe('受け渡しの結論の照会: 小分けの探索の予算 (本物の
     expect(await resolveFresh()).toEqual({ ok: true, state: 'settled', txHash: TX });
   });
 
+  it('予算で断った「確認中」はインスタンスに覚えない (予算が戻ったら、同じインスタンスの次の照会で settled)', async () => {
+    // 分の変わり目の直前に予算を使い切る
+    vi.setSystemTime(new Date('2026-11-05T00:00:59Z'));
+    await exhaustBudget();
+    expect(await resolveFresh()).toEqual({ ok: true, state: 'pending' });
+    // 1 秒後 (次の 1 分)。覚えを消さずに同じインスタンスで照会する: pending を覚えていたら settled にならない
+    vi.setSystemTime(new Date('2026-11-05T00:01:00Z'));
+    expect(await resolveStoreHandoff(body(), deps())).toEqual({ ok: true, state: 'settled', txHash: TX });
+  });
+
   it('予算で断ったときは、期限から 5 分たって確定ブロックで使用済みでも「結果を確かめられない」と言わない (探していない)', async () => {
     await exhaustBudget();
     now = Number(VALID_BEFORE) + USED_UNRESOLVED_AFTER_SEC + 1;

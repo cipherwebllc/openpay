@@ -341,11 +341,6 @@ export async function submitHandoffAuth(
   if (validBefore < BigInt(deps.nowSec() + STORE_DEVICE_MIN_CLAIM_REMAINING_SEC)) {
     return fail(400, 'validity_too_short');
   }
-  // validAfter が 0 でない署名は、端末が送らない (lib/storeDeviceSend.ts の verifyDeviceAuth が not_yet_valid で断る) うえ、
-  // 結論の照会 (lib/storeHandoffResolve.ts) も validAfter = 0 で nonce を計算し直すので、預かっても 1 つしかない枠を
-  // ふさぐだけになる (下の verifyForwarderSettle は validAfter > now しか断らない)。第三者の署名で会計の枠を占有させ
-  // ないよう、検証 (RPC) と枠取りの前に、端末と同じコードで断る。お客様の画面は必ず validAfter = 0 で署名する。
-  if (validAfter !== 0n) return fail(400, 'not_yet_valid');
   // 手数料 (1 wei) と有効窓の上限 (180 秒) はここで渡す定数が唯一の出所 (HandoffDeps には無い)。
   const verified = await verifyForwarderSettle(
     { chainId: session.chainId, params, signature: body.signature as Hex, rateLimitKeys: [] },
@@ -379,6 +374,13 @@ export async function submitHandoffAuth(
   // 検証 (RPC) の間にセッションが切れていたら預からない (孤立した署名を置いて成功を返さない)。
   const ttl = session.expiresAt - deps.nowSec();
   if (ttl <= 0) return fail(410, 'expired');
+  // validAfter が 0 でない署名は、端末が送らない (lib/storeDeviceSend.ts の verifyDeviceAuth が not_yet_valid で断る) うえ、
+  // 結論の照会 (lib/storeHandoffResolve.ts) も validAfter = 0 で nonce を計算し直すので、預かっても 1 つしかない枠を
+  // ふさぐだけになる (上の verifyForwarderSettle は validAfter > now しか断らない)。第三者の署名で会計の枠を占有させ
+  // ないよう、端末と同じコードで断る。お客様の画面は必ず validAfter = 0 で署名する。
+  // 置く場所は、既存の検証をすべて通った後・最初の書き込み (nonce の結び付け) の直前: これまで別の理由で断っていた
+  // 要求 (手数料の不一致・残高不足・使用済みの nonce・期限切れ など) の応答と順を変えず、預かれていた署名だけを断る。
+  if (validAfter !== 0n) return fail(400, 'not_yet_valid');
   // 1 つの署名 (nonce) を 1 つの受け渡しにだけ結び付ける (第 8 回レビュー C-1)。署名の枠 (claimAuth) は受け渡しごと
   // なので、同じ署名を同額の別の受け渡しにも預けると両方の端末が送り、revert した側も解決で「受け取り済み」に
   // なる (1 回の支払いで 2 会計分の商品が出る)。結び付けの期限は署名の期限まで (それを過ぎた署名はもう送れない)。

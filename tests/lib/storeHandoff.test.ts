@@ -335,38 +335,65 @@ describe('お客様の署名を受け取る', () => {
     expect(r).toMatchObject({ ok: false, error: 'validity_beyond_session' });
   });
 
-  // 外部の監査 M-11: 共有の検証は validAfter > now だけを断る。validAfter = 1 の正しい署名は預かれてしまうが、端末は
+  // 共有の検証は validAfter > now だけを断る。validAfter = 1 の正しい署名は預かれてしまうが、端末は
   // validAfter が 0 でない署名を送らず (lib/storeDeviceSend.ts)、結論の照会も validAfter = 0 で nonce を計算する
   // (lib/storeHandoffResolve.ts) ので、1 つしかない枠をふさぐだけになる。端末と同じコード (not_yet_valid) で断る。
-  it('validAfter が 0 でない署名は預からない (検証の RPC・枠・nonce の結び付けに触れない)', async () => {
+  it('validAfter が 0 でない署名は預からない (枠・nonce の結び付けに触れない)', async () => {
     await openSession();
-    let balanceReads = 0;
-    let usedReads = 0;
-    const counting = deps({
-      getBalance: async () => {
-        balanceReads += 1;
-        return balance;
-      },
-      readAuthorizationUsed: async () => {
-        usedReads += 1;
-        return used;
-      },
-    });
+    // now より後の validAfter は、共有の検証がこれまでどおり not_yet_valid で断る。now 以下の 0 でない値が新しく断る分。
     for (const validAfter of [1n, BigInt(NOW), BigInt(NOW + 1)]) {
-      expect(await submitHandoffAuth(ID, await signedBody({ validAfter }), counting)).toEqual({
+      expect(await submitHandoffAuth(ID, await signedBody({ validAfter }), deps())).toEqual({
         ok: false,
         status: 400,
         error: 'not_yet_valid',
       });
     }
-    expect(balanceReads).toBe(0);
-    expect(usedReads).toBe(0);
     expect(store.data.has(`a:${ID}`)).toBe(false);
     expect(store.nonceBinds).toEqual([]);
     expect(await readHandoff(ID, null, deps())).toMatchObject({ ok: true, state: 'open' });
     // 枠は空いたままなので、お客様の署名 (validAfter = 0) は今までどおり預かる
-    expect(await submitHandoffAuth(ID, await signedBody(), counting)).toMatchObject({ ok: true, idempotent: false });
+    expect(await submitHandoffAuth(ID, await signedBody(), deps())).toMatchObject({ ok: true, idempotent: false });
     expect(await readHandoff(ID, null, deps())).toMatchObject({ ok: true, state: 'signed' });
+  });
+
+  // 新しい拒否は既存の検証の後に置く: これまで別の理由で断っていた要求の応答 (コードと status) は変えない。
+  it('validAfter が 0 でなくても、これまで別の理由で断っていた要求の応答は変わらない', async () => {
+    await openSession();
+    // 手数料が違う
+    expect(
+      await submitHandoffAuth(ID, await signedBody({ validAfter: 1n, feeValue: 2n }), deps()),
+    ).toMatchObject({ ok: false, status: 400, error: 'fee_value_mismatch' });
+    // 残高が足りない
+    balance = 0n;
+    expect(await submitHandoffAuth(ID, await signedBody({ validAfter: 1n }), deps())).toMatchObject({
+      ok: false,
+      error: 'insufficient_balance',
+    });
+    balance = 10_000n * 10n ** 18n;
+    // nonce が使用済み
+    used = true;
+    expect(await submitHandoffAuth(ID, await signedBody({ validAfter: 1n }), deps())).toMatchObject({
+      ok: false,
+      status: 409,
+      error: 'authorization_used',
+    });
+    used = false;
+    // 検証 (RPC) の間にセッションが切れた
+    let clock = NOW;
+    const expiring = deps({
+      nowSec: () => clock,
+      readAuthorizationUsed: async () => {
+        clock = NOW + 100_000;
+        return false;
+      },
+    });
+    expect(await submitHandoffAuth(ID, await signedBody({ validAfter: 1n }), expiring)).toMatchObject({
+      ok: false,
+      status: 410,
+      error: 'expired',
+    });
+    expect(store.data.has(`a:${ID}`)).toBe(false);
+    expect(store.nonceBinds).toEqual([]);
   });
 
   it('枠が埋まったあとの validAfter が 0 でない署名は、今までどおり 409 slot_taken (応答の順は変えない)', async () => {
