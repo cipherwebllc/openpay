@@ -21,6 +21,7 @@ import type { StoreHandoffResolveDeps } from '@/lib/storeHandoffResolve';
 import { kvMget, kvSet, kvSetNxGet } from '@/lib/kv';
 import { jpycForwarderFor } from '@/lib/relay/forwarderConfig';
 import { feeReceiverFor } from '@/lib/relay/forwarderSettleService';
+import { claimNonceLookupNarrowSearch } from '@/lib/relay/statusLookupBudget';
 import {
   MAX_VALUE,
   findAuthorizationUsedTransactionHash,
@@ -193,7 +194,20 @@ export function resolveDeps(): StoreHandoffResolveDeps {
     },
     hasMatchingSettlement: hasMatchingForwarderSettlement,
     readAuthorizationUsed,
-    findAuthorizationUsedTransactionHash,
+    // 結論の照会は署名が要らない (オンチェーンで公開の値と nonce を送れば誰でも起こせる)。直近 10,000 ブロックの 1 回の
+    // 検索が RPC の範囲制限で拒まれたあとの小分けの探索 (1 回で最大 60 回の RPC) は、relay status の署名なしの照会
+    // (app/api/relay/jpyc/status/route.ts) と同じ関門を通す: チェーン単位の共有の予算 (1 分 5 回) と同じ nonce の重複の
+    // 抑止 (30 秒) で、この経路の RPC 費用が IP の数によらず増える波及を断つ。予算・重複で断られたら finder は元の
+    // エラーを投げ、resolveStoreHandoff は RPC 障害と同じ「確認中」(pending・覚えない) を返す。KV が無い・失敗・遅い
+    // ときは探す (fail-open・lib/relay/statusLookupBudget.ts): 決済済みの会計の結論を、付帯の予算の障害で止めない。
+    findAuthorizationUsedTransactionHash: (chainId, token, from, nonce, window) =>
+      findAuthorizationUsedTransactionHash(
+        chainId,
+        token,
+        from,
+        nonce,
+        window && { ...window, allowNarrowSearch: () => claimNonceLookupNarrowSearch(chainId, from, nonce) },
+      ),
     expiredUnused: ({ chainId, ...input }) =>
       authorizationExpiredUnused({
         ...input,

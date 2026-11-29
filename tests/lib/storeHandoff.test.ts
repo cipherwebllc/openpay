@@ -335,6 +335,50 @@ describe('お客様の署名を受け取る', () => {
     expect(r).toMatchObject({ ok: false, error: 'validity_beyond_session' });
   });
 
+  // 外部の監査 M-11: 共有の検証は validAfter > now だけを断る。validAfter = 1 の正しい署名は預かれてしまうが、端末は
+  // validAfter が 0 でない署名を送らず (lib/storeDeviceSend.ts)、結論の照会も validAfter = 0 で nonce を計算する
+  // (lib/storeHandoffResolve.ts) ので、1 つしかない枠をふさぐだけになる。端末と同じコード (not_yet_valid) で断る。
+  it('validAfter が 0 でない署名は預からない (検証の RPC・枠・nonce の結び付けに触れない)', async () => {
+    await openSession();
+    let balanceReads = 0;
+    let usedReads = 0;
+    const counting = deps({
+      getBalance: async () => {
+        balanceReads += 1;
+        return balance;
+      },
+      readAuthorizationUsed: async () => {
+        usedReads += 1;
+        return used;
+      },
+    });
+    for (const validAfter of [1n, BigInt(NOW), BigInt(NOW + 1)]) {
+      expect(await submitHandoffAuth(ID, await signedBody({ validAfter }), counting)).toEqual({
+        ok: false,
+        status: 400,
+        error: 'not_yet_valid',
+      });
+    }
+    expect(balanceReads).toBe(0);
+    expect(usedReads).toBe(0);
+    expect(store.data.has(`a:${ID}`)).toBe(false);
+    expect(store.nonceBinds).toEqual([]);
+    expect(await readHandoff(ID, null, deps())).toMatchObject({ ok: true, state: 'open' });
+    // 枠は空いたままなので、お客様の署名 (validAfter = 0) は今までどおり預かる
+    expect(await submitHandoffAuth(ID, await signedBody(), counting)).toMatchObject({ ok: true, idempotent: false });
+    expect(await readHandoff(ID, null, deps())).toMatchObject({ ok: true, state: 'signed' });
+  });
+
+  it('枠が埋まったあとの validAfter が 0 でない署名は、今までどおり 409 slot_taken (応答の順は変えない)', async () => {
+    await openSession();
+    await submitHandoffAuth(ID, await signedBody(), deps());
+    expect(await submitHandoffAuth(ID, await signedBody({ validAfter: 1n }), deps())).toMatchObject({
+      ok: false,
+      status: 409,
+      error: 'slot_taken',
+    });
+  });
+
   it('検証 (RPC) の間にセッションが切れたら預からない (孤立した署名を置いて成功を返さない)', async () => {
     await openSession();
     let t = NOW + 520;

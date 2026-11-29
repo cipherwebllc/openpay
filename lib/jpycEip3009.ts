@@ -86,6 +86,14 @@ const TRANSFER_WITH_AUTHORIZATION_ABI = parseAbi([
   'function transferWithAuthorization(address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce, uint8 v, bytes32 r, bytes32 s)',
 ]);
 
+// 中継に入る EIP-3009 の署名の形: 65 byte (r||s||v) の 16 進 = 0x + 130 文字だけ。
+// viem の recover は 1 文字欠けた署名 (0x + 129 文字) も 65 byte と数えて受け付け、v の桁によっては正しい署名者を
+// 返す。一方、下の splitSignature と lib/relay/forwarderSettle.ts の splitSignatureToVRS は 130 文字でないと throw する。
+// 中継の検証 (lib/relay/jpycRelay.ts・lib/relay/forwarderRecover.ts) が recover の前にこの形で断るために使う。
+export function isSplittableSignature(signature: string): boolean {
+  return /^0x[0-9a-fA-F]{130}$/.test(signature);
+}
+
 // 65-byte signature (r||s||v) を v/r/s に分解。それ以外の長さ (EIP-2098 compact 64B 等) は
 // 想定外として弾く (wallet の eth_signTypedData_v4 は 65-byte を返す)。
 function splitSignature(signature: Hex): { v: number; r: Hex; s: Hex } {

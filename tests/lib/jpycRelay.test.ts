@@ -1,5 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
-import { getAddress, type Address, type Hex } from 'viem';
+import {
+  getAddress,
+  parseSignature,
+  serializeCompactSignature,
+  signatureToCompactSignature,
+  type Address,
+  type Hex,
+} from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { logger } from '@/lib/logger';
 import {
@@ -657,5 +664,90 @@ describe('relayJpycAuthorization — revert 後の authorization 再確認 (A-01
     const res = await relayJpycAuthorization(await makeInput(), deps);
     expect(res.kind).toBe(outcome.state === 'error' ? 'relay_error' : outcome.state);
     expect(readAtRevert).not.toHaveBeenCalled();
+  });
+});
+
+// 外部の監査 M-09: 入口は isHex だけなので、65 byte でない署名が中継の検証まで届く。viem の recover は 1 文字欠けた署名
+// (0x + 129 文字) を 65 byte と数えて受け付け、v が 28 (末尾 1c → 1) なら from を返す。そのまま進むと relayBroadcast の
+// encodeCalldata が冪等の claim と日次予算の確保の後で throw し、枠が戻らないまま 500 になる。recover の前に形で断る。
+describe('relayJpycAuthorization — 署名は 65 byte (0x + 130 文字) だけ', () => {
+  // 末尾の v が 28 (1c) の署名: 末尾 1 文字を落とすと v = 1 と読まれ、recover が from を返す (形の確かめが無ければ先へ進む)。
+  async function inputWithV28(): Promise<RelayInput> {
+    for (let i = 1; i <= 64; i++) {
+      const input = await makeInput({ nonce: `0x${i.toString(16).padStart(64, '0')}` });
+      if (input.signature.endsWith('1c')) return input;
+    }
+    throw new Error('v = 28 の署名を作れなかった');
+  }
+
+  function guardedDeps() {
+    return makeDeps({
+      checkAuthorizationUsed: vi.fn(async () => false),
+      claimIdempotency: vi.fn(async () => ({ status: 'first' as const })),
+      releaseIdempotency: vi.fn(async () => {}),
+      recordRelayHash: vi.fn(async () => {}),
+      checkGasBudget: vi.fn(async () => gasBudget(true, true)),
+      refundGasBudget: vi.fn(async () => {}),
+    });
+  }
+
+  const MANGLED: [string, (sig: Hex) => Hex, number][] = [
+    ['129 文字 (末尾の 1 文字が欠けた)', (sig) => sig.slice(0, -1) as Hex, 129],
+    ['131 文字 (1 文字多い)', (sig) => `${sig}0` as Hex, 131],
+    [
+      '128 文字 (EIP-2098 の 64 byte)',
+      (sig) => serializeCompactSignature(signatureToCompactSignature(parseSignature(sig))),
+      128,
+    ],
+    ['132 文字 (1 byte 多い)', (sig) => `${sig}00` as Hex, 132],
+  ];
+
+  it.each(MANGLED)(
+    '%s → 400 signature_invalid (claim・rate-limit・予算・RPC に触れない)',
+    async (_label, mangle, hexLength) => {
+      const input = await inputWithV28();
+      const signature = mangle(input.signature);
+      expect(signature.length - 2).toBe(hexLength);
+      const deps = guardedDeps();
+      const res = await relayJpycAuthorization({ ...input, signature }, deps);
+      expect(res).toEqual({ kind: 'rejected', httpStatus: 400, reason: 'signature_invalid' });
+      expect(deps.getBalance).not.toHaveBeenCalled();
+      expect(deps.checkAuthorizationUsed).not.toHaveBeenCalled();
+      expect(deps.claimIdempotency).not.toHaveBeenCalled();
+      expect(deps.releaseIdempotency).not.toHaveBeenCalled();
+      expect(deps.checkRateLimit).not.toHaveBeenCalled();
+      expect(deps.checkGasBudget).not.toHaveBeenCalled();
+      expect(deps.refundGasBudget).not.toHaveBeenCalled();
+      expect(deps.submitSponsoredCall).not.toHaveBeenCalled();
+    },
+  );
+
+  it('形より前の検証の応答は変えない (期限切れは 65 byte でない署名でも期限切れの理由)', async () => {
+    const input = await inputWithV28();
+    const deps = guardedDeps();
+    const res = await relayJpycAuthorization(
+      {
+        ...input,
+        auth: { ...input.auth, validBefore: BigInt(NOW) },
+        signature: input.signature.slice(0, -1) as Hex,
+      },
+      deps,
+    );
+    expect(res).toEqual({
+      kind: 'rejected',
+      httpStatus: 400,
+      reason: 'authorization の有効期限が切れています (validBefore)',
+    });
+  });
+
+  it('130 文字の正しい署名は今までどおり claim → 予算 → submit へ進む', async () => {
+    const input = await inputWithV28();
+    expect(input.signature).toMatch(/^0x[0-9a-f]{130}$/);
+    const deps = guardedDeps();
+    const res = await relayJpycAuthorization(input, deps);
+    expect(res.kind).toBe('success');
+    expect(deps.claimIdempotency).toHaveBeenCalledOnce();
+    expect(deps.checkGasBudget).toHaveBeenCalledOnce();
+    expect(deps.submitSponsoredCall).toHaveBeenCalledOnce();
   });
 });

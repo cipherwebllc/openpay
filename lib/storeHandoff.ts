@@ -341,6 +341,11 @@ export async function submitHandoffAuth(
   if (validBefore < BigInt(deps.nowSec() + STORE_DEVICE_MIN_CLAIM_REMAINING_SEC)) {
     return fail(400, 'validity_too_short');
   }
+  // validAfter が 0 でない署名は、端末が送らない (lib/storeDeviceSend.ts の verifyDeviceAuth が not_yet_valid で断る) うえ、
+  // 結論の照会 (lib/storeHandoffResolve.ts) も validAfter = 0 で nonce を計算し直すので、預かっても 1 つしかない枠を
+  // ふさぐだけになる (下の verifyForwarderSettle は validAfter > now しか断らない)。第三者の署名で会計の枠を占有させ
+  // ないよう、検証 (RPC) と枠取りの前に、端末と同じコードで断る。お客様の画面は必ず validAfter = 0 で署名する。
+  if (validAfter !== 0n) return fail(400, 'not_yet_valid');
   // 手数料 (1 wei) と有効窓の上限 (180 秒) はここで渡す定数が唯一の出所 (HandoffDeps には無い)。
   const verified = await verifyForwarderSettle(
     { chainId: session.chainId, params, signature: body.signature as Hex, rateLimitKeys: [] },

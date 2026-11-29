@@ -242,6 +242,34 @@ describe('relay route handleRecover — 実署名 end-to-end の手数料強制 
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ ok: false, error: 'signature_mismatch' });
   });
+
+  // --- Case 2c (外部の監査 M-09: 署名は 65 byte だけ) ---
+  // route の入口は isHex だけなので、末尾の 1 文字が欠けた署名 (0x + 129 文字) も検証まで届く。v が 28 (末尾 1c) の
+  // 署名は、欠けても viem の recover が CUSTOMER を返す (形の確かめが無ければ Case 2a と同じ残高チェックまで進み、
+  // 残高があれば broadcast の calldata 作りで throw する)。recover の前に 400 signature_invalid で断ることを route 実走で固定する。
+  it('Case 2c: 末尾が 1 文字欠けた実署名 (0x + 129 文字) → 400 signature_invalid (残高チェックへ進まない)', async () => {
+    let params: ForwarderSettleParams | undefined;
+    let signature: Hex | undefined;
+    for (let i = 1; i <= 64 && !signature?.endsWith('1c'); i++) {
+      params = {
+        from: CUSTOMER,
+        merchant: MERCHANT,
+        merchantValue: 1000n * JPYC,
+        feeReceiver: FEE_RECEIVER,
+        feeValue: 2n * JPYC,
+        validAfter: 0n,
+        validBefore: validBefore(),
+        intentSalt: `0x${i.toString(16).padStart(64, '0')}`,
+      };
+      signature = await signReceive(params);
+    }
+    if (!params || !signature?.endsWith('1c')) throw new Error('v = 28 の署名を作れなかった');
+    const truncated = signature.slice(0, -1) as Hex;
+    expect(truncated).toMatch(/^0x[0-9a-f]{129}$/);
+    const res = await post(POST, basePayload(params, truncated, 'customer'));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ ok: false, error: 'signature_invalid' });
+  });
 });
 
 // --- Case 3: gasMode-forgery 経済性のピン留め (bps=100・実 recoverFeeValue) ---
