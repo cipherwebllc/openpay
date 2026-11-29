@@ -1,5 +1,5 @@
 import 'server-only';
-import { keccak256, toHex, type Address } from 'viem';
+import { keccak256, toHex, type Address, type Hex } from 'viem';
 import type { FeeReceiptLog } from '@/lib/feeVerify';
 import { canonicalOrder, orderDigest, orderBindSalt, parseOrderBind, type CanonicalOrder } from '@/lib/orderBind';
 import { buildForwarderNonce } from '@/lib/relay/forwarderIntent';
@@ -47,6 +47,13 @@ type Result = { ok: false; reason: OrderBindingRejectReason } | {
   digest?: string;
   value?: bigint;
   sameSourceFeeValue?: bigint;
+  // 追加のみ (判定の順番と条件は変えない)。1 つの取引に複数の支払いが束ねられたとき、route が注文の冪等を
+  // 取引ごとでなく支払い (authorization) ごとに数えるための材料。
+  // authorization = forwarder の Settled がただ 1 つ合ったときの、その支払いの署名者と nonce。free の道
+  // (AuthorizationUsed が 1 つだけの receipt しか通さない) と standard には付けない。
+  authorization?: { authorizer: Address; nonce: Hex };
+  // authorizationCount = receipt の中の、対象の token の AuthorizationUsed の数。relay の成功にだけ付ける。
+  authorizationCount?: number;
 };
 // Caller already verified receipt success and merchant transfer. Never infer the route from
 // body.mode, tx sender, a live fee schedule, or an expired authorization's current validity.
@@ -78,10 +85,11 @@ export function verifyOrderBinding(args: {
     }
   }
   const salt = bind && digest ? orderBindSalt(digest, bind.secret) : null;
-  const verified = (value: bigint, fee: bigint): Result => value < ORDER_DUST_FLOOR_WEI
+  const verified = (value: bigint, fee: bigint, authorization?: { authorizer: Address; nonce: Hex }): Result => value < ORDER_DUST_FLOOR_WEI
     ? { ok: false, reason: 'below_dust' }
     : { ok: true, kind: 'relay', value, sameSourceFeeValue: fee,
-      ...(order ? { order, digest } : { bindingMissing: true as const }) };
+      ...(order ? { order, digest } : { bindingMissing: true as const }),
+      ...(authorization ? { authorization } : {}), authorizationCount: auths.length };
   if (settlements.length > 0 && forwarder) {
     const matches = settlements.filter((s) => same(s.merchant, merchant) &&
       auths.some((a) => same(a.authorizer, s.from) && same(a.nonce, s.nonce)) &&
@@ -93,7 +101,8 @@ export function verifyOrderBinding(args: {
     if (matches.length !== 1) return { ok: false, reason: 'settlement_unmatched' };
     const s = matches[0];
     if (!transfers.some((t) => same(t.from, forwarder) && same(t.to, merchant) && t.value === s.merchantValue)) return { ok: false, reason: 'settlement_transfer_unmatched' };
-    return verified(s.merchantValue, args.feeReceiver && same(args.feeReceiver, s.feeReceiver) ? s.feeValue : 0n);
+    return verified(s.merchantValue, args.feeReceiver && same(args.feeReceiver, s.feeReceiver) ? s.feeValue : 0n,
+      { authorizer: s.from, nonce: s.nonce });
   }
   // Free mode has no recipient in AuthorizationUsed. Reject ambiguous batches rather than
   // attributing an unrelated transfer to the nonce. A forwarder leg without Settled is not free.

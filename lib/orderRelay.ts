@@ -147,6 +147,15 @@ export function orderUsedKey(chainId: number, txHash: string): string {
   return `order:used:${chainId}:${txHash.toLowerCase()}`;
 }
 
+/** 支払い (authorization) ごとの冪等鍵。**1 つの取引に複数の支払いが束ねられた receipt のときだけ** route が使う
+ *  (AuthorizationUsed が 1 つだけの普通の注文は、上の txHash の鍵だけで、この鍵を読みも書きもしない)。
+ *  Forwarder の settle は誰でも呼べるので、第三者がお客様の settle を自分の支払いと 1 つの取引に束ねて先に通せる。
+ *  そのとき txHash の鍵は取引の中の最初の注文が取るので、ほかのお店の注文は txHash では数えられない。
+ *  値と寿命は txHash の鍵と同じ 2 段 (pending → done)。chainId は数字なので `order:used:<chainId>:…` と重ならない。 */
+export function orderUsedAuthKey(chainId: number, token: string, authorizer: string, nonce: string): string {
+  return `order:used:auth:${chainId}:${token.toLowerCase()}:${authorizer.toLowerCase()}:${nonce.toLowerCase()}`;
+}
+
 /** 顧客向け「注文状況」の逆引きポインタ KV キー (status トークン → 受注の所在)。flag ENABLE_ORDER_PICKUP。
  *  token は顧客端末が生成する不可推測の秘密 (43 文字 base64url) = 列挙不可。値は {merchant, chainId, txHash}。
  *  これにより顧客は自分の token でのみ自分の 1 注文の状態を読める (受注リストは受取アドレスでスコープ)。 */
