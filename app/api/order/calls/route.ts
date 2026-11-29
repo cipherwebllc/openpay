@@ -2,7 +2,7 @@
 import { NextResponse } from 'next/server';
 import { rejectCrossOriginWrite } from '@/lib/net/crossOriginWrite';
 import { env } from '@/lib/env';
-import { readTextBodyCapped } from '@/lib/httpBodyCap';
+import { readBytesBodyCapped } from '@/lib/httpBodyCap';
 import { isKvConfigured, kvEval, kvLrange } from '@/lib/kv';
 import { logger } from '@/lib/logger';
 import {
@@ -69,16 +69,16 @@ export async function POST(req: Request): Promise<NextResponse> {
   if (csrf) return csrf;
   const actor = await actorFor(req, 'post');
   if ('response' in actor) return actor.response;
-  // 読み方は今までの req.json() と同じ (復号は req.text() と同じで、BOM を外し、不正な UTF-8 は置換文字にする)。
-  // 足したのは上限だけで、上限以内の本文への応答は変えていない。
-  const read = await readTextBodyCapped(req, ORDER_CALLS_BODY_MAX_BYTES);
+  // 上限は受け取った生のバイト数で測る (復号した後の長さで測ると、BOM や置換文字の分だけ本文ごとに上限がずれる)。
+  // 上限以内の本文は、今までの req.json() と同じ復号 (BOM を外し、不正な UTF-8 は置換文字) で読む。
+  const read = await readBytesBodyCapped(req, ORDER_CALLS_BODY_MAX_BYTES);
   if (!read.ok) {
     if (read.reason === 'too_large') return fail('payload_too_large', 413);
     return fail('invalid_json', 400);
   }
   let body: unknown;
   try {
-    body = JSON.parse(read.text);
+    body = await new Response(read.bytes).json();
   } catch {
     return fail('invalid_json', 400);
   }

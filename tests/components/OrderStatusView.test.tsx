@@ -178,6 +178,39 @@ describe('OrderStatusView', () => {
     }
   });
 
+  it('Wake Lock の取得が 2 つ重なったら、余分に得た lock をその場で解放し、画面を離れたとき残りも解放する', async () => {
+    const nav = navigator as unknown as { wakeLock?: unknown };
+    type Sentinel = { release: ReturnType<typeof vi.fn>; onrelease: (() => void) | null };
+    const grants: Array<(sentinel: Sentinel) => void> = [];
+    const requestSpy = vi.fn(() => new Promise<Sentinel>((resolve) => {
+      grants.push(resolve);
+    }));
+    const first: Sentinel = { release: vi.fn().mockResolvedValue(undefined), onrelease: null };
+    const second: Sentinel = { release: vi.fn().mockResolvedValue(undefined), onrelease: null };
+    Object.defineProperty(navigator, 'wakeLock', { value: { request: requestSpy }, configurable: true });
+    try {
+      hold.data = status({ state: 'received' });
+      const { unmount } = renderWithIntl(<OrderStatusView token="t" />);
+      await waitFor(() => expect(requestSpy).toHaveBeenCalledTimes(1));
+      // 最初の取得を待つ間にタブへ戻った → 2 つ目の取得が始まる。
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(requestSpy).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        grants[0](first);
+        grants[1](second);
+      });
+      await waitFor(() => expect(second.release).toHaveBeenCalledTimes(1));
+      expect(first.release).not.toHaveBeenCalled();
+      unmount();
+      await waitFor(() => expect(first.release).toHaveBeenCalledTimes(1));
+      expect(second.release).toHaveBeenCalledTimes(1);
+    } finally {
+      delete nav.wakeLock;
+    }
+  });
+
   it('done では Wake Lock を取得しない (受取完了後はスリープ抑止対象外)', async () => {
     const nav = navigator as unknown as { wakeLock?: unknown };
     const requestSpy = vi.fn().mockResolvedValue({ release: vi.fn() });

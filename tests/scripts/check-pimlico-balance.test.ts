@@ -690,12 +690,27 @@ describe('check-pimlico-balance: 失敗の文の URL を伏せる', () => {
     ['path の鍵', `URL: https://polygon-mainnet.g.alchemy.com/v2/${KEY}`, 'URL: [URL]'],
     ['query の鍵', `HTTP request failed. URL: https://lb.drpc.org/ogrpc?network=polygon&dkey=${KEY} Status: 401`, 'HTTP request failed. URL: [URL] Status: 401'],
     ['ホスト名の鍵・http・大文字', `failed HTTP://${KEY}.matic.quiknode.pro:8545/ now`, 'failed [URL] now'],
-    ['引用符で囲まれた URL', `fetch "https://rpc.example/${KEY}" failed`, 'fetch "[URL]" failed'],
+    // 引用符・括弧では止めない (URL の中にも入れられる文字)。URL に続く閉じの引用符も一緒に伏せる。
+    ['引用符で囲まれた URL', `fetch "https://rpc.example/${KEY}" failed`, 'fetch "[URL] failed'],
+    ['path に単一引用符のある URL', `URL: https://rpc.example/v2/pre'${KEY}`, 'URL: [URL]'],
+    ['path に引用符・括弧・不等号のある URL', `URL: https://rpc.example/a"b\`c<d>e(f)/${KEY}?k='${KEY}' Status: 401`, 'URL: [URL] Status: 401'],
+    ['タブで終わる URL', `URL:\thttps://rpc.example/${KEY}\tStatus: 401`, 'URL:\t[URL]\tStatus: 401'],
     ['複数の URL と改行', `a https://one.example/${KEY}\nb https://two.example/?k=${KEY}`, 'a [URL]\nb [URL]'],
   ])('%s', (_name, text, expected) => {
     const out = redactUrls(text);
     expect(out).toBe(expected);
     expect(out).not.toContain(KEY);
+  });
+
+  it('viem の失敗の文の URL の行は、行の値の全体を伏せる (ほかの行は残す)', () => {
+    const message = [
+      'HTTP request failed.',
+      '',
+      'Status: 401',
+      `URL: https://polygon-mainnet.g.alchemy.com/v2/it's-${KEY}?token='${KEY}'`,
+      'Request body: {"method":"eth_call"}',
+    ].join('\n');
+    expect(redactUrls(message)).toBe('HTTP request failed.\n\nStatus: 401\nURL: [URL]\nRequest body: {"method":"eth_call"}');
   });
 
   it('URL の無い文はそのまま・文字列でない値は文字列にして返す', () => {

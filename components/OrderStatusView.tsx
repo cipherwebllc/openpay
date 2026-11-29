@@ -122,7 +122,9 @@ export function OrderStatusView({ token }: { token: string | null }) {
       }
       // request を待つ間に cleanup が済んでいたら (準備完了・画面を離れた)、いま得た lock をここで解放する。
       // cleanup はもう走らないので、持ったままだと画面が消えなくなる。
-      if (cancelled) {
+      // 取得が 2 つ重なって (最初の request の待ちの間にタブへ戻った) 先の 1 つを持っているときも同じ: cleanup が
+      // 解放するのは sentinel の 1 つだけなので、余分に得た分はここで解放する。
+      if (cancelled || sentinel) {
         void got.release().catch(() => {});
         return;
       }

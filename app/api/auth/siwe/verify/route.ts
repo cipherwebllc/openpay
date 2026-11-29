@@ -4,7 +4,7 @@
 //
 // 署名検証は viem verifySiweMessage に委譲 (EOA はローカル ECDSA recover、スマート
 // アカウントは ERC-6492/1271 を message の chainId 上の public client で検証)。
-import { NextResponse } from 'next/server';
+import { NextResponse, after } from 'next/server';
 import { cookies } from 'next/headers';
 import { rejectCrossOriginWrite } from '@/lib/net/crossOriginWrite';
 import { createPublicClient, isAddressEqual, recoverMessageAddress } from 'viem';
@@ -169,12 +169,19 @@ export async function POST(req: Request): Promise<NextResponse> {
 
   // サインインし直したとき、リクエストに付いていた前のセッションを KV から消す。下で cookie は新しい token に替わるが、
   // 前の token の記録は消さないと TTL (7 日) まで有効なまま残る (写し取られた cookie が、サインインし直した後も使える)。
-  // 新しいセッションは上で発行済み。消せなくてもサインインは成功のまま返す (前の記録は今までどおり TTL で消える):
-  // 付帯の掃除の KV 障害を、成立したサインインの失敗へ波及させない。形の合わない cookie では DEL しない (logout と同じ)。
+  // 掃除は応答の後 (after) に行う: 新しいセッションは上で発行済みで、掃除とその記録の失敗・遅れを、成立した
+  // サインインの応答 (200 と Set-Cookie) へ波及させない。消せなかった記録は今までどおり TTL で消える。
+  // 形の合わない cookie では DEL しない (logout と同じ)。
   const previousToken = (await cookies()).get(sessionCookieName())?.value;
   if (previousToken && isSessionToken(previousToken)) {
-    const del = await kvDel(sessionKey(previousToken));
-    if (!del.ok) logger.warn('siwe.verify.previous_session_not_revoked', { reason: del.reason });
+    after(async () => {
+      try {
+        const del = await kvDel(sessionKey(previousToken));
+        if (!del.ok) logger.warn('siwe.verify.previous_session_not_revoked', { reason: del.reason });
+      } catch {
+        // 応答は済んでいる。掃除と記録の例外を、応答の後の未処理の reject にしない (前の記録は TTL で消える)。
+      }
+    });
   }
 
   const res = NextResponse.json({ ok: true, address: result.address });

@@ -4,10 +4,12 @@
 // 依存ゼロ: 検証の workflow は npm ci をしない (viem を読む check-pimlico-balance.mjs は import できない)。
 export const PIMLICO_BALANCE_HEADER = 'Pimlico EntryPoint deposit 残高:';
 
-// 文の中の URL (http / https で始まり、空白か引用符までの部分) を伏せる。RPC の失敗の文 (viem の error.message) には
+// 文の中の URL (http / https で始まり、次の空白の手前まで) を伏せる。RPC の失敗の文 (viem の error.message) には
 // 呼び先の URL がそのまま入り (`URL: https://…/v2/<API キー>`)、RPC の URL は path・query・ホスト名に API キーを持つことがある。
 // 出力の行き先は Actions のログ (公開リポでは誰でも読める) と通知の webhook (Slack / Discord) なので、どの部分が鍵かを
 // 見分けずに URL ごと伏せる (どのチェーンの失敗かは行の見出しで分かる)。
+// 引用符や括弧では止めない: URL の path・query にはそれらの文字も入れられるので、止めると後ろの鍵が残る。URL に続く
+// 閉じの引用符・句読点も一緒に伏せられるが、伏せすぎは害が無い。
 export function redactUrls(text) {
-  return String(text).replace(/https?:\/\/[^\s"'`<>]+/gi, '[URL]');
+  return String(text).replace(/https?:\/\/\S+/gi, '[URL]');
 }

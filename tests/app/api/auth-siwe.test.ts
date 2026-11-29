@@ -69,6 +69,15 @@ vi.mock('@/lib/relay/relayGuards', () => ({
   checkIpRateLimit: h.checkIpRateLimit,
 }));
 
+// verify が応答の後 (after) に予約した処理。テストが応答を確かめた後に自分で走らせる。
+const post = vi.hoisted(() => ({ afterTasks: [] as Array<() => unknown> }));
+vi.mock('next/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('next/server')>()),
+  after: (task: () => unknown) => {
+    post.afterTasks.push(task);
+  },
+}));
+
 // next/headers cookies() を request-scope 外でも使えるよう stub (cookie 無し状態)。
 vi.mock('next/headers', () => ({
   cookies: async () => ({
@@ -308,22 +317,36 @@ describe('SIWE routes', () => {
     }
 
     beforeEach(() => {
+      post.afterTasks.length = 0;
       h.kvConfigured = true;
       h.kvGet.mockResolvedValue({ ok: true, value: '1' });
       h.kvDel.mockResolvedValue({ ok: true, value: 1 });
       h.kvSet.mockResolvedValue({ ok: true, value: 'OK' });
     });
 
-    it('前の cookie のセッションを KV から消し、新しい token の cookie を出す', async () => {
-      h.cookieToken = SESSION_TOKEN;
-      const res = await login();
+    // 応答の後に予約された処理を走らせる。予約した処理は例外を外へ出さない約束なので、reject したらテストが落ちる。
+    async function runAfterTasks() {
+      for (const task of post.afterTasks.splice(0)) await task();
+    }
+
+    // 成立したサインインの応答: 200・本人のアドレス・新しい token の cookie。
+    async function expectSignedIn(res: Response) {
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ ok: true, address: account.address });
-      expect(h.kvDel.mock.calls.map((c) => c[0])).toEqual([NONCE_KEY, sessionKey(SESSION_TOKEN)]);
-      // 新しいセッションは別の token で、消したのは前のものだけ。
       const newKey = h.kvSet.mock.calls[0][0] as string;
       expect(newKey).not.toBe(sessionKey(SESSION_TOKEN));
       expect(res.headers.get('set-cookie')).toContain(`op_sess=${newKey.slice(sessionKey('').length)}`);
+    }
+
+    it('前の cookie のセッションを、応答の後に KV から消す (応答は新しい token の cookie)', async () => {
+      h.cookieToken = SESSION_TOKEN;
+      const res = await login();
+      await expectSignedIn(res);
+      // 応答までに使う DEL は nonce の消費だけ。前のセッションの掃除は応答の後。
+      expect(h.kvDel.mock.calls.map((c) => c[0])).toEqual([NONCE_KEY]);
+      expect(post.afterTasks).toHaveLength(1);
+      await runAfterTasks();
+      expect(h.kvDel.mock.calls.map((c) => c[0])).toEqual([NONCE_KEY, sessionKey(SESSION_TOKEN)]);
     });
 
     it('前のセッションを消せなくても (KV 障害)、サインインは成功のまま返し、記録に残す', async () => {
@@ -332,10 +355,8 @@ describe('SIWE routes', () => {
         key === NONCE_KEY ? { ok: true, value: 1 } : { ok: false, reason: 'timeout' });
       const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
       try {
-        const res = await login();
-        expect(res.status).toBe(200);
-        expect(await res.json()).toEqual({ ok: true, address: account.address });
-        expect(res.headers.get('set-cookie')).toContain('op_sess=');
+        await expectSignedIn(await login());
+        await runAfterTasks();
         expect(h.kvDel).toHaveBeenCalledWith(sessionKey(SESSION_TOKEN));
         expect(warn).toHaveBeenCalledWith('siwe.verify.previous_session_not_revoked', { reason: 'timeout' });
       } finally {
@@ -343,9 +364,37 @@ describe('SIWE routes', () => {
       }
     });
 
-    it('cookie が無ければ、DEL は nonce の消費だけ', async () => {
+    it('掃除の DEL が例外を出しても、サインインは成功のまま返し、応答の後の処理は例外を外へ出さない', async () => {
+      h.cookieToken = SESSION_TOKEN;
+      h.kvDel.mockImplementation(async (key: string) => {
+        if (key === NONCE_KEY) return { ok: true, value: 1 };
+        throw new Error('kv client crashed');
+      });
+      await expectSignedIn(await login());
+      await expect(runAfterTasks()).resolves.toBeUndefined();
+      expect(h.kvDel).toHaveBeenCalledWith(sessionKey(SESSION_TOKEN));
+    });
+
+    it('掃除の失敗の記録 (warn) が例外を出しても、サインインは成功のまま返し、応答の後の処理は例外を外へ出さない', async () => {
+      h.cookieToken = SESSION_TOKEN;
+      h.kvDel.mockImplementation(async (key: string) =>
+        key === NONCE_KEY ? { ok: true, value: 1 } : { ok: false, reason: 'timeout' });
+      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {
+        throw new Error('logger crashed');
+      });
+      try {
+        await expectSignedIn(await login());
+        await expect(runAfterTasks()).resolves.toBeUndefined();
+        expect(warn).toHaveBeenCalledWith('siwe.verify.previous_session_not_revoked', { reason: 'timeout' });
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('cookie が無ければ、DEL は nonce の消費だけで、応答の後の処理も予約しない', async () => {
       const res = await login();
       expect(res.status).toBe(200);
+      expect(post.afterTasks).toHaveLength(0);
       expect(h.kvDel.mock.calls.map((c) => c[0])).toEqual([NONCE_KEY]);
     });
 
@@ -353,6 +402,7 @@ describe('SIWE routes', () => {
       h.cookieToken = token;
       const res = await login();
       expect(res.status).toBe(200);
+      expect(post.afterTasks).toHaveLength(0);
       expect(h.kvDel.mock.calls.map((c) => c[0])).toEqual([NONCE_KEY]);
     });
 
@@ -361,6 +411,7 @@ describe('SIWE routes', () => {
       const res = await login(stranger);
       expect(res.status).toBe(401);
       expect(res.headers.has('set-cookie')).toBe(false);
+      expect(post.afterTasks).toHaveLength(0);
       expect(h.kvDel).not.toHaveBeenCalledWith(sessionKey(SESSION_TOKEN));
       expect(h.kvSet).not.toHaveBeenCalled();
     });
@@ -373,6 +424,7 @@ describe('SIWE routes', () => {
         const res = await login();
         expect(res.status).toBe(503);
         expect(res.headers.has('set-cookie')).toBe(false);
+        expect(post.afterTasks).toHaveLength(0);
         expect(h.kvDel).not.toHaveBeenCalledWith(sessionKey(SESSION_TOKEN));
       } finally {
         error.mockRestore();

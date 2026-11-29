@@ -174,6 +174,37 @@ describe('/api/order/calls', () => {
       expect(await res.json()).toEqual({ ok: false, error: 'invalid_json' });
     });
 
+    // 上限は生のバイト数で測る。復号した後の長さで測ると、置換文字 (1 byte → 3 byte) で上限以内の本文を断り、
+    // 外した BOM (3 byte) の分だけ上限を超えた本文を受ける。
+    it('不正な UTF-8 を 1 byte 含む 4096 byte の本文は今までどおり受理する', async () => {
+      const enc = new TextEncoder();
+      const head = enc.encode('{"id":"call-1","done":true,"pad":"');
+      const tail = enc.encode('"}');
+      const body = Uint8Array.from([...head, 0xff, ...enc.encode('x'.repeat(CAP - head.length - tail.length - 1)), ...tail]);
+      expect(body.byteLength).toBe(CAP);
+      hold.rows = [JSON.stringify({ id: 'call-1', handle: 'coffee', table: '2', ts: Date.now() })];
+      const res = await POST(raw(body));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, removed: 1 });
+    });
+
+    it('先頭に BOM のある 4097 byte の正常な JSON は 413 (BOM も上限に数える)', async () => {
+      const body = Uint8Array.from([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(sized(CAP - 2))]);
+      expect(body.byteLength).toBe(CAP + 1);
+      hold.rows = [JSON.stringify({ id: 'call-1', handle: 'coffee', table: '2', ts: Date.now() })];
+      const res = await POST(raw(body));
+      expect(res.status).toBe(413);
+      expect(await res.json()).toEqual({ ok: false, error: 'payload_too_large' });
+      expect(hold.rows).toHaveLength(1);
+    });
+
+    it('先頭に BOM のある 4096 byte の正常な JSON は受理する', async () => {
+      const body = Uint8Array.from([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(sized(CAP - 3))]);
+      expect(body.byteLength).toBe(CAP);
+      hold.rows = [JSON.stringify({ id: 'call-1', handle: 'coffee', table: '2', ts: Date.now() })];
+      expect(await (await POST(raw(body))).json()).toEqual({ ok: true, removed: 1 });
+    });
+
     // 上限以内の本文の読み方は req.json() のときと同じ: BOM は外し、不正な UTF-8 は置換文字に読み替えて受理する。
     it('BOM つきの本文・不正な UTF-8 を含む本文への応答は今までどおり', async () => {
       const enc = new TextEncoder();
