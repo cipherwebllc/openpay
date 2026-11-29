@@ -386,6 +386,18 @@ describe('cookie の値と接続元の IP', () => {
     'x-client-ip': IP,
     'CF-Connecting-IPv6': `::ffff:${IP}`,
     'cf-pseudo-ipv4': IP,
+    // OpenPay の手前には無い proxy が接続元の IP を入れる header (Envoy・Azure Front Door・CloudFront)。
+    'x-envoy-external-address': IP,
+    'X-Azure-ClientIP': IP,
+    'x-azure-socketip': IP,
+    'CloudFront-Viewer-Address': `${IP}:46532`,
+  };
+  // cookie の値を運ぶ、cookie のほかの header。Next.js は middleware の Set-Cookie を後段の request の header へ写す
+  // (next-intl が言語を切り替えると NEXT_LOCALE が入る)。
+  const COOKIE_HEADERS = {
+    'Set-Cookie': `NEXT_LOCALE=${COOKIE}; Path=/; SameSite=lax`,
+    'x-middleware-set-cookie': `NEXT_LOCALE=${COOKIE}; Path=/; SameSite=lax`,
+    'X-Middleware-Set-Cookie': `NEXT_LOCALE=${COOKIE}; Path=/; SameSite=lax`,
   };
   // 残す header。x-vercel-ip-country・cf-ipcountry は IP そのものではない位置の header で、落とす範囲に入れていない。
   const KEPT_HEADERS = {
@@ -398,6 +410,13 @@ describe('cookie の値と接続元の IP', () => {
     'cf-ipcountry': 'JP',
     'sec-fetch-user': '?1',
     via: '1.1 vercel',
+    // 落とす語 (external-address・clientip・socketip・viewer-address) の header と同じ所が付ける、IP を持たない header。
+    'x-envoy-internal': 'true',
+    'x-azure-ref': '0zxV+XAAAAAB',
+    'cloudfront-viewer-country': 'JP',
+    'x-amzn-trace-id': 'Root=1-67891233-abcdef012345678912345678',
+    // cookie の値ではない (cookie という語を含む別の header)。
+    'x-cookie-consent-version': '2',
   };
   const IP_TRACE_DATA = {
     'http.request.header.cf_connecting_ip': IP,
@@ -408,9 +427,20 @@ describe('cookie の値と接続元の IP', () => {
     'http.request.header.forwarded': `for=${IP}`,
     'http.request.header.true_client_ip': IP,
     'HTTP.Request.Header.CF_Connecting_IPv6': `::ffff:${IP}`,
+    'http.request.header.x_envoy_external_address': IP,
+    'http.request.header.x_azure_clientip': IP,
+    'http.request.header.x_azure_socketip': IP,
+    'http.request.header.cloudfront_viewer_address': `${IP}:46532`,
   };
-  // SDK は cookie を 1 個ずつの属性にする。秘密と見ない名前 (plain_pref) の値はそのまま入る。
+  // SDK は cookie を 1 個ずつの属性にする。秘密と見ない名前 (plain_pref) の値はそのまま入る。SDK の header の変換は
+  // 向き (request / response) と名前 (cookie / set_cookie) を別々に組むので、4 通りとも作れる。
   const COOKIE_TRACE_DATA = {
+    'http.request.header.set_cookie': COOKIE,
+    'http.request.header.set_cookie.next_locale': COOKIE,
+    'http.response.header.cookie': COOKIE,
+    'http.response.header.cookie.plain_pref': COOKIE,
+    'http.request.header.x_middleware_set_cookie': COOKIE,
+    'HTTP.Response.Header.X_Middleware_Set_Cookie': COOKIE,
     'http.request.header.cookie': COOKIE,
     'http.request.header.cookie.__host_op_sess': COOKIE,
     'http.request.header.cookie.plain_pref': COOKIE,
@@ -423,6 +453,8 @@ describe('cookie の値と接続元の IP', () => {
     'http.request.header.accept': '*/*',
     'http.request.header.content_type': 'application/json',
     'http.request.header.x_vercel_ip_country': 'JP',
+    'http.request.header.x_envoy_internal': 'true',
+    'http.request.header.cloudfront_viewer_country': 'JP',
     // cookie で始まる別の header (cookie の属性ではない)。
     'http.request.header.cookie_consent_version': '2',
     'http.method': 'POST',
@@ -435,7 +467,7 @@ describe('cookie の値と接続元の IP', () => {
         method: 'POST',
         url: 'https://open-pay.jp/api/x',
         cookies: { '__Host-op_sess': COOKIE, plain_pref: COOKIE },
-        headers: { ...IP_HEADERS, ...KEPT_HEADERS, Cookie: `__Host-op_sess=${COOKIE}` },
+        headers: { ...IP_HEADERS, ...COOKIE_HEADERS, ...KEPT_HEADERS, Cookie: `__Host-op_sess=${COOKIE}` },
       },
       user: { id: 'user-1', ip_address: IP },
       contexts: { trace: { trace_id: 't', span_id: 's', data: { ...IP_TRACE_DATA, ...COOKIE_TRACE_DATA, ...KEPT_TRACE_DATA } } },
@@ -461,7 +493,7 @@ describe('cookie の値と接続元の IP', () => {
       request: {
         method: 'POST',
         cookies: { '__Host-op_sess': COOKIE },
-        headers: { ...IP_HEADERS, ...KEPT_HEADERS, cookie: `__Host-op_sess=${COOKIE}` },
+        headers: { ...IP_HEADERS, ...COOKIE_HEADERS, ...KEPT_HEADERS, cookie: `__Host-op_sess=${COOKIE}` },
       },
       user: { ip_address: IP },
       contexts: { trace: { trace_id: 't', span_id: 's', op: 'http.server', data: { ...IP_TRACE_DATA, ...COOKIE_TRACE_DATA, ...KEPT_TRACE_DATA } } },
@@ -473,6 +505,34 @@ describe('cookie の値と接続元の IP', () => {
     expect(event.contexts?.trace?.data).toEqual(KEPT_TRACE_DATA);
     expect(event.spans?.[0].data).toEqual(KEPT_TRACE_DATA);
     expect(JSON.stringify(event)).not.toContain(COOKIE);
+    expect(JSON.stringify(event)).not.toContain(IP);
+  });
+
+  // SDK の受信 HTTP の計測が付ける属性 (@sentry/node-core の httpServerSpansIntegration・@sentry/core の
+  // http/server-subscription)。今は disableIncomingRequestSpans: true で作られない。net.peer.ip は外向きの request の span
+  // にも付き (@sentry/core の http/get-outgoing-span-data・接続先の IP)、そちらは残す。
+  it('受けた request の span の http.client_ip と net.peer.ip を落とし、外向きの span の接続先 (net.peer.ip・network.peer.address) は残す', () => {
+    const UPSTREAM = '198.51.100.20';
+    const incoming = { 'http.client_ip': IP, 'net.peer.ip': IP, 'net.peer.port': 51234, 'net.host.ip': '10.0.0.5', 'http.method': 'GET' };
+    const outgoing = { 'otel.kind': 'CLIENT', 'net.peer.ip': UPSTREAM, 'network.peer.address': UPSTREAM, 'http.method': 'POST' };
+    const event = scrubSentryServerTransaction({
+      type: 'transaction',
+      transaction: 'GET /api/x',
+      // root は op で、子は otel.kind で、受けた request の span だと分かる (SDK は両方を付ける)。
+      contexts: { trace: { trace_id: 't', span_id: 's', op: 'http.server', data: { ...incoming } } },
+      spans: [
+        { span_id: 'a', trace_id: 't', start_timestamp: 0, data: { ...incoming, 'otel.kind': 'SERVER' } },
+        { span_id: 'b', trace_id: 't', start_timestamp: 0, op: 'http.client', data: { ...outgoing } },
+        // 向きが分からない span: 接続元と決まっている http.client_ip だけを落とす。
+        { span_id: 'c', trace_id: 't', start_timestamp: 0, data: { 'http.client_ip': IP, 'net.peer.ip': UPSTREAM } },
+      ],
+    } as Parameters<typeof scrubSentryServerTransaction>[0])!;
+
+    const kept = { 'net.peer.port': 51234, 'net.host.ip': '10.0.0.5', 'http.method': 'GET' };
+    expect(event.contexts?.trace?.data).toEqual(kept);
+    expect(event.spans?.[0].data).toEqual({ ...kept, 'otel.kind': 'SERVER' });
+    expect(event.spans?.[1].data).toEqual(outgoing);
+    expect(event.spans?.[2].data).toEqual({ 'net.peer.ip': UPSTREAM });
     expect(JSON.stringify(event)).not.toContain(IP);
   });
 

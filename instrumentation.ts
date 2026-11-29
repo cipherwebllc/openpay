@@ -12,14 +12,16 @@ import {
 // 書いていた間は、cookie の値 (サインインのセッション) と接続元の IP が event と transaction に載っていた。
 // なので、採らない項目を全部ここに書く。型を付けるのは、名前の書き違いを typecheck で落とすため
 // (Sentry.init へ spread で渡す object は、余分な名前を検査されない)。
-// 書いていない項目は SDK の既定のまま: graphQL (GraphQL の integration を使っていない)・stackFrameVariables
+// 書いていない項目は SDK の既定のまま: graphQL (document・variables とも採る設定のまま。Node では Graphql の integration が
+// 既定で登録されるが、この repo に GraphQL を実行する所が無いので、計測される対象が無い)・stackFrameVariables
 // (includeLocalVariables を渡していないので採られない)・frameContextLines (stack の前後の source の行数)。
 const sentryDataCollection: DataCollection = {
   // 接続元の IP を user.ip_address に入れない。request.headers からは、SDK が IP を読む header (x-forwarded-for・
-  // cf-connecting-ip など 12 個) だけを SDK が外す。それ以外 (x-vercel-proxied-for・cf-connecting-ipv6) を
-  // request.headers から外す設定は SDK に無く、scrubber (scrubSentryServerEvent) だけが落とす。
+  // cf-connecting-ip など 12 個) だけを SDK が外す。それ以外 (x-vercel-proxied-for・cf-connecting-ipv6・
+  // x-envoy-external-address など) を request.headers から外す設定は SDK に無く、scrubber (scrubSentryServerEvent) だけが落とす。
   userInfo: false,
-  // cookie を request.cookies・request.headers.cookie・span の属性に入れない。
+  // cookie を request.cookies・request.headers.cookie・span の属性に入れない。Next.js が middleware の Set-Cookie を写した
+  // header (x-middleware-set-cookie・set-cookie) は、この設定では request.headers から外れず、scrubber だけが落とす。
   cookies: false,
   // span の属性 (http.request.header.*) の、接続元の IP を運ぶ header の値を伏せる (語と範囲は lib/telemetryRedaction.ts)。
   // この設定が効くのは span の属性だけで、request.headers には効かない。

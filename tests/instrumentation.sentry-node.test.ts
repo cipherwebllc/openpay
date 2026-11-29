@@ -50,8 +50,13 @@ import * as Sentry from '@sentry/nextjs';
 import { getClient, httpHeadersToSpanAttributes } from '@sentry/core';
 
 const COOKIE = 'siwe-session-cookie-value-must-not-leak';
+// middleware が設定した cookie の値 (next-intl が言語を切り替えたときの NEXT_LOCALE)。Next.js はこれを後段の request の
+// header (x-middleware-set-cookie・set-cookie) へ写す。
+const MIDDLEWARE_COOKIE = 'middleware-set-cookie-value-must-not-leak';
+const MIDDLEWARE_SET_COOKIE = `NEXT_LOCALE=${MIDDLEWARE_COOKIE}; Path=/; SameSite=lax`;
+const COOKIE_HEADER_NAMES = ['cookie', 'set-cookie', 'x-middleware-set-cookie'];
 const IP = '203.0.113.9';
-// SDK が IP を読む header (x-forwarded-for など) と、SDK の一覧に無い header (x-vercel-proxied-for・cf-connecting-ipv6)。
+// SDK が IP を読む header (x-forwarded-for など) と、SDK の一覧に無い header。
 const IP_HEADERS = {
   'cf-connecting-ip': IP,
   'X-Forwarded-For': `${IP}, 10.0.0.1`,
@@ -61,7 +66,10 @@ const IP_HEADERS = {
   forwarded: `for=${IP};proto=https`,
   'True-Client-IP': IP,
   'CF-Connecting-IPv6': `::ffff:${IP}`,
+  'x-envoy-external-address': IP,
 };
+// SDK が IP を読まない header。SDK は request.headers からこれを外さない (外す設定も無い) ので、落とすのは scrubber だけ。
+const IP_HEADERS_SDK_KEEPS = ['cf-connecting-ipv6', 'x-envoy-external-address', 'x-vercel-proxied-for'];
 
 type SentEvent = Event & { type?: string };
 
@@ -85,6 +93,9 @@ describe('本物の Sentry の SDK を通した、受けた request の cookie �
     await register();
 
     server = http.createServer((req, res) => {
+      // Next.js の resolve-routes.js と同じ: middleware の応答の Set-Cookie を後段の req.headers へ写す (1 個なら文字列)。
+      // x-middleware-set-cookie は、下の request が header として送る (受けた時点の header にも載せるため)。
+      (req.headers as Record<string, string>)['set-cookie'] = MIDDLEWARE_SET_COOKIE;
       // Next.js の root span の代わり。@sentry/nextjs は受けた request の header を root span の属性にする
       // (common/utils/addHeadersAsAttributes.js と同じ呼び方)。
       Sentry.startSpan({ name: 'GET /api/x', op: 'http.server', forceTransaction: true }, (span) => {
@@ -99,7 +110,14 @@ describe('本物の Sentry の SDK を通した、受けた request の cookie �
       );
       res.end('ok');
     });
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    // 起動の失敗 (listen EPERM など) は、その error でここを落とす (hook の timeout まで待たせない)。
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => {
+        server.off('error', reject);
+        resolve();
+      });
+    });
     const { port } = server.address() as AddressInfo;
     await new Promise<void>((resolve, reject) => {
       const request = http.request(
@@ -110,6 +128,7 @@ describe('本物の Sentry の SDK を通した、受けた request の cookie �
           headers: {
             ...IP_HEADERS,
             cookie: `__Host-op_sess=${COOKIE}; plain_pref=${COOKIE}`,
+            'x-middleware-set-cookie': MIDDLEWARE_SET_COOKIE,
             'user-agent': 'sentry-pii-test/1',
             'content-type': 'application/json',
             accept: '*/*',
@@ -123,12 +142,14 @@ describe('本物の Sentry の SDK を通した、受けた request の cookie �
       request.on('error', reject);
       request.end();
     });
-    await Sentry.flush(5000);
+    // 送信待ちが時間内に終わらなかったら、ここで落とす (起動の失敗と見分ける)。
+    expect(await Sentry.flush(5000), 'Sentry.flush が 5 秒以内に終わらなかった').toBe(true);
   });
 
   afterAll(async () => {
     await Sentry.close();
-    await new Promise((resolve) => server.close(resolve));
+    // 起動に失敗したときに、ここの error で元の失敗を隠さない。
+    if (server?.listening) await new Promise((resolve) => server.close(resolve));
     errorSpy.mockRestore();
     vi.unstubAllEnvs();
   });
@@ -164,13 +185,19 @@ describe('本物の Sentry の SDK を通した、受けた request の cookie �
       expect(event.request?.cookies).toBeUndefined();
       expect(Object.keys(event.request?.headers ?? {}).map((name) => name.toLowerCase())).not.toContain('cookie');
       expect(event.user?.ip_address).toBeUndefined();
-      // span の属性: IP の header は名前だけ残り、値は SDK が伏せる。cookie の属性は作られない。
+      // span の属性: IP の header は名前だけ残り、値は SDK が伏せる。cookie と set-cookie の属性は作られず、
+      // x-middleware-set-cookie の値は SDK が伏せる。
       const traceData = event.contexts?.trace?.data ?? {};
-      expect(Object.keys(traceData).filter((key) => key.includes('cookie'))).toEqual([]);
+      expect(Object.keys(traceData).filter((key) => /\.header\.(?:cookie|set_cookie)(?:\.|$)/.test(key))).toEqual([]);
       expect(JSON.stringify(traceData)).not.toContain(IP);
-      // request.headers: SDK が外すのは、SDK が IP を読む header だけ。SDK の一覧に無い 2 つは残る (二段目が落とす)。
-      const withIp = Object.entries(event.request?.headers ?? {}).filter(([, value]) => value.includes(IP)).map(([name]) => name);
-      expect(withIp.sort()).toEqual(['cf-connecting-ipv6', 'x-vercel-proxied-for']);
+      expect(JSON.stringify(traceData)).not.toContain(MIDDLEWARE_COOKIE);
+      // request.headers: SDK が外すのは、SDK が IP を読む header と cookie だけ。ここに生の IP や middleware の cookie の値が
+      // 残っていても、SDK が外さないと分かっている header に限る (二段目が落とす)。SDK が先に消すようになっても落ちない。
+      const headers = Object.entries(event.request?.headers ?? {});
+      for (const [name, value] of headers) {
+        if (value.includes(IP)) expect(IP_HEADERS_SDK_KEEPS).toContain(name.toLowerCase());
+        if (value.includes(MIDDLEWARE_COOKIE)) expect(['set-cookie', 'x-middleware-set-cookie']).toContain(name.toLowerCase());
+      }
     }
     const transaction = (seen.beforeScrub as SentEvent[]).find((event) => event.type === 'transaction')!;
     expect(transaction.contexts?.trace?.data).toMatchObject({
@@ -179,11 +206,13 @@ describe('本物の Sentry の SDK を通した、受けた request の cookie �
       'http.request.header.x_vercel_proxied_for': '[Filtered]',
       'http.request.header.forwarded': '[Filtered]',
       'http.request.header.cf_connecting_ipv6': '[Filtered]',
+      'http.request.header.x_envoy_external_address': '[Filtered]',
     });
   });
 
   it('送信の中身 (二段目の scrubber まで): cookie の値も接続元の IP も、どの欄にも残らない', () => {
     expect(JSON.stringify(seen.envelopes)).not.toContain(COOKIE);
+    expect(JSON.stringify(seen.envelopes)).not.toContain(MIDDLEWARE_COOKIE);
     expect(JSON.stringify(seen.envelopes)).not.toContain(IP);
     for (const event of sentEvents()) {
       expect(event.request?.cookies).toBeUndefined();
@@ -192,7 +221,7 @@ describe('本物の Sentry の SDK を通した、受けた request の cookie �
         ...Object.keys(event.request?.headers ?? {}),
         ...Object.keys(event.contexts?.trace?.data ?? {}),
       ].map((name) => name.toLowerCase().replace(/_/g, '-'));
-      for (const header of Object.keys(IP_HEADERS)) {
+      for (const header of [...Object.keys(IP_HEADERS), ...COOKIE_HEADER_NAMES]) {
         expect(names.filter((name) => name.endsWith(header.toLowerCase()))).toEqual([]);
       }
     }

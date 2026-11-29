@@ -202,19 +202,31 @@ const SECRET_TRACE_HEADER_KEYS = new Set(
 
 // 接続元の IP を運ぶ header。名前 (小文字) がこの語のどれかを含めば落とす。部分一致にしているのは、一段目
 // (instrumentation.ts の dataCollection.httpHeaders の deny・SDK は語を部分一致で比べる) と二段目 (下の scrubber) を
-// 同じ規則にするため。語は、SDK が IP を読む header (@sentry/core の vendor/getIpAddress.js の ipHeaderNames) と、
-// Vercel・Cloudflare が request に付ける header を全部拾う最小の組にした:
-//   forwarded     … forwarded (RFC 7239・Vercel が for=<IP> を入れる)・x-forwarded-for・x-forwarded・forwarded-for・
-//                   x-vercel-forwarded-for。IP を持たない x-forwarded-host・-proto・-port も一緒に落ちる (単体の
-//                   forwarded を部分一致で拾える語がほかに無い・host は host の header と request.url に残る)。
-//   proxied-for   … x-vercel-proxied-for
-//   client-ip     … x-client-ip・true-client-ip・fly-client-ip・fastly-client-ip・x-cluster-client-ip
-//   real-ip       … x-real-ip
-//   connecting-ip … cf-connecting-ip・cf-connecting-ipv6
-//   pseudo-ip     … cf-pseudo-ipv4
+// 同じ規則にするため。上の 6 語で、SDK が IP を読む header (@sentry/core の vendor/getIpAddress.js の ipHeaderNames の
+// 12 個) と、Vercel・Cloudflare が request に付ける header を全部拾う:
+//   forwarded        … forwarded (RFC 7239・Vercel が for=<IP> を入れる)・x-forwarded-for・x-forwarded・forwarded-for・
+//                      x-vercel-forwarded-for・x-original-forwarded-for。IP を持たない x-forwarded-host・-proto・-port も
+//                      一緒に落ちる (単体の forwarded を部分一致で拾える語がほかに無い・host は host の header と
+//                      request.url に残る)。
+//   proxied-for      … x-vercel-proxied-for
+//   client-ip        … x-client-ip・true-client-ip・fly-client-ip・fastly-client-ip・x-cluster-client-ip
+//   real-ip          … x-real-ip
+//   connecting-ip    … cf-connecting-ip・cf-connecting-ipv6
+//   pseudo-ip        … cf-pseudo-ipv4
+// 下の 4 語は、OpenPay の手前には無い proxy が接続元の IP を入れる header (接続元やその手前の proxy が付けてきたときの分)。
+// どれも各社の文書で、値が接続元の IP だと確かめた:
+//   external-address … x-envoy-external-address (Envoy・信頼できる接続元のアドレス)
+//   clientip         … x-azure-clientip (Azure Front Door・接続元の IP)
+//   socketip         … x-azure-socketip (Azure Front Door・TCP の接続元の IP)
+//   viewer-address   … cloudfront-viewer-address (CloudFront・接続元の IP と port)
+// どの語も、同じ所が付ける IP を持たない header には当たらない (x-envoy-internal・x-azure-ref・cloudfront-viewer-country・
+// x-amzn-trace-id は残る・tests/lib/telemetryRedaction.test.ts の KEPT_HEADERS)。
 // SDK の既定の語 (PII_HEADER_SNIPPETS) の `-ip`・`remote-`・`via`・`-user` は使わない。`-ip` は IP そのものではない
 // 位置の header (x-vercel-ip-country・cf-ipcountry など) を、`via`・`-user` は IP と関係のない header (sec-fetch-user
-// など) を落とす。`remote-` に当たる header (remote-addr) は Vercel・Cloudflare が付けない。
+// など) を落とす。
+// 拾っていない header (値が接続元の IP だという根拠を確かめられなかった): x-appengine-user-ip (Google の文書は名前を
+// 「内部用」と挙げるだけで値を書いていない)・x-nf-client-connection-ip (Netlify の文書に見つからなかった)・x-amzn-*
+// (接続元の IP を持つ header を AWS の文書に見つけられなかった)・remote-addr (header として付ける proxy を確かめていない)。
 export const CLIENT_IP_HEADER_SNIPPETS: readonly string[] = [
   'forwarded',
   'proxied-for',
@@ -222,6 +234,10 @@ export const CLIENT_IP_HEADER_SNIPPETS: readonly string[] = [
   'real-ip',
   'connecting-ip',
   'pseudo-ip',
+  'external-address',
+  'clientip',
+  'socketip',
+  'viewer-address',
 ];
 
 function isClientIpHeader(lowerName: string): boolean {
@@ -237,16 +253,27 @@ function isClientIpTraceKey(lowerKey: string): boolean {
   );
 }
 
-// SDK は cookie を 1 個ずつの属性にもする (http.request.header.cookie.<cookie の名前>・応答の Set-Cookie は
-// http.response.header.set_cookie.<名前>)。名前で伏せるのは SDK が秘密と見た cookie だけで、ほかは値がそのまま入る。
-// cookie の値 (サインインのセッション) を第三者 (Sentry) へ波及させないよう、名前を問わず落とす。
-const COOKIE_TRACE_KEY_RE = /^http\.(?:request\.header\.cookie|response\.header\.set_cookie)(?:\.|$)/;
+// cookie の値を運ぶ header (名前は小文字)。cookie のほかに、応答の Set-Cookie と、Next.js が middleware の Set-Cookie を
+// 後段の request の header へ写したもの (x-middleware-set-cookie・next/dist/server/lib/router-utils/resolve-routes.js。
+// middleware の応答の set-cookie もそのまま req.headers へ写る) がある。next-intl が言語を切り替えると
+// `NEXT_LOCALE=…` がここに入る。SDK の cookies: false が request.headers から外すのは cookie だけで、この 2 つを
+// request.headers から外す設定は SDK に無い。cookie の値を名前を問わず第三者 (Sentry) へ波及させないよう、ここで落とす
+// (request.headers の cookie は上の SECRET_HEADER_NAMES が落とす・ここでは span の属性の形を作るために並べる)。
+const COOKIE_HEADER_NAMES = new Set(['cookie', 'set-cookie', 'x-middleware-set-cookie']);
+
+// span の属性の形。SDK の header の変換 (@sentry/core の utils/request.js の httpHeadersToSpanAttributes) は、向き
+// (request / response) と header の名前を別々に組むので、request 側の set_cookie も response 側の cookie も作れる。
+// cookie と set-cookie は 1 個ずつの属性 (….cookie.<cookie の名前>) にもなり、名前で伏せられるのは SDK が秘密と見た
+// cookie だけで、ほかは値がそのまま入る。向きと形を問わず落とす。
+const COOKIE_TRACE_KEY_RE = new RegExp(
+  `^http\\.(?:request|response)\\.header\\.(?:${[...COOKIE_HEADER_NAMES].map((name) => name.replace(/-/g, '_')).join('|')})(?:\\.|$)`,
+);
 
 function scrubRefererHeaders(headers: Record<string, string> | undefined): void {
   if (!headers) return;
   for (const key of Object.keys(headers)) {
     const lower = key.toLowerCase();
-    if (SECRET_HEADER_NAMES.has(lower) || isClientIpHeader(lower)) delete headers[key];
+    if (SECRET_HEADER_NAMES.has(lower) || COOKIE_HEADER_NAMES.has(lower) || isClientIpHeader(lower)) delete headers[key];
   }
   for (const [key, value] of Object.entries(headers)) {
     if (REFERER_HEADER_NAMES.has(key.toLowerCase()) || key.toLowerCase() === 'location') {
@@ -255,9 +282,18 @@ function scrubRefererHeaders(headers: Record<string, string> | undefined): void 
   }
 }
 
-function scrubServerTraceData(data: Record<string, unknown> | undefined): void {
+function scrubServerTraceData(span: TraceSpan | undefined): void {
+  const data = span?.data;
   if (!data) return;
   delete data['url.query'];
+  // SDK の受信 HTTP の計測 (@sentry/node-core の httpServerSpansIntegration・@sentry/core の http/server-subscription) は、
+  // 受けた request の span に接続元の IP を http.client_ip (x-forwarded-for の先頭) と net.peer.ip (socket の相手) で
+  // 付ける。今は instrumentation.ts の disableIncomingRequestSpans: true で作られないが、その設定が外れたときに接続元の IP が
+  // 第三者 (Sentry) へ波及しないよう落とす。net.peer.ip は外向きの request の span にも付き (そちらは接続先の IP)、
+  // 障害の調査に使うので、受けた request の span (op が http.server・otel.kind が SERVER) だけで落とす。
+  // network.peer.address は SDK が外向きの span にしか付けないので触らない。
+  delete data['http.client_ip'];
+  if (span.op === 'http.server' || data['otel.kind'] === 'SERVER') delete data['net.peer.ip'];
   // 受けた request の本文 (http.request.body.*) を span に持たせない (下の scrubSentryServerEvent の request.data と同じ理由)。
   for (const key of Object.keys(data)) {
     const lower = key.toLowerCase();
@@ -364,12 +400,13 @@ export function scrubSentryServerEvent<T extends Event>(event: T): T | null {
     }
     // 接続元の IP を第三者 (Sentry) へ波及させない。SDK は IP の header から読んだ値を user.ip_address に入れる
     // (一段目は instrumentation.ts の dataCollection.userInfo: false・ここは二段目)。IP の header そのものは
-    // scrubRefererHeaders と scrubServerTraceData が落とす。request.headers の x-vercel-proxied-for・cf-connecting-ipv6 は
-    // SDK の設定では外せないので、落とすのは scrubRefererHeaders だけ。user のほかの欄 (id など) は触らない。
+    // scrubRefererHeaders と scrubServerTraceData が落とす。request.headers のうち SDK が IP を読まない header
+    // (x-vercel-proxied-for・cf-connecting-ipv6・x-envoy-external-address など) は SDK の設定では外せないので、落とすのは
+    // scrubRefererHeaders だけ。user のほかの欄 (id など) は触らない。
     if (event.user) delete event.user.ip_address;
-    scrubServerTraceData(event.contexts?.trace?.data);
+    scrubServerTraceData(event.contexts?.trace);
     for (const span of event.spans ?? []) {
-      scrubServerTraceData(span.data);
+      scrubServerTraceData(span);
     }
     const nextjs = event.contexts?.nextjs;
     if (nextjs && typeof nextjs.request_path === 'string') {

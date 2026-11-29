@@ -61,7 +61,20 @@ describe('server instrumentation telemetry hooks', () => {
         userInfo: false,
         cookies: false,
         // 接続元の IP を運ぶ header の語 (lib/telemetryRedaction.ts の CLIENT_IP_HEADER_SNIPPETS と同じ並び)。
-        httpHeaders: { deny: ['forwarded', 'proxied-for', 'client-ip', 'real-ip', 'connecting-ip', 'pseudo-ip'] },
+        httpHeaders: {
+          deny: [
+            'forwarded',
+            'proxied-for',
+            'client-ip',
+            'real-ip',
+            'connecting-ip',
+            'pseudo-ip',
+            'external-address',
+            'clientip',
+            'socketip',
+            'viewer-address',
+          ],
+        },
         httpBodies: [],
         urlQueryParams: false,
         genAI: { inputs: false, outputs: false },
