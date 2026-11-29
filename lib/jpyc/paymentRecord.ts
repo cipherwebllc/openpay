@@ -87,8 +87,16 @@ export async function readJpycPaymentRecord(slug: JpycChainSlug, txHash: Hex) {
     let finality = tagFinality;
     if (tagFinality.finalized === true && canonicalRead) {
       const canonical = await within(canonicalRead, CANONICAL_WAIT_MS);
-      if (canonical !== true) finality = { ...tagFinality, finalized: canonical === false ? false : null };
+      // 確定の高さに届いていて、同じ高さの今の正規のブロックが別の hash と読めた = この receipt は組み替えで外れた
+      // ブロックのもの。今のチェーンには無い取引なので、未採掘と同じ not_found で返す。記録を返すと、呼び出し側
+      // (支払い証明) が正規でないブロックの receipt に課金して署名する。分からない (null) ときは今までどおり
+      // finalized: null の記録を返し、待ちも読み取りも足さない。
+      if (canonical === false) return { kind: 'not_found' } as const;
+      if (canonical !== true) finality = { ...tagFinality, finalized: null };
     }
+    // 遅れた node が返す latest は receipt の高さより低いことがある。確認数は 0 以上の整数の文字列 (スキーマ) なので、
+    // 負の値を応答に出さない。
+    const confirmations = latest < receipt.blockNumber ? 0n : latest - receipt.blockNumber + 1n;
     return {
       kind: 'ok',
       record: {
@@ -96,7 +104,7 @@ export async function readJpycPaymentRecord(slug: JpycChainSlug, txHash: Hex) {
         blockNumber: receipt.blockNumber.toString(), blockHash: receipt.blockHash,
         blockTimestamp: new Date(Number(block.timestamp) * 1000).toISOString(),
         txStatus: 'success', from: receipt.from, to: receipt.to,
-        confirmations: (latest - receipt.blockNumber + 1n).toString(), finality,
+        confirmations: confirmations.toString(), finality,
         token: { symbol: 'JPYC', decimals: 18, contract: deployment.address },
         transfers,
         totals: { count: transfers.length, valueJpyc: formatUnits(logs.reduce((sum, log) => sum + log.args.value, 0n), 18) },

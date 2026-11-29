@@ -46,6 +46,12 @@ function receipt(status = 'success', logs = [log(10n ** 18n, 2), log(5n * 10n **
 function onlyVerify() {
   expect(mocks.fetch.mock.calls.map(([url]) => String(url))).toEqual([FAC + '/verify']);
 }
+// 証明の署名の回数を数える (署名鍵は lib/x402/receipt の共有の account・route と同じ module instance)。
+async function spyOnAttestationSigning() {
+  const account = (await import('@/lib/x402/receipt')).receiptSigningAccount();
+  if (!account) throw new Error('signing account is not configured');
+  return vi.spyOn(account, 'signTypedData');
+}
 beforeEach(async () => {
   vi.resetModules(); vi.resetAllMocks();
   vi.stubEnv('NEXT_PUBLIC_NETWORK_ENV', 'mainnet');
@@ -177,19 +183,69 @@ describe('JPYC attestation gate and RPC record', () => {
     expect(result.kind).toBe('ok');
     if (result.kind === 'ok') expect(result.record.finality).toEqual({ finalized: ['kaia', 'avalanche'].includes(slug) ? true : null, method: 'confirmations' });
   });
-  // 2026-11-25 外部レビュー #8: 確定の高さに届いていても、receipt のブロックが今の正規のブロックでなければ確定ではない。
-  it('receipt の高さの今の正規のブロックが別の hash (組み替えで外れた) なら finalized: false', async () => {
+  // 確定の高さに届いていて、receipt のブロックが今の正規のブロックでないと読めたら、今のチェーンには無い取引として返す
+  // (未採掘と同じ 404・課金も署名もしない)。以前は finalized: false をつけて署名し、課金していた。
+  it.each([1, 2] as const)('v%i: receipt の高さの今の正規のブロックが別の hash (組み替えで外れた) なら 404 tx_not_found (署名しない・settle しない)', async (version) => {
     // 確定のブロック (高さ 105) は別の hash・receipt の hash で読むブロックは BLOCK_HASH・高さ 100 の今の正規のブロックは別の hash。
     mocks.block.mockImplementation(async ({ blockTag, blockNumber }) => ({
       number: blockTag ? 105n : 100n,
       hash: blockTag ? `0x${'ef'.repeat(32)}` : blockNumber === 100n ? `0x${'cd'.repeat(32)}` : BLOCK_HASH,
       timestamp: 1_750_000_000n,
     }));
+    const sign = await spyOnAttestationSigning();
+    const res = await route.GET(request(undefined, version));
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ ok: false, error: 'tx_not_found' });
+    expect(sign).not.toHaveBeenCalled();
+    onlyVerify();
+  });
+  it('組み替えで外れたと読めた receipt は記録を作らない (not_found)・同じ hash なら記録を作る', async () => {
+    const { readJpycPaymentRecord } = await import('@/lib/jpyc/paymentRecord');
+    mocks.block.mockImplementation(async ({ blockTag, blockNumber }) => ({
+      number: blockTag ? 105n : 100n, hash: blockNumber === 100n ? `0x${'cd'.repeat(32)}` : BLOCK_HASH, timestamp: 1_750_000_000n,
+    }));
+    expect(await readJpycPaymentRecord('polygon', TX)).toEqual({ kind: 'not_found' });
+    // 大文字と小文字だけ違う hash は同じブロック。
+    mocks.block.mockImplementation(async ({ blockTag, blockNumber }) => ({
+      number: blockTag ? 105n : 100n, hash: blockNumber === 100n ? BLOCK_HASH.toUpperCase().replace('0X', '0x') : BLOCK_HASH, timestamp: 1_750_000_000n,
+    }));
+    const same = await readJpycPaymentRecord('polygon', TX);
+    expect(same.kind === 'ok' && same.record.finality).toEqual({ finalized: true, method: 'finalized-tag', finalizedBlock: '105' });
+  });
+  // 受け入れる限界: 確定の高さに届く前は、同じ高さの hash が違っても「外れた」とは決めない (今までどおり署名して課金する)。
+  it('確定の高さに届いていなければ、hash が違っても今までどおり finalized: false で署名する', async () => {
+    mocks.block.mockImplementation(async ({ blockTag, blockNumber }) => ({
+      number: blockTag ? 99n : 100n, hash: blockNumber === 100n ? `0x${'cd'.repeat(32)}` : BLOCK_HASH, timestamp: 1_750_000_000n,
+    }));
+    const sign = await spyOnAttestationSigning();
     const res = await route.GET(request());
     const body = await res.json();
     expect(res.status).toBe(200);
     expect(validate(body), JSON.stringify(validate.errors)).toBe(true);
-    expect(body.finality).toEqual({ finalized: false, method: 'finalized-tag', finalizedBlock: '105' });
+    expect(body.finality).toEqual({ finalized: false, method: 'finalized-tag', finalizedBlock: '99' });
+    expect(sign).toHaveBeenCalledOnce();
+    expect(mocks.fetch.mock.calls.map(([url]) => String(url))).toEqual([FAC + '/verify', FAC + '/settle']);
+  });
+  // finalized タグを使わないチェーン (Kaia・Avalanche) は正規のブロックを読まないので、この判定の対象外。
+  it.each(['kaia', 'avalanche'] as const)('%s は同じ高さの hash が違っても記録を作る (正規のブロックを読まない)', async (slug) => {
+    const live = await import('@/lib/jpyc/live');
+    token = live.deploymentFor(slug).address; mocks.receipt.mockResolvedValue(receipt());
+    mocks.block.mockImplementation(async ({ blockTag, blockNumber }) => ({
+      number: blockTag ? 105n : 100n, hash: blockNumber === 100n ? `0x${'cd'.repeat(32)}` : BLOCK_HASH, timestamp: 1_750_000_000n,
+    }));
+    const { readJpycPaymentRecord } = await import('@/lib/jpyc/paymentRecord');
+    const result = await readJpycPaymentRecord(slug, TX);
+    expect(result.kind === 'ok' && result.record.finality).toEqual({ finalized: true, method: 'confirmations' });
+    expect(mocks.block).not.toHaveBeenCalledWith({ blockNumber: 100n });
+  });
+  // 遅れた node が返す latest は receipt の高さ (100) より低いことがある。確認数は負にしない (スキーマは 0 以上)。
+  it.each([[98n, '0'], [99n, '0'], [100n, '1'], [110n, '11']] as const)('latest %s のとき confirmations は %s', async (latest, confirmations) => {
+    mocks.latest.mockResolvedValue(latest);
+    const res = await route.GET(request());
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(validate(body), JSON.stringify(validate.errors)).toBe(true);
+    expect(body.confirmations).toBe(confirmations);
   });
   it.each([
     ['読めない', () => { throw new Error('block not found'); }],
