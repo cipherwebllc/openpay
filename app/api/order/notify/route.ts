@@ -515,7 +515,8 @@ export async function POST(req: Request): Promise<NextResponse> {
     //   - receipt に対象の token の AuthorizationUsed が 2 つ以上ある
     //   - KV がある (KV の無い環境は鍵を取らず保存もしない。今までの道のまま)
     // どれかが欠ける注文 (AuthorizationUsed が 1 つの普通の注文を含む) は multi の分岐に 1 つも入らない =
-    // 応答・鍵・順番・KV の読み書きは今までと同じ。
+    // 応答・鍵・順番・KV の読み書きは今までと同じ。前へ動くのは KV も RPC も読まない binding の計算だけで、
+    // それも AuthorizationUsed が 2 つ以上の receipt で、柵が reserved のときと 30 分の窓を過ぎたときに限る。
     const receiptHasMultipleAuthorizations = () =>
       !!result.receiptLogs && receiptAuthorizations(result.receiptLogs, deployment.address).length > 1;
     const computeBinding = () => verifyOrderBinding({
@@ -532,14 +533,16 @@ export async function POST(req: Request): Promise<NextResponse> {
     // 保存済みなのにお客様の画面に失敗が出る。その波及を断つため、保存済みと確かめられたときだけ true を返す。
     // 確かめられないとき (bind が無い・AuthorizationUsed が 1 つ・multi でない・柵や鍵が読めない・この支払いにエージェントの予約が
     // ある・鍵が done でない) は false = 今までと同じ tx_too_old。true でも新しく保存はしない。
+    // KV を読むのは multi と分かった後だけ: bind が無い・bind が合わない・multi でない通知は、KV を 1 回も読まずに
+    // false を返す (今までの tx_too_old と同じ KV の読み書き)。
     const staleMultiAlreadyStored = async (): Promise<boolean> => {
-      // bind の無い通知は multi にならない (支払いごとの鍵で保存済みと認める道が無い)。予約の柵を読む前に返す。
+      // bind の無い通知は multi にならない (支払いごとの鍵で保存済みと認める道が無い)。
       if (!Object.hasOwn(o, 'bind')) return false;
       if (!receiptHasMultipleAuthorizations()) return false;
-      const fence = await receiptHasAgentReservation(chainId, deployment.address, result.receiptLogs);
-      if (fence === 'unavailable') return false;
       const authorization = multiAuthorizationOf(computeBinding());
       if (!authorization) return false;
+      const fence = await receiptHasAgentReservation(chainId, deployment.address, result.receiptLogs);
+      if (fence === 'unavailable') return false;
       if (fence === 'reserved') {
         const ownReservation = await kvGet(agentReservationKey(
           chainId, deployment.address, authorization.authorizer, authorization.nonce,
@@ -896,19 +899,6 @@ export async function POST(req: Request): Promise<NextResponse> {
           logger.warn('order.notify.promote_failed', { reason: promoteAuth.reason, chainId, merchant, key: 'authorization' });
         }
       }
-      // 追加のみ (掟 12): 複数の支払いが束ねられた取引の注文を、支払いごとの冪等で保存したことを warn で残す。
-      // OpenPay のリレーは 1 つの取引に 1 つの支払いしか入れないので、この道に入るのは第三者が束ねたときだけ。
-      // 運営が束ねられたことに気づけるようにする (txHash はオンチェーンで公開の値。bind・署名・IP は載せない)。
-      // 2 つの鍵の昇格の後に置く: ログの障害 (例外) が昇格に届いて、保存済みの注文の鍵が pending のまま残らないように。
-      if (multi) {
-        logger.warn('order.notify.multi_settle_stored', {
-          chainId,
-          merchant,
-          txHash,
-          txMarker: existingMarker ?? 'own',
-          foreignReservation,
-        });
-      }
       await kvLtrim(key, 0, ORDER_LIST_MAX - 1); // 上限 200 (古いものから押し出し)
       await kvExpire(key, ORDER_LIST_TTL_SEC); // LTRIM は TTL を更新しないので毎回張り直す
 
@@ -951,6 +941,20 @@ export async function POST(req: Request): Promise<NextResponse> {
       queueFeeReconciliation();
     }
 
+    // 追加のみ (掟 12): 複数の支払いが束ねられた取引の注文を、支払いごとの冪等で保存したことを warn で残す。
+    // OpenPay のリレーは 1 つの取引に 1 つの支払いしか入れないので、この道に入るのは第三者が束ねたときだけ。
+    // 運営が束ねられたことに気づけるようにする (txHash はオンチェーンで公開の値。bind・署名・IP は載せない)。
+    // 成功の応答の直前に置く: ログの障害 (例外) が、保存の後の処理 (2 つの鍵の昇格・受注の一覧の上限と 72 時間の
+    // TTL・注文状況のポインタ・通知と利用料の照合の予約) に届いて、保存済みの注文の後始末が欠けないように。
+    if (multi && orderStored) {
+      logger.warn('order.notify.multi_settle_stored', {
+        chainId,
+        merchant,
+        txHash,
+        txMarker: existingMarker ?? 'own',
+        foreignReservation,
+      });
+    }
     logger.info('order.notify.stored', { chainId, merchant, amount: order.amount });
     return NextResponse.json({ ok: true, orderId });
   } catch (e) {

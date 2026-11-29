@@ -421,6 +421,17 @@ describe('普通の注文は今までと同じ (支払いごとの鍵に触れ�
     expect(spies.binding).not.toHaveBeenCalled();
   });
 
+  it('2 つの支払いの receipt・bind が合わない・30 分を過ぎた取引: 422 tx_too_old (予約の鍵を読まない)', async () => {
+    const victim = payment('alice');
+    const attacker = payment('mallory');
+    receipt([...attacker.logs, ...victim.logs]);
+    kv.strings.set(reservationKeyOf(attacker), '{}');
+    blockAgeSec(30 * 60 + 1);
+    expect(await post({ ...victim.body, orderId: 'すり替え' })).toEqual({ status: 422, json: { ok: false, error: 'tx_too_old' } });
+    expect(callsOn('order:agentres:')).toEqual([]);
+    expect(opsAndKeys()).toEqual([['SET', TX_KEY], ['DEL', TX_KEY]]);
+  });
+
   it('KV の無い環境: 2 つの支払いの receipt でも鍵を取らず保存もしない (今までと同じ 200)', async () => {
     hold.kvConfigured = false;
     const victim = payment('alice');
@@ -536,7 +547,9 @@ describe('複数の支払いの receipt: bind で確かめた支払いの注文'
       expect(await post(first.body)).toEqual({ status: 200, json: { ok: true, orderId: 'alice-order' } });
       expect(await post(second.body)).toEqual({ status: 200, json: { ok: true, orderId: 'alice-order' } });
       expect(orders(MERCHANT)).toHaveLength(2);
-      expect(orders(MERCHANT).map((order) => order.bindingDigest)).toEqual([orders(MERCHANT)[0].bindingDigest, orders(MERCHANT)[0].bindingDigest]);
+      const digest = orderDigest(first.order);
+      expect(digest).toMatch(/^0x[0-9a-f]{64}$/);
+      expect(orders(MERCHANT).map((order) => order.bindingDigest)).toEqual([digest, digest]);
       expect(kv.strings.get(authKeyOf(first))).toBe('done');
       expect(kv.strings.get(second.authKey)).toBe('done');
       expect(callsOn(AUTH_PREFIX).map((call) => [call.op, call.key])).toEqual([
@@ -620,6 +633,24 @@ describe('複数の支払いの receipt: bind で確かめた支払いの注文'
       expect(callsOn(AUTH_PREFIX)).toEqual([]);
       expect(kv.strings.get(TX_KEY)).toBe(marker);
       expect(spies.after).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['done', { status: 200, json: { ok: true, duplicate: true } }],
+      ['pending', { status: 409, json: { ok: false, error: 'processing' } }],
+    ] as const)('30 分を過ぎた取引・txHash の鍵が %s・ほかの支払いにエージェントの予約: 予約の 409 ではなく重複の応答 (保存しない)', async (marker, expected) => {
+      const { victim, attacker } = bundled();
+      kv.strings.set(TX_KEY, marker);
+      kv.strings.set(reservationKeyOf(attacker), '{}');
+      blockAgeSec(30 * 60 + 1);
+      expect(await post(victim.body)).toEqual(expected);
+      expect(orders(MERCHANT)).toEqual([]);
+      expect(callsOn(AUTH_PREFIX)).toEqual([]); // 支払いごとの鍵を取らない (読みもしない)
+      expect(kv.strings.get(TX_KEY)).toBe(marker);
+      expect(writesOn(TX_KEY)).toEqual([{ op: 'SET', key: TX_KEY, args: ['pending', { nx: true, ttlSec: 120 }] }]);
+      // 柵はほかの支払いの予約で reserved。自分の支払いの予約 (無い) を読んでから、鮮度で終わる。
+      expect(callsOn('order:agentres:').map((call) => call.key)).toEqual([reservationKeyOf(attacker), reservationKeyOf(victim)]);
+      expect(spies.getBlock).toHaveBeenCalledTimes(1);
     });
 
     it('ちょうど 30 分は窓の中: 保存される', async () => {
@@ -831,8 +862,9 @@ describe('複数の支払いの receipt: bind で確かめた支払いの注文'
       expect(kv.strings.get(TX_KEY)).toBe('done');
     });
 
-    it('保存を知らせる warn が例外を出しても、2 つの鍵は done に上がっている (再送は duplicate・保存は 1 件)', async () => {
-      const { victim } = bundled();
+    it('保存を知らせる warn が例外を出しても、保存の後の処理は済んでいる (2 つの鍵は done・一覧の TTL・ポインタ・再送は duplicate)', async () => {
+      const token = 'p'.repeat(43);
+      const { victim } = bundled({ statusToken: token });
       spies.warn.mockImplementation((event: string) => {
         if (event === 'order.notify.multi_settle_stored') throw new Error('logger down');
       });
@@ -845,6 +877,13 @@ describe('複数の支払いの receipt: bind で確かめた支払いの注文'
       expect(orders(MERCHANT)).toHaveLength(1);
       expect(kv.strings.get(TX_KEY)).toBe('done');
       expect(kv.strings.get(authKeyOf(victim))).toBe('done');
+      // 受注の一覧の上限と 72 時間の TTL、注文状況のポインタも、warn より先に済んでいる。
+      expect(callsOn(listKeyOf(MERCHANT)).filter((call) => call.op !== 'LPUSH')).toEqual([
+        { op: 'LTRIM', key: listKeyOf(MERCHANT), args: [0, 199] },
+        { op: 'EXPIRE', key: listKeyOf(MERCHANT), args: [72 * 60 * 60] },
+      ]);
+      expect(JSON.parse(kv.strings.get(`order:sv:${token}`)!)).toEqual({ merchant: MERCHANT, chainId: CHAIN, txHash: BIND_TX });
+      expect(kv.ttls.get(`order:sv:${token}`)).toBe(72 * 60 * 60);
       expect(await post(victim.body)).toEqual({ status: 200, json: { ok: true, duplicate: true } });
       expect(orders(MERCHANT)).toHaveLength(1);
     });
@@ -952,6 +991,7 @@ describe('複数の支払いの receipt: bind で確かめた支払いの注文'
       blockAgeSec(30 * 60 + 1);
       expect(await post({ ...victim.body, orderId: 'すり替え' })).toEqual({ status: 422, json: { ok: false, error: 'tx_too_old' } });
       expect(callsOn(AUTH_PREFIX)).toEqual([]);
+      expect(callsOn('order:agentres:')).toEqual([]);
     });
   });
 });
