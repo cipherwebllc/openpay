@@ -627,7 +627,7 @@ describe('運営の一覧 (readAdminShopsSnapshot) を本物の Lua の 1 本の
     expect(await readAdminShopsSnapshot()).toEqual({ max: AGENT_SHOP_INDEX_MAX, count: 0, listed: [], delisted: [] });
   });
 
-  it('枠に居るのに summary が欠けたお店があっても、一覧は読める (name は null・数は 0)', async () => {
+  it('枠に居るのに summary が欠けたお店があっても、一覧は読める (枠は 1 件・name は null)', async () => {
     await claim('cafe', { storefront: LISTED });
     store.strings.delete(agentShopSummaryKey('cafe'));
     const snap = await readAdminShopsSnapshot();
