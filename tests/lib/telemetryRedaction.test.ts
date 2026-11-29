@@ -369,3 +369,158 @@ describe('認可トークンのヘッダ', () => {
     expect(event.request?.headers).toEqual({ 'x-safe': 'kept' });
   });
 });
+
+// サインインの cookie の値と接続元の IP を、server の error の event と transaction の両方から落とす (二段目)。
+// 一段目 (instrumentation.ts の dataCollection) は tests/instrumentation.test.ts と tests/instrumentation.sentry-node.test.ts。
+describe('cookie の値と接続元の IP', () => {
+  const COOKIE = 'siwe-session-cookie-value-must-not-leak';
+  const IP = '203.0.113.9';
+  const IP_HEADERS = {
+    'cf-connecting-ip': IP,
+    'X-Forwarded-For': `${IP}, 10.0.0.1`,
+    'x-real-ip': IP,
+    'X-Vercel-Forwarded-For': IP,
+    'x-vercel-proxied-for': IP,
+    Forwarded: `for=${IP};proto=https`,
+    'True-Client-IP': IP,
+    'x-client-ip': IP,
+    'CF-Connecting-IPv6': `::ffff:${IP}`,
+    'cf-pseudo-ipv4': IP,
+  };
+  // 残す header。x-vercel-ip-country・cf-ipcountry は IP そのものではない位置の header で、落とす範囲に入れていない。
+  const KEPT_HEADERS = {
+    'user-agent': 'Mozilla/5.0',
+    accept: '*/*',
+    'content-type': 'application/json',
+    host: 'open-pay.jp',
+    'x-vercel-id': 'hnd1::abcde-1',
+    'x-vercel-ip-country': 'JP',
+    'cf-ipcountry': 'JP',
+    'sec-fetch-user': '?1',
+    via: '1.1 vercel',
+  };
+  const IP_TRACE_DATA = {
+    'http.request.header.cf_connecting_ip': IP,
+    'http.request.header.x_forwarded_for': `${IP}, 10.0.0.1`,
+    'http.request.header.x_real_ip': IP,
+    'http.request.header.x_vercel_forwarded_for': IP,
+    'http.request.header.x_vercel_proxied_for': IP,
+    'http.request.header.forwarded': `for=${IP}`,
+    'http.request.header.true_client_ip': IP,
+    'HTTP.Request.Header.CF_Connecting_IPv6': `::ffff:${IP}`,
+  };
+  // SDK は cookie を 1 個ずつの属性にする。秘密と見ない名前 (plain_pref) の値はそのまま入る。
+  const COOKIE_TRACE_DATA = {
+    'http.request.header.cookie': COOKIE,
+    'http.request.header.cookie.__host_op_sess': COOKIE,
+    'http.request.header.cookie.plain_pref': COOKIE,
+    'HTTP.Request.Header.Cookie.Other': COOKIE,
+    'http.response.header.set_cookie': COOKIE,
+    'http.response.header.set_cookie.__host_op_sess': COOKIE,
+  };
+  const KEPT_TRACE_DATA = {
+    'http.request.header.user_agent': 'Mozilla/5.0',
+    'http.request.header.accept': '*/*',
+    'http.request.header.content_type': 'application/json',
+    'http.request.header.x_vercel_ip_country': 'JP',
+    // cookie で始まる別の header (cookie の属性ではない)。
+    'http.request.header.cookie_consent_version': '2',
+    'http.method': 'POST',
+    'http.response.status_code': 500,
+  };
+
+  it('error の event から request.cookies・user.ip_address・IP の header を落とし、ほかの header と user の欄は残す', () => {
+    const event = scrubSentryServerEvent({
+      request: {
+        method: 'POST',
+        url: 'https://open-pay.jp/api/x',
+        cookies: { '__Host-op_sess': COOKIE, plain_pref: COOKIE },
+        headers: { ...IP_HEADERS, ...KEPT_HEADERS, Cookie: `__Host-op_sess=${COOKIE}` },
+      },
+      user: { id: 'user-1', ip_address: IP },
+      contexts: { trace: { trace_id: 't', span_id: 's', data: { ...IP_TRACE_DATA, ...COOKIE_TRACE_DATA, ...KEPT_TRACE_DATA } } },
+      exception: { values: [{ type: 'Error', value: 'boom', stacktrace: { frames: [{ filename: 'app/api/x/route.ts', function: 'POST' }] } }] },
+    } as Parameters<typeof scrubSentryServerEvent>[0])!;
+
+    expect(event.request).toEqual({ method: 'POST', url: 'https://open-pay.jp', headers: KEPT_HEADERS });
+    expect(event.user).toEqual({ id: 'user-1' });
+    expect(event.contexts?.trace?.data).toEqual(KEPT_TRACE_DATA);
+    expect(event.exception?.values?.[0]).toEqual({
+      type: 'Error',
+      value: 'boom',
+      stacktrace: { frames: [{ filename: 'app/api/x/route.ts', function: 'POST' }] },
+    });
+    expect(JSON.stringify(event)).not.toContain(COOKIE);
+    expect(JSON.stringify(event)).not.toContain(IP);
+  });
+
+  it('transaction からも同じものを落とす (request・user・root span と子の span の属性)', () => {
+    const event = scrubSentryServerTransaction({
+      type: 'transaction',
+      transaction: 'POST /api/x',
+      request: {
+        method: 'POST',
+        cookies: { '__Host-op_sess': COOKIE },
+        headers: { ...IP_HEADERS, ...KEPT_HEADERS, cookie: `__Host-op_sess=${COOKIE}` },
+      },
+      user: { ip_address: IP },
+      contexts: { trace: { trace_id: 't', span_id: 's', op: 'http.server', data: { ...IP_TRACE_DATA, ...COOKIE_TRACE_DATA, ...KEPT_TRACE_DATA } } },
+      spans: [{ span_id: 'a', trace_id: 't', start_timestamp: 0, data: { ...IP_TRACE_DATA, ...COOKIE_TRACE_DATA, ...KEPT_TRACE_DATA } }],
+    } as Parameters<typeof scrubSentryServerTransaction>[0])!;
+
+    expect(event.request).toEqual({ method: 'POST', headers: KEPT_HEADERS });
+    expect(event.user).toEqual({});
+    expect(event.contexts?.trace?.data).toEqual(KEPT_TRACE_DATA);
+    expect(event.spans?.[0].data).toEqual(KEPT_TRACE_DATA);
+    expect(JSON.stringify(event)).not.toContain(COOKIE);
+    expect(JSON.stringify(event)).not.toContain(IP);
+  });
+
+  // SDK が接続元の IP を読む header の一覧 (@sentry/core の vendor/getIpAddress.js)。SDK の版が上がって名前が増えたら、
+  // lib/telemetryRedaction.ts の CLIENT_IP_HEADER_SNIPPETS が拾うかをここで見る (file の場所が変わって読めなくなったら、
+  // 一覧の新しい場所を確かめて直す)。
+  it('SDK が IP を読む header を、request.headers と span の属性の両方で全部落とす', () => {
+    const source = readFileSync(join(process.cwd(), 'node_modules/@sentry/core/build/cjs/vendor/getIpAddress.js'), 'utf8');
+    const list = /const ipHeaderNames = \[([^\]]+)\]/.exec(source)?.[1] ?? '';
+    const names = [...list.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+    expect(names).toContain('X-Forwarded-For');
+    expect(names).toContain('CF-Connecting-IP');
+    expect(names.length).toBeGreaterThanOrEqual(12);
+
+    const event = scrubSentryServerEvent({
+      request: { headers: { ...Object.fromEntries(names.map((name) => [name, IP])), accept: '*/*' } },
+      contexts: {
+        trace: {
+          trace_id: 't',
+          span_id: 's',
+          data: {
+            ...Object.fromEntries(names.map((name) => [`http.request.header.${name.toLowerCase().replace(/-/g, '_')}`, IP])),
+            'http.request.header.accept': '*/*',
+          },
+        },
+      },
+    } as Parameters<typeof scrubSentryServerEvent>[0])!;
+    expect(event.request?.headers).toEqual({ accept: '*/*' });
+    expect(event.contexts?.trace?.data).toEqual({ 'http.request.header.accept': '*/*' });
+  });
+
+  // IP を持たないが、単体の forwarded を部分一致で拾う語 (forwarded) に当たって一緒に落ちる header。host は host の
+  // header と request.url に残る。落とす範囲を変えたら、ここと lib/telemetryRedaction.ts のコメントを一緒に直す。
+  it('x-forwarded-host・x-forwarded-proto・x-forwarded-port は一緒に落ちる (host と request.url は残る)', () => {
+    const event = scrubSentryServerEvent({
+      request: {
+        url: 'https://open-pay.jp/api/x',
+        headers: { 'x-forwarded-host': 'open-pay.jp', 'x-forwarded-proto': 'https', 'x-forwarded-port': '443', host: 'open-pay.jp' },
+      },
+    })!;
+    expect(event.request).toEqual({ url: 'https://open-pay.jp', headers: { host: 'open-pay.jp' } });
+  });
+
+  // 落とすものが無い event は、凍結されていてもそのまま通す (無い欄の delete で投げないこと)。
+  it('cookie も IP も無い event は、request と user が凍結されていても通す', () => {
+    const request = Object.freeze({ method: 'GET', headers: Object.freeze({ accept: '*/*' }) });
+    const user = Object.freeze({ id: 'user-1' });
+    const event = scrubSentryServerEvent({ request, user } as Parameters<typeof scrubSentryServerEvent>[0]);
+    expect(event).toEqual({ request: { method: 'GET', headers: { accept: '*/*' } }, user: { id: 'user-1' } });
+  });
+});

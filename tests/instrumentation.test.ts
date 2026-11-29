@@ -10,7 +10,7 @@ const sentry = vi.hoisted(() => ({
 vi.mock('@sentry/nextjs', () => sentry);
 
 type PrivacyOptions = {
-  dataCollection: { urlQueryParams: boolean };
+  dataCollection: Record<string, unknown>;
   beforeSend: (event: Event) => Event;
   beforeSendTransaction: (event: TransactionEvent) => TransactionEvent;
 };
@@ -39,9 +39,34 @@ describe('server instrumentation telemetry hooks', () => {
 
       expect(sentry.init).toHaveBeenCalledOnce();
       const options = sentry.init.mock.calls[0][0] as PrivacyOptions;
-      expect(options.dataCollection).toEqual({ urlQueryParams: false });
+      expect(options.dataCollection.urlQueryParams).toBe(false);
       expect(options.beforeSend).toBeTypeOf('function');
       expect(options.beforeSendTransaction).toBeTypeOf('function');
+    },
+  );
+
+  // SDK は、dataCollection を渡すと書かなかった項目を「全部採る」にする。urlQueryParams だけを書いていた間は、cookie の値
+  // (サインインのセッション) と接続元の IP が Sentry へ送られていた。採らない項目を全部書いてあることを両方の runtime で見る
+  // (本物の SDK がこの設定でどう動くかは tests/instrumentation.sentry-node.test.ts)。
+  it.each(['nodejs', 'edge'])(
+    '%s runtime は cookie・接続元の IP・本文・AI と DB の中身を採らない (dataCollection に全部を書く)',
+    async (runtime) => {
+      vi.stubEnv('NEXT_RUNTIME', runtime);
+      const { register } = await import('@/instrumentation');
+
+      await register();
+
+      const options = sentry.init.mock.calls[0][0] as PrivacyOptions;
+      expect(options.dataCollection).toEqual({
+        userInfo: false,
+        cookies: false,
+        // 接続元の IP を運ぶ header の語 (lib/telemetryRedaction.ts の CLIENT_IP_HEADER_SNIPPETS と同じ並び)。
+        httpHeaders: { deny: ['forwarded', 'proxied-for', 'client-ip', 'real-ip', 'connecting-ip', 'pseudo-ip'] },
+        httpBodies: [],
+        urlQueryParams: false,
+        genAI: { inputs: false, outputs: false },
+        databaseQueryData: false,
+      });
     },
   );
 

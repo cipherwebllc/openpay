@@ -1,14 +1,42 @@
+import type { DataCollection } from '@sentry/core';
 import { sentryEnvironment } from '@/lib/sentryEnvironment';
 import { SENTRY_SERVER_IGNORE_ERRORS } from '@/lib/sentryServerIgnoreErrors';
 import {
+  CLIENT_IP_HEADER_SNIPPETS,
   scrubSentryServerEvent,
   scrubSentryServerTransaction,
 } from '@/lib/telemetryRedaction';
 
+// SDK が採る項目。dataCollection を渡すと、SDK は書かなかった項目を「全部採る」にする (@sentry/core の
+// resolveDataCollectionOptions・渡さないときの sendDefaultPii なしの控えめな既定には戻らない)。urlQueryParams だけを
+// 書いていた間は、cookie の値 (サインインのセッション) と接続元の IP が event と transaction に載っていた。
+// なので、採らない項目を全部ここに書く。型を付けるのは、名前の書き違いを typecheck で落とすため
+// (Sentry.init へ spread で渡す object は、余分な名前を検査されない)。
+// 書いていない項目は SDK の既定のまま: graphQL (GraphQL の integration を使っていない)・stackFrameVariables
+// (includeLocalVariables を渡していないので採られない)・frameContextLines (stack の前後の source の行数)。
+const sentryDataCollection: DataCollection = {
+  // 接続元の IP を user.ip_address に入れない。request.headers からは、SDK が IP を読む header (x-forwarded-for・
+  // cf-connecting-ip など 12 個) だけを SDK が外す。それ以外 (x-vercel-proxied-for・cf-connecting-ipv6) を
+  // request.headers から外す設定は SDK に無く、scrubber (scrubSentryServerEvent) だけが落とす。
+  userInfo: false,
+  // cookie を request.cookies・request.headers.cookie・span の属性に入れない。
+  cookies: false,
+  // span の属性 (http.request.header.*) の、接続元の IP を運ぶ header の値を伏せる (語と範囲は lib/telemetryRedaction.ts)。
+  // この設定が効くのは span の属性だけで、request.headers には効かない。
+  httpHeaders: { deny: [...CLIENT_IP_HEADER_SNIPPETS] },
+  // 本文を採らない。この版の SDK でこの項目を読むのは使っていない計測 (server action の wrapper・tRPC) だけで、
+  // 受けた request の本文は下の httpIntegration の maxIncomingRequestBodySize: 'none' が止めている。
+  httpBodies: [],
+  // SDK が query_string / url.query を生成する入口を止める。
+  urlQueryParams: false,
+  // 今は使っていないが、AI の SDK・DB の client を足したときに、入力と出力・query の値が既定で載らないようにする。
+  genAI: { inputs: false, outputs: false },
+  databaseQueryData: false,
+};
+
 const sentryPrivacyOptions = {
-  // SDK が query_string / url.query を生成する入口も止め、scrubber は既存 event
-  // や SDK 由来の別表現を落とす二段構えにする。
-  dataCollection: { urlQueryParams: false },
+  // SDK が採る入口を止め (dataCollection)、scrubber は既存 event や SDK 由来の別表現を落とす二段構えにする。
+  dataCollection: sentryDataCollection,
   beforeSend: scrubSentryServerEvent,
   beforeSendTransaction: scrubSentryServerTransaction,
 };
