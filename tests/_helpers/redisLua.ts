@@ -45,7 +45,8 @@ type RedisReply =
   | boolean
   | { ok: string }
   | { err: string }
-  | (string | number)[];
+  // MGET は無い値の位置に nil (false) を返す。
+  | (string | number | boolean)[];
 
 // Lua → RESP 変換後に kvEval の呼び元が受け取る形。
 export type RedisLuaValue =
@@ -375,6 +376,10 @@ export function dispatchRedisCommand(
       if (args.length !== 1) throw new Error('wrong number of arguments');
       requireType('hash');
       return [...store.hashes.get(key) ?? []].flat();
+    case 'MGET':
+      // 文字列でない key・無い key は Redis と同じく nil (Lua では false)。
+      if (args.length < 1) throw new Error('wrong number of arguments');
+      return args.map((k) => store.strings.get(k) ?? false);
     case 'HGET': {
       // 無い key・無い field は Redis と同じく nil (Lua では false)。
       if (args.length !== 2) throw new Error('wrong number of arguments');

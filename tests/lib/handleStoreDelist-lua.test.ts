@@ -19,6 +19,7 @@ import {
   type AgentShopBatchResult,
 } from '@/lib/handleStore';
 import type { HandleRecord, HandleTipConfig } from '@/lib/handle';
+import { readAdminShopsSnapshot } from '@/lib/shops/adminSnapshot';
 import { parseShopSummary } from '@/lib/shops/query';
 import type { StorefrontParts } from '@/lib/mobileOrder';
 
@@ -514,6 +515,34 @@ describe('RELIST_AGENT_SHOPS (real Lua・1 本の EVAL で読んで書く)', () 
     expect(outcomes(await relistAgentShops({ handles: ['alice'] }))).toEqual(['not_marked']);
   });
 
+  it('(k) record にも写しにも updatedAt が無い古い記録: 「変わっていない」と読まず unmarked (nil == nil を通さない)', async () => {
+    store.strings.set('handle:alice', JSON.stringify({ owner: OWNER, config: CONFIG, createdAt: 1, storefront: LISTED }));
+    markWithCopy('alice', OWNER.toLowerCase(), 1_000, JSON.stringify({ handle: 'alice' }));
+    expect(outcomes(await relistAgentShops({ handles: ['alice'] }))).toEqual(['unmarked']);
+    expect(agentIndex()).toEqual([]);
+    expect(summary('alice')).toBeUndefined();
+    expect(copyKeys()).toEqual([]);
+  });
+
+  it('(l) 外されている間に店主が掲載をやめて保存すると、summary の写しが消える (印は残る・プライバシー 3-2)', async () => {
+    await publishAndDelist('alice');
+    expect(copy('alice')).toBeDefined();
+    expect(await update('alice', 1_000, null, 2_000)).toMatchObject({ status: 'updated' });
+    expect(copyKeys()).toEqual([]);
+    expect(marks()?.get('alice')).toBe(OWNER.toLowerCase());
+    expect(outcomes(await relistAgentShops({ handles: ['alice'] }))).toEqual(['unmarked']);
+  });
+
+  it('(m) 外されているお店を手放すと、summary の写しが消える (印は残る = 同じ持ち主が取り直しても外されたまま)', async () => {
+    await publishAndDelist('alice');
+    expect(copy('alice')).toBeDefined();
+    expect(await releaseHandle({ handle: 'alice', owner: OWNER })).toBe('released');
+    expect(copyKeys()).toEqual([]);
+    expect(marks()?.get('alice')).toBe(OWNER.toLowerCase());
+    expect(await claim('alice', { storefront: LISTED }, 3_000)).toMatchObject({ status: 'created', listing: 'delisted' });
+    expect(agentIndex()).toEqual([]);
+  });
+
   it('(j) 古い形の summary (公開の検索が受け付けない形・chains が空の古い record) も、外す前と同じ状態に戻るだけ (作り直さない・byte 列)', async () => {
     // 手書きの古い summary (空白入り: Lua が作り直すと byte 列が変わるので、写しそのままかを見分けられる)。
     const oldSummary = '{ "handle": "old", "updatedAt": 1000, "menu": [ {"id": 1, "name": "ブレンド"} ], "legacy": true }';
@@ -592,6 +621,30 @@ function mulberry32(seed: number): () => number {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+describe('運営の一覧 (readAdminShopsSnapshot) を本物の Lua の 1 本の読み取りで読む', () => {
+  it('枠が空・印が無いとき: count 0・空の一覧 (HGETALL が空の配列で返る)', async () => {
+    expect(await readAdminShopsSnapshot()).toEqual({ max: AGENT_SHOP_INDEX_MAX, count: 0, listed: [], delisted: [] });
+  });
+
+  it('掲載中・外した掲載・別の持ち主の古い印が、同じ時点の 1 本の読み取りで並ぶ (record は読まない)', async () => {
+    await claim('cafe', { storefront: LISTED });
+    await claim('tea', { owner: OTHER, storefront: LISTED });
+    await delist(['tea'], { at: 2_000, reason: 'content', note: 'メモ' });
+    // 別の持ち主の古い印 (手放されて OWNER が取り直した cafe に、OTHER の古い印が残っている形)。
+    mark('cafe', OTHER.toLowerCase(), JSON.stringify({ at: 1_000, by: ADMIN.toLowerCase(), reason: 'flood' }));
+    const snap = await readAdminShopsSnapshot();
+    expect(snap).not.toBeNull();
+    expect(snap!.count).toBe(1);
+    expect(snap!.listed).toEqual([
+      expect.objectContaining({ handle: 'cafe', name: '掲載珈琲店', itemCount: 2, minPrice: '9.5', maxPrice: '500' }),
+    ]);
+    expect(snap!.delisted).toEqual([
+      { handle: 'tea', owner: OTHER.toLowerCase(), at: 2_000, by: ADMIN.toLowerCase(), reason: 'content', note: 'メモ', currentlyListed: false },
+      { handle: 'cafe', owner: OTHER.toLowerCase(), at: 1_000, by: ADMIN.toLowerCase(), reason: 'flood', note: null, currentlyListed: true },
+    ]);
+  });
+});
 
 describe('L-9 性質: 不変条件は乱数の操作列のどの手のあとでも成り立つ', () => {
   const NAMES = ['n0', 'n1', 'n2', 'n3', 'n4', 'n5'];

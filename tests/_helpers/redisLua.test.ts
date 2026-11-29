@@ -699,4 +699,10 @@ describe('HGET / HDEL (運営の掲載の印が使う)', () => {
     expect(() => call('HDEL', 'h')).toThrow('wrong number of arguments');
     expect(call('GET', 'v')).toBe('original');
   });
+  it('MGET: 文字列の値を順に返し、無い key と文字列でない key は false (nil)・引数が無ければ例外', () => {
+    call('SET', 'a', '1');
+    call('HSET', 'h', 'f', 'v');
+    expect(call('MGET', 'a', 'missing', 'h')).toEqual(['1', false, false]);
+    expect(() => call('MGET')).toThrow('wrong number of arguments');
+  });
 });
