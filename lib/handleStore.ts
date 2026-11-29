@@ -8,6 +8,7 @@
 //   shops:summary:{handle}     → 検索用 materialized JSON
 //   shops:agent-delisted       → hash: handle → 運営が掲載を外したときの持ち主 (小文字)。保存しても枠に戻さない印
 //   shops:agent-delisted:meta  → hash: handle → 外した記録の JSON (いつ・誰が・理由・メモ)。運営の一覧だけが読む
+//   shops:agent-delisted:summary:{handle} → 外したときの検索用 summary の写し (取り消しで、そのまま戻す)
 //
 // 所有 index は Redis list で持ち、claim/release Lua 内の LPUSH/LREM で handle record と一緒に
 // 更新する。読み取りエラーは [] と区別して null を返し、呼出側が中断する。
@@ -41,6 +42,9 @@ export const agentShopSummaryKey = (handle: string) => `shops:summary:${handle}`
 // 印の無いお店の保存が今と同じであることを保つ (plans/m05-shop-delist.md §3)。
 export const AGENT_SHOP_DELISTED_KEY = 'shops:agent-delisted';
 export const AGENT_SHOP_DELISTED_META_KEY = 'shops:agent-delisted:meta';
+// 外したときの検索用 summary の写し。取り消すときに、外す前とまったく同じ状態に戻すために使う (summary を作り直さない:
+// 作り直すと、店主の保存の道 (検査で整えた record から作る) と違う summary ができうるため)。
+export const agentShopDelistedSummaryKey = (handle: string) => `shops:agent-delisted:summary:${handle}`;
 // 運営が 1 回の要求で外す・戻す件数の上限。外す Lua は record を 1 件ずつ decode する (record は最大 256 KiB)。
 // 攻撃者が大きい record で枠を埋めても、1 本の EVAL の decode を 25 × 256 KiB = 6.4 MB までに抑え、片づける操作が
 // 重さで落ちて使えなくなるのを断つ。500 件は画面が 25 件ずつ 20 回に分けて送る。
@@ -360,7 +364,7 @@ export const AGENT_SHOP_DELIST_REASONS: readonly AgentShopDelistReason[] = ['flo
 
 // handle の record の key は handleKey と同じ ('handle:' + handle)。
 // KEYS なし。ARGV[1] = 記録の JSON (その回の全件に共通)・ARGV[2..] = handle。handle ごとの戻り:
-// 1 = 枠から外して印を付けた / 2 = 枠には居なかった・印だけ付けた /
+// 1 = 枠から外して印を付けた / 2 = 枠には居なかった・印だけ付けた (どちらも検索用 summary があれば写しを取っておく) /
 // 3 = record が無い・壊れている (持ち主が分からないので印は付けない)・枠だけ空けた / 0 = 何も無かった。
 // pcall(cjson.decode) は RELEASE_HANDLE と同じ形: 壊れた 1 件の record が、同じ回のほかの件を巻き込んで EVAL ごと
 // 落ちるのを断つ。持ち主は EVAL の時点の record から読む。応答を読めなかったときに同じ内容を送り直すと、その間に
@@ -371,42 +375,44 @@ const DELIST_AGENT_SHOPS =
   'for i=2,#ARGV do local h=ARGV[i]; local owner=false; ' +
   "local c=redis.call('GET','handle:'..h); " +
   "if c then local ok,o=pcall(cjson.decode,c); if ok and type(o)=='table' and type(o.owner)=='string' then owner=string.lower(o.owner) end end; " +
-  "local removed=redis.call('LREM',idx,0,h); redis.call('DEL','shops:summary:'..h); " +
+  "local sk='shops:summary:'..h; local sv=redis.call('GET',sk); local removed=redis.call('LREM',idx,0,h); redis.call('DEL',sk); " +
   "if owner then redis.call('HSET',dk,h,owner); redis.call('HSET',mk,h,ARGV[1]); " +
+  "if sv then redis.call('SET','shops:agent-delisted:summary:'..h,sv) else redis.call('DEL','shops:agent-delisted:summary:'..h) end; " +
   'if removed>0 then out[#out+1]=1 else out[#out+1]=2 end ' +
   'else if removed>0 then out[#out+1]=3 else out[#out+1]=0 end end end; ' +
   'return out';
 
-// AGENT_LISTING_LUA を前置する。ARGV = (handle・TS が読んだ時点の record の updatedAt・枠に戻すときの record) の 3 つ組の並び。
-// 「枠に戻すときの record」は、TS が店主の保存と同じ検査 (parseHandleRecord = validateStorefrontParts) で整えた record
-// (持ち主・updatedAt・config.name・storefront) の JSON で、戻せないお店は空文字。handle ごとの戻り:
-// 1 = 印を外して枠に戻した / 2 = 満杯で戻せない (印と記録は元のまま) /
-// 4 = 印だけ外した (record が無い・壊れている・持ち主が印と違う・戻せない形) / 5 = TS が読んだ後に record が変わった
-// (印と記録は元のまま・読み直してやり直す) / 0 = 印が無かった。
-// - summary は TS が整えた record から作る: 店主の保存と同じ道 (保存は検査を通った record から summary を作る)。保存されて
-//   いる record をそのまま使うと、古い形の record (例: 空の chains) から公開の検索が受け付けない summary ができ、検索に
-//   出ないお店が枠を使い続けるため。
-// - updatedAt を照らし合わせる: TS が読んでから EVAL までに店主が保存し直していたら何も変えない (TS の判定が今の record に
-//   合わないまま、印を消したり枠に入れたりしない)。持ち主が印と違う (handle が別の人に渡った) ときは古い印だけを消し、
-//   今の持ち主のお店の枠・順位・summary を動かさない。
+// ARGV[1..] = handle。handle ごとの戻り:
+// 1 = 印を外して、外したときの summary の写しをそのまま枠に戻した / 2 = 満杯で戻せない (印・記録・写しは元のまま) /
+// 4 = 印だけ外した (外した後に店主が保存し直した・掲載をやめた・持ち主が違う・record が無い・壊れている・写しが無い) /
+// 0 = 印が無かった。
+// 枠に戻すのは「外したときから record が変わっていない」とき (写しの updatedAt と今の record の updatedAt が同じ) だけで、
+// そのときは外す前とまったく同じ状態 (枠と summary) に戻す。summary を作り直さない: 作り直すと店主の保存の道と違う形に
+// なりうる (公開の検索が受け付けない summary で枠を使い続ける) ため。変わっていたら印だけ外し、お店は店主が次に保存した
+// ときに今の形で検索に戻る。全部を 1 本の EVAL で行う (TS で先に読まない = 読んでから書くまでの間の変化が無い)。
+// 持ち主が違う (handle が別の人に渡った) ときは古い印と写しだけを消し、今の持ち主のお店の枠・順位・summary に触れない。
 const RELIST_AGENT_SHOPS =
-  AGENT_LISTING_LUA +
-  "local dk='" + AGENT_SHOP_DELISTED_KEY + "'; local mk='" + AGENT_SHOP_DELISTED_META_KEY + "'; local out={}; " +
-  'for i=1,#ARGV,3 do local h=ARGV[i]; local ver=tonumber(ARGV[i+1]); local p=ARGV[i+2]; local res=0; ' +
+  "local idx='" + AGENT_SHOP_INDEX_KEY + "'; local dk='" + AGENT_SHOP_DELISTED_KEY + "'; " +
+  "local mk='" + AGENT_SHOP_DELISTED_META_KEY + "'; local out={}; " +
+  'for i=1,#ARGV do local h=ARGV[i]; local res=0; ' +
   "local owner=redis.call('HGET',dk,h); " +
-  "if owner then local c=redis.call('GET','handle:'..h); local o=nil; " +
-  "if c then local ok,d=pcall(cjson.decode,c); if ok and type(d)=='table' then o=d end end; " +
-  "local same=o~=nil and type(o.owner)=='string' and string.lower(o.owner)==owner; " +
-  'if same and o.updatedAt~=ver then res=5 else ' +
-  "local meta=redis.call('HGET',mk,h); redis.call('HDEL',dk,h); redis.call('HDEL',mk,h); res=4; " +
-  "if same and p~='' then local ok,n=pcall(cjson.decode,p); " +
-  "if ok and type(n)=='table' then res=syncagent(n,h,false); " +
-  "if res==2 then redis.call('HSET',dk,h,owner); if meta then redis.call('HSET',mk,h,meta) end end end end end end; " +
+  "if owner then local ck='shops:agent-delisted:summary:'..h; local saved=redis.call('GET',ck); " +
+  "local meta=redis.call('HGET',mk,h); local back=false; " +
+  "local c=redis.call('GET','handle:'..h); " +
+  'if c and saved then local ok,o=pcall(cjson.decode,c); local sok,sv=pcall(cjson.decode,saved); ' +
+  "if ok and sok and type(o)=='table' and type(sv)=='table' and type(o.owner)=='string' and string.lower(o.owner)==owner " +
+  "and type(o.storefront)=='table' and o.storefront.agentListing==true and type(o.updatedAt)=='number' and o.updatedAt==sv.updatedAt then back=true end end; " +
+  "redis.call('HDEL',dk,h); redis.call('HDEL',mk,h); redis.call('DEL',ck); res=4; " +
+  "if back then local members=redis.call('LRANGE',idx,0,-1); local found=false; " +
+  'for _,v in ipairs(members) do if v==h then found=true; break end end; ' +
+  'if not found and #members>=' + AGENT_SHOP_INDEX_MAX + ' then ' +
+  "redis.call('HSET',dk,h,owner); if meta then redis.call('HSET',mk,h,meta) end; redis.call('SET',ck,saved); res=2 " +
+  "else redis.call('LREM',idx,0,h); redis.call('LPUSH',idx,h); redis.call('SET','shops:summary:'..h,saved); res=1 end end end; " +
   'out[#out+1]=res end; ' +
   'return out';
 
 export type DelistOutcome = 'delisted' | 'marked' | 'slot_freed' | 'not_found';
-export type RelistOutcome = 'relisted' | 'index_full' | 'unmarked' | 'changed' | 'not_marked';
+export type RelistOutcome = 'relisted' | 'index_full' | 'unmarked' | 'not_marked';
 
 const DELIST_OUTCOMES: Readonly<Record<number, DelistOutcome>> = {
   1: 'delisted',
@@ -418,7 +424,6 @@ const RELIST_OUTCOMES: Readonly<Record<number, RelistOutcome>> = {
   1: 'relisted',
   2: 'index_full',
   4: 'unmarked',
-  5: 'changed',
   0: 'not_marked',
 };
 
@@ -467,47 +472,12 @@ export async function delistAgentShops(input: {
   return readBatchReply(input.handles, res.value, DELIST_OUTCOMES);
 }
 
-// 読んだ時点の record の updatedAt (保存されている JSON のまま)。読めない・無いときは空文字 (Lua では nil = 照らし合わせが
-// 合わない)。record が無い・壊れているお店は Lua が印だけを消すので、ここで検査を通らなくてもよい。
-function readUpdatedAt(raw: string | null): string {
-  if (raw === null) return '';
-  try {
-    const value = JSON.parse(raw) as { updatedAt?: unknown } | null;
-    return typeof value?.updatedAt === 'number' && Number.isSafeInteger(value.updatedAt) ? String(value.updatedAt) : '';
-  } catch {
-    return '';
-  }
-}
-
-// 枠に戻すときに syncagent に渡す record。店主の保存と同じ検査を通り、掲載を選んでいるお店だけ。syncagent が読む欄
-// (持ち主・updatedAt・config.name・storefront) だけにする (record 全体を送り返さない)。戻せないお店は空文字。
-function relistPayload(record: HandleRecord | null): string {
-  if (!record || record.storefront?.agentListing !== true) return '';
-  return JSON.stringify({
-    owner: record.owner,
-    updatedAt: record.updatedAt,
-    ...(record.config.name ? { config: { name: record.config.name } } : {}),
-    storefront: record.storefront,
-  });
-}
-
-/**
- * 運営が外した掲載を戻す。handles は呼出側が形を確かめ・重複を除いた 1〜AGENT_SHOP_ADMIN_BATCH_MAX 件。
- * record を 1 件ずつ読み (最大 25 × 256 KiB)、店主の保存と同じ検査で整えた record と、読んだ時点の updatedAt を Lua に渡す。
- * 読めない件があれば何も変えずに kv_error (戻したか分からない状態を作らない)。
- */
+/** 運営が外した掲載を戻す。handles は呼出側が形を確かめ・重複を除いた 1〜AGENT_SHOP_ADMIN_BATCH_MAX 件。 */
 export async function relistAgentShops(input: {
   handles: readonly string[];
 }): Promise<AgentShopBatchResult<RelistOutcome>> {
   if (!isKvConfigured()) return { ok: false, reason: 'kv_unavailable' };
-  const reads = await Promise.all(input.handles.map((handle) => kvGet(handleKey(handle))));
-  const args: string[] = [];
-  for (let i = 0; i < input.handles.length; i++) {
-    const read = reads[i];
-    if (!read.ok) return { ok: false, reason: 'kv_error' };
-    args.push(input.handles[i], readUpdatedAt(read.value), relistPayload(parseHandleRecord(read.value)));
-  }
-  const res = await kvEval<unknown>(RELIST_AGENT_SHOPS, [], args);
+  const res = await kvEval<unknown>(RELIST_AGENT_SHOPS, [], [...input.handles]);
   if (!res.ok) return { ok: false, reason: 'kv_error' };
   return readBatchReply(input.handles, res.value, RELIST_OUTCOMES);
 }

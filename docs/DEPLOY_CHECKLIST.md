@@ -3120,15 +3120,16 @@ AI 向けのお店の検索 (`/api/shops`・`/api/shops/find`・`/api/paid/jpyc-
 検索への表示だけ)。設計は `plans/m05-shop-delist.md` (ローカル)。
 
 - **外すと**: 枠と検索用の summary から消し、印 (`shops:agent-delisted`: handle → 外したときの持ち主) と記録
-  (`shops:agent-delisted:meta`: いつ・誰が・理由・メモ) を付ける。印の持ち主が今の持ち主と同じ間は、店主が保存し直しても
+  (`shops:agent-delisted:meta`: いつ・誰が・理由・メモ) を付ける。summary は写し (`shops:agent-delisted:summary:{handle}`) を
+  取っておく (取り消しで、そのまま戻すため)。印の持ち主が今の持ち主と同じ間は、店主が保存し直しても
   枠に戻らない (保存そのものは成功し、応答に `listing: 'delisted'` が付く)。同じ持ち主が handle を消して同じ名前を取り直しても
   戻らない。**別の名前・別のウォレットで作り直されたものは止まらない** (無料の SIWE なので、どの単位の印でも同じ)。
   埋め直しが続くときは、入口の制限を別に決める。
-- **戻すと**: 印と記録を消し、持ち主が同じで掲載を選んでいて、record が店主の保存と同じ検査を通るお店は、その場で枠の先頭に
-  戻す (検索用の summary は、店主の保存と同じく検査で整えた record から作る)。戻す処理が record を読んだ後に店主が保存し
-  直していたら、何も変えない (`changed`)。満杯なら戻さず、印もそのまま (`index_full`)。handle が別の人に渡っていたら、古い印だけを消す (`unmarked`・今の持ち主の
-  お店には触れない)。古い形の record (今の検査を通らない) も印だけを消す (`unmarked`・枠に戻すと検索に出ないまま枠を使うため)。
-  その店主が保存し直せば、今の形で載る。
+- **戻すと**: 印と記録を消す。**外したときから record が変わっていない** (店主が保存し直していない) お店は、外したときに
+  取っておいた検索用の summary の写しで、その場で枠の先頭に戻す (外す前と同じ状態・`relisted`)。満杯なら戻さず、印もそのまま
+  (`index_full`)。外した後に店主が保存し直した・掲載をやめた・handle が別の人に渡った・record が無いときは、印だけを消す
+  (`unmarked`)。そのお店は、店主が次に保存したときに今の形で検索に戻る (summary を作り直さない: 作り直すと店主の保存と違う形に
+  なりうるため)。handle が別の人に渡っていたら、今の持ち主のお店には触れない。
 - 運営の API (どれも SIWE の EOA の署名 + `ADMIN_WALLETS`・公開の flag は見ない・応答は `private, no-store`):
   - `GET /api/admin/shops` → `{ ok, max, count, listed: [{ handle, name, itemCount, minPrice, maxPrice, updatedAt }],
     delisted: [{ handle, owner, at, by, reason, note, currentlyListed }] }`。`count` は枠の list の長さそのまま。`name: null` は
@@ -3138,8 +3139,7 @@ AI 向けのお店の検索 (`/api/shops`・`/api/shops/find`・`/api/paid/jpyc-
     → `results: [{ handle, result: 'delisted' | 'marked' | 'slot_freed' | 'not_found' }]`。`marked` = 枠に居なかった・印だけ。
     `slot_freed` = record が無い・壊れている (印は付けられない)・枠だけ空けた。
   - `POST /api/admin/shops/relist` `{ handles: [...] (1〜25 件) }` → `results: [{ handle, result: 'relisted' | 'index_full' |
-    'unmarked' | 'changed' | 'not_marked' }]`。`changed` = 読んだ後に店主が保存し直していた (何も変えていない・一覧を読み直して
-    もう一度戻す)。
+    'unmarked' | 'not_marked' }]`。
   - 1 回 25 件まで (外す・戻す処理は record を 1 件ずつ読むので、大きい record で埋められても 1 回の処理を重くしない)。500 件は
     25 件ずつ 20 回 (回数制限 30 回 / 60 秒の内)。
   - エラー: `401` は再サインイン・`403` は運営の wallet・EOA の署名・origin・`400` は本文 (`invalid_handles`・

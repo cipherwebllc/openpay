@@ -14,9 +14,9 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 20;
 
-// 運営が外した掲載を戻す (外部の監査 M-05)。持ち主が同じで掲載を選んでいるお店は、その場で枠に戻す。
-// 満杯なら戻さず印をそのままにする。読んだ後に店主が保存し直していたら何も変えない (changed・読み直してやり直す)。
-// 公開の flag を見ない (takedown と同じ)。
+// 運営が外した掲載を戻す (外部の監査 M-05)。外したときから record が変わっていないお店は、外したときの summary の写しで
+// その場で枠に戻す (外す前と同じ状態)。変わっていたら印だけ外し、お店は店主が次に保存したときに検索に戻る。満杯なら戻さず
+// 印をそのままにする。公開の flag を見ない (takedown と同じ)。
 export async function POST(req: Request): Promise<NextResponse> {
   // 別のサイトのフォームや兄弟の origin に、運営の cookie で掲載を戻させない。
   const origin = req.headers.get('origin');
@@ -60,7 +60,6 @@ export async function POST(req: Request): Promise<NextResponse> {
     relisted: count('relisted'),
     unmarked: count('unmarked'),
     indexFull: count('index_full'),
-    changed: count('changed'),
     notMarked: count('not_marked'),
     handles: input.handles.join(','),
     at: Date.now(),
