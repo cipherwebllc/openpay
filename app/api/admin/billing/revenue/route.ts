@@ -11,6 +11,7 @@ import {
   loadReconciliation,
 } from '@/lib/feeRevenue';
 import { toFeeRevenueCsv } from '@/lib/feeRevenueCsv';
+import { IMAGE_LIBRARY_WALLET_HEADER } from '@/lib/images/library';
 import { previousPeriod } from '@/lib/feeGate';
 import { logger } from '@/lib/logger';
 import { clientIp, hashIpBucket } from '@/lib/net/ipHash';
@@ -52,10 +53,23 @@ export async function GET(req: Request): Promise<NextResponse> {
     });
   }
 
+  // 画面 (AdminBillingView) は、query の key に使ったセッションのアドレスを header で送る (画像の一覧・削除と同じ
+  // x-openpay-wallet)。cookie の本人と違えば収益を返さない: 別のタブで運営者がサインインした後、古い画面
+  // (/me がまだ前の人を返している) の取得が共有の cookie で通ると、運営者でない前の人の key の cache に収益が入り、
+  // その人に戻った後も取り直しの前に描かれる。header の無い要求 (CSV のリンク・直接の呼び出し) は今までどおり。
+  const screenWallet = req.headers.get(IMAGE_LIBRARY_WALLET_HEADER);
+  if (screenWallet !== null && screenWallet.trim().toLowerCase() !== session.address.toLowerCase()) {
+    return NextResponse.json(
+      { ok: false, error: 'session_mismatch' },
+      { status: 401, headers: { 'cache-control': 'private, no-store' } },
+    );
+  }
+
   const summary = summarizeRevenue(events);
   const period = previousPeriod(Date.now());
   const reconciliation = await loadReconciliation(period, events);
 
+  // 運営者だけが見る収益 (店ごとの入金・照合)。CSV の応答と同じく、共有の cache にもブラウザの cache にも残さない。
   return NextResponse.json({
     ok: true,
     totalWei: summary.totalWei.toString(),
@@ -81,5 +95,5 @@ export async function GET(req: Request): Promise<NextResponse> {
       })),
     },
     payments: events, // 新しい順 (LPUSH 先頭)
-  });
+  }, { headers: { 'cache-control': 'private, no-store' } });
 }

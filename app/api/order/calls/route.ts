@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import { rejectCrossOriginWrite } from '@/lib/net/crossOriginWrite';
 import { env } from '@/lib/env';
+import { readBytesBodyCapped } from '@/lib/httpBodyCap';
 import { isKvConfigured, kvEval, kvLrange } from '@/lib/kv';
 import { logger } from '@/lib/logger';
 import {
@@ -16,6 +17,9 @@ import { resolveOrderFeedMerchant } from '@/lib/orderFeedAuth';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 15;
+
+// 本文は { id (128 字まで), done: true } だけ。上限を超えた本文は最後まで読まずに断る (メモリと帯域を使わせない)。
+const ORDER_CALLS_BODY_MAX_BYTES = 4 * 1024;
 
 const REMOVE_CALL = `
 local rows = redis.call('LRANGE', KEYS[1], 0, -1)
@@ -65,9 +69,16 @@ export async function POST(req: Request): Promise<NextResponse> {
   if (csrf) return csrf;
   const actor = await actorFor(req, 'post');
   if ('response' in actor) return actor.response;
+  // 上限は受け取った生のバイト数で測る (復号した後の長さで測ると、BOM や置換文字の分だけ本文ごとに上限がずれる)。
+  // 上限以内の本文は、今までの req.json() と同じ復号 (BOM を外し、不正な UTF-8 は置換文字) で読む。
+  const read = await readBytesBodyCapped(req, ORDER_CALLS_BODY_MAX_BYTES);
+  if (!read.ok) {
+    if (read.reason === 'too_large') return fail('payload_too_large', 413);
+    return fail('invalid_json', 400);
+  }
   let body: unknown;
   try {
-    body = await req.json();
+    body = await new Response(read.bytes).json();
   } catch {
     return fail('invalid_json', 400);
   }

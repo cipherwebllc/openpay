@@ -114,11 +114,25 @@ export function OrderStatusView({ token }: { token: string | null }) {
     let sentinel: WakeLockSentinel | null = null;
     let cancelled = false;
     const acquire = async () => {
+      let got: WakeLockSentinel;
       try {
-        sentinel = await navigator.wakeLock.request('screen');
+        got = await navigator.wakeLock.request('screen');
       } catch {
-        sentinel = null; // 非対応 / 不可視 / 拒否 — keep-open 文言で代替
+        return; // 非対応 / 不可視 / 拒否 — keep-open 文言で代替
       }
+      // request を待つ間に cleanup が済んでいたら (準備完了・画面を離れた)、いま得た lock をここで解放する。
+      // cleanup はもう走らないので、持ったままだと画面が消えなくなる。
+      // 取得が 2 つ重なって (最初の request の待ちの間にタブへ戻った) 先の 1 つを持っているときも同じ: cleanup が
+      // 解放するのは sentinel の 1 つだけなので、余分に得た分はここで解放する。
+      if (cancelled || sentinel) {
+        void got.release().catch(() => {});
+        return;
+      }
+      sentinel = got;
+      // タブが隠れるとブラウザが lock を解放する。印を外しておき、タブに戻ったとき (onVisible) に取り直す。
+      got.onrelease = () => {
+        if (sentinel === got) sentinel = null;
+      };
     };
     const onVisible = () => {
       if (document.visibilityState !== 'visible' || cancelled) return;

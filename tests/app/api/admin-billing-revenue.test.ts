@@ -200,6 +200,69 @@ describe('admin billing revenue route', () => {
     expect(body.payments).toHaveLength(1);
   });
 
+  it('admin の JSON の応答は cache に残さない (private, no-store・CSV は今までどおり no-store)', async () => {
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+    expect((await GET(req('?format=csv'))).headers.get('cache-control')).toBe('no-store');
+  });
+
+  // 画面が key に使ったアドレス (x-openpay-wallet) と cookie の本人が違えば、収益を返さない。別のタブで運営者が
+  // サインインした後の古い画面 (運営者でない人の key) の cache に、収益を入れないため。
+  describe('画面のアドレスと cookie の本人の照合 (JSON の応答)', () => {
+    const SCREEN = '0x00000000000000000000000000000000000000A1';
+    const withWallet = (wallet: string, qs = '') => new Request(`http://localhost/api/admin/billing/revenue${qs}`, {
+      headers: { 'x-openpay-wallet': wallet },
+    });
+
+    beforeEach(async () => {
+      await recordFeeRevenue({ merchant: MERCHANT, period: '2026-06', feeWei: 100n * JPYC, chainId: AMOY, txHash: '0xz', paidAtMs: Date.now() });
+    });
+
+    it('画面が別の人・cookie が運営者なら 401 session_mismatch (収益を返さない・cache に残さない)', async () => {
+      const res = await GET(withWallet(SCREEN));
+      expect(res.status).toBe(401);
+      expect(res.headers.get('cache-control')).toBe('private, no-store');
+      expect(await res.json()).toEqual({ ok: false, error: 'session_mismatch' });
+    });
+
+    it('アドレスの形でない header も、cookie の本人と違うので 401', async () => {
+      for (const wallet of ['not-an-address', '0x', `${ADMIN}00`]) {
+        const res = await GET(withWallet(wallet));
+        expect(res.status).toBe(401);
+        expect(await res.json()).toEqual({ ok: false, error: 'session_mismatch' });
+      }
+    });
+
+    it('画面と cookie が同じ運営者なら 200 (大文字小文字・前後の空白は無視)', async () => {
+      for (const wallet of [ADMIN, ADMIN.toUpperCase().replace('0X', '0x'), ` ${ADMIN} `]) {
+        const res = await GET(withWallet(wallet));
+        expect(res.status).toBe(200);
+        expect((await res.json()).totalWei).toBe((100n * JPYC).toString());
+      }
+    });
+
+    it('header の無い要求は今までどおり 200', async () => {
+      const res = await GET(req());
+      expect(res.status).toBe(200);
+      expect((await res.json()).totalWei).toBe((100n * JPYC).toString());
+    });
+
+    it('cookie が運営者でなければ、header が違っても今までどおり 403 forbidden', async () => {
+      process.env.ADMIN_WALLETS = '0x0000000000000000000000000000000000009999';
+      const res = await GET(withWallet(SCREEN));
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ ok: false, error: 'forbidden' });
+    });
+
+    it('CSV の応答は header を見ない (今までどおり)', async () => {
+      const res = await GET(withWallet(SCREEN, '?format=freee'));
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('text/csv');
+      expect(await res.text()).toContain('入金日(UTC)');
+    });
+  });
+
   it('?format=freee → CSV (text/csv・ヘッダ)', async () => {
     await recordFeeRevenue({ merchant: MERCHANT, period: '2026-06', feeWei: 100n * JPYC, chainId: AMOY, txHash: '0xz', paidAtMs: Date.now() });
     const res = await GET(req('?format=freee'));

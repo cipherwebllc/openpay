@@ -841,6 +841,20 @@ describe('parseNativeTipParams', () => {
     expect(r.ok).toBe(true);
     if (r.ok) expect(r.params.to).toBe(VALID_TO);
   });
+
+  // ネイティブ通貨の送金はゼロアドレス宛てでも成立し、送った額は誰にも取り出せない。
+  it.each(['polygon', 'kaia', 'avalanche', 'ethereum'])('ゼロアドレス宛て (native=%s) は不正な宛先と同じ結果', (native) => {
+    const invalid = parseNativeTipParams('not-an-address', search(`native=${native}`));
+    const zero = parseNativeTipParams(`0x${'0'.repeat(40)}`, search(`native=${native}`));
+    expect(zero.ok).toBe(false);
+    expect(zero).toEqual(invalid);
+    if (!zero.ok) expect(zero.urlError.code).toBe('invalidRecipient');
+  });
+
+  it('ゼロに近いだけのアドレス (末尾 1) は通す', () => {
+    const r = parseNativeTipParams(`0x${'0'.repeat(39)}1`, search('native=polygon'));
+    expect(r.ok).toBe(true);
+  });
 });
 
 describe('parseTipParams', () => {

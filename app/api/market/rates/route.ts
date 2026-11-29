@@ -30,12 +30,19 @@ import { USDC_JPY_SOURCE_URL, parseUsdcJpy, roundUsdcJpyForDisplay } from '@/lib
 export const dynamic = 'force-dynamic';
 export const revalidate = 300;
 
+const UPSTREAM_TIMEOUT_MS = 10_000;
+
 export async function GET(): Promise<Response> {
   // 5 分の再検証は fetch の next.revalidate で指定する。Coinbase は cache-control: no-store を返すので、
   // 本番で上流への呼び出しが 5 分に 1 回へ集約されているかは deploy 後に確かめる (未確認・2026-09-29)。
+  // 取得元が応答しないとき、関数の実行時間の上限まで接続を持ち続けない (10 秒は同じ取得元を読む
+  // lib/x402/storeUsdcRateProvider.ts と同じ)。時間切れは fetch の throw = 上のとおり 500 で、client は fallback する。
+  // 時間切れが効くのは、cache に無くてこのリクエストが取得元を待つときだけ。期限の切れた cache を返しながら Next が
+  // 裏で行う再検証には効かない (Next はその fetch から signal を外す)。
   const res = await fetch(USDC_JPY_SOURCE_URL, {
     next: { revalidate: 300 },
     headers: { 'User-Agent': 'OpenPay/1.0 (https://open-pay.jp)' },
+    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
   });
 
   if (!res.ok) {
