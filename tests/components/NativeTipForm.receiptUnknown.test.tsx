@@ -34,13 +34,18 @@ const h = vi.hoisted(() => ({
   // 待ちが失敗した後の読み直し。enabled でない間は、本物の hook と同じく何も返さない。
   recheck: { data: undefined, isLoading: false, isError: false } as Recheck,
   recheckArgs: undefined as RecheckArgs | undefined,
+  // 待ちに渡された引数 (どの tx・どのチェーンを待っているか)。
+  waitArgs: undefined as { hash?: string; chainId?: number } | undefined,
 }));
 
 vi.mock('wagmi', () => ({
   useAccount: () => h.account,
   useBalance: () => h.balance,
   useSendTransaction: () => h.send,
-  useWaitForTransactionReceipt: () => h.wait,
+  useWaitForTransactionReceipt: (args: { hash?: string; chainId?: number }) => {
+    h.waitArgs = args;
+    return h.wait;
+  },
   useTransactionReceipt: (args: RecheckArgs) => {
     h.recheckArgs = args;
     return args.query?.enabled ? h.recheck : { data: undefined, isLoading: false, isError: false };
@@ -78,6 +83,7 @@ beforeEach(() => {
   h.wait = { data: undefined, isLoading: false, isSuccess: false, isError: false };
   h.recheck = { data: undefined, isLoading: false, isError: false };
   h.recheckArgs = undefined;
+  h.waitArgs = undefined;
 });
 
 describe('NativeTipForm: 送ったあと wagmi の待ちが失敗したとき', () => {
@@ -138,6 +144,8 @@ describe('NativeTipForm: 送ったあと wagmi の待ちが失敗したとき', 
     h.send = { ...h.send, data: HASH2 };
     h.wait = { data: undefined, isLoading: true, isSuccess: false, isError: false };
     view.rerender(form());
+    // 待つ先は新しい hash・同じチェーン (古い hash を待ったままでない)。
+    expect(h.waitArgs).toEqual({ hash: HASH2, chainId: POLYGON.id });
     expect(screen.getByRole('button', { name: /確定待ち/ })).toBeDisabled();
     expect(screen.queryByText(/ネットワーク上で失敗/)).toBeNull();
     expect(screen.queryByText(TITLE)).toBeNull();
@@ -146,6 +154,7 @@ describe('NativeTipForm: 送ったあと wagmi の待ちが失敗したとき', 
     // 新しい tx が成功: 成功の表示・新しい tx のリンク・ボタンは閉じる (三重に送らせない)。
     h.wait = { data: { status: 'success' }, isLoading: false, isSuccess: true, isError: false };
     view.rerender(form());
+    expect(h.waitArgs).toEqual({ hash: HASH2, chainId: POLYGON.id }); // 成功を返した待ちは新しい hash のもの
     expect(screen.getByText(/応援ありがとう/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /エクスプローラで確認/ })).toHaveAttribute(
       'href',

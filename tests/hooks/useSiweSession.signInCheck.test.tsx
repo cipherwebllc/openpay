@@ -4,8 +4,8 @@
 //  - signInCheck: いまの取得まで含めた判定 (保存の判定)。cache に前の結果があっても、/me を取得中は
 //    resolving、最後の取得が失敗なら failed。
 //  - signInLastKnown: 最後に取れた /me (cache) で見た判定 (表示用)。取り直しの間も前の結果のまま。
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSiweSession } from '@/hooks/useSiweSession';
@@ -65,6 +65,7 @@ describe('useSiweSession: signInCheck', () => {
   });
 
   afterEach(() => {
+    onlineManager.setOnline(true);
     vi.unstubAllGlobals();
   });
 
@@ -117,6 +118,34 @@ describe('useSiweSession: signInCheck', () => {
       // 「未サインインが確定」(settled かつ !isSignedIn) の描画が一度も無い。
       expect(renders.filter(([check, signedIn]) => check === 'settled' && !signedIn)).toEqual([]);
     });
+
+    // 通信断の間、react-query は取得を始めずに一時停止する (fetchStatus が paused・isFetching も isError も false)。
+    it.each([
+      ['本人のアドレス', OWNER, true],
+      ['null', null, false],
+    ] as const)(
+      '通信断で取り直しが一時停止の間: signInCheck は resolving → 通信が戻って %s が返る',
+      async (_name, address, signedIn) => {
+        wallet.status = 'connected';
+        wallet.address = OWNER;
+        fetchSpy.mockResolvedValue(jsonResponse(true, { ok: true, address }, 200));
+        onlineManager.setOnline(false);
+        const { result, renders } = render({ address: null });
+        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(result.current.signInCheck).toBe('resolving');
+        expect(result.current.signInLastKnown).toBe('settled');
+        expect(result.current.isSignedIn).toBe(false);
+
+        act(() => onlineManager.setOnline(true));
+        await waitFor(() => expect(result.current.signInCheck).toBe('settled'));
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(result.current.isSignedIn).toBe(signedIn);
+        if (signedIn) {
+          // 「未サインインが確定」(settled かつ !isSignedIn) の描画が一度も無い。
+          expect(renders.filter(([check, isIn]) => check === 'settled' && !isIn)).toEqual([]);
+        }
+      },
+    );
 
     it('取り直しが 503: signInCheck は failed (cache があっても)・signInLastKnown は settled のまま', async () => {
       fetchSpy.mockResolvedValue(

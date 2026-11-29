@@ -127,9 +127,11 @@ export function useSiweSession() {
   // 2 つの見方を返す:
   //  - signInLastKnown: 最後に取れた /me (cache) で見た判定。/me を取り直している間・取り直しに失敗した
   //    後も、前に取れた結果があればそれで決まりとする。画面の表示に使う (取り直しのたびに表示を変えない)。
-  //  - signInCheck: いまの取得まで含めた判定。cache に前の結果があっても、/me を取得中なら resolving、
-  //    最後の取得が失敗なら failed。前回の「セッションなし」の cache を信じてはいけない処理
-  //    (店員用リンクのトークンの保存) の判定に使う。
+  //  - signInCheck: いまの取得まで含めた判定。cache に前の結果があっても、/me の取得が終わっていなければ
+  //    resolving、最後の取得が失敗なら failed。前回の「セッションなし」の cache を信じてはいけない処理
+  //    (店員用リンクのトークンの保存) の判定に使う。「終わっていない」は fetchStatus で見る: 通信断で
+  //    取得が一時停止 (paused) の間は isFetching も isError も false なので、isFetching だけでは cache の
+  //    判定に戻ってしまう。
   const walletRestoring = accountStatus === 'connecting' || accountStatus === 'reconnecting';
   type SignInCheck = 'resolving' | 'failed' | 'settled';
   const signInLastKnown: SignInCheck =
@@ -140,7 +142,8 @@ export function useSiweSession() {
       : sessionAddress && !sameAddress && walletRestoring
         ? 'resolving' // セッションはあるがウォレットの接続 / 復元の途中 (終わると isSignedIn が true になりうる)
         : 'settled';
-  const signInCheck: SignInCheck = me.isFetching ? 'resolving' : me.isError ? 'failed' : signInLastKnown;
+  const signInCheck: SignInCheck =
+    me.fetchStatus !== 'idle' ? 'resolving' : me.isError ? 'failed' : signInLastKnown;
 
   return {
     sessionAddress,

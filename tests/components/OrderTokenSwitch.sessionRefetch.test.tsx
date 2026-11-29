@@ -4,7 +4,7 @@
 // feed は「渡されたトークンごとの結果」を返す mock (どのお店を読んでいるかを区別する)。
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, screen, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import { renderWithIntl } from '../_helpers/i18n';
 import type { StoredOrder } from '@/lib/orderRelay';
 
@@ -148,6 +148,7 @@ describe.each(SCREENS)('店員用リンクの取り込みと /me の取り直し
   });
 
   afterEach(() => {
+    onlineManager.setOnline(true);
     vi.unstubAllGlobals();
   });
 
@@ -197,6 +198,41 @@ describe.each(SCREENS)('店員用リンクの取り込みと /me の取り直し
     expect(feedHold.tokens.has(LINK)).toBe(false);
 
     await answerMe(jsonResponse(true, { ok: true, address: null }, 200));
+    await waitFor(() => expect(tokenHold.stored).toBe(LINK));
+    expect(shown(LINK_ORDER)).toBe(true);
+  });
+
+  // 通信断の間、/me の取り直しは始まらずに一時停止する (isFetching も isError も false)。その間も、
+  // 前回の「セッションなし」の cache を根拠に保存しない。
+  it('cache はセッションなし・通信断で /me の取り直しが一時停止: 保存しない → 通信が戻って本人のアドレス: 保存しないまま', async () => {
+    cacheNoSession(true);
+    wallet.status = 'connected';
+    wallet.address = OWNER;
+    fetchSpy.mockImplementation(async () => jsonResponse(true, { ok: true, address: OWNER }, 200));
+    onlineManager.setOnline(false);
+    render(LINK);
+    expect(client.getQueryState(ME_KEY)?.fetchStatus).toBe('paused');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(tokenHold.stored).toBeNull();
+    expect(feedHold.tokens.has(LINK)).toBe(false);
+    expect(screen.getByText('読み込み中…')).toBeInTheDocument();
+
+    act(() => onlineManager.setOnline(true));
+    await waitFor(() => expect(shown(OWNER_ORDER)).toBe(true));
+    expect(tokenHold.stored).toBeNull();
+    expect(feedHold.tokens.has(LINK)).toBe(false);
+  });
+
+  it('cache はセッションなし・通信断で /me の取り直しが一時停止: 保存しない → 通信が戻って null: 保存する', async () => {
+    cacheNoSession(true);
+    fetchSpy.mockImplementation(async () => jsonResponse(true, { ok: true, address: null }, 200));
+    onlineManager.setOnline(false);
+    render(LINK);
+    expect(client.getQueryState(ME_KEY)?.fetchStatus).toBe('paused');
+    expect(tokenHold.stored).toBeNull();
+    expect(feedHold.tokens.has(LINK)).toBe(false);
+
+    act(() => onlineManager.setOnline(true));
     await waitFor(() => expect(tokenHold.stored).toBe(LINK));
     expect(shown(LINK_ORDER)).toBe(true);
   });
