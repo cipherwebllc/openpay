@@ -916,6 +916,7 @@
     "ipRateLimitedTitle": "Temporarily busy",
     "ipRateLimitedBody": "Please wait a moment, then retry with the same details. You do not need to sign again.",
     "ipRateLimitedBodyWithRetryAfter": "Please wait about {seconds} seconds, then retry with the same details. You do not need to sign again.",
+    "ipRateLimitedChangeAmountHint": "To change the amount, reload the page.",
     "ipRateLimitedRetryButton": "Retry with the same details",
     "responseUnknownTitle": "Checking submission status",
     "responseUnknownAutoBody": "Checking the payment result…",

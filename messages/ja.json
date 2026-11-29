@@ -916,6 +916,7 @@
     "ipRateLimitedTitle": "混雑しています",
     "ipRateLimitedBody": "しばらくしてから、同じ内容でもう一度お試しください（再署名は不要です）。",
     "ipRateLimitedBodyWithRetryAfter": "{seconds}秒ほど待ってから、同じ内容でもう一度お試しください（再署名は不要です）。",
+    "ipRateLimitedChangeAmountHint": "金額を変えるときは、ページを読み込み直してください。",
     "ipRateLimitedRetryButton": "同じ内容で再試行（再署名不要）",
     "responseUnknownTitle": "送信結果を確認中",
     "responseUnknownAutoBody": "支払い結果を確認しています…",

@@ -1289,7 +1289,9 @@ export function TipForm({
       )}
 
       {/* relay IP rate limit: idem 確認前の 429 なので main Pay / 再署名を封鎖し、保持済みの
-          同一署名 payload の再 POST だけを許可する。 */}
+          同一署名 payload の再 POST だけを許可する。
+          この欄が出ている間は額とメッセージの欄が閉じている (上の inputsLocked) ので、額を変えたい人の行き先
+          (読み込み直す) を本文の後ろに 1 行で案内する。チップの画面だけ (/pay・/checkout の同じ欄には出さない)。 */}
       {relayIpRateLimited && !relayAmbiguous && (
         <PaymentStatusPanel
           title={t('ipRateLimitedTitle')}
@@ -1300,6 +1302,7 @@ export function TipForm({
                   seconds: relayIpRateLimited.retryAfterSeconds,
                 })
           }
+          hint={t('ipRateLimitedChangeAmountHint')}
           actionLabel={t('ipRateLimitedRetryButton')}
           actionDisabled={relay.isPending}
           onAction={relay.retryRelay}

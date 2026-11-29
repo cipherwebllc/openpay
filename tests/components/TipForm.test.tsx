@@ -3731,6 +3731,71 @@ describe('TipForm — 混雑 (429) で断られた署名を保持している間
   });
 });
 
+// 混雑 (429) の再試行の欄が出ている間は額の欄が閉じているので、額を変えたい人の行き先 (読み込み直す) を、同じ欄の本文の
+// 後ろに 1 行で案内する (user 承認済みの文・2026-11-29。チップの画面だけ)。出す条件は再試行の欄と同じ。
+describe('TipForm — 混雑 (429) の再試行の欄に、額を変えたい人への案内を出す', () => {
+  const HINT = {
+    ja: '金額を変えるときは、ページを読み込み直してください。',
+    en: 'To change the amount, reload the page.',
+  } as const;
+
+  beforeEach(() => {
+    vi.mocked(resolveJpycGaslessProvider).mockReturnValue('eip3009-relay');
+    setAccount({ connected: true, chainId: polygonAmoy.id });
+    setBalance(1000n * 10n ** 18n);
+  });
+
+  it.each([
+    ['ja', /45秒ほど待ってから、同じ内容でもう一度/, /同じ内容で再試行/],
+    ['en', /Please wait about 45 seconds, then retry with the same details/, /Retry with the same details/],
+  ] as const)('%s: 再試行の欄の中の、本文の後ろ・ボタンの前に承認済みの文が 1 つ出る', (locale, bodyText, buttonName) => {
+    setRelay('ip-rate-limited');
+    render(<TipForm params={JPYC_PARAMS} />, { locale });
+
+    const hints = screen.getAllByText(HINT[locale]);
+    expect(hints).toHaveLength(1);
+    const [hint] = hints;
+    const body = screen.getByText(bodyText);
+    const button = screen.getByRole('button', { name: buttonName });
+    // 同じ欄 (同じ親) の中にある。
+    expect(body.parentElement).toBe(hint.parentElement);
+    expect(button.parentElement).toBe(hint.parentElement);
+    // 並びは 本文 → 案内 → ボタン。
+    expect(body.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(hint.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // 既存の文とボタンはそのまま (案内は別の行で、本文にもボタンの名前にも混ざらない)。
+    expect(body.textContent).not.toContain(HINT[locale]);
+    expect(button.textContent).not.toContain(HINT[locale]);
+  });
+
+  // 再試行の欄が出ていない状態では出ない (結果不明・確認待ちの欄は同じ部品だが、この案内は持たない)。
+  it.each([
+    ['何も持たない状態', 'idle'],
+    ['送信の途中', 'pending'],
+    ['成功', 'success'],
+    ['429 でない失敗', 'error'],
+    ['結果不明 (同じ送信内容を再確認の欄)', 'response-unknown'],
+    ['送信済み・確認待ち', 'pendingResult'],
+  ] as const)('再試行の欄が出ていない (%s) ときは出ない', (_name, state) => {
+    setRelay(state, state === 'error' ? { errMsg: 'relay_failed' } : undefined);
+    render(<TipForm params={JPYC_PARAMS} />);
+
+    expect(screen.queryByRole('button', { name: /同じ内容で再試行/ })).toBeNull();
+    expect(screen.queryByText(HINT.ja)).toBeNull();
+    expect(screen.queryByText(/読み込み直してください/)).toBeNull();
+  });
+
+  it('再試行の欄が消える (保持が外れる) と、案内も消える', () => {
+    setRelay('ip-rate-limited');
+    const view = render(<TipForm params={JPYC_PARAMS} />);
+    expect(screen.getByText(HINT.ja)).toBeInTheDocument();
+
+    setRelay('error', { errMsg: 'relay_failed' });
+    view.rerender(<TipForm params={JPYC_PARAMS} />);
+    expect(screen.queryByText(HINT.ja)).toBeNull();
+  });
+});
+
 // 通常決済 (Arc) の二度押し。送信のボタンを止める standard.isPending は、engine (TipStandardEngine・別の component) の effect から
 // 親の state を経て届くので、engine の hook が送信中になってから TipForm が描き直すまでに 1 描画ぶんの間がある。その間の
 // 2 回目の押下が engine の mutate に届くと、ウォレットへの要求がもう 1 つ出る (両方を承認すると二重送金)。
