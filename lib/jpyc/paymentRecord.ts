@@ -71,7 +71,8 @@ export async function readJpycPaymentRecord(slug: JpycChainSlug, txHash: Hex) {
     // - 届いたときだけ、確定の高さが返ってから最大 CANONICAL_WAIT_MS 待つ。間に合わなければ「分からない」(null)。
     // 先に読んだ正規のブロックと後で届く確定の高さの間に組み替えが起きる窓は、確定の高さが秒単位で遅れて進むので実際には
     // 無い (lib/orderLinkVerify.ts は順に読むが、こちらは settle の前なので待ちを増やさない方を取る)。
-    // finality は署名の外の参考の欄なので、settle と署名の対象 (blockNumber 等) は変えない。Kaia・Avalanche は読まない。
+    // finality は署名の外の参考の欄で、署名の対象 (blockNumber 等) は変えない。ただし「組み替えで外れた」と読めたときだけは
+    // 記録を返さない (下の not_found・settle も署名もしない)。Kaia・Avalanche は読まない。
     const canonicalRead = usesFinalizedTag(slug)
       ? withTimeout(client.getBlock({ blockNumber: receipt.blockNumber })).then(
           (canonicalBlock) => sameBlockHash(canonicalBlock.hash, receipt.blockHash),
