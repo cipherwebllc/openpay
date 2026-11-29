@@ -49,9 +49,10 @@ const AMOUNT_RE = /^\d+(\.\d+)?$/;
  * 使う。二重実装を避けるため accountingCsv はこれを共有する)。
  */
 export function lineItemGrossAmount(li: HistoryLineItem): number | null {
-  // 10 進の 0 以上の数だけを額として読む (discount と同じ形)。Number は '0x10' を 16、'-5' を -5、'' を 0 と読むので、
+  // 10 進の 0 以上の数だけを額として読む (discount と同じ形)。Number は '0x10' を 16、'-5' を -5 と読むので、
   // そのまま通すと壊れた行が税率ごとの按分の重みに入り、ほかの行の配分まで変える。合わない行は「金額情報を欠く行」。
-  if (!AMOUNT_RE.test(li.amount)) return null;
+  // 空文字は今までどおり 0 と読む (履歴の作り手が、額の欠けた明細に入れる値。0 円の行として出す動きを変えない)。
+  if (li.amount !== '' && !AMOUNT_RE.test(li.amount)) return null;
   const n = Number(li.amount);
   return Number.isFinite(n) ? n : null;
 }

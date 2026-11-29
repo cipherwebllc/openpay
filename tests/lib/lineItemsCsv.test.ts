@@ -242,10 +242,15 @@ describe('lineItemGrossAmount (明細金額の形)', () => {
     expect(lineItemChargedAmount(line(amount))).toBe(expected);
   });
 
-  it.each(['0x10', '-5', '1e3', '', ' 10', '10 ', '+10', '.5', '5.', '1,000', 'abc', 'Infinity', 'NaN'])('10 進でない・負の %j は金額情報を欠く行 (null)', (amount) => {
+  it.each(['0x10', '-5', '1e3', ' 10', '10 ', '+10', '.5', '5.', '1,000', 'abc', 'Infinity', 'NaN'])('10 進でない・負の %j は金額情報を欠く行 (null)', (amount) => {
     expect(lineItemGrossAmount(line(amount))).toBeNull();
     expect(lineItemChargedAmount(line(amount))).toBeNull();
     expect(lineItemChargedAmount(line(amount, '1'))).toBeNull();
+  });
+
+  it('空文字の額は今までどおり 0 (履歴の作り手が、額の欠けた明細に入れる値)', () => {
+    expect(lineItemGrossAmount(line(''))).toBe(0);
+    expect(lineItemChargedAmount(line(''))).toBe(0);
   });
 
   it('値引きの検証は変わらない (10 進でない値引き・額を超える値引きは null)', () => {
