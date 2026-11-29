@@ -393,7 +393,8 @@ describe('OrderFeedPanel — 消した行を書き戻さない・2 つのタブ�
 });
 
 describe('閲覧トークンの画面 (受注ボード・呼び出しモニター) では書かない', () => {
-  const TOKEN = 'staff-token';
+  // 実際の閲覧トークンと同じ形 (base64url の 43 文字)。形の合わない保存値は、取り込みで破棄されて feed に渡らない。
+  const TOKEN = 't'.repeat(43);
   const screens: [string, () => React.ReactElement][] = [
     ['厨房', () => <OrderFulfillmentBoard mode="kitchen" />],
     ['ホール', () => <OrderFulfillmentBoard mode="hall" />],

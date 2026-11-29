@@ -38,6 +38,8 @@ vi.mock('wagmi', () => ({
   useBalance: () => h.balance,
   useSendTransaction: () => (h.useSend ? h.useSend() : h.send),
   useWaitForTransactionReceipt: () => h.receipt,
+  // 待ちが失敗したときだけ読む読み直し (このファイルの筋書きでは読まない)。
+  useTransactionReceipt: () => ({ data: undefined, isLoading: false, isError: false }),
   useSwitchChain: () => ({ switchChain: h.switchChain, isPending: false }),
 }));
 vi.mock('@/components/ConnectButton', () => ({
