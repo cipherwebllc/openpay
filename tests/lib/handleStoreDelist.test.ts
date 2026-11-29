@@ -139,10 +139,23 @@ describe('delistAgentShops', () => {
 
 describe('relistAgentShops', () => {
   const input = { handles: ['alice', 'bob'] };
+  const record = (storefront?: unknown) =>
+    JSON.stringify({ owner: OWNER, config: CONFIG, createdAt: 1, updatedAt: 1_000, ...(storefront === undefined ? {} : { storefront }) });
+  const goodRecord = record(STORE);
+  // handle ごとに record を返す (key は handle:<名前>)。
+  function readsAre(byHandle: Record<string, string | null>) {
+    kv.kvGet.mockImplementation(async (key: string) => ({ ok: true, value: byHandle[key.replace('handle:', '')] ?? null }));
+  }
+  const argvOf = (call = 0) => kv.kvEval.mock.calls[call][2] as string[];
 
-  it('KV 未設定 → kv_unavailable・kvEval の失敗 → kv_error', async () => {
+  beforeEach(() => {
+    readsAre({ alice: goodRecord, bob: goodRecord });
+  });
+
+  it('KV 未設定 → kv_unavailable (読まない・kvEval を呼ばない)・kvEval の失敗 → kv_error', async () => {
     kv.isKvConfigured.mockReturnValue(false);
     expect(await relistAgentShops(input)).toEqual({ ok: false, reason: 'kv_unavailable' });
+    expect(kv.kvGet).not.toHaveBeenCalled();
     expect(kv.kvEval).not.toHaveBeenCalled();
     kv.isKvConfigured.mockReturnValue(true);
     kv.kvEval.mockResolvedValue({ ok: false, reason: 'http_error' });
@@ -169,12 +182,38 @@ describe('relistAgentShops', () => {
     });
   });
 
-  it('送り方: KEYS は空・ARGV は handle だけ', async () => {
+  it('送り方: KEYS は空・ARGV は handle と戻してよいか (1/0) の組の並び', async () => {
     kv.kvEval.mockResolvedValue({ ok: true, value: [1, 1] });
     await relistAgentShops(input);
-    const [script, keys, argv] = kv.kvEval.mock.calls[0];
+    const [script, keys] = kv.kvEval.mock.calls[0];
     expect(typeof script).toBe('string');
     expect(keys).toEqual([]);
-    expect(argv).toEqual(['alice', 'bob']);
+    expect(argvOf()).toEqual(['alice', '1', 'bob', '1']);
+    expect(kv.kvGet.mock.calls.map(([k]) => k)).toEqual(['handle:alice', 'handle:bob']);
+  });
+
+  it('戻してよい (1) のは、掲載を選んだ正しい record だけ・それ以外は 0 (印だけ外す)', async () => {
+    readsAre({
+      good: goodRecord,
+      nostore: record(),
+      nolisting: record({ ...STORE, agentListing: undefined }),
+      listingfalse: record({ ...STORE, agentListing: false }),
+      norecord: null,
+      broken: '{not json',
+      oldshape: record({ ...STORE, menu: [{ id: 1, name: 'ブレンド', price: '500' }] }),
+    });
+    kv.kvEval.mockResolvedValue({ ok: true, value: [1, 4, 4, 4, 4, 4, 4] });
+    await relistAgentShops({ handles: ['good', 'nostore', 'nolisting', 'listingfalse', 'norecord', 'broken', 'oldshape'] });
+    expect(argvOf()).toEqual([
+      'good', '1', 'nostore', '0', 'nolisting', '0', 'listingfalse', '0', 'norecord', '0', 'broken', '0', 'oldshape', '0',
+    ]);
+  });
+
+  it('どれか 1 件の kvGet が失敗 → kvEval を呼ばずに kv_error (戻したか分からない状態を作らない)', async () => {
+    kv.kvGet.mockImplementation(async (key: string) =>
+      key === 'handle:bob' ? { ok: false, reason: 'timeout' } : { ok: true, value: goodRecord },
+    );
+    expect(await relistAgentShops(input)).toEqual({ ok: false, reason: 'kv_error' });
+    expect(kv.kvEval).not.toHaveBeenCalled();
   });
 });

@@ -392,7 +392,8 @@ export function dispatchRedisCommand(
       for (const field of args.slice(1)) {
         if (hash.delete(field)) removed++;
       }
-      if (hash.size === 0) store.hashes.delete(key);
+      // 期限も一緒に消す (Redis と同じく key ごと消える)。
+      if (hash.size === 0) store.delete(key);
       return removed;
     }
     case 'HINCRBY': {

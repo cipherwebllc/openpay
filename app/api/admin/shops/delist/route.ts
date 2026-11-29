@@ -58,15 +58,17 @@ export async function POST(req: Request): Promise<NextResponse> {
     ...(input.note ? { note: input.note } : {}),
     at,
   });
-  // 外れたか分からない (EVAL の失敗・応答の形の違い)。同じ内容で送り直せる (同じ handle に 2 回かけても同じ結果)。
+  // 外れたか分からない (EVAL の失敗・応答の形の違い)。運営は一覧を読み直し、まだ掲載中に残っているものを選び直す
+  // (同じ内容の送り直しは、その間に handle が別の人に渡っていれば別の人のお店を外しうる)。
   if (!result.ok) return storePrivateJson({ ok: false, error: 'storage_unavailable' }, 503);
 
   const count = (kind: string) => result.results.filter((r) => r.result === kind).length;
   // 稀な運営の操作: warn は既定の水準を越えて残り、Sentry の audit の event になる。持ち主のアドレスは入れない。
+  // メモ (自由記入) も入れない: 運営が店主のアドレスなどを貼ると、ログと Sentry に残るため。メモは KV の記録だけに残す。
   logger.warn('admin.shops.delist', {
     wallet: session.address,
     reason: input.reason,
-    note: input.note ?? null,
+    hasNote: input.note !== undefined,
     count: input.handles.length,
     delisted: count('delisted'),
     marked: count('marked'),

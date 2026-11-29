@@ -363,7 +363,8 @@ export const AGENT_SHOP_DELIST_REASONS: readonly AgentShopDelistReason[] = ['flo
 // 1 = 枠から外して印を付けた / 2 = 枠には居なかった・印だけ付けた /
 // 3 = record が無い・壊れている (持ち主が分からないので印は付けない)・枠だけ空けた / 0 = 何も無かった。
 // pcall(cjson.decode) は RELEASE_HANDLE と同じ形: 壊れた 1 件の record が、同じ回のほかの件を巻き込んで EVAL ごと
-// 落ちるのを断つ。同じ handle に 2 回かけても同じ結果 (記録は新しい方) = 応答を読めなかったら送り直してよい。
+// 落ちるのを断つ。持ち主は EVAL の時点の record から読む。応答を読めなかったときに同じ内容を送り直すと、その間に
+// handle が別の人に渡っていれば別の人のお店を外しうるので、運営は一覧を読み直して選び直す (手順書 §16.11)。
 const DELIST_AGENT_SHOPS =
   "local idx='" + AGENT_SHOP_INDEX_KEY + "'; local dk='" + AGENT_SHOP_DELISTED_KEY + "'; " +
   "local mk='" + AGENT_SHOP_DELISTED_META_KEY + "'; local out={}; " +
@@ -376,21 +377,23 @@ const DELIST_AGENT_SHOPS =
   'else if removed>0 then out[#out+1]=3 else out[#out+1]=0 end end end; ' +
   'return out';
 
-// AGENT_LISTING_LUA を前置する。ARGV[1..] = handle。handle ごとの戻り:
+// AGENT_LISTING_LUA を前置する。ARGV = handle と「枠に戻してよいか ('1' / '0')」の組の並び。handle ごとの戻り:
 // 1 = 印を外して枠に戻した / 2 = 満杯で戻せない (印と記録は元のまま) /
-// 4 = 印だけ外した (record が無い・壊れている・持ち主が印と違う・掲載を選んでいない・menu の形が違う) / 0 = 印が無かった。
-// 持ち主の一致を確かめてから syncagent に渡す: handle が別の人に渡った後の古い印を消すとき、無関係のお店の枠・順位・
-// summary を動かさない。menu の形を確かめるのは、syncagent が LPUSH の後に menu を読むため (Lua は途中で落ちても
-// 戻らない) = 壊れた 1 件が、summary の無い項目を枠に残したうえで同じ回のほかの件を巻き込んで落ちるのを断つ。
+// 4 = 印だけ外した (戻してよくない・record が無い・壊れている・持ち主が印と違う) / 0 = 印が無かった。
+// 「戻してよいか」は TS が、店主の保存と同じ検査 (parseHandleRecord = validateStorefrontParts) で決める: 古い形の record を
+// 枠に戻すと、公開の検索が summary を受け付けず、検索に出ないお店が枠を使い続けるため。持ち主の一致は EVAL の中で
+// 確かめる: handle が別の人に渡った後の古い印を消すとき、今の持ち主のお店の枠・順位・summary を動かさない。
+// config と menu の形をもう一度確かめるのは、syncagent が LPUSH の後にそれらを読むため (Lua は途中で落ちても戻らない)
+// = TS の読み取りの後に record が変わっても、壊れた 1 件が summary の無い項目を枠に残して同じ回のほかの件を巻き込むのを断つ。
 const RELIST_AGENT_SHOPS =
   AGENT_LISTING_LUA +
   "local dk='" + AGENT_SHOP_DELISTED_KEY + "'; local mk='" + AGENT_SHOP_DELISTED_META_KEY + "'; local out={}; " +
-  'for i=1,#ARGV do local h=ARGV[i]; local res=0; ' +
+  'for i=1,#ARGV,2 do local h=ARGV[i]; local may=ARGV[i+1]==\'1\'; local res=0; ' +
   "local owner=redis.call('HGET',dk,h); " +
   "if owner then local meta=redis.call('HGET',mk,h); redis.call('HDEL',dk,h); redis.call('HDEL',mk,h); res=4; " +
-  "local c=redis.call('GET','handle:'..h); " +
+  "local c=may and redis.call('GET','handle:'..h); " +
   'if c then local ok,o=pcall(cjson.decode,c); ' +
-  "if ok and type(o)=='table' and type(o.owner)=='string' and string.lower(o.owner)==owner then " +
+  "if ok and type(o)=='table' and type(o.owner)=='string' and string.lower(o.owner)==owner and (o.config==nil or type(o.config)=='table') then " +
   "local sf=o.storefront; local good=type(sf)=='table' and sf.agentListing==true and type(sf.menu)=='table' and #sf.menu>0; " +
   "if good then for j=1,#sf.menu do local m=sf.menu[j]; if type(m)~='table' or type(m.price)~='string' then good=false; break end end end; " +
   'if good then res=syncagent(o,h,false); ' +
@@ -459,12 +462,24 @@ export async function delistAgentShops(input: {
   return readBatchReply(input.handles, res.value, DELIST_OUTCOMES);
 }
 
-/** 運営が外した掲載を戻す。handles は呼出側が形を確かめ・重複を除いた 1〜AGENT_SHOP_ADMIN_BATCH_MAX 件。 */
+/**
+ * 運営が外した掲載を戻す。handles は呼出側が形を確かめ・重複を除いた 1〜AGENT_SHOP_ADMIN_BATCH_MAX 件。
+ * 枠に戻してよいかは、店主の保存と同じ検査 (parseHandleRecord) で決める (record を 1 件ずつ読む: 最大 25 × 256 KiB)。
+ * 読めない件があれば何も変えずに kv_error (戻したか分からない状態を作らない)。
+ */
 export async function relistAgentShops(input: {
   handles: readonly string[];
 }): Promise<AgentShopBatchResult<RelistOutcome>> {
   if (!isKvConfigured()) return { ok: false, reason: 'kv_unavailable' };
-  const res = await kvEval<unknown>(RELIST_AGENT_SHOPS, [], [...input.handles]);
+  const reads = await Promise.all(input.handles.map((handle) => kvGet(handleKey(handle))));
+  const args: string[] = [];
+  for (let i = 0; i < input.handles.length; i++) {
+    const read = reads[i];
+    if (!read.ok) return { ok: false, reason: 'kv_error' };
+    const record = parseHandleRecord(read.value);
+    args.push(input.handles[i], record?.storefront?.agentListing === true ? '1' : '0');
+  }
+  const res = await kvEval<unknown>(RELIST_AGENT_SHOPS, [], args);
   if (!res.ok) return { ok: false, reason: 'kv_error' };
   return readBatchReply(input.handles, res.value, RELIST_OUTCOMES);
 }

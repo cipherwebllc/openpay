@@ -294,7 +294,7 @@ describe('POST /api/admin/shops/delist', () => {
     expect(payload).toMatchObject({
       wallet: ADMIN,
       reason: 'other',
-      note: 'メモ',
+      hasNote: true,
       count: 5,
       delisted: 2,
       marked: 1,
@@ -303,10 +303,29 @@ describe('POST /api/admin/shops/delist', () => {
       handles: 'sh_a1,sh_a2,sh_a3,sh_a4,sh_a5',
     });
     expect(typeof payload.at).toBe('number');
+    // メモの中身は欄ごとログに入らない (note は無く、有無だけ hasNote)。
+    expect(payload).not.toHaveProperty('note');
+    expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain('メモ');
     // 持ち主 (店主) のアドレスは route が受け取らず、ログにも入らない。入るアドレスは運営のものだけ。
     const addresses = JSON.stringify(payload).match(/0x[0-9a-fA-F]{4,}/g) ?? [];
     expect(addresses).toEqual([ADMIN]);
     expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain(OWNER);
+  });
+
+  it('メモに店主のアドレス (0x の 40 桁) を貼られても、logger.warn の引数のどこにも無い・メモは store (KV の記録) には渡る・メモ無しは hasNote: false', async () => {
+    h.delist.mockResolvedValue({ ok: true, results: [{ handle: 'alice', result: 'delisted' }] });
+    const pasted = '0x52d4901142e2B5680027da5EB47C86CB02a3cA81';
+    await DELIST(post('delist', { handles: ['alice'], reason: 'content', note: `持ち主 ${pasted} の転載` }));
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    const logged = JSON.stringify(vi.mocked(logger.warn).mock.calls);
+    expect(logged.toLowerCase()).not.toContain(pasted.toLowerCase().slice(2));
+    expect(logged).not.toContain('転載');
+    expect((vi.mocked(logger.warn).mock.calls[0][1] as Record<string, unknown>).hasNote).toBe(true);
+    expect(h.delist.mock.calls[0][0]).toMatchObject({ note: `持ち主 ${pasted} の転載` });
+
+    vi.mocked(logger.warn).mockClear();
+    await DELIST(post('delist', { handles: ['alice'], reason: 'flood' }));
+    expect((vi.mocked(logger.warn).mock.calls[0][1] as Record<string, unknown>).hasNote).toBe(false);
   });
 
   it('失敗・本文の誤りでは warn を出さない', async () => {

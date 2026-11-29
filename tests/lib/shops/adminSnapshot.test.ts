@@ -2,8 +2,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const kv = vi.hoisted(() => ({
-  kvLrange: vi.fn(),
+  kvEval: vi.fn(),
   kvMget: vi.fn(),
+  kvLrange: vi.fn(),
   kvHgetall: vi.fn(),
   kvGet: vi.fn(),
 }));
@@ -35,15 +36,12 @@ type Setup = {
   marks?: [string, string][];
   metas?: [string, string][];
 };
+// 枠・印・記録は 1 本の EVAL の戻り (HGETALL の平たい配列) で来る。
 function setup({ index = [], summaries = {}, marks = [], metas = [] }: Setup = {}) {
-  kv.kvLrange.mockResolvedValue({ ok: true, value: index });
+  kv.kvEval.mockResolvedValue({ ok: true, value: [index, marks.flat(), metas.flat()] });
   kv.kvMget.mockImplementation(async (keys: string[]) => ({
     ok: true,
     value: keys.map((k) => summaries[k.replace('shops:summary:', '')] ?? null),
-  }));
-  kv.kvHgetall.mockImplementation(async (key: string) => ({
-    ok: true,
-    value: new Map(key === 'shops:agent-delisted' ? marks : metas),
   }));
 }
 
@@ -174,12 +172,42 @@ describe('readAdminShopsSnapshot: 運営が外した掲載', () => {
   });
 });
 
-describe('readAdminShopsSnapshot: KV の失敗は null (空の一覧に見せない)', () => {
-  it('枠の LRANGE の失敗 → null (後の段を呼ばない)', async () => {
-    kv.kvLrange.mockResolvedValue({ ok: false, reason: 'timeout' });
+describe('readAdminShopsSnapshot: KV の失敗・応答の形の違いは null (空の一覧に見せない)', () => {
+  it('枠・印・記録は 1 本の EVAL で同じ時点に読む (KEYS は 3 つ・ARGV は空・1 回だけ)', async () => {
+    setup({ index: ['alice'], summaries: { alice: summaryJson('alice') } });
+    await readAdminShopsSnapshot();
+    expect(kv.kvEval).toHaveBeenCalledTimes(1);
+    const [script, keys, argv] = kv.kvEval.mock.calls[0];
+    expect(typeof script).toBe('string');
+    expect(keys).toEqual(['shops:agent-index', 'shops:agent-delisted', 'shops:agent-delisted:meta']);
+    expect(argv).toEqual([]);
+  });
+
+  it('EVAL の失敗 → null (summary の MGET を呼ばない)', async () => {
+    kv.kvEval.mockResolvedValue({ ok: false, reason: 'timeout' });
     expect(await readAdminShopsSnapshot()).toBeNull();
     expect(kv.kvMget).not.toHaveBeenCalled();
-    expect(kv.kvHgetall).not.toHaveBeenCalled();
+  });
+
+  it('応答の形の違い (長さ 2・配列でない・文字列でない要素・印が奇数長・記録が奇数長) → null', async () => {
+    const cases: unknown[] = [
+      [[], []],
+      [[], [], [], []],
+      'x',
+      null,
+      { 0: [], 1: [], 2: [] },
+      [['alice', 1], [], []],
+      [[], ['alice', null], []],
+      [[], [], ['alice', 5]],
+      [[], 'alice', []],
+      [[], ['alice'], []],
+      [[], [], ['alice', '{}', 'bob']],
+    ];
+    for (const value of cases) {
+      kv.kvEval.mockResolvedValueOnce({ ok: true, value });
+      expect(await readAdminShopsSnapshot(), JSON.stringify(value)).toBeNull();
+    }
+    expect(kv.kvMget).not.toHaveBeenCalled();
   });
 
   it('summary の MGET の失敗 → null', async () => {
@@ -187,26 +215,10 @@ describe('readAdminShopsSnapshot: KV の失敗は null (空の一覧に見せな
     kv.kvMget.mockResolvedValue({ ok: false, reason: 'network_error' });
     expect(await readAdminShopsSnapshot()).toBeNull();
   });
-
-  it('印の HGETALL の失敗 → null', async () => {
-    setup({ index: ['alice'], summaries: { alice: summaryJson('alice') } });
-    kv.kvHgetall.mockImplementation(async (key: string) =>
-      key === 'shops:agent-delisted' ? { ok: false, reason: 'parse_error' } : { ok: true, value: new Map() },
-    );
-    expect(await readAdminShopsSnapshot()).toBeNull();
-  });
-
-  it('記録の HGETALL の失敗 → null (印だけ読めても一覧を出さない)', async () => {
-    setup({ index: ['alice'], summaries: { alice: summaryJson('alice') }, marks: [['alice', OWNER_A]] });
-    kv.kvHgetall.mockImplementation(async (key: string) =>
-      key === 'shops:agent-delisted:meta' ? { ok: false, reason: 'http_error' } : { ok: true, value: new Map([['alice', OWNER_A]]) },
-    );
-    expect(await readAdminShopsSnapshot()).toBeNull();
-  });
 });
 
 describe('readAdminShopsSnapshot: record を読まない', () => {
-  it('kvGet を一度も呼ばず、MGET の key は summary だけ (handle: の record は 256 KiB・500 件で 128 MB になる)', async () => {
+  it('kvGet・kvLrange・kvHgetall を呼ばず、MGET の key は summary だけ (handle: の record は 256 KiB・500 件で 128 MB になる)', async () => {
     setup({
       index: ['alice', 'bob'],
       summaries: { alice: summaryJson('alice'), bob: summaryJson('bob') },
@@ -215,11 +227,10 @@ describe('readAdminShopsSnapshot: record を読まない', () => {
     });
     await readAdminShopsSnapshot();
     expect(kv.kvGet).not.toHaveBeenCalled();
+    expect(kv.kvLrange).not.toHaveBeenCalled();
+    expect(kv.kvHgetall).not.toHaveBeenCalled();
     for (const [keys] of kv.kvMget.mock.calls) {
       for (const key of keys as string[]) expect(key.startsWith('shops:summary:')).toBe(true);
     }
-    const hashKeys = kv.kvHgetall.mock.calls.map(([k]) => k).sort();
-    expect(hashKeys).toEqual(['shops:agent-delisted', 'shops:agent-delisted:meta']);
-    expect(kv.kvLrange).toHaveBeenCalledWith('shops:agent-index', 0, -1);
   });
 });

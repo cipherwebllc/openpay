@@ -3124,8 +3124,10 @@ AI 向けのお店の検索 (`/api/shops`・`/api/shops/find`・`/api/paid/jpyc-
   枠に戻らない (保存そのものは成功し、応答に `listing: 'delisted'` が付く)。同じ持ち主が handle を消して同じ名前を取り直しても
   戻らない。**別の名前・別のウォレットで作り直されたものは止まらない** (無料の SIWE なので、どの単位の印でも同じ)。
   埋め直しが続くときは、入口の制限を別に決める。
-- **戻すと**: 印と記録を消し、持ち主が同じで掲載を選んでいるお店は、その場で枠の先頭に戻す。満杯なら戻さず、印もそのまま
-  (`index_full`)。handle が別の人に渡っていたら、古い印だけを消す (`unmarked`・今の持ち主のお店には触れない)。
+- **戻すと**: 印と記録を消し、持ち主が同じで掲載を選んでいて、record が店主の保存と同じ検査を通るお店は、その場で枠の先頭に
+  戻す。満杯なら戻さず、印もそのまま (`index_full`)。handle が別の人に渡っていたら、古い印だけを消す (`unmarked`・今の持ち主の
+  お店には触れない)。古い形の record (今の検査を通らない) も印だけを消す (`unmarked`・枠に戻すと検索に出ないまま枠を使うため)。
+  その店主が保存し直せば、今の形で載る。
 - 運営の API (どれも SIWE の EOA の署名 + `ADMIN_WALLETS`・公開の flag は見ない・応答は `private, no-store`):
   - `GET /api/admin/shops` → `{ ok, max, count, listed: [{ handle, name, itemCount, minPrice, maxPrice, updatedAt }],
     delisted: [{ handle, owner, at, by, reason, note, currentlyListed }] }`。`count` は枠の list の長さそのまま。`name: null` は
@@ -3136,11 +3138,12 @@ AI 向けのお店の検索 (`/api/shops`・`/api/shops/find`・`/api/paid/jpyc-
     `slot_freed` = record が無い・壊れている (印は付けられない)・枠だけ空けた。
   - `POST /api/admin/shops/relist` `{ handles: [...] (1〜25 件) }` → `results: [{ handle, result: 'relisted' | 'index_full' |
     'unmarked' | 'not_marked' }]`。
-  - 1 回 25 件まで (外す処理は record を 1 件ずつ読むので、大きい record で埋められても 1 回の処理を重くしない)。500 件は
-    25 件ずつ 20 回 (回数制限 30 回 / 60 秒の内)。どちらも同じ内容で送り直してよい (同じ結果になる)。
+  - 1 回 25 件まで (外す・戻す処理は record を 1 件ずつ読むので、大きい record で埋められても 1 回の処理を重くしない)。500 件は
+    25 件ずつ 20 回 (回数制限 30 回 / 60 秒の内)。
   - エラー: `401` は再サインイン・`403` は運営の wallet・EOA の署名・origin・`400` は本文 (`invalid_handles`・
     `invalid_reason`・`invalid_note`)・`413`・`415`・`429` は `Retry-After: 60`・`503 storage_unavailable` は外れたか
-    分からない (一覧を読み直して確かめ、残っていれば送り直す)。
+    分からない。**同じ内容をそのまま送り直さず、一覧を読み直して、まだ掲載中に残っているものを選び直して送る** (その間に
+    handle が別の人に渡っていると、別の人のお店を外しうるため)。
 - 画面ができるまでは、`/admin/store` と同じく、同じ origin にサインインしたブラウザの DevTools で実行する
   (cookie・秘密鍵はコピーしない):
 
@@ -3159,8 +3162,9 @@ const res = await fetch('/api/admin/shops/delist', {
 console.log(res.status, await res.json());
 ```
 
-- 記録: 運営のログの `admin.shops.delist`・`admin.shops.relist` (wallet・理由・メモ・件数・handle の並び・at。**持ち主の
-  アドレスは入れない**) と、KV の `shops:agent-delisted:meta`。検索の結果から消えるまで最大 60 秒 (共有の cache)。
+- 記録: 運営のログの `admin.shops.delist`・`admin.shops.relist` (wallet・理由・メモの有無・件数・handle の並び・at。**持ち主の
+  アドレスとメモの本文は入れない** = メモに店主のアドレスなどを貼っても、ログと Sentry に残らない) と、KV の
+  `shops:agent-delisted:meta` (メモの本文はここにだけ残る)。検索の結果から消えるまで最大 60 秒 (共有の cache)。
 - 印は自動では消えない (TTL なし)。1 件 約 250 byte。数千件を超えたら、record の無い古い印をまとめて消す手段を考える。
 - 外されたお店の店主には、保存したときの応答 (`listing: 'delisted'`) のほかに通知の手段が無い (連絡先はウォレットだけ)。
   理由は LINE で聞かれたら答える。

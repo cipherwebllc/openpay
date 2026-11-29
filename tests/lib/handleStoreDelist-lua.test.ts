@@ -354,6 +354,53 @@ describe('RELIST_AGENT_SHOPS (real Lua)', () => {
     });
   });
 
+  it('古い形の record (商品 id が数): 取り消しは 4 (unmarked)・枠に入らない・summary ができない・印は消える (公開の検索が受け付けない項目で枠を使わせない)', async () => {
+    store.strings.set('handle:old', rawRecord(OWNER, { ...LISTED, menu: [{ id: 1, name: 'ブレンド', price: '500' }] }));
+    mark('old', OWNER.toLowerCase(), '{"at":1}');
+    expect(outcomes(await relistAgentShops({ handles: ['old'] }))).toEqual(['unmarked']);
+    expect(agentIndex()).toEqual([]);
+    expect(summary('old')).toBeUndefined();
+    expect(marks()).toBeUndefined();
+    expect(metas()).toBeUndefined();
+  });
+
+  it('config が数の record (shopName なし): 最初からでも、TS の読み取りの後に変わっても、4 で枠に summary の無い項目を残さず、後ろの件は relisted・EVAL は落ちない', async () => {
+    const { shopName: _shopName, ...noName } = LISTED;
+    const badConfig = JSON.stringify({ owner: OWNER, config: 5, createdAt: 1, updatedAt: 1_000, storefront: noName });
+    store.strings.set('handle:g2', rawRecord(wallet(2), LISTED));
+    // (1) 最初から壊れている: TS の検査で 0 になる道。
+    store.strings.set('handle:bad', badConfig);
+    mark('bad', OWNER.toLowerCase(), '{"at":1}');
+    mark('g2', wallet(2), '{"at":1}');
+    expect(outcomes(await relistAgentShops({ handles: ['bad', 'g2'] }))).toEqual(['unmarked', 'relisted']);
+    expect(agentIndex()).toEqual(['g2']);
+    expect(summary('bad')).toBeUndefined();
+    expect(marks()).toBeUndefined();
+
+    // (2) TS が読んだ時点では正しく、EVAL の直前に壊れる: Lua の確かめの道 (TS は '1' を送る)。
+    installStore();
+    store.strings.set('handle:bad', rawRecord(OWNER, LISTED));
+    store.strings.set('handle:g2', rawRecord(wallet(2), LISTED));
+    mark('bad', OWNER.toLowerCase(), '{"at":1}');
+    mark('g2', wallet(2), '{"at":1}');
+    const inner = fakeUpstashFetch(store);
+    let swapped = false;
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (!swapped && String(init?.body).includes('"EVAL"')) {
+        swapped = true;
+        store.strings.set('handle:bad', badConfig);
+      }
+      return inner(url, init);
+    }));
+    expect(outcomes(await relistAgentShops({ handles: ['bad', 'g2'] }))).toEqual(['unmarked', 'relisted']);
+    expect(swapped).toBe(true);
+    expect(agentIndex()).toEqual(['g2']);
+    expect(summary('bad')).toBeUndefined();
+    expect(summary('g2')).toMatchObject({ handle: 'g2' });
+    expect(marks()).toBeUndefined();
+    expect(metas()).toBeUndefined();
+  });
+
   it('壊れた record・持ち主が文字列でない record・掲載を選んでいない record は 4 で、枠に触れない', async () => {
     store.lists.set(AGENT_SHOP_INDEX_KEY, ['keep']);
     store.strings.set(agentShopSummaryKey('keep'), '{"handle":"keep"}');
@@ -519,13 +566,28 @@ describe('L-9 性質: 不変条件は乱数の操作列のどの手のあとで�
 
 type Dump = Record<string, unknown>;
 
+// JSON の文字列は key の順を揃えて比べる: Lua の cjson.encode は table の key の順が実行ごとに変わる (summary が該当)。
+function canonicalJson(value: string): string {
+  const sort = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(sort)
+      : v !== null && typeof v === 'object'
+        ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => [k, sort(x)]))
+        : v;
+  try {
+    return JSON.stringify(sort(JSON.parse(value)));
+  } catch {
+    return value; // JSON でない文字列 (壊れた record の罠など) はそのまま。
+  }
+}
+
 // 印の 2 キーを除く KV の全部 (型ごと)。
 function dumpStore(s: FakeRedisStore): Dump {
   const skip = new Set([AGENT_SHOP_DELISTED_KEY, AGENT_SHOP_DELISTED_META_KEY]);
   const entries = (m: Map<string, unknown>, f: (v: never) => unknown) =>
     [...m].filter(([k]) => !skip.has(k)).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, f(v as never)]);
   return {
-    strings: entries(s.strings, (v) => v),
+    strings: entries(s.strings, (v: string) => canonicalJson(v)),
     lists: entries(s.lists, (v) => v),
     sets: entries(s.sets, (v: Set<string>) => [...v].sort()),
     zsets: entries(s.zsets, (v: Map<string, number>) => [...v].sort()),
@@ -534,40 +596,67 @@ function dumpStore(s: FakeRedisStore): Dump {
 }
 
 describe('L-10 差分: 印が無い・関係ない印だけ・別の持ち主の印のとき、保存の戻り値と KV (印の 2 キーを除く) が今までと同じ', () => {
-  async function runSequence(seedMarks: [string, string][]): Promise<{ log: string[]; dump: Dump }> {
+  type Step = { label: string; status: string; listing?: string; json: string };
+  async function runSequence(seedMarks: [string, string][]): Promise<{ steps: Step[]; dump: Dump }> {
     installStore();
     for (const [handle, owner] of seedMarks) mark(handle, owner, '{"at":1}');
-    const log: string[] = [];
-    const rec = async (label: string, p: Promise<unknown>) => log.push(`${label}: ${JSON.stringify(await p)}`);
+    const steps: Step[] = [];
+    // 各手の status と listing を個別に記録する (後で手ごとに assert する = ラベルの文字列では判定しない)。
+    const rec = async (label: string, p: Promise<unknown>) => {
+      const r = await p;
+      const o = typeof r === 'object' && r !== null ? (r as { status?: string; listing?: string }) : {};
+      steps.push({ label, status: typeof r === 'string' ? r : (o.status ?? ''), ...(o.listing ? { listing: o.listing } : {}), json: JSON.stringify(r) });
+    };
 
     await rec('claim alice (掲載しない)', claim('alice'));
     await rec('claim bob (掲載)', claim('bob', { storefront: LISTED }));
     await rec('update alice 掲載', update('alice', 1_000, LISTED, 2_000));
-    await rec('update alice 古い updatedAt (conflict)', update('alice', 999, LISTED, 2_500));
-    await rec('update alice 別の人 (taken)', update('alice', 2_000, LISTED, 2_600, OTHER));
-    await rec('update 無い handle (taken)', update('nobody', 1_000, LISTED));
+    await rec('update alice 古い updatedAt', update('alice', 999, LISTED, 2_500));
+    await rec('update alice 別の人', update('alice', 2_000, LISTED, 2_600, OTHER));
     store.strings.set('handle:broken', 'not-json');
-    await rec('update 壊れた record (taken)', update('broken', 1_000, LISTED));
+    await rec('update 壊れた record', update('broken', 1_000, LISTED));
     await rec('update alice 掲載をやめる', update('alice', 2_000, null, 3_000));
-    await rec('claim alice 既存 (taken)', claim('alice'));
-    await rec('claim carol (3 つ目)', claim('carol'));
-    await rec('claim dave (所有数の上限 limit)', claim('dave'));
+    await rec('claim alice 既存', claim('alice'));
+    await rec('claim carol (3 つ目・掲載しない)', claim('carol'));
+    await rec('claim dave (4 つ目)', claim('dave'));
     await rec('claim 別のウォレットの掲載 eve', claim('eve', { owner: wallet(2), storefront: LISTED }));
     // 満杯 (index_full): 枠に 500 件を置いて、掲載する新規と掲載する更新を試す。
     store.lists.set(AGENT_SHOP_INDEX_KEY, [...fillers(AGENT_SHOP_INDEX_MAX)]);
-    await rec('claim frank 満杯 (index_full)', claim('frank', { owner: wallet(3), storefront: LISTED }));
-    await rec('update carol 満杯 (index_full)', update('carol', 1_000, LISTED, 4_000));
+    await rec('claim frank 満杯', claim('frank', { owner: wallet(3), storefront: LISTED }));
+    await rec('update carol 掲載 満杯', update('carol', 1_000, LISTED, 4_000));
     await rec('release bob', releaseHandle({ handle: 'bob', owner: OWNER }));
-    await rec('release alice 別の人 (forbidden)', releaseHandle({ handle: 'alice', owner: OTHER }));
+    await rec('release alice 別の人', releaseHandle({ handle: 'alice', owner: OTHER }));
     await rec('release alice', releaseHandle({ handle: 'alice', owner: OWNER }));
-    await rec('release alice 2 回目 (not_found)', releaseHandle({ handle: 'alice', owner: OWNER }));
-    return { log, dump: dumpStore(store) };
+    await rec('release alice 2 回目', releaseHandle({ handle: 'alice', owner: OWNER }));
+    return { steps, dump: dumpStore(store) };
   }
+
+  // 手ごとの実際の戻り (手順の意図どおりに各道を通っていること。満杯の保存 = CAS が index_full を返す手を含む)。
+  const EXPECTED: [string, string, string | undefined][] = [
+    ['claim alice (掲載しない)', 'created', undefined],
+    ['claim bob (掲載)', 'created', undefined],
+    ['update alice 掲載', 'updated', undefined],
+    ['update alice 古い updatedAt', 'conflict', undefined],
+    ['update alice 別の人', 'taken', undefined],
+    ['update 壊れた record', 'taken', undefined],
+    ['update alice 掲載をやめる', 'updated', undefined],
+    ['claim alice 既存', 'conflict', undefined],
+    ['claim carol (3 つ目・掲載しない)', 'created', undefined],
+    ['claim dave (4 つ目)', 'limit', undefined],
+    ['claim 別のウォレットの掲載 eve', 'created', undefined],
+    ['claim frank 満杯', 'created', 'index_full'],
+    ['update carol 掲載 満杯', 'updated', 'index_full'],
+    ['release bob', 'released', undefined],
+    ['release alice 別の人', 'forbidden', undefined],
+    ['release alice', 'released', undefined],
+    ['release alice 2 回目', 'not_found', undefined],
+  ];
+  const table = (steps: Step[]) => steps.map((s) => [s.label, s.status, s.listing]);
 
   it('3 通りの初期の印で、戻り値の列と KV の全部が一致する (印が効くのは「同じ持ち主の印」だけ)', async () => {
     const none = await runSequence([]);
     const unrelated = await runSequence([['zzz', OWNER.toLowerCase()], ['yyy', OTHER.toLowerCase()]]);
-    // 同じ handle で別の持ち主の印 (alice・bob・eve・carol は OWNER / wallet(2) のお店)。
+    // 同じ handle で別の持ち主の印 (alice・bob・carol は OWNER・eve は wallet(2)・frank は wallet(3) のお店)。
     const otherOwner = await runSequence([
       ['alice', OTHER.toLowerCase()],
       ['bob', OTHER.toLowerCase()],
@@ -575,20 +664,22 @@ describe('L-10 差分: 印が無い・関係ない印だけ・別の持ち主の
       ['eve', OTHER.toLowerCase()],
       ['frank', OTHER.toLowerCase()],
     ]);
-    // 空振り防止: 列に実際に載る・満杯・conflict・taken・limit の道を通っている。
-    expect(none.log.join('\n')).toMatch(/index_full/);
-    expect(none.log.join('\n')).toMatch(/"status":"conflict"/);
-    expect(none.log.join('\n')).toMatch(/"status":"taken"/);
-    expect(none.log.join('\n')).toMatch(/"status":"limit"/);
-    expect(none.log.join('\n')).not.toMatch(/delisted/);
-    expect(unrelated.log).toEqual(none.log);
+    // 空振り防止: 各手の status と listing を 1 つずつ確かめる。特に満杯の CAS (updated + index_full) と満杯の CLAIM
+    // (created + index_full) が本当に起き、所有数の上限 (limit)・conflict・taken の道も通っている。delisted は 1 つも無い。
+    expect(table(none.steps)).toEqual(EXPECTED);
+    expect(none.steps.some((s) => s.listing === 'delisted')).toBe(false);
+    expect(table(unrelated.steps)).toEqual(EXPECTED);
+    expect(table(otherOwner.steps)).toEqual(EXPECTED);
+    expect(unrelated.steps.map((s) => s.json)).toEqual(none.steps.map((s) => s.json));
     expect(unrelated.dump).toEqual(none.dump);
-    expect(otherOwner.log).toEqual(none.log);
+    expect(otherOwner.steps.map((s) => s.json)).toEqual(none.steps.map((s) => s.json));
     expect(otherOwner.dump).toEqual(none.dump);
   });
 
   it('対照: 同じ持ち主の印がある handle だけは、保存が delisted になる (差分テストが印を無視していない)', async () => {
     const same = await runSequence([['alice', OWNER.toLowerCase()], ['bob', OWNER.toLowerCase()]]);
-    expect(same.log.join('\n')).toMatch(/"listing":"delisted"/);
+    // 印のある alice の「掲載する更新」と bob の「掲載する新規」だけが delisted。ほかの手は同じ。
+    const delisted = same.steps.filter((s) => s.listing === 'delisted').map((s) => s.label);
+    expect(delisted).toEqual(['claim bob (掲載)', 'update alice 掲載']);
   });
 });
