@@ -71,7 +71,8 @@ export async function readJpycPaymentRecord(slug: JpycChainSlug, txHash: Hex) {
     // - 届いたときだけ、確定の高さが返ってから最大 CANONICAL_WAIT_MS 待つ。間に合わなければ「分からない」(null)。
     // 先に読んだ正規のブロックと後で届く確定の高さの間に組み替えが起きる窓は、確定の高さが秒単位で遅れて進むので実際には
     // 無い (lib/orderLinkVerify.ts は順に読むが、こちらは settle の前なので待ちを増やさない方を取る)。
-    // finality は署名の外の参考の欄なので、settle と署名の対象 (blockNumber 等) は変えない。Kaia・Avalanche は読まない。
+    // finality は署名の外の参考の欄で、署名の対象 (blockNumber 等) は変えない。ただし「組み替えで外れた」と読めたときだけは
+    // 記録を返さない (下の not_found・settle も署名もしない)。Kaia・Avalanche は読まない。
     const canonicalRead = usesFinalizedTag(slug)
       ? withTimeout(client.getBlock({ blockNumber: receipt.blockNumber })).then(
           (canonicalBlock) => sameBlockHash(canonicalBlock.hash, receipt.blockHash),
@@ -87,8 +88,16 @@ export async function readJpycPaymentRecord(slug: JpycChainSlug, txHash: Hex) {
     let finality = tagFinality;
     if (tagFinality.finalized === true && canonicalRead) {
       const canonical = await within(canonicalRead, CANONICAL_WAIT_MS);
-      if (canonical !== true) finality = { ...tagFinality, finalized: canonical === false ? false : null };
+      // 確定の高さに届いていて、同じ高さの今の正規のブロックが別の hash と読めた = この receipt は組み替えで外れた
+      // ブロックのもの。今のチェーンには無い取引なので、未採掘と同じ not_found で返す。記録を返すと、呼び出し側
+      // (支払い証明) が正規でないブロックの receipt に課金して署名する。分からない (null) ときは今までどおり
+      // finalized: null の記録を返し、待ちも読み取りも足さない。
+      if (canonical === false) return { kind: 'not_found' } as const;
+      if (canonical !== true) finality = { ...tagFinality, finalized: null };
     }
+    // 遅れた node が返す latest は receipt の高さより低いことがある。確認数は 0 以上の整数の文字列 (スキーマ) なので、
+    // 負の値を応答に出さない。
+    const confirmations = latest < receipt.blockNumber ? 0n : latest - receipt.blockNumber + 1n;
     return {
       kind: 'ok',
       record: {
@@ -96,7 +105,7 @@ export async function readJpycPaymentRecord(slug: JpycChainSlug, txHash: Hex) {
         blockNumber: receipt.blockNumber.toString(), blockHash: receipt.blockHash,
         blockTimestamp: new Date(Number(block.timestamp) * 1000).toISOString(),
         txStatus: 'success', from: receipt.from, to: receipt.to,
-        confirmations: (latest - receipt.blockNumber + 1n).toString(), finality,
+        confirmations: confirmations.toString(), finality,
         token: { symbol: 'JPYC', decimals: 18, contract: deployment.address },
         transfers,
         totals: { count: transfers.length, valueJpyc: formatUnits(logs.reduce((sum, log) => sum + log.args.value, 0n), 18) },

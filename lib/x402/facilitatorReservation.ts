@@ -32,6 +32,19 @@ const CONSUME_RESERVATION =
 // 公開済み SDK は /verify の追加 token を echo しないため、token 未指定なら同じ
 // resource の予約だけを原子的に consume/replay する互換経路を残す。
 
+// 予約を書き換えずに、consume が resource の違いで断る (-1) かどうかだけを先に読む (verify 用)。
+// resource の比較までの文と順は CONSUME_RESERVATION の先頭と同じにする: record なし → 0・JSON でない /
+// version が 1 でない → -2・resource が違う → -1。token・state・TTL は見ない (settle の consume が決める)。
+// verify と settle で判定がずれると「verify は通ったのに settle が必ず断る」組が残るので、先頭が同じ文で
+// あることを tests/lib/x402/facilitatorReservation.test.ts が固定する (consume を直したらここも直す)。
+const PEEK_RESERVATION_RESOURCE =
+  "local current=redis.call('GET',KEYS[1]); " +
+  'if not current then return 0 end; ' +
+  'local ok,record=pcall(cjson.decode,current); ' +
+  'if not ok or record.version~=1 then return -2 end; ' +
+  'if record.resource~=ARGV[1] then return -1 end; ' +
+  'return 1';
+
 type ReservationIdentity = {
   chainId: number;
   from: Address;
@@ -66,6 +79,15 @@ export type ReserveFacilitatorPaymentResult =
 export type ConsumeFacilitatorPaymentResult =
   | { status: 'consumed' | 'replay' | 'missing' | 'invalid' }
   | { status: 'unavailable' };
+
+// other_resource だけが「settle の consume は resource の違いで必ず断る」を意味する。
+// invalid_record (壊れている・version 違い) は consume でも照合を通す側 (unavailable) なので、断る理由にしない。
+export type ReadFacilitatorReservationResult =
+  | 'same_resource'
+  | 'other_resource'
+  | 'invalid_record'
+  | 'missing'
+  | 'unavailable';
 
 type ReservationKv = {
   set: (
@@ -233,4 +255,26 @@ export async function consumeFacilitatorPayment(
   if (result.value === 0) return { status: 'missing' };
   if (result.value === -1) return { status: 'invalid' };
   return { status: 'unavailable' };
+}
+
+// 同じ authorization (chainId / from / nonce) に前からある予約を、書き換えずに読む。
+// この要求の resource は consume と同じ値 (reservationDescriptor の resource・空や欠落は '') で比べる。
+export async function readFacilitatorReservation(
+  input: ReservationIdentity & { raw: unknown },
+  store: ReservationKv = DEFAULT_KV,
+): Promise<ReadFacilitatorReservationResult> {
+  const descriptor = reservationDescriptor(input.raw);
+  const result = await store.eval(
+    PEEK_RESERVATION_RESOURCE,
+    [reservationKey(input)],
+    [descriptor?.resource ?? ''],
+  );
+  if (!result.ok) {
+    // 呼び出し側 (verify) が、補助 reservation の読み取りの障害を署名の検証結果から隔離できるよう明示する。
+    return 'unavailable';
+  }
+  if (result.value === 1) return 'same_resource';
+  if (result.value === -1) return 'other_resource';
+  if (result.value === 0) return 'missing';
+  return 'invalid_record';
 }

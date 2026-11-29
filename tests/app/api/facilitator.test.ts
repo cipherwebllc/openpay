@@ -37,6 +37,7 @@ const reservationState = vi.hoisted(() => ({
   consumed: false,
   reserve: vi.fn(),
   consume: vi.fn(),
+  read: vi.fn(),
 }));
 
 const ledger = vi.hoisted(() => ({ record: vi.fn() }));
@@ -48,6 +49,7 @@ vi.mock('@/lib/x402/settleLedger', async (importOriginal) => ({
 vi.mock('@/lib/x402/facilitatorReservation', () => ({
   reserveFacilitatorPayment: reservationState.reserve,
   consumeFacilitatorPayment: reservationState.consume,
+  readFacilitatorReservation: reservationState.read,
 }));
 
 // 残高/健全性/authState だけ stub: viem は importOriginal で実物を保ち (recoverTypedDataAddress は実物)、
@@ -152,6 +154,13 @@ async function loadFacilitator(opts?: {
     reservationState.reserved = true;
     return { ok: true, token: RESERVATION_TOKEN };
   });
+  // 既定: この模擬の予約は 1 つの resource しか持たないので、前からある予約は「同じ resource」か「無い」。
+  reservationState.read.mockReset();
+  reservationState.read.mockImplementation(async () =>
+    reservationState.reserved || reservationState.consumed
+      ? 'same_resource'
+      : 'missing',
+  );
   reservationState.consume.mockReset();
   reservationState.consume.mockImplementation(
     async ({ reservationToken }: { reservationToken?: unknown }) => {
@@ -537,6 +546,171 @@ describe('x402 facilitator /verify', () => {
       isValid: false,
       invalidReason: 'forwarder_unconfigured',
     });
+  });
+});
+
+// 自分で予約を作れなかった verify は、同じ authorization に前からある予約を読む。別の resource の予約だと
+// 読めたときだけ isValid:false (settle が必ず reservation_invalid で断る組)。ほかは従来どおり isValid:true。
+describe('x402 facilitator /verify: 前からある予約との照合', () => {
+  type ReserveReason =
+    | 'authorization_reserved'
+    | 'insufficient_validity_window'
+    | 'invalid_reservation';
+  const NOT_RESERVED: ReserveReason[] = [
+    'authorization_reserved',
+    'insufficient_validity_window',
+    'invalid_reservation',
+  ];
+
+  async function verifyWith(
+    reserve: () => Promise<unknown>,
+    read: () => Promise<unknown>,
+  ): Promise<{ status: number; body: unknown; raw: Record<string, unknown> }> {
+    const { verify } = await loadFacilitator();
+    reservationState.reserve.mockImplementationOnce(reserve);
+    reservationState.read.mockImplementationOnce(read);
+    const params = goodParams();
+    const raw = facilitatorBody(params, await signReceive(params));
+    const res = await verify(reqOf('http://x/verify', raw));
+    return { status: res.status, body: await res.json(), raw };
+  }
+
+  it.each(NOT_RESERVED)(
+    '%s + 別の resource の予約 → 200 isValid:false reservation_invalid (token なし)',
+    async (reason) => {
+      const { status, body, raw } = await verifyWith(
+        async () => ({ ok: false, reason }),
+        async () => 'other_resource',
+      );
+
+      expect(status).toBe(200);
+      expect(body).toEqual({
+        isValid: false,
+        invalidReason: 'reservation_invalid',
+        payer: CUSTOMER,
+      });
+      // 読む相手は、予約を作ろうとしたのと同じ authorization (chainId / from / nonce) と同じ本文。
+      expect(reservationState.read).toHaveBeenCalledOnce();
+      const reserveInput = reservationState.reserve.mock.calls[0][0] as {
+        chainId: number;
+        from: string;
+        nonce: string;
+      };
+      expect(reservationState.read.mock.calls[0]).toEqual([
+        {
+          raw,
+          chainId: AMOY,
+          from: CUSTOMER,
+          nonce: reserveInput.nonce,
+        },
+      ]);
+      expect(reserveInput).toMatchObject({ chainId: AMOY, from: CUSTOMER });
+    },
+  );
+
+  it.each(
+    NOT_RESERVED.flatMap((reason) =>
+      (['same_resource', 'missing', 'invalid_record', 'unavailable'] as const).map(
+        (existing) => [reason, existing] as const,
+      ),
+    ),
+  )('%s + 前からある予約が %s → 従来どおり isValid:true (token なし)', async (reason, existing) => {
+    const { status, body } = await verifyWith(
+      async () => ({ ok: false, reason }),
+      async () => existing,
+    );
+
+    expect(status).toBe(200);
+    expect(body).toEqual({ isValid: true, payer: CUSTOMER });
+    expect(reservationState.read).toHaveBeenCalledOnce();
+  });
+
+  it.each(NOT_RESERVED)(
+    '%s で予約の読み取りが throw しても従来どおり isValid:true',
+    async (reason) => {
+      const { status, body } = await verifyWith(
+        async () => ({ ok: false, reason }),
+        async () => {
+          throw new Error('KV offline');
+        },
+      );
+
+      expect(status).toBe(200);
+      expect(body).toEqual({ isValid: true, payer: CUSTOMER });
+    },
+  );
+
+  it('予約 KV 障害 (reservation_unavailable) では読まない (別の resource の予約があっても従来どおり)', async () => {
+    const { status, body } = await verifyWith(
+      async () => ({ ok: false, reason: 'reservation_unavailable' }),
+      async () => 'other_resource',
+    );
+
+    expect(status).toBe(200);
+    expect(body).toEqual({ isValid: true, payer: CUSTOMER });
+    expect(reservationState.read).not.toHaveBeenCalled();
+  });
+
+  it('予約処理が throw したときは読まない', async () => {
+    const { status, body } = await verifyWith(
+      async () => {
+        throw new Error('KV offline');
+      },
+      async () => 'other_resource',
+    );
+
+    expect(status).toBe(200);
+    expect(body).toEqual({ isValid: true, payer: CUSTOMER });
+    expect(reservationState.read).not.toHaveBeenCalled();
+  });
+
+  it('自分で予約を作れた verify は読まない (token つきの従来の応答)', async () => {
+    const { verify } = await loadFacilitator();
+    reservationState.read.mockResolvedValue('other_resource');
+    const params = goodParams();
+    const res = await verify(
+      reqOf('http://x/verify', facilitatorBody(params, await signReceive(params))),
+    );
+
+    expect(await res.json()).toEqual({
+      isValid: true,
+      payer: CUSTOMER,
+      reservationToken: RESERVATION_TOKEN,
+    });
+    expect(reservationState.read).not.toHaveBeenCalled();
+  });
+
+  it('署名の検証で落ちた要求は予約も読み取りもしない (理由は従来どおり)', async () => {
+    const { verify } = await loadFacilitator();
+    reservationState.read.mockResolvedValue('other_resource');
+    const params = goodParams();
+    const res = await verify(
+      reqOf(
+        'http://x/verify',
+        facilitatorBody(params, await signReceive(params, wrongAccount)),
+      ),
+    );
+
+    expect(await res.json()).toEqual({
+      isValid: false,
+      invalidReason: 'signature_mismatch',
+      payer: CUSTOMER,
+    });
+    expect(reservationState.reserve).not.toHaveBeenCalled();
+    expect(reservationState.read).not.toHaveBeenCalled();
+  });
+
+  // 既存の「同一 authorization の予約競合でも従来の verify 成功を保つ」と同じ流れを、読み取りの回数まで確かめる。
+  it('同じ resource の 2 回目の verify は 1 回だけ読み、token なしの isValid:true', async () => {
+    const { verify } = await loadFacilitator();
+    const params = goodParams();
+    const body = facilitatorBody(params, await signReceive(params));
+
+    await verify(reqOf('http://x/verify', body));
+    const duplicate = await verify(reqOf('http://x/verify', body));
+
+    expect(await duplicate.json()).toEqual({ isValid: true, payer: CUSTOMER });
+    expect(reservationState.read).toHaveBeenCalledOnce();
   });
 });
 

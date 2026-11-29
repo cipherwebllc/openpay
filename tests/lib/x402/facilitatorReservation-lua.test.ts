@@ -5,7 +5,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getAddress, type Hex } from 'viem';
 import { closeRedisLuaEngine, createFakeRedisStore, fakeUpstashFetch, type FakeRedisStore } from '@/tests/_helpers/redisLua';
-import { consumeFacilitatorPayment, reserveFacilitatorPayment } from '@/lib/x402/facilitatorReservation';
+import { consumeFacilitatorPayment, readFacilitatorReservation, reserveFacilitatorPayment } from '@/lib/x402/facilitatorReservation';
 
 const NOW_SEC = 1_790_000_000;
 const FROM = getAddress('0x1234567890123456789012345678901234567890');
@@ -139,5 +139,117 @@ describe('CONSUME_RESERVATION (real Lua)', () => {
         .toEqual({ status: 'unavailable' });
       expect(store.strings.get(KEY)).toBe(raw);
     }
+  });
+});
+
+// verify が前からある予約を読む関数 (readFacilitatorReservation) と、settle の consume を、同じ record・同じ要求で
+// 本物の Lua に通して突き合わせる。約束: read が other_resource と言うのは、consume が resource の違いで断る
+// (invalid) ときだけ。ほかの record (無い・壊れている・version 違い・同じ resource) では、consume も断らない。
+describe('readFacilitatorReservation と CONSUME_RESERVATION の突き合わせ (real Lua)', () => {
+  const OTHER = 'https://seller.example/other';
+  const v1 = (fields: Record<string, unknown>) => JSON.stringify({ version: 1, token: 't', ...fields });
+  const RECORDS: Array<[string, string | null]> = [
+    ['record なし', null],
+    ['JSON でない', 'not-json'],
+    ['version 違い・同じ resource', JSON.stringify({ version: 2, state: 'reserved', resource: RESOURCE, token: 't' })],
+    ['version 違い・別の resource', JSON.stringify({ version: 2, state: 'reserved', resource: OTHER, token: 't' })],
+    ['version が文字列', JSON.stringify({ version: '1', state: 'reserved', resource: OTHER, token: 't' })],
+    ['配列', '[]'],
+    ['文字列', '"x"'],
+    ['数値', '5'],
+    ['null', 'null'],
+    ['reserved・同じ resource', v1({ state: 'reserved', resource: RESOURCE })],
+    ['consumed・同じ resource', v1({ state: 'consumed', resource: RESOURCE })],
+    ['未知の state・同じ resource', v1({ state: 'settling', resource: RESOURCE })],
+    ['reserved・別の resource', v1({ state: 'reserved', resource: OTHER })],
+    ['consumed・別の resource', v1({ state: 'consumed', resource: OTHER })],
+    ['未知の state・別の resource', v1({ state: 'settling', resource: OTHER })],
+    ['resource が数値', v1({ state: 'reserved', resource: 42 })],
+    ['resource が無い', v1({ state: 'reserved' })],
+    ['resource が空文字', v1({ state: 'reserved', resource: '' })],
+    ['query の順だけ違う resource', v1({ state: 'reserved', resource: `${RESOURCE}?b=2&a=1` })],
+  ];
+  const withoutResource = () => {
+    const raw = rawPayment();
+    delete (raw.paymentRequirements as Record<string, unknown>).resource;
+    return raw;
+  };
+  const REQUESTS: Array<[string, () => Record<string, unknown>]> = [
+    ['同じ resource', () => rawPayment()],
+    ['別の resource', () => rawPayment(OTHER)],
+    ['query つきの resource', () => rawPayment(`${RESOURCE}?a=1&b=2`)],
+    ['resource が空文字', () => rawPayment('')],
+    ['resource が無い', withoutResource],
+  ];
+
+  function seed(value: string | null, ttlSec: number | null = 600) {
+    store.delete(KEY);
+    if (value === null) return;
+    store.strings.set(KEY, value);
+    if (ttlSec !== null) store.setTtl(KEY, ttlSec);
+  }
+
+  it.each(RECORDS)('%s: read が other_resource ⇔ consume が invalid (read は record も TTL も変えない)', async (_label, value) => {
+    for (const [request, raw] of REQUESTS) {
+      seed(value);
+      const read = await readFacilitatorReservation({ ...IDENTITY, raw: raw() });
+      expect(store.strings.get(KEY) ?? null, request).toBe(value);
+      expect(store.getTtl(KEY), request).toBe(value === null ? -2 : 600);
+
+      const consumed = await consumeFacilitatorPayment({ ...IDENTITY, raw: raw() });
+      expect(read === 'other_resource', `${request}: read=${read} consume=${consumed.status}`)
+        .toBe(consumed.status === 'invalid');
+      // resource の比較より手前で決まる結果は、consume と同じ読み方になる。
+      if (value === null) expect([read, consumed.status], request).toEqual(['missing', 'missing']);
+      if (read === 'invalid_record') expect(consumed.status, request).toBe('unavailable');
+      if (read === 'same_resource') expect(['consumed', 'replay', 'unavailable'], request).toContain(consumed.status);
+    }
+  });
+
+  it('同じ resource・別の resource の読み分け (予約を作った verify の後)', async () => {
+    await reserve();
+    expect(await readFacilitatorReservation({ ...IDENTITY, raw: rawPayment() })).toBe('same_resource');
+    expect(await readFacilitatorReservation({ ...IDENTITY, raw: rawPayment(OTHER) })).toBe('other_resource');
+    expect(await readFacilitatorReservation({ ...IDENTITY, raw: rawPayment(`${RESOURCE}?a=1`) })).toBe('other_resource');
+    expect(await readFacilitatorReservation({ ...IDENTITY, raw: withoutResource() })).toBe('other_resource');
+    // 別の authorization (nonce) の予約は読まない。
+    expect(await readFacilitatorReservation({ ...IDENTITY, nonce: `0x${'cd'.repeat(32)}`, raw: rawPayment(OTHER) })).toBe('missing');
+    expect(record().state).toBe('reserved');
+    expect(store.getTtl(KEY)).toBe(600);
+  });
+
+  it('consumed になった後・期限で消えた後も consume と同じ', async () => {
+    const token = await reserve();
+    await consumeFacilitatorPayment({ ...IDENTITY, raw: rawPayment(), reservationToken: token });
+    expect(await readFacilitatorReservation({ ...IDENTITY, raw: rawPayment() })).toBe('same_resource');
+    expect(await readFacilitatorReservation({ ...IDENTITY, raw: rawPayment(OTHER) })).toBe('other_resource');
+    expect(await consumeFacilitatorPayment({ ...IDENTITY, raw: rawPayment(OTHER) })).toEqual({ status: 'invalid' });
+
+    store.advance(600_000);
+    expect(await readFacilitatorReservation({ ...IDENTITY, raw: rawPayment(OTHER) })).toBe('missing');
+    expect(await consumeFacilitatorPayment({ ...IDENTITY, raw: rawPayment(OTHER) })).toEqual({ status: 'missing' });
+  });
+
+  it('TTL の無い record: 別の resource は consume も invalid・同じ resource は consume が missing (どちらも read とずれない)', async () => {
+    seed(v1({ state: 'reserved', resource: RESOURCE }), null);
+    expect(await readFacilitatorReservation({ ...IDENTITY, raw: rawPayment(OTHER) })).toBe('other_resource');
+    expect(await consumeFacilitatorPayment({ ...IDENTITY, raw: rawPayment(OTHER) })).toEqual({ status: 'invalid' });
+    expect(await readFacilitatorReservation({ ...IDENTITY, raw: rawPayment() })).toBe('same_resource');
+    expect(await consumeFacilitatorPayment({ ...IDENTITY, raw: rawPayment() })).toEqual({ status: 'missing' });
+  });
+
+  it('token つきの settle でも、resource の違いは token の照合より先に invalid になる', async () => {
+    const token = await reserve();
+    expect(await readFacilitatorReservation({ ...IDENTITY, raw: rawPayment(OTHER) })).toBe('other_resource');
+    for (const reservationToken of [token, 'x402r1_other', undefined]) {
+      expect(await consumeFacilitatorPayment({ ...IDENTITY, raw: rawPayment(OTHER), reservationToken }))
+        .toEqual({ status: 'invalid' });
+    }
+  });
+
+  it('KV が応答しないときは unavailable (違う resource とは言わない)', async () => {
+    await reserve();
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('KV offline'); }));
+    expect(await readFacilitatorReservation({ ...IDENTITY, raw: rawPayment(OTHER) })).toBe('unavailable');
   });
 });

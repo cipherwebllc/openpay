@@ -62,6 +62,7 @@ export const LUA_REAL_TEST_FILES = [
   'tests/lib/x402/storeUsdcReconcile-lua.test.ts',
   'tests/scripts/kv-restore-lua.test.ts',
   'tests/lib/x402/facilitatorReservation-lua.test.ts',
+  'tests/app/api/facilitator-verify-reservation-lua.test.ts',
   'tests/lib/paymentClaim-lua.test.ts',
   'tests/lib/x402/vanillaResourceClaim-lua.test.ts',
   'tests/lib/timedGrant-lua.test.ts',
