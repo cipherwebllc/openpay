@@ -5,6 +5,7 @@ const sentry = vi.hoisted(() => ({
   init: vi.fn(),
   captureRequestError: vi.fn(),
   httpIntegration: vi.fn((options: unknown) => ({ name: 'Http', options })),
+  requestDataIntegration: vi.fn((options: unknown) => ({ name: 'RequestData', options })),
 }));
 
 vi.mock('@sentry/nextjs', () => sentry);
@@ -60,21 +61,8 @@ describe('server instrumentation telemetry hooks', () => {
       expect(options.dataCollection).toEqual({
         userInfo: false,
         cookies: false,
-        // 接続元の IP を運ぶ header の語 (lib/telemetryRedaction.ts の CLIENT_IP_HEADER_SNIPPETS と同じ並び)。
-        httpHeaders: {
-          deny: [
-            'forwarded',
-            'proxied-for',
-            'client-ip',
-            'real-ip',
-            'connecting-ip',
-            'pseudo-ip',
-            'external-address',
-            'clientip',
-            'socketip',
-            'viewer-address',
-          ],
-        },
+        // span の属性に header を載せない (SDK の allow は部分一致なので、残す一覧を渡せない)。
+        httpHeaders: false,
         httpBodies: [],
         urlQueryParams: false,
         genAI: { inputs: false, outputs: false },
@@ -106,7 +94,23 @@ describe('server instrumentation telemetry hooks', () => {
     // @sentry/nextjs の既定の Http の設定 (disableIncomingRequestSpans: true) を保ったまま、本文を採らない。
     const expected = { disableIncomingRequestSpans: true, maxIncomingRequestBodySize: 'none' };
     expect(sentry.httpIntegration).toHaveBeenCalledWith(expected);
-    expect(options.integrations).toEqual([{ name: 'Http', options: expected }]);
+    expect(options.integrations).toContainEqual({ name: 'Http', options: expected });
+  });
+
+  // httpHeaders: false は request.headers も丸ごと外す。RequestData integration に include.headers: true を渡して、
+  // request.headers だけを採る (残す一覧に無い header は scrubber が落とす)。既定を置き換えるので、両方の runtime で見る。
+  it.each([
+    ['nodejs', 2],
+    ['edge', 1],
+  ])('%s runtime は request.headers を採る (requestDataIntegration の include.headers: true)', async (runtime, count) => {
+    vi.stubEnv('NEXT_RUNTIME', runtime);
+    sentry.requestDataIntegration.mockClear();
+    const { register } = await import('@/instrumentation');
+    await register();
+    const options = sentry.init.mock.calls[0][0] as { integrations: unknown[] };
+    expect(sentry.requestDataIntegration).toHaveBeenCalledExactlyOnceWith({ include: { headers: true } });
+    expect(options.integrations).toContainEqual({ name: 'RequestData', options: { include: { headers: true } } });
+    expect(options.integrations).toHaveLength(count);
   });
 
   // 手元の dev / next start (VERCEL なし) の event は local-<network> にして mainnet の通知に混ぜない。

@@ -36,13 +36,13 @@ describe('scrubReplayEvent', () => {
     const event = {
       type: 'replay_event' as const, replay_id: 'replay-id', segment_id: 2,
       urls: [url], initialUrl: url,
-      request: { url, query_string: `t=${SECRET}`, headers: { Referer: url, 'x-safe': 'kept' } },
+      request: { url, query_string: `t=${SECRET}`, headers: { Referer: url, 'User-Agent': 'kept' } },
     };
     const original = structuredClone(event);
     const clean = scrubReplayEvent(event);
     expect(clean).toEqual({
       ...event, urls: ['https://open-pay.jp'], initialUrl: 'https://open-pay.jp',
-      request: { url: 'https://open-pay.jp', headers: { Referer: 'https://open-pay.jp', 'x-safe': 'kept' } },
+      request: { url: 'https://open-pay.jp', headers: { Referer: 'https://open-pay.jp', 'User-Agent': 'kept' } },
     });
     expect(JSON.stringify(clean)).not.toContain(SECRET);
     expect(event).toEqual(original);
@@ -120,14 +120,14 @@ describe('scrubReplayEnvelope', () => {
     envelope[1][0][1] = {
       type: 'replay_event', replay_id: 'replay-id', segment_id: 2, replay_type: 'session',
       urls, error_ids: [], trace_ids: [], segment_names: [],
-      request: { url: urls[1], query_string: `t=${SECRET}`, headers: { Referer: urls[0], 'x-safe': 'kept' } },
+      request: { url: urls[1], query_string: `t=${SECRET}`, headers: { Referer: urls[0], 'User-Agent': 'kept' } },
     };
     if (!withRecording) envelope[1].pop();
     const original = structuredClone(envelope);
     const clean = scrubReplayEnvelope(envelope);
     expect(clean[1][0][1]).toMatchObject({
       urls: urls.map(() => 'https://open-pay.jp'),
-      request: { url: 'https://open-pay.jp', headers: { Referer: 'https://open-pay.jp', 'x-safe': 'kept' } },
+      request: { url: 'https://open-pay.jp', headers: { Referer: 'https://open-pay.jp', 'User-Agent': 'kept' } },
     });
     expect(JSON.stringify(clean)).not.toContain(SECRET);
     expect(envelope).toEqual(original);

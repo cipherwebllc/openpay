@@ -2,7 +2,6 @@ import type { DataCollection } from '@sentry/core';
 import { sentryEnvironment } from '@/lib/sentryEnvironment';
 import { SENTRY_SERVER_IGNORE_ERRORS } from '@/lib/sentryServerIgnoreErrors';
 import {
-  CLIENT_IP_HEADER_SNIPPETS,
   scrubSentryServerEvent,
   scrubSentryServerTransaction,
 } from '@/lib/telemetryRedaction';
@@ -17,15 +16,15 @@ import {
 // (includeLocalVariables を渡していないので採られない)・frameContextLines (stack の前後の source の行数)。
 const sentryDataCollection: DataCollection = {
   // 接続元の IP を user.ip_address に入れない。request.headers からは、SDK が IP を読む header (x-forwarded-for・
-  // cf-connecting-ip など 12 個) だけを SDK が外す。それ以外 (x-vercel-proxied-for・cf-connecting-ipv6・
-  // x-envoy-external-address など) を request.headers から外す設定は SDK に無く、scrubber (scrubSentryServerEvent) だけが落とす。
+  // cf-connecting-ip など 12 個) だけを SDK が外す。
   userInfo: false,
-  // cookie を request.cookies・request.headers.cookie・span の属性に入れない。Next.js が middleware の Set-Cookie を写した
-  // header (x-middleware-set-cookie・set-cookie) は、この設定では request.headers から外れず、scrubber だけが落とす。
+  // cookie を request.cookies・request.headers.cookie・span の属性に入れない。
   cookies: false,
-  // span の属性 (http.request.header.*) の、接続元の IP を運ぶ header の値を伏せる (語と範囲は lib/telemetryRedaction.ts)。
-  // この設定が効くのは span の属性だけで、request.headers には効かない。
-  httpHeaders: { deny: [...CLIENT_IP_HEADER_SNIPPETS] },
+  // span の属性 (http.request.header.*・http.response.header.*) に header を載せない。残す header だけを選んで載せる設定は
+  // SDK に無い: allow / deny は名前の部分一致で比べるので (@sentry/core の filterKeyValueData.js)、残す一覧
+  // (lib/telemetryRedaction.ts の KEPT_REQUEST_HEADER_NAMES) を allow に渡すと、origin が x-original-forwarded-for を、
+  // host が x-forwarded-host を通す。request.headers は下の sentryRequestDataOptions で採る。
+  httpHeaders: false,
   // 本文を採らない。この版の SDK でこの項目を読むのは使っていない計測 (server action の wrapper・tRPC) だけで、
   // 受けた request の本文は下の httpIntegration の maxIncomingRequestBodySize: 'none' が止めている。
   httpBodies: [],
@@ -35,6 +34,14 @@ const sentryDataCollection: DataCollection = {
   genAI: { inputs: false, outputs: false },
   databaseQueryData: false,
 };
+
+// RequestData integration (event.request を作る) に渡す。httpHeaders: false は span の属性だけでなく request.headers も
+// 丸ごと外すので、そのままでは user-agent などの残す header まで Sentry から消える。include.headers: true で、
+// この integration だけが request.headers を採る (span の属性には載らないまま)。採った request.headers から SDK が外すのは
+// cookie と、SDK が IP を読む 12 個だけで、ほかを外す設定は SDK に無い。残す一覧に無い header (Next.js が middleware の
+// Set-Cookie を写した x-middleware-set-cookie・SDK が読まない IP の header など) は、scrubber (scrubSentryServerEvent)
+// だけが落とす。Node と edge の両方の init に渡す (同じ名前の integration は既定を置き換える)。
+const sentryRequestDataOptions = { include: { headers: true } };
 
 const sentryPrivacyOptions = {
   // SDK が採る入口を止め (dataCollection)、scrubber は既存 event や SDK 由来の別表現を落とす二段構えにする。
@@ -79,7 +86,10 @@ export async function register(): Promise<void> {
       // 署名などを第三者 (Sentry) へ波及させない。lib/telemetryRedaction.ts でも request.data を消す (二段構え)。
       // disableIncomingRequestSpans は @sentry/nextjs の既定の Http の設定 (受けた request は Next.js が計測する・二重にしない)。
       // 同じ名前の integration を渡すと既定を置き換えるので、既定の値も一緒に書く。
-      integrations: [Sentry.httpIntegration({ disableIncomingRequestSpans: true, maxIncomingRequestBodySize: 'none' })],
+      integrations: [
+        Sentry.httpIntegration({ disableIncomingRequestSpans: true, maxIncomingRequestBodySize: 'none' }),
+        Sentry.requestDataIntegration(sentryRequestDataOptions),
+      ],
     });
   }
 
@@ -91,6 +101,7 @@ export async function register(): Promise<void> {
       tracesSampleRate: 1.0,
       ...sentryPrivacyOptions,
       ...sentryServerFilterOptions,
+      integrations: [Sentry.requestDataIntegration(sentryRequestDataOptions)],
     });
   }
 }
