@@ -221,6 +221,36 @@ describe('telemetry URL redaction', () => {
     expect(JSON.stringify(transaction)).not.toContain(SECRET);
   });
 
+  it('Cloudflare が付ける合い言葉 (x-openpay-origin-key) を error の event と transaction の両方から落とす', () => {
+    const error = scrubSentryServerEvent({
+      request: {
+        method: 'GET',
+        url: 'https://open-pay.jp/api/og/handle?h=alice',
+        headers: { 'x-openpay-origin-key': SECRET, 'X-OpenPay-Origin-Key': SECRET, accept: 'image/png' },
+      },
+      contexts: {
+        trace: { trace_id: 't', span_id: 's', data: { 'http.request.header.x_openpay_origin_key': SECRET, 'http.method': 'GET' } },
+      },
+    } as Parameters<typeof scrubSentryServerEvent>[0]);
+    expect(error?.request?.headers).toEqual({ accept: 'image/png' });
+    expect(error?.contexts?.trace?.data).toEqual({ 'http.method': 'GET' });
+    expect(JSON.stringify(error)).not.toContain(SECRET);
+
+    const transaction = scrubSentryServerTransaction({
+      type: 'transaction',
+      transaction: 'GET /api/og/handle',
+      request: { method: 'GET', headers: { 'x-openpay-origin-key': SECRET, accept: '*/*' } },
+      contexts: {
+        trace: { trace_id: 't', span_id: 's', data: { 'http.request.header.x_openpay_origin_key': SECRET, 'http.method': 'GET' } },
+      },
+      spans: [{ span_id: 'a', trace_id: 't', start_timestamp: 0, data: { 'HTTP.Request.Header.X_OpenPay_Origin_Key': SECRET, 'http.method': 'GET' } }],
+    } as Parameters<typeof scrubSentryServerTransaction>[0]);
+    expect(transaction?.request?.headers).toEqual({ accept: '*/*' });
+    expect(transaction?.contexts?.trace?.data).toEqual({ 'http.method': 'GET' });
+    expect(transaction?.spans?.[0].data).toEqual({ 'http.method': 'GET' });
+    expect(JSON.stringify(transaction)).not.toContain(SECRET);
+  });
+
   it('画像の一覧・削除の画面のウォレット (x-openpay-wallet) を error の event と transaction の両方から落とす', () => {
     expect(IMAGE_LIBRARY_WALLET_HEADER).toBe('x-openpay-wallet');
     const wallet = '0x52d4901142e2B5680027da5EB47C86CB02a3cA81';

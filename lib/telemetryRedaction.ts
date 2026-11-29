@@ -180,6 +180,9 @@ function scrubTraceUrlFields(event: Event): void {
 // lib/images/blobStore)。持っていればその project として Blob などに書けるので、同じく落とす。
 // x-openpay-wallet は画像の一覧・削除の画面が送る「今つないでいるウォレット」(lib/images/library の IMAGE_LIBRARY_WALLET_HEADER)。
 // 秘密ではないが、画像の route はアドレスをログに出さない方針なので、Sentry にも載せない。
+// x-openpay-origin-key は Cloudflare が open-pay.jp 宛ての request に付ける合い言葉 (Vercel の firewall の規則が値の一致を
+// 求め、Cloudflare を通らない直接の接続を断る)。値は Cloudflare と Vercel の画面にだけ置き、repo にも env にも置かない。
+// app は読まないが、受けた request の header として関数まで届くので、知られると守りを素通りされる値を Sentry へ波及させない。
 const SECRET_HEADER_NAMES = new Set([
   'x-store-handoff-token',
   'x-order-token',
@@ -190,6 +193,7 @@ const SECRET_HEADER_NAMES = new Set([
   'cookie',
   'x-vercel-oidc-token',
   'x-openpay-wallet',
+  'x-openpay-origin-key',
 ]);
 // span の属性の形 (http.request.header.<小文字・- は _>)。
 const SECRET_TRACE_HEADER_KEYS = new Set(
