@@ -4,7 +4,7 @@ import { bindingFixture } from '../_helpers/orderBinding';
 import { resolveOrderDelivery, saveOrderDelivery } from '@/lib/orderDelivery';
 import { latestOrderDelivery } from '../_helpers/orderDeliveryView';
 import type { OrderDelivery } from '@/lib/orderDelivery';
-import { useEffect, type ReactElement } from 'react';
+import { useEffect, useLayoutEffect, useState, type ReactElement } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithIntl as render } from '../_helpers/i18n';
@@ -6366,8 +6366,9 @@ describe('CheckoutForm — 同じタブで別の注文へ移ると、前の注�
 });
 
 // 注文の受付 (admission) を待つ間に画面を離れた (unmount した) 押下は、送信へ進まない。relay と gasless の hook は自分の
-// 入口で離れた試みを止めるが、通常決済の hook の mutate は止めないので、フォームが受付の後で見る。受付を待つ間は
-// 「通常決済へ切替」も受け付けない (待っている onSubmit は押したときの経路のまま進むため)。
+// 入口で離れた試みを止めるが、通常決済の hook の mutate は止めないので、フォームが受付の後で見る (画面を外す commit の
+// 中で同期に下りる layout effect の印)。受付を待つ間は「通常決済へ切替」も受け付けない (待っている onSubmit は押した
+// ときの経路のまま進むため)。
 describe('CheckoutForm — 注文の受付を待つ間に画面を離れた・経路を切り替えた押下', () => {
   afterEach(() => { vi.unstubAllGlobals(); });
   function deferredAdmission() {
@@ -6422,6 +6423,56 @@ describe('CheckoutForm — 注文の受付を待つ間に画面を離れた・�
     admit();
     await settle();
     expect(standardMutate).toHaveBeenCalledOnce();
+  });
+
+  // 画面を外す commit では、layout effect の cleanup は commit の中で同期に走るが、passive effect の cleanup は後の task まで
+  // 遅れる。その間 (DOM は消えた・passive の cleanup はまだ) に受付の応答の続きが走っても、送信へ進まない。
+  // act の中では commit と passive effect が続けて流れてこの間が無いので、act の外で外す (離散でない更新 = passive は別の task)。
+  it('画面を外す commit の後・passive effect の cleanup の前に受付の応答の続きが走っても、送金の要求へ進まない', async () => {
+    standardReady();
+    const events: string[] = [];
+    let admitNow: () => void = () => undefined;
+    // 応答の読み取りが microtask だけで終わる応答 (本物の Response の json() は、後の task まで遅れうる)。
+    const admitted = { ok: true, json: () => { events.push('admission-read'); return Promise.resolve({ ok: true }); } };
+    const fetchSpy = vi.fn((input: RequestInfo | URL) => String(input) === '/api/order/admission'
+      ? new Promise<unknown>((resolve) => { admitNow = () => resolve(admitted); })
+      : Promise.resolve(Response.json({})));
+    vi.stubGlobal('fetch', fetchSpy);
+    let hide: () => void = () => undefined;
+    // 同じ commit で外れる見張り: layout の cleanup (commit の中) で受付の応答を返し、passive の cleanup の時点を記録する。
+    function Probe() {
+      useLayoutEffect(() => () => {
+        events.push('layout-cleanup');
+        admitNow();
+      }, []);
+      useEffect(() => () => {
+        events.push('passive-cleanup');
+      }, []);
+      return null;
+    }
+    function Host() {
+      const [shown, setShown] = useState(true);
+      hide = () => setShown(false);
+      return shown ? <><Probe /><CheckoutForm params={STANDARD_HANDLE} /></> : null;
+    }
+    render(<Host />);
+    fireEvent.click(screen.getByRole('button', { name: /を支払う/ }));
+    expect(fetchSpy.mock.calls.filter(([input]) => String(input) === '/api/order/admission')).toHaveLength(1);
+
+    const reactEnv = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const previous = reactEnv.IS_REACT_ACT_ENVIRONMENT;
+    reactEnv.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      hide();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    } finally {
+      reactEnv.IS_REACT_ACT_ENVIRONMENT = previous;
+    }
+
+    // 前提: 受付の応答の続きは、layout の cleanup の後・passive の cleanup の前に走った。
+    expect(events).toEqual(['layout-cleanup', 'admission-read', 'passive-cleanup']);
+    expect(screen.queryByRole('button', { name: /を支払う/ })).toBeNull();
+    expect(standardMutate).not.toHaveBeenCalled();
   });
 
   function relayDegradedReady() {

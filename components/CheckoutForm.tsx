@@ -7,7 +7,7 @@
 // #655 の CSP (connect-src) でブラウザがすべて遮断していたため送らず、値が残っていても無視する。
 // `webhook=` は OpenPay 自身の受注 notify (同一 origin の `/api/order/notify?h=`) の搬送にだけ使う。
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
@@ -419,10 +419,13 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
   const paymentReadyRef = useRef(paymentReady);
   paymentReadyRef.current = paymentReady;
   // この画面がまだ出ているか。onSubmit が注文の受付 (admission) を待った後で見る。paymentReadyRef は画面を離れても最後の
-  // 値のまま残る (離れたことは分からない) ので、別に持つ。StrictMode の mount → unmount → mount は effect が true に戻す
-  // (決済の hook の mountedRef と同じ形)。
+  // 値のまま残る (離れたことは分からない) ので、別に持つ。
+  // useLayoutEffect にする: cleanup が、画面を外す commit の中で同期に走る。useEffect の cleanup は commit の後に遅れて
+  // 走るので、DOM が消えた後・cleanup の前に受付の応答の続きが走ると、まだ true を読んで送信へ進む。
+  // 上の Suspense が描き直しで隠した間も false になる (隠れている間に受付が返った押下は送らない = 押し直しになる)。
+  // 出し直したとき・StrictMode の mount → unmount → mount は、effect が true に戻す。
   const mountedRef = useRef(true);
-  useEffect(() => {
+  useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;

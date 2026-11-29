@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { useEffect, type ReactNode } from 'react';
+import { Suspense, use, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { numberToHex, type Address, type Hex } from 'viem';
@@ -15,11 +15,12 @@ import { connect } from 'wagmi/actions';
 import { loadStandardIntent } from '@/lib/paymentIntentStorage';
 import { standardWalletRequestElsewhere } from '@/lib/standardPaymentOutstanding';
 
-// 通常決済の hook は、同じ描画のうちに、ウォレットへの要求を出す入口 (mutate・retryFee) を 2 回通さない。
+// 通常決済の hook は、ウォレットへ要求を出してから、その要求を見た描画が画面に反映される (commit) までは、次の要求を
+// 出さない (mutate・retryFee・merchant の確定の後の自動の利用料の送信のどれが先でも、最初の 1 件だけ)。
 //
-// 入口の守り (phase・保存された印) は描画のときの値なので、同じ描画のうちの 2 回目の呼び出しには効かない。同じ tick の
-// 二度押しでウォレットへの要求が 2 つ出て、両方承認されると送金が 2 本になる。印は「要求を出した描画の番号」で、次の描画で
-// 自然に外れる (外す処理が無い) ので、拒否・失敗・receipt の失敗のどれの後も払い直せる。
+// 入口の守り (phase・保存された印) は画面に反映された描画のときの値なので、次の commit までの 2 回目の呼び出しには
+// 効かない。その間の 2 回目がウォレットへの 2 つ目の要求になり、両方承認されると送金が 2 本になる。外す処理は無く、
+// 次の commit で開くので、拒否・失敗・receipt の失敗のどれの後も払い直せる。
 //
 // 兄弟の useStandardPayment.unmount.test.tsx と同じく、wagmi の useWriteContract は本物のまま使う (本物の writeContract・
 // TanStack Query の Mutation)。mock は境界だけ: ウォレット (EIP-1193 の request = 承認まで止めておける promise) と receipt の照会。
@@ -77,6 +78,7 @@ const FEE_RECEIVER: Address = '0xdead000000000000000000000000000000001234';
 const CUSTOMER: Address = '0x9999999999999999999999999999999999999999';
 const MERCHANT_TX: Hex = `0x${'a'.repeat(64)}`;
 const SECOND_MERCHANT_TX: Hex = `0x${'c'.repeat(64)}`;
+const FEE_TX: Hex = `0x${'b'.repeat(64)}`;
 
 const PARAMS: StandardPaymentParams = {
   tokenAddress: TOKEN,
@@ -234,7 +236,7 @@ async function expectNoMoreWalletSends(tab: Awaited<ReturnType<typeof makeTab>>,
   expect(tab.mutationStatuses()).toHaveLength(count);
 }
 
-// 同じ描画のうちの二度押し (再描画を挟まない 2 回の呼び出し)。
+// 同じ tick の二度押し (commit を挟まない 2 回の呼び出し)。
 function mutateTwice(view: Screen, params: StandardPaymentParams) {
   act(() => {
     view.result.current.mutate(params);
@@ -259,7 +261,7 @@ async function advanceToFeeError(view: Screen) {
   await waitFor(() => expect(view.result.current.phase).toBe('fee-error'));
 }
 
-describe('useStandardPayment: 同じ描画のうちの 2 回目の呼び出しは、ウォレットへの要求にしない', () => {
+describe('useStandardPayment: 要求を出してから次の commit までの 2 回目の呼び出しは、ウォレットへの要求にしない', () => {
   it('mutate を同じ tick に 2 回呼んでも、ウォレットへの要求 (writeContract) は 1 回', async () => {
     const tab = await makeTab();
     const view = await tab.mountScreen();
@@ -391,9 +393,122 @@ describe('useStandardPayment: 同じ描画のうちの 2 回目の呼び出し�
     view.unmount();
   });
 
-  // 止めるのは同じ描画のうちの 2 回目だけ。次の描画からの送り直し (要求が出たままの間の reset → 新しい試み) は、
+  // 描画は中断されうる: 要求の後の描画が Suspense で止まると、画面には要求の前の描画 (その closure のボタン) が残る。
+  // 描画が走っただけでは開けず、commit されるまで 2 回目を送らない。
+  it('次の描画が Suspense で中断されたままの間に、画面に残った元の mutate をもう一度呼んでも、要求は 1 件のまま', async () => {
+    const tab = await makeTab();
+    const gate: { promise: Promise<void> | null } = { promise: null };
+    let open: () => void = () => undefined;
+    const renders = { count: 0 };
+    const view = renderHook(
+      () => {
+        const standard = useStandardPayment();
+        // hook の body が走った回数 (中断された描画でも進む)。
+        renders.count += 1;
+        if (gate.promise) use(gate.promise);
+        return standard;
+      },
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <tab.Wrapper>
+            <Suspense fallback={null}>{children}</Suspense>
+          </tab.Wrapper>
+        ),
+      },
+    );
+    await waitFor(() => expect(view.result.current.isRestoring).toBe(false));
+
+    // ここから先の描画は、open() まで中断される。
+    gate.promise = new Promise<void>((resolve) => { open = resolve; });
+    const committed = view.result.current;
+    const rendersBefore = renders.count;
+    act(() => committed.mutate(PARAMS_NO_FEE));
+    await waitForWalletSends(1);
+    // 前提: 要求の後の描画は走ったが (hook の body は実行された)、commit されていない (画面に残るのは元の closure)。
+    await waitFor(() => expect(renders.count).toBeGreaterThan(rendersBefore));
+    expect(view.result.current).toBe(committed);
+    expect(view.result.current.phase).toBe('idle');
+
+    act(() => view.result.current.mutate(PARAMS_NO_FEE));
+    await expectNoMoreWalletSends(tab, 1);
+
+    // 描画が再開して commit されると、要求を見た画面になる。拒否の後は払い直せる。
+    await act(async () => {
+      open();
+    });
+    await waitFor(() => expect(view.result.current.phase).toBe('merchant-sending'));
+    await act(async () => {
+      walletSends[0].reject();
+    });
+    await waitFor(() => expect(view.result.current.phase).toBe('merchant-error'));
+    act(() => view.result.current.mutate(PARAMS_NO_FEE));
+    await waitForWalletSends(2);
+    view.unmount();
+  });
+
+  // 呼び出し側が、店舗の receipt が見えた描画の layout effect から retryFee を呼ぶ (自動の利用料の送信 = passive effect より
+  // 先に走る)。手動と自動のどちらが先でも、次の commit までは最初の 1 件だけ。
+  // 'before' は、呼び出し側の layout effect が hook より先に宣言されている (同じ commit の中で、hook の layout effect より
+  // 先に要求が出る) 並び。子の component の layout effect から呼ぶ場合も同じ順になる。
+  it.each(['after', 'before'] as const)(
+    '店舗の receipt が見えた描画で layout effect から retryFee しても、利用料の要求は 1 件だけ (hook より %s に宣言した effect)',
+    async (order) => {
+      const tab = await makeTab();
+      const armed = { on: true };
+      const view = renderHook(
+        () => {
+          const api = useRef<ReturnType<typeof useStandardPayment> | null>(null);
+          const retryFeeOnceMined = () => {
+            const standard = api.current;
+            if (!armed.on || !standard || standard.merchantBlockNumber === undefined) return;
+            armed.on = false;
+            standard.retryFee();
+          };
+          useLayoutEffect(() => {
+            if (order === 'before') retryFeeOnceMined();
+          });
+          const standard = useStandardPayment();
+          api.current = standard;
+          useLayoutEffect(() => {
+            if (order === 'after') retryFeeOnceMined();
+          });
+          return standard;
+        },
+        { wrapper: tab.Wrapper },
+      );
+      await waitFor(() => expect(view.result.current.isRestoring).toBe(false));
+
+      act(() => view.result.current.mutate(PARAMS));
+      await waitForWalletSends(1);
+      await act(async () => {
+        walletSends[0].approve(MERCHANT_TX);
+      });
+      await waitFor(() => expect(view.result.current.phase).toBe('merchant-mining'));
+      receiptByHash.set(MERCHANT_TX, receipt(MERCHANT_TX, 'success', 100n));
+      view.rerender();
+      await waitForWalletSends(2);
+      // 前提: layout effect の retryFee が実際に呼ばれた。
+      expect(armed.on).toBe(false);
+      await expectNoMoreWalletSends(tab, 2);
+      expect(view.result.current.phase).toBe('fee-sending');
+
+      // その 1 件の利用料は、今までどおり最後まで追う (承認 → 印 → mine → 完了)。
+      await act(async () => {
+        walletSends[1].approve(FEE_TX);
+      });
+      await waitFor(() => expect(view.result.current.phase).toBe('fee-mining'));
+      expect(loadStandardIntent()).toMatchObject({ stage: 'fee', feeTxHash: FEE_TX });
+      receiptByHash.set(FEE_TX, receipt(FEE_TX, 'success', 101n));
+      view.rerender();
+      await waitFor(() => expect(view.result.current.phase).toBe('success'));
+      expect(walletSends).toHaveLength(2);
+      view.unmount();
+    },
+  );
+
+  // 止めるのは次の commit までの 2 回目だけ。次の commit の後の送り直し (要求が出たままの間の reset → 新しい試み) は、
   // 今までどおり通る (兄弟の unmount・dataSuffix の test が前提にしている動き)。
-  it('次の描画からの送り直しは、今までどおり新しい要求になる', async () => {
+  it('次の commit の後の送り直しは、今までどおり新しい要求になる', async () => {
     const tab = await makeTab();
     const view = await tab.mountScreen();
     act(() => view.result.current.mutate(PARAMS_NO_FEE));

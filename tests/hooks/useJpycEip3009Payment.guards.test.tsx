@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getAddress, type Address, type Hex } from 'viem';
@@ -46,13 +46,14 @@ import {
   isRelayIpRateLimitedError,
 } from '@/lib/relay/relayResponseError';
 import { relayErrorKey } from '@/lib/relay/relayErrorMessage';
-import { RELAY_INTENT_STORAGE_KEY } from '@/lib/paymentIntentStorage';
+import { RELAY_INTENT_PROBE_KEY, RELAY_INTENT_STORAGE_KEY } from '@/lib/paymentIntentStorage';
 import { mockHook } from '../_helpers/wagmiMock';
 
 const jpycDep = defaultDeploymentForSymbol('jpyc');
 // 別のチェーンの JPYC (この画面の支払いとは別のチェーン)。
 const otherDep = deploymentsForSymbol('jpyc').find((d) => d.chainId !== jpycDep.chainId) as TokenDeployment;
-const MERCHANT: Address = getAddress('0x1111111111111111111111111111111111111111');
+// checksum に大文字の A–F を含むアドレス (小文字で書いた同じ受取先との比較を確かめるため・数字だけのアドレスは大小文字が無い)。
+const MERCHANT: Address = getAddress('0xd8da6bf26964af9d7eed9e03e53415d37aa96045');
 const OTHER_MERCHANT: Address = getAddress('0x2222222222222222222222222222222222222222');
 const CUSTOMER: Address = getAddress('0x9999999999999999999999999999999999999999');
 const FORWARDER: Address = getAddress('0x3333333333333333333333333333333333333333');
@@ -156,6 +157,74 @@ describe('useJpycEip3009Payment — ウォレットのチェーンが画面の�
     view.unmount();
   });
 
+  // チェーンの確かめは、新しい署名の分岐のほかの「送る前の止め」より先に置いた。チェーンが違う入力にほかの止めの条件が
+  // 重なると、出る error はチェーンの違いになる (どれも署名も送信もしていない fallback-safe な error・画面の文は汎用)。
+  // チェーンが合っていれば、それぞれの error は今までどおり。
+  describe('ほかの止めの条件が重なるときの優先順', () => {
+    const realSetItem = Storage.prototype.setItem;
+    let storageSpy: { mockRestore: () => void } | null = null;
+    afterEach(() => {
+      storageSpy?.mockRestore();
+      storageSpy = null;
+    });
+    // 復旧の枠も、署名の前の確かめのキーも書けない端末。
+    function breakRelayStorage() {
+      storageSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+        if (key === RELAY_INTENT_STORAGE_KEY || key === RELAY_INTENT_PROBE_KEY) {
+          throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        }
+        realSetItem.call(this, key, value);
+      });
+    }
+    type Variables = Parameters<ReturnType<typeof useJpycEip3009Payment>['mutate']>[0];
+    const CASES: [string, { forwarder: Address | null; variables: Variables; brokenStorage?: true }][] = [
+      // recover で店が利用料を持ち、請求額が利用料以下 (店の受取が 0 以下)。
+      ['amount_too_small', { forwarder: FORWARDER, variables: { merchant: MERCHANT, value: FLOOR_FEE, gasMode: 'merchant' } }],
+      // forwarder の無いチェーンでのモバイル注文の利用料。
+      ['mobile_fee_requires_recover', { forwarder: null, variables: { merchant: MERCHANT, value: VALUE, feeKind: 'storefront' } }],
+      // 復旧の枠を書けない端末。
+      ['intent_storage_unavailable', { forwarder: null, variables: { merchant: MERCHANT, value: VALUE }, brokenStorage: true }],
+    ];
+
+    it.each(CASES)('チェーンが違う + %s の条件 → unsupported_chain が先 (署名も POST もしない)', async (_code, { forwarder, variables, brokenStorage }) => {
+      vi.mocked(jpycForwarderFor).mockReturnValue(forwarder);
+      setWallet(otherDep.chainId);
+      const view = await mountHook();
+      if (brokenStorage) breakRelayStorage();
+
+      act(() => view.result.current.mutate(variables));
+      await waitFor(() => expect(view.result.current.isError).toBe(true));
+
+      expect(view.result.current.error?.message).toBe('unsupported_chain');
+      expect(signTypedData).not.toHaveBeenCalled();
+      expect(relayPosts()).toHaveLength(0);
+      view.unmount();
+    });
+
+    it.each(CASES)('チェーンが合っていれば、%s は今までどおり (署名も POST もしない)', async (code, { forwarder, variables, brokenStorage }) => {
+      vi.mocked(jpycForwarderFor).mockReturnValue(forwarder);
+      const view = await mountHook();
+      if (brokenStorage) breakRelayStorage();
+
+      act(() => view.result.current.mutate(variables));
+      await waitFor(() => expect(view.result.current.isError).toBe(true));
+
+      expect(view.result.current.error?.message).toBe(code);
+      expect(signTypedData).not.toHaveBeenCalled();
+      expect(relayPosts()).toHaveLength(0);
+      view.unmount();
+    });
+
+    it('ウォレットが未接続なら、チェーンの確かめより先に wallet_not_connected (今までどおり)', async () => {
+      mockHook(useAccount, { address: undefined, chainId: undefined });
+      const view = await mountHook();
+      act(() => view.result.current.mutate({ merchant: MERCHANT, value: VALUE }));
+      await waitFor(() => expect(view.result.current.isError).toBe(true));
+      expect(view.result.current.error?.message).toBe('wallet_not_connected');
+      view.unmount();
+    });
+  });
+
   it('保持した payload の送り直しは、ウォレットのチェーンを切り替えた後でも止めない (署名したときのチェーンで送る)', async () => {
     fetchSpy.mockResolvedValueOnce(jsonResponse(429, { ok: false, error: 'ip_rate_limited' }));
     const view = await mountHook();
@@ -175,6 +244,10 @@ describe('useJpycEip3009Payment — ウォレットのチェーンが画面の�
 });
 
 describe('useJpycEip3009Payment — IP 制限で保持した payload は、署名したときと同じ支払いのときだけ送り直す', () => {
+  it('前提: MERCHANT の checksum は大文字を含み、小文字で書いた文字列とは違う', () => {
+    expect(MERCHANT).not.toBe(MERCHANT.toLowerCase());
+  });
+
   // IP 制限 (429) で payload を保持した状態にする (署名 1 回・POST 1 本・保存した枠は外れている)。
   async function retainAfterRateLimit(
     variables: Parameters<ReturnType<typeof useJpycEip3009Payment>['mutate']>[0],
@@ -231,7 +304,7 @@ describe('useJpycEip3009Payment — IP 制限で保持した payload は、署�
   it.each([
     ['retryRelay', (relay: ReturnType<typeof useJpycEip3009Payment>) => relay.retryRelay()],
     ['同じ引数の mutate', (relay: ReturnType<typeof useJpycEip3009Payment>) => relay.mutate({ merchant: MERCHANT, value: VALUE })],
-    // address の大文字・小文字の違いは同じ受取先。
+    // address の大文字・小文字の違いは同じ受取先 (MERCHANT は checksum に大文字を含む)。
     ['受取先を小文字で書いた同じ引数の mutate', (relay: ReturnType<typeof useJpycEip3009Payment>) =>
       relay.mutate({ merchant: MERCHANT.toLowerCase() as Address, value: VALUE })],
   ])('同じ支払いの送り直し (%s) は、今までどおり同じ payload を送る (署名は 1 回)', async (_name, resend) => {

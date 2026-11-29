@@ -12,7 +12,6 @@ import {
   searchParamsFromNext,
   type RouteSearch,
 } from '@/lib/url';
-import { tipFormKey } from '@/lib/paymentFormKey';
 import {
   buildTipMeta,
   buildTipOgImageUrl,
@@ -122,9 +121,7 @@ export default async function TipPage({
   if (sp.get('native') != null) {
     const parsedNative = parseNativeTipParams(address, sp);
     if (parsedNative.ok) {
-      // チップの中身 (受取先を含む、parse した params 全体) ごとに作り直す。同じ画面のまま別のチップの URL へ移ったとき、
-      // 前のチップの memory の状態 (金額・送信の途中・完了の表示) を持ち越さない (lib/paymentFormKey.ts)。
-      inner = <NativeTipForm key={tipFormKey(parsedNative.params)} params={parsedNative.params} />;
+      inner = <NativeTipForm params={parsedNative.params} />;
     } else {
       const tn = await getTranslations('NativeTipForm');
       const tu = await getTranslations('UrlErrors');
@@ -140,8 +137,7 @@ export default async function TipPage({
     const t = await getTranslations('TipForm');
     const tu = await getTranslations('UrlErrors');
     inner = parsed.ok ? (
-      // 上の NativeTipForm と同じ (保持した署名・署名の途中の試みも持ち越さない)。
-      <TipForm key={tipFormKey(parsed.params)} params={parsed.params} />
+      <TipForm params={parsed.params} />
     ) : (
       <div className="rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-700">
         <p className="font-semibold">{t('urlInvalidTitle')}</p>
