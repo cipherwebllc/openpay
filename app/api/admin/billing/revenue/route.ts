@@ -56,6 +56,7 @@ export async function GET(req: Request): Promise<NextResponse> {
   const period = previousPeriod(Date.now());
   const reconciliation = await loadReconciliation(period, events);
 
+  // 運営者だけが見る収益 (店ごとの入金・照合)。CSV の応答と同じく、共有の cache にもブラウザの cache にも残さない。
   return NextResponse.json({
     ok: true,
     totalWei: summary.totalWei.toString(),
@@ -81,5 +82,5 @@ export async function GET(req: Request): Promise<NextResponse> {
       })),
     },
     payments: events, // 新しい順 (LPUSH 先頭)
-  });
+  }, { headers: { 'cache-control': 'private, no-store' } });
 }

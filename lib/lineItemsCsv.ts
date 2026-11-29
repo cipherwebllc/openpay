@@ -39,6 +39,9 @@ const HEADER: readonly string[] = [
   '値引き',
 ];
 
+// 明細の額 (amount・discount) の形: 符号・指数・16 進のない 10 進数。
+const AMOUNT_RE = /^\d+(\.\d+)?$/;
+
 /**
  * 明細 1 行の税込額 (= 明細CSV の「明細金額」列 li.amount を数値化したもの)。
  * OpenPay は内税前提なので li.amount が税込額そのもの。非数値 (壊れた LocalStorage 値) は
@@ -46,6 +49,9 @@ const HEADER: readonly string[] = [
  * 使う。二重実装を避けるため accountingCsv はこれを共有する)。
  */
 export function lineItemGrossAmount(li: HistoryLineItem): number | null {
+  // 10 進の 0 以上の数だけを額として読む (discount と同じ形)。Number は '0x10' を 16、'-5' を -5、'' を 0 と読むので、
+  // そのまま通すと壊れた行が税率ごとの按分の重みに入り、ほかの行の配分まで変える。合わない行は「金額情報を欠く行」。
+  if (!AMOUNT_RE.test(li.amount)) return null;
   const n = Number(li.amount);
   return Number.isFinite(n) ? n : null;
 }
@@ -59,7 +65,7 @@ export function lineItemChargedAmount(li: HistoryLineItem): number | null {
   if (gross === null) return null;
   if (li.discount === undefined) return gross;
   // 10 進でない値 ('0x10' 等を Number が数に読むのを含む) は「金額情報を欠く行」にして按分しない。
-  if (typeof li.discount !== 'string' || !/^\d+(\.\d+)?$/.test(li.discount)) return null;
+  if (typeof li.discount !== 'string' || !AMOUNT_RE.test(li.discount)) return null;
   const d = Number(li.discount);
   return Number.isFinite(d) && d <= gross ? gross - d : null;
 }

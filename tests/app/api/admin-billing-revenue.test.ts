@@ -200,6 +200,13 @@ describe('admin billing revenue route', () => {
     expect(body.payments).toHaveLength(1);
   });
 
+  it('admin の JSON の応答は cache に残さない (private, no-store・CSV は今までどおり no-store)', async () => {
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+    expect((await GET(req('?format=csv'))).headers.get('cache-control')).toBe('no-store');
+  });
+
   it('?format=freee → CSV (text/csv・ヘッダ)', async () => {
     await recordFeeRevenue({ merchant: MERCHANT, period: '2026-06', feeWei: 100n * JPYC, chainId: AMOY, txHash: '0xz', paidAtMs: Date.now() });
     const res = await GET(req('?format=freee'));

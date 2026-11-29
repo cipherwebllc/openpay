@@ -555,6 +555,24 @@ describe('toAccountingCsv: 混在税率の税区分グループ別分割 (REM-22
     expect(parseRows(result.csv).slice(1)).toHaveLength(1);
   });
 
+  // Number は '0x10' を 16、'-100' を -100、'1e2' を 100、'' を 0 と読む。按分の重みに入れると、ほかの税区分の額まで変わる。
+  it.each(['0x10', '-100', '1e2', ' 100', '+100', '100.', ''])('壊れた明細金額 (%j) は按分の重みに使わず、取引を 1 行のまま出す', (amount) => {
+    const e = entry({
+      merchantAmount: '200000000000000000000',
+      saleAmount: '200000000000000000000',
+      lineItems: [
+        { name: 'A', quantity: 1, unitPrice: '100', amount, taxRate: 10, taxCategory: 'taxable_10', memo: null },
+        { name: 'B', quantity: 1, unitPrice: '100', amount: '100', taxRate: 8, taxCategory: 'taxable_8', memo: null },
+      ],
+    });
+    const result = toAccountingCsv([e], { format: 'freee', usdcJpy: undefined });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const rows = parseRows(result.csv).slice(1);
+    expect(rows).toHaveLength(1);
+    expect(rows[0][4]).toBe('200');
+  });
+
   it('freee: 2 行に分割・合計 === エントリ yen・各行の税区分ラベルが正しい', () => {
     const r = toAccountingCsv([MIXED_1500], { format: 'freee', usdcJpy: 150 });
     expect(r.ok).toBe(true);

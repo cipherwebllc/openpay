@@ -168,4 +168,23 @@ describe('/api/market/rates: GET', () => {
     expect(opts.headers?.['User-Agent']).toContain('OpenPay');
     expect(opts.next?.revalidate).toBe(300);
   });
+
+  it('取得元への fetch に 10 秒の時間切れの signal を付ける (応答しない取得元を待ち続けない)', async () => {
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout');
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ data: { currency: 'USDC', rates: { JPY: String(150) } } }), { status: 200 }),
+    );
+    const res = await GET();
+    expect(res.status).toBe(200);
+    expect(timeoutSpy).toHaveBeenCalledWith(10_000);
+    const opts = fetchMock.mock.calls[0][1] as { signal?: AbortSignal };
+    expect(opts.signal).toBe(timeoutSpy.mock.results[0].value);
+    timeoutSpy.mockRestore();
+  });
+
+  it('時間切れ (fetch の throw) は握りつぶさず、そのまま投げる (Next が 500 を返し、client が fallback する)', async () => {
+    fetchMock.mockRejectedValueOnce(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+    await expect(GET()).rejects.toMatchObject({ name: 'TimeoutError' });
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
 });

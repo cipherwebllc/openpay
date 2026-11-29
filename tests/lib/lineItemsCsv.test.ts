@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { ACCOUNTING_MAX_ROWS, CSV_BOM, CSV_NEWLINE } from '@/lib/csv';
-import { toLineItemsCsv, lineItemsCsvFilename } from '@/lib/lineItemsCsv';
+import { toLineItemsCsv, lineItemsCsvFilename, lineItemChargedAmount, lineItemGrossAmount } from '@/lib/lineItemsCsv';
 import type { HistoryEntry } from '@/lib/history';
 
 function entry(overrides: Partial<HistoryEntry> = {}): HistoryEntry {
@@ -228,6 +228,30 @@ describe('toLineItemsCsv (1 商品 1 行)', () => {
       entry({ lineItems: [{ name: '=HYPERLINK("x")', quantity: 1, unitPrice: '1', amount: '1', taxRate: null, taxCategory: null, memo: null }] }),
     ]);
     expect(r2.ok && r2.csv).toContain("'=HYPERLINK"); // OWASP defang prefix
+  });
+});
+
+describe('lineItemGrossAmount (明細金額の形)', () => {
+  const line = (amount: string, discount?: string) => ({
+    name: 'A', quantity: 1, unitPrice: amount, amount, taxRate: 10, taxCategory: 'taxable_10' as const, memo: null,
+    ...(discount === undefined ? {} : { discount }),
+  });
+
+  it.each([['100', 100], ['0', 0], ['12.5', 12.5], ['0.000001', 0.000001]])('10 進の 0 以上の数 %j はその額', (amount, expected) => {
+    expect(lineItemGrossAmount(line(amount))).toBe(expected);
+    expect(lineItemChargedAmount(line(amount))).toBe(expected);
+  });
+
+  it.each(['0x10', '-5', '1e3', '', ' 10', '10 ', '+10', '.5', '5.', '1,000', 'abc', 'Infinity', 'NaN'])('10 進でない・負の %j は金額情報を欠く行 (null)', (amount) => {
+    expect(lineItemGrossAmount(line(amount))).toBeNull();
+    expect(lineItemChargedAmount(line(amount))).toBeNull();
+    expect(lineItemChargedAmount(line(amount, '1'))).toBeNull();
+  });
+
+  it('値引きの検証は変わらない (10 進でない値引き・額を超える値引きは null)', () => {
+    expect(lineItemChargedAmount(line('100', '30'))).toBe(70);
+    expect(lineItemChargedAmount(line('100', '0x10'))).toBeNull();
+    expect(lineItemChargedAmount(line('100', '101'))).toBeNull();
   });
 });
 
