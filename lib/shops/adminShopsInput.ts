@@ -24,7 +24,7 @@ function readHandles(value: unknown): { ok: true; handles: string[] } | Invalid 
   return { ok: true, handles: [...new Set(value as string[])] };
 }
 
-// 制御文字 (改行を含む) は断る: 運営の画面とログに 1 行で出す記録なので。
+// 制御文字 (改行を含む) は断る: 運営の画面の一覧に 1 行で出す記録なので (ログには本文を出さない)。
 const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/;
 
 export function parseDelistInput(

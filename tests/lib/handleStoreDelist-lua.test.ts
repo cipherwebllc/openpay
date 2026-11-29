@@ -18,6 +18,7 @@ import {
   type AgentShopBatchResult,
 } from '@/lib/handleStore';
 import type { HandleRecord, HandleTipConfig } from '@/lib/handle';
+import { parseShopSummary } from '@/lib/shops/query';
 import type { StorefrontParts } from '@/lib/mobileOrder';
 
 const OWNER = '0x52d4901142e2B5680027da5EB47C86CB02a3cA81';
@@ -100,6 +101,20 @@ function outcomes<T>(res: AgentShopBatchResult<T>): T[] {
   return res.results.map((r) => r.result);
 }
 
+// 最初の EVAL の直前に fn を 1 度だけ実行する (TS が record を読んだ後・Lua が動く前の「読んだ後の変更」を作る)。
+function beforeFirstEval(fn: () => void): { ran: () => boolean } {
+  const inner = fakeUpstashFetch(store);
+  let ran = false;
+  vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    if (!ran && String(init?.body).includes('"EVAL"')) {
+      ran = true;
+      fn();
+    }
+    return inner(url, init);
+  }));
+  return { ran: () => ran };
+}
+
 // 手書きの record と印 (Lua が壊れた・偽装された入力に耐えるかを見る)。
 const rawRecord = (owner: unknown, storefront?: unknown) =>
   JSON.stringify({ owner, config: CONFIG, createdAt: 1, updatedAt: 1_000, ...(storefront === undefined ? {} : { storefront }) });
@@ -158,7 +173,7 @@ describe('DELIST_AGENT_SHOPS (real Lua)', () => {
     expect(store.strings.get('handle:broken')).toBe('not-json');
   });
 
-  it('同じ handle に 2 回かけても同じ結果 (送り直してよい): 2 回目は枠に居ないので marked・記録は新しい方', async () => {
+  it('持ち主が同じ間にもう一度外すと、2 回目は枠に居ないので marked になり、記録は新しい方に更新される', async () => {
     await claim('alice', { storefront: LISTED });
     expect(outcomes(await delist(['alice'], { at: 1_000 }))).toEqual(['delisted']);
     expect(outcomes(await delist(['alice'], { at: 2_000, reason: 'other' }))).toEqual(['marked']);
@@ -364,41 +379,50 @@ describe('RELIST_AGENT_SHOPS (real Lua)', () => {
     expect(metas()).toBeUndefined();
   });
 
-  it('config が数の record (shopName なし): 最初からでも、TS の読み取りの後に変わっても、4 で枠に summary の無い項目を残さず、後ろの件は relisted・EVAL は落ちない', async () => {
+  it('config が数の record (shopName なし): parseHandleRecord が通さないので payload が空 → 4・枠に summary の無い項目を残さず、後ろの件は relisted', async () => {
     const { shopName: _shopName, ...noName } = LISTED;
     const badConfig = JSON.stringify({ owner: OWNER, config: 5, createdAt: 1, updatedAt: 1_000, storefront: noName });
     store.strings.set('handle:g2', rawRecord(wallet(2), LISTED));
-    // (1) 最初から壊れている: TS の検査で 0 になる道。
     store.strings.set('handle:bad', badConfig);
     mark('bad', OWNER.toLowerCase(), '{"at":1}');
     mark('g2', wallet(2), '{"at":1}');
     expect(outcomes(await relistAgentShops({ handles: ['bad', 'g2'] }))).toEqual(['unmarked', 'relisted']);
     expect(agentIndex()).toEqual(['g2']);
     expect(summary('bad')).toBeUndefined();
-    expect(marks()).toBeUndefined();
-
-    // (2) TS が読んだ時点では正しく、EVAL の直前に壊れる: Lua の確かめの道 (TS は '1' を送る)。
-    installStore();
-    store.strings.set('handle:bad', rawRecord(OWNER, LISTED));
-    store.strings.set('handle:g2', rawRecord(wallet(2), LISTED));
-    mark('bad', OWNER.toLowerCase(), '{"at":1}');
-    mark('g2', wallet(2), '{"at":1}');
-    const inner = fakeUpstashFetch(store);
-    let swapped = false;
-    vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-      if (!swapped && String(init?.body).includes('"EVAL"')) {
-        swapped = true;
-        store.strings.set('handle:bad', badConfig);
-      }
-      return inner(url, init);
-    }));
-    expect(outcomes(await relistAgentShops({ handles: ['bad', 'g2'] }))).toEqual(['unmarked', 'relisted']);
-    expect(swapped).toBe(true);
-    expect(agentIndex()).toEqual(['g2']);
-    expect(summary('bad')).toBeUndefined();
     expect(summary('g2')).toMatchObject({ handle: 'g2' });
     expect(marks()).toBeUndefined();
     expect(metas()).toBeUndefined();
+  });
+
+  it('TS が読んだ後に config が数へ壊れた (updatedAt は同じ): TS が整えた record で枠に戻り、summary は壊れていない (Lua は保存されている record を使わない)', async () => {
+    store.strings.set('handle:g2', rawRecord(wallet(2), LISTED));
+    store.strings.set('handle:bad', rawRecord(OWNER, LISTED));
+    mark('bad', OWNER.toLowerCase(), '{"at":1}');
+    mark('g2', wallet(2), '{"at":1}');
+    const hook = beforeFirstEval(() => {
+      store.strings.set('handle:bad', JSON.stringify({ owner: OWNER, config: 5, createdAt: 1, updatedAt: 1_000, storefront: LISTED }));
+    });
+    expect(outcomes(await relistAgentShops({ handles: ['bad', 'g2'] }))).toEqual(['relisted', 'relisted']);
+    expect(hook.ran()).toBe(true);
+    expect(agentIndex()).toEqual(['g2', 'bad']);
+    // summary は TS が整えた record (config の店名なし → storefront の shopName) から作られ、公開の検索が受け付ける。
+    expect(parseShopSummary(store.strings.get(agentShopSummaryKey('bad')))).toMatchObject({ handle: 'bad', name: '掲載珈琲店' });
+    expect(marks()).toBeUndefined();
+  });
+
+  it('TS が読んだ後に config が数へ壊れ updatedAt も変わった: changed (5)・印と記録は元のまま・枠に入らず、後ろの件は relisted・EVAL は落ちない', async () => {
+    store.strings.set('handle:g2', rawRecord(wallet(2), LISTED));
+    store.strings.set('handle:bad', rawRecord(OWNER, LISTED));
+    mark('bad', OWNER.toLowerCase(), '{"at":1}');
+    mark('g2', wallet(2), '{"at":1}');
+    beforeFirstEval(() => {
+      store.strings.set('handle:bad', JSON.stringify({ owner: OWNER, config: 5, createdAt: 1, updatedAt: 2_000, storefront: LISTED }));
+    });
+    expect(outcomes(await relistAgentShops({ handles: ['bad', 'g2'] }))).toEqual(['changed', 'relisted']);
+    expect(agentIndex()).toEqual(['g2']);
+    expect(summary('bad')).toBeUndefined();
+    expect([...marks()!.keys()]).toEqual(['bad']);
+    expect([...metas()!.keys()]).toEqual(['bad']);
   });
 
   it('壊れた record・持ち主が文字列でない record・掲載を選んでいない record は 4 で、枠に触れない', async () => {
@@ -414,6 +438,92 @@ describe('RELIST_AGENT_SHOPS (real Lua)', () => {
     expect(agentIndex()).toEqual(['keep']);
     expect(summary('keep')).toEqual({ handle: 'keep' });
     expect(marks()).toBeUndefined();
+  });
+});
+
+describe('取り消しは TS が整えた record で枠に戻す・読んだ後の変更は何も変えない (Codex の MUST 1・2)', () => {
+  it('MUST 1: chains が空配列の古い record: relisted・枠に入り、作られた summary を公開の検索 (parseShopSummary) が受け付ける・chain は整えた storefront のもの', async () => {
+    store.strings.set('handle:old', rawRecord(OWNER, { ...LISTED, chains: [] }));
+    mark('old', OWNER.toLowerCase(), '{"at":1}');
+    expect(outcomes(await relistAgentShops({ handles: ['old'] }))).toEqual(['relisted']);
+    expect(agentIndex()).toEqual(['old']);
+    const parsed = parseShopSummary(store.strings.get(agentShopSummaryKey('old')));
+    expect(parsed).not.toBeNull();
+    expect(parsed).toMatchObject({ handle: 'old', chains: ['polygon'] });
+    expect(marks()).toBeUndefined();
+    expect(metas()).toBeUndefined();
+  });
+
+  it('MUST 2: TS が掲載オフを読んだ直後に、同じ店主が掲載オンで保存し直した: changed・印と記録は元のまま・枠にも summary にも入らない', async () => {
+    store.strings.set('handle:alice', rawRecord(OWNER, { ...LISTED, agentListing: false }));
+    mark('alice', OWNER.toLowerCase(), '{"at":1}');
+    const hook = beforeFirstEval(() => {
+      store.strings.set('handle:alice', rawRecord(OWNER, LISTED).replace('"updatedAt":1000', '"updatedAt":5000'));
+    });
+    expect(outcomes(await relistAgentShops({ handles: ['alice'] }))).toEqual(['changed']);
+    expect(hook.ran()).toBe(true);
+    expect(agentIndex()).toEqual([]);
+    expect(summary('alice')).toBeUndefined();
+    expect(marks()?.get('alice')).toBe(OWNER.toLowerCase());
+    expect(metas()?.get('alice')).toBe('{"at":1}');
+  });
+
+  it('MUST 2 (満杯): 枠が満杯でも changed (index_full にならない)・印と記録は元のまま・枠は満杯のまま', async () => {
+    store.strings.set('handle:alice', rawRecord(OWNER, { ...LISTED, agentListing: false }));
+    mark('alice', OWNER.toLowerCase(), '{"at":1}');
+    store.lists.set(AGENT_SHOP_INDEX_KEY, fillers(AGENT_SHOP_INDEX_MAX));
+    beforeFirstEval(() => {
+      store.strings.set('handle:alice', rawRecord(OWNER, LISTED).replace('"updatedAt":1000', '"updatedAt":5000'));
+    });
+    expect(outcomes(await relistAgentShops({ handles: ['alice'] }))).toEqual(['changed']);
+    expect(agentIndex()).toEqual(fillers(AGENT_SHOP_INDEX_MAX));
+    expect(summary('alice')).toBeUndefined();
+    expect(marks()?.get('alice')).toBe(OWNER.toLowerCase());
+    expect(metas()?.get('alice')).toBe('{"at":1}');
+  });
+
+  it('MUST 2 (逆): TS が掲載オンを読んだ後に、店主が掲載オフで保存し直した: changed・枠に入らない・印と記録は元のまま', async () => {
+    store.strings.set('handle:alice', rawRecord(OWNER, LISTED));
+    mark('alice', OWNER.toLowerCase(), '{"at":1}');
+    beforeFirstEval(() => {
+      store.strings.set('handle:alice', rawRecord(OWNER, { ...LISTED, agentListing: false }).replace('"updatedAt":1000', '"updatedAt":5000'));
+    });
+    expect(outcomes(await relistAgentShops({ handles: ['alice'] }))).toEqual(['changed']);
+    expect(agentIndex()).toEqual([]);
+    expect(summary('alice')).toBeUndefined();
+    expect(marks()?.get('alice')).toBe(OWNER.toLowerCase());
+    expect(metas()?.get('alice')).toBe('{"at":1}');
+  });
+
+  it('changed のあと読み直して取り消せば relisted になる (同じ手順の再実行で収束する)', async () => {
+    store.strings.set('handle:alice', rawRecord(OWNER, { ...LISTED, agentListing: false }));
+    mark('alice', OWNER.toLowerCase(), '{"at":1}');
+    beforeFirstEval(() => {
+      store.strings.set('handle:alice', rawRecord(OWNER, LISTED).replace('"updatedAt":1000', '"updatedAt":5000'));
+    });
+    expect(outcomes(await relistAgentShops({ handles: ['alice'] }))).toEqual(['changed']);
+    expect(outcomes(await relistAgentShops({ handles: ['alice'] }))).toEqual(['relisted']);
+    expect(agentIndex()).toEqual(['alice']);
+    expect(marks()).toBeUndefined();
+  });
+
+  it('持ち主が違う (別のウォレットが同じ名前を取った): TS が読んだ後に持ち主が替わり updatedAt も違っても、ver に関係なく 4 (unmarked)・今の持ち主の枠・順位・summary は変わらない', async () => {
+    store.strings.set('handle:alice', rawRecord(OWNER, LISTED));
+    mark('alice', OWNER.toLowerCase(), '{"at":1}');
+    await claim('bob', { owner: wallet(7), storefront: LISTED });
+    store.strings.set('handle:alice', rawRecord(OTHER, LISTED));
+    await claim('carol', { owner: wallet(8), storefront: LISTED });
+    store.lists.set(AGENT_SHOP_INDEX_KEY, ['carol', 'alice', 'bob']);
+    const summaryBefore = '{"handle":"alice","marker":"今の持ち主の summary"}';
+    store.strings.set(agentShopSummaryKey('alice'), summaryBefore);
+    beforeFirstEval(() => {
+      store.strings.set('handle:alice', rawRecord(OTHER, LISTED).replace('"updatedAt":1000', '"updatedAt":9000'));
+    });
+    expect(outcomes(await relistAgentShops({ handles: ['alice'] }))).toEqual(['unmarked']);
+    expect(agentIndex()).toEqual(['carol', 'alice', 'bob']);
+    expect(store.strings.get(agentShopSummaryKey('alice'))).toBe(summaryBefore);
+    expect(marks()).toBeUndefined();
+    expect(metas()).toBeUndefined();
   });
 });
 

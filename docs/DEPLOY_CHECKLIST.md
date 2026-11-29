@@ -3125,7 +3125,8 @@ AI 向けのお店の検索 (`/api/shops`・`/api/shops/find`・`/api/paid/jpyc-
   戻らない。**別の名前・別のウォレットで作り直されたものは止まらない** (無料の SIWE なので、どの単位の印でも同じ)。
   埋め直しが続くときは、入口の制限を別に決める。
 - **戻すと**: 印と記録を消し、持ち主が同じで掲載を選んでいて、record が店主の保存と同じ検査を通るお店は、その場で枠の先頭に
-  戻す。満杯なら戻さず、印もそのまま (`index_full`)。handle が別の人に渡っていたら、古い印だけを消す (`unmarked`・今の持ち主の
+  戻す (検索用の summary は、店主の保存と同じく検査で整えた record から作る)。戻す処理が record を読んだ後に店主が保存し
+  直していたら、何も変えない (`changed`)。満杯なら戻さず、印もそのまま (`index_full`)。handle が別の人に渡っていたら、古い印だけを消す (`unmarked`・今の持ち主の
   お店には触れない)。古い形の record (今の検査を通らない) も印だけを消す (`unmarked`・枠に戻すと検索に出ないまま枠を使うため)。
   その店主が保存し直せば、今の形で載る。
 - 運営の API (どれも SIWE の EOA の署名 + `ADMIN_WALLETS`・公開の flag は見ない・応答は `private, no-store`):
@@ -3137,20 +3138,24 @@ AI 向けのお店の検索 (`/api/shops`・`/api/shops/find`・`/api/paid/jpyc-
     → `results: [{ handle, result: 'delisted' | 'marked' | 'slot_freed' | 'not_found' }]`。`marked` = 枠に居なかった・印だけ。
     `slot_freed` = record が無い・壊れている (印は付けられない)・枠だけ空けた。
   - `POST /api/admin/shops/relist` `{ handles: [...] (1〜25 件) }` → `results: [{ handle, result: 'relisted' | 'index_full' |
-    'unmarked' | 'not_marked' }]`。
+    'unmarked' | 'changed' | 'not_marked' }]`。`changed` = 読んだ後に店主が保存し直していた (何も変えていない・一覧を読み直して
+    もう一度戻す)。
   - 1 回 25 件まで (外す・戻す処理は record を 1 件ずつ読むので、大きい record で埋められても 1 回の処理を重くしない)。500 件は
     25 件ずつ 20 回 (回数制限 30 回 / 60 秒の内)。
   - エラー: `401` は再サインイン・`403` は運営の wallet・EOA の署名・origin・`400` は本文 (`invalid_handles`・
     `invalid_reason`・`invalid_note`)・`413`・`415`・`429` は `Retry-After: 60`・`503 storage_unavailable` は外れたか
-    分からない。**同じ内容をそのまま送り直さず、一覧を読み直して、まだ掲載中に残っているものを選び直して送る** (その間に
-    handle が別の人に渡っていると、別の人のお店を外しうるため)。
+    分からない。**同じ内容をそのまま送り直さず、一覧を読み直して選び直す**: 外す (delist) なら、まだ掲載中に残っているものを
+    選び直す (その間に handle が別の人に渡っていると、別の人のお店を外しうるため)。戻す (relist) なら、外した掲載の欄に
+    残っている印を選び直す。
 - 画面ができるまでは、`/admin/store` と同じく、同じ origin にサインインしたブラウザの DevTools で実行する
   (cookie・秘密鍵はコピーしない):
 
 ```js
-// 一覧 (枠の使用数と掲載中・外した掲載)
+// 一覧 (枠の使用数と掲載中・外した掲載)。console には持ち主のアドレスとメモを出さない (ブラウザの Sentry が console を
+// 拾いうるため)。持ち主やメモを見るときは list.delisted を console に出さず、変数のまま DevTools で開く。
 const list = await (await fetch('/api/admin/shops', { credentials: 'same-origin' })).json();
-console.log(list.count, '/', list.max, list.listed.slice(0, 20), list.delisted.slice(0, 20));
+console.log(list.count, '/', list.max, list.listed.slice(0, 20).map((s) => [s.handle, s.name]),
+  list.delisted.slice(0, 20).map((d) => [d.handle, d.reason, d.currentlyListed]));
 // 外す (25 件ずつ)
 const handles = ['spam1', 'spam2']; // 対象の handle に置換
 const res = await fetch('/api/admin/shops/delist', {

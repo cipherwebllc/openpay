@@ -344,10 +344,11 @@ describe('POST /api/admin/shops/relist', () => {
         { handle: 'sh_a', result: 'relisted' },
         { handle: 'sh_b', result: 'index_full' },
         { handle: 'sh_c', result: 'unmarked' },
-        { handle: 'sh_d', result: 'not_marked' },
+        { handle: 'sh_d', result: 'changed' },
+        { handle: 'sh_e', result: 'not_marked' },
       ],
     });
-    const res = await RELIST(post('relist', { handles: ['sh_a', 'sh_b', 'sh_c', 'sh_d'], reason: 'ignored' }));
+    const res = await RELIST(post('relist', { handles: ['sh_a', 'sh_b', 'sh_c', 'sh_d', 'sh_e'], reason: 'ignored' }));
     expect(res.status).toBe(200);
     await expectPrivate(res);
     expect(await res.json()).toEqual({
@@ -356,10 +357,11 @@ describe('POST /api/admin/shops/relist', () => {
         { handle: 'sh_a', result: 'relisted' },
         { handle: 'sh_b', result: 'index_full' },
         { handle: 'sh_c', result: 'unmarked' },
-        { handle: 'sh_d', result: 'not_marked' },
+        { handle: 'sh_d', result: 'changed' },
+        { handle: 'sh_e', result: 'not_marked' },
       ],
     });
-    expect(h.relist).toHaveBeenCalledWith({ handles: ['sh_a', 'sh_b', 'sh_c', 'sh_d'] });
+    expect(h.relist).toHaveBeenCalledWith({ handles: ['sh_a', 'sh_b', 'sh_c', 'sh_d', 'sh_e'] });
   });
 
   it('logger.warn の中身: 結果の内訳と handle・運営のアドレス。持ち主のアドレスは入らない', async () => {
@@ -371,19 +373,21 @@ describe('POST /api/admin/shops/relist', () => {
         { handle: 'sh_c', result: 'unmarked' },
         { handle: 'sh_d', result: 'not_marked' },
         { handle: 'sh_e', result: 'relisted' },
+        { handle: 'sh_f', result: 'changed' },
       ],
     });
-    await RELIST(post('relist', { handles: ['sh_a', 'sh_b', 'sh_c', 'sh_d', 'sh_e'] }));
+    await RELIST(post('relist', { handles: ['sh_a', 'sh_b', 'sh_c', 'sh_d', 'sh_e', 'sh_f'] }));
     const [event, payload] = vi.mocked(logger.warn).mock.calls[0] as [string, Record<string, unknown>];
     expect(event).toBe('admin.shops.relist');
     expect(payload).toMatchObject({
       wallet: ADMIN,
-      count: 5,
+      count: 6,
       relisted: 2,
       unmarked: 1,
       indexFull: 1,
+      changed: 1,
       notMarked: 1,
-      handles: 'sh_a,sh_b,sh_c,sh_d,sh_e',
+      handles: 'sh_a,sh_b,sh_c,sh_d,sh_e,sh_f',
     });
     expect(JSON.stringify(payload).match(/0x[0-9a-fA-F]{4,}/g)).toEqual([ADMIN]);
     expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain(OWNER);
