@@ -40,6 +40,7 @@ import { storefrontDiscountWei } from '@/lib/mobileOrderDiscount';
 import {
   orderListKey,
   orderUsedKey,
+  orderUsedAuthKey,
   orderStatusPointerKey,
   parseStoredOrder,
   serializeOrder,
@@ -60,7 +61,8 @@ import {
   type StoredOrder,
 } from '@/lib/orderRelay';
 import { resolveStandardFeeConfig, standardFeeObligationFromReceipt } from '@/lib/order/orderFeeObligation';
-import { agentTransactionKey, receiptHasAgentReservation } from '@/lib/order/agentOrderReservation';
+import { receiptAuthorizations } from '@/lib/order/agentOrderReceipt';
+import { agentReservationKey, agentTransactionKey, receiptHasAgentReservation } from '@/lib/order/agentOrderReservation';
 import {
   legacyBillingPaymentKey,
   paymentClaimKey,
@@ -460,8 +462,19 @@ export async function POST(req: Request): Promise<NextResponse> {
     }
   }
 
+  // この通知が持っている冪等の鍵を 2 つの旗で持つ。releaseClaim は持っている鍵だけを消す。
+  //   holdsTxKey   = txHash の鍵。既存の印が無いとき (上で pending を取ったとき) に持つ。今までの
+  //                  `!existingMarker` と同じ値で始まり、下の「複数の支払いの receipt」の道でだけ下ろす。
+  //   holdsAuthKey = 支払い (authorization) ごとの鍵。「複数の支払いの receipt」の道で pending を取ったときだけ立つ。
+  //                  普通の注文 (AuthorizationUsed が 1 つ) では最後まで false で、この鍵を読みも書きもしない。
+  let holdsTxKey = existingMarker === null;
+  let holdsAuthKey = false;
+  let authKey: string | null = null;
   // A rejected replay must not delete another request's pending/done marker.
-  const releaseClaim = async () => { if (!existingMarker) await kvDel(usedKey); };
+  const releaseClaim = async () => {
+    if (holdsTxKey) await kvDel(usedKey);
+    if (holdsAuthKey && authKey) await kvDel(authKey);
+  };
 
   // 受注保存の確定フラグ (kvLpush 成功で true)。catch の解放判定に使う: 保存確定後は pending/done を
   // 消さない (done 昇格済を消すと同一 tx が二重注文になり得るため・下記 catch 参照)。
@@ -490,6 +503,52 @@ export async function POST(req: Request): Promise<NextResponse> {
       logger.warn('order.notify.verify_failed', { reason: result.reason, chainId, merchant });
       return fail(result.reason, result.reason === 'rpc_error' ? 503 : 422);
     }
+
+    // ここから 4 つは「複数の支払いの receipt」(multi) のための材料。定義だけで、ここでは何も読まない。
+    //
+    // Forwarder の settle は誰でも呼べるので、第三者がお客様の settle を自分の支払いと 1 つの取引に束ねて先に通せる。
+    // そのとき取引ごとの冪等 (txHash の鍵) と取引ごとの予約の柵は、束ねた側の注文や予約に当たり、お客様の支払いが
+    // お店に届いているのに注文が登録されない。この波及を断つために、次の 3 つがそろう注文だけ、冪等と予約を
+    // 支払い (authorization) ごとに見る (multiAuthorizationOf が null でない = multi):
+    //   - bind があり、注文の内容と secret から組んだ nonce が forwarder の settle とただ 1 つ合った
+    //     (binding.order と binding.authorization。他人の支払いを自分の注文として名乗れない)
+    //   - receipt に対象の token の AuthorizationUsed が 2 つ以上ある
+    //   - KV がある (KV の無い環境は鍵を取らず保存もしない。今までの道のまま)
+    // どれかが欠ける注文 (AuthorizationUsed が 1 つの普通の注文を含む) は multi の分岐に 1 つも入らない =
+    // 応答・鍵・順番・KV の読み書きは今までと同じ。
+    const receiptHasMultipleAuthorizations = () =>
+      !!result.receiptLogs && receiptAuthorizations(result.receiptLogs, deployment.address).length > 1;
+    const computeBinding = () => verifyOrderBinding({
+      body: o, handle, chainId, token: deployment.address, merchant, logs: result.receiptLogs,
+      ...(env.feeReceiverConfigured ? { feeReceiver: getAddress(env.feeReceiver) } : {}),
+    });
+    const multiAuthorizationOf = (b: ReturnType<typeof verifyOrderBinding>) =>
+      isKvConfigured() && b.ok && b.order && b.authorization && (b.authorizationCount ?? 0) > 1
+        ? b.authorization
+        : null;
+    // 30 分の窓を過ぎた通知が、支払いごとの鍵で保存済みの注文の再送かどうか。multi の注文は txHash の鍵を done に
+    // しないまま保存されることがある (ほかの支払いのエージェントの予約のために txHash の鍵を消したとき・同じ注文の
+    // 2 通が競ったとき)。その注文の再送が窓を過ぎると、txHash の鍵が無いので下の鮮度の検査で tx_too_old になり、
+    // 保存済みなのにお客様の画面に失敗が出る。その波及を断つため、保存済みと確かめられたときだけ true を返す。
+    // 確かめられないとき (AuthorizationUsed が 1 つ・multi でない・柵や鍵が読めない・この支払いにエージェントの予約が
+    // ある・鍵が done でない) は false = 今までと同じ tx_too_old。true でも新しく保存はしない。
+    const staleMultiAlreadyStored = async (): Promise<boolean> => {
+      if (!receiptHasMultipleAuthorizations()) return false;
+      const fence = await receiptHasAgentReservation(chainId, deployment.address, result.receiptLogs);
+      if (fence === 'unavailable') return false;
+      const authorization = multiAuthorizationOf(computeBinding());
+      if (!authorization) return false;
+      if (fence === 'reserved') {
+        const ownReservation = await kvGet(agentReservationKey(
+          chainId, deployment.address, authorization.authorizer, authorization.nonce,
+        ));
+        if (!ownReservation.ok || ownReservation.value !== null) return false;
+      }
+      const stored = await kvGet(orderUsedAuthKey(
+        chainId, deployment.address, authorization.authorizer, authorization.nonce,
+      ));
+      return stored.ok && stored.value === ORDER_MARK_DONE;
+    };
 
     if (!existingMarker) {
       // optional な blockNumber の欠落で getBlock が latest を返し、過去の着金が鮮度検査を
@@ -521,6 +580,12 @@ export async function POST(req: Request): Promise<NextResponse> {
         return fail('rpc_error', 503);
       }
       if (paymentAgeMs > ORDER_PAYMENT_MAX_AGE_MS) {
+        // 保存済みの multi の注文の再送だけ、重複として答える (上の staleMultiAlreadyStored)。上で取った txHash の
+        // 鍵は戻す (何も保存しない)。それ以外は、この下の今までの tx_too_old。
+        if (await staleMultiAlreadyStored()) {
+          await releaseClaim();
+          return NextResponse.json({ ok: true, duplicate: true });
+        }
         await releaseClaim();
         logger.warn('order.notify.verify_failed', {
           reason: 'tx_too_old', chainId, merchant, ageSec: Number(paymentAgeMs) / 1000,
@@ -531,15 +596,43 @@ export async function POST(req: Request): Promise<NextResponse> {
 
     // Reuse the successful transfer verification's receipt, after A2a freshness checks.
     const reservation = await receiptHasAgentReservation(chainId, deployment.address, result.receiptLogs);
-    if (reservation !== 'clear') {
+
+    // 柵は receipt の中のどれか 1 つの予約で reserved になる。複数の支払いの receipt では、束ねた側が自分の
+    // エージェントの予約を入れるだけで、お客様の注文が 409 で断られる。その波及を断つため、柵が reserved で
+    // AuthorizationUsed が 2 つ以上のときだけ、柵の応答の前に binding を計算して multi かどうかを見る。
+    // AuthorizationUsed が 1 つの receipt と、柵が clear / unavailable のときは reservedBinding が null で、
+    // 今までと同じ順 (柵の 409 / 503 を返してから binding を計算する)。
+    const reservedBinding = reservation === 'reserved' && receiptHasMultipleAuthorizations() ? computeBinding() : null;
+    const reservedMultiAuthorization = reservedBinding ? multiAuthorizationOf(reservedBinding) : null;
+    // receipt に、この注文のものではない (束ねられたほかの支払いの) AI エージェントの予約がある。
+    let foreignReservation = false;
+
+    if (reservedMultiAuthorization) {
+      // multi: この注文の authorization の予約だけを読む。
+      const ownReservation = await kvGet(agentReservationKey(
+        chainId, deployment.address, reservedMultiAuthorization.authorizer, reservedMultiAuthorization.nonce,
+      ));
+      if (!ownReservation.ok) {
+        // 読めないまま進むと、エージェントが予約した支払いを人の経路が先に登録しうる。再試行できる失敗にする。
+        await releaseClaim();
+        return fail('storage_unavailable', 503);
+      }
+      if (ownReservation.value !== null) {
+        // この支払いそのものがエージェントの予約 = 今までと同じ 409 (エージェントの注文の守りは弱めない)。
+        await releaseClaim();
+        return fail('reserved_order', 409);
+      }
+      foreignReservation = true;
+    } else if (reservation !== 'clear') {
       await releaseClaim();
       return fail(reservation === 'reserved' ? 'reserved_order' : 'storage_unavailable', reservation === 'reserved' ? 409 : 503);
     }
 
-    const binding = verifyOrderBinding({
-      body: o, handle, chainId, token: deployment.address, merchant, logs: result.receiptLogs,
-      ...(env.feeReceiverConfigured ? { feeReceiver: getAddress(env.feeReceiver) } : {}),
-    });
+    // 柵の前に計算したもの (reserved で AuthorizationUsed が 2 つ以上のとき) があればそれを使う。無ければ今までと
+    // 同じくここで計算する。
+    const binding = reservedBinding ?? computeBinding();
+    const multiAuthorization = multiAuthorizationOf(binding);
+    const multi = multiAuthorization !== null;
     if (!binding.ok) {
       await releaseClaim();
       // 追加のみ (掟 12): 断った理由を server のログにだけ残す (応答は従来どおり order_binding_mismatch の 1 つ)。
@@ -568,11 +661,80 @@ export async function POST(req: Request): Promise<NextResponse> {
         // when an unbound notification already won the transaction claim.
         if (conflict) return NextResponse.json({ ok: true, duplicate: true, bindingConflict: true });
       }
+    }
+
+    // multi で txHash の鍵に既存の印 (done / pending) があるとき。印は、同じ取引に束ねられたほかの支払いの注文が
+    // 取ったものでありうるので、下の重複の応答で終わらせず、支払いごとの鍵で数え直す。ただし既存の印があると上の
+    // 鮮度の検査 (自分で txHash の鍵を取ったときだけ通る) を通っていないので、同じ 30 分の窓をここで見る。窓の外の
+    // 取引は保存し直さない (古い着金が新しい注文に流用される波及を断つ)。窓の外は multiWithinWindow が false の
+    // ままで、下の今までの重複の応答 (done → duplicate・pending → 409 processing) をそのまま返す。
+    // ここでは鍵を 1 つも持っていない (txHash の鍵はほかの通知のもの・支払いごとの鍵はまだ取っていない) ので、
+    // 途中で返すときに消す鍵は無い。
+    let multiWithinWindow = false;
+    if (existingMarker && multi) {
+      // 上の鮮度の検査と同じ理由: block が特定できないまま進むと、過去の着金が検査を素通りする。
+      if (result.blockNumber === undefined) {
+        logger.warn('order.notify.verify_failed', { reason: 'rpc_error', chainId, merchant });
+        return fail('rpc_error', 503);
+      }
+      let multiBlockTimestamp: bigint;
+      try {
+        const block = await publicClient.getBlock({ blockNumber: result.blockNumber });
+        multiBlockTimestamp = block.timestamp;
+      } catch {
+        // block RPC の障害を「窓の中」とも「窓の外」とも決めない。再試行できる失敗にする。
+        logger.warn('order.notify.verify_failed', { reason: 'rpc_error', chainId, merchant });
+        return fail('rpc_error', 503);
+      }
+      const multiPaymentAgeMs = BigInt(Date.now()) - multiBlockTimestamp * 1000n;
+      // server の時計のずれで本物の着金を重複や古い取引と決めない (上の検査と同じ扱い)。
+      if (multiPaymentAgeMs < -ORDER_PAYMENT_FUTURE_TOLERANCE_MS) {
+        logger.warn('order.notify.verify_failed', {
+          reason: 'clock_skew', chainId, merchant, ageSec: Number(multiPaymentAgeMs) / 1000,
+        });
+        return fail('rpc_error', 503);
+      }
+      multiWithinWindow = multiPaymentAgeMs <= ORDER_PAYMENT_MAX_AGE_MS;
+    }
+
+    if (existingMarker && !multiWithinWindow) {
       // Only standard merchant/fee pairs are eligible; recover inline fees come from Settled.
       if (binding.kind === 'standard') queueFeeReconciliation(existingMarker === 'pending', true);
       return existingMarker === 'done'
         ? NextResponse.json({ ok: true, duplicate: true }) : fail('processing', 409);
     }
+
+    if (multiAuthorization) {
+      // receipt にほかの支払いのエージェントの予約があるとき、人の経路が txHash の鍵を done にすると、その
+      // エージェントの注文の保存が衝突で断られる。自分が pending で持っている txHash の鍵を消し、以後は持って
+      // いないものとして扱う (下の昇格でも done にしない)。この注文の冪等は支払いごとの鍵だけで数える。
+      if (foreignReservation && holdsTxKey) {
+        // 旗は消す前に下ろす (消す応答が失敗でも下ろしたまま)。消した後にエージェントの保存が txHash の鍵を done に
+        // しても、この通知の後始末 (支払いごとの鍵が取れない・保存の失敗・例外) がそれをもう一度消さない。
+        holdsTxKey = false;
+        await kvDel(usedKey);
+      }
+      // 支払い (authorization) ごとの冪等。複数の支払いの receipt では、この鍵が「この支払いの注文は保存済みか」の
+      // 正本 (受注の一覧とは照合しない: 内容が同じ別の注文を取り違えないため)。txHash の鍵と同じ 2 段 (pending → done)。
+      authKey = orderUsedAuthKey(chainId, deployment.address, multiAuthorization.authorizer, multiAuthorization.nonce);
+      const authClaim = await kvSet(authKey, ORDER_MARK_PENDING, { nx: true, ttlSec: ORDER_PENDING_TTL_SEC });
+      if (!authClaim.ok) {
+        // 冪等を数えられないまま保存すると二重の注文になりうる。持っている txHash の鍵を戻し、再試行できる失敗にする。
+        await releaseClaim();
+        return fail('kv_error', 503);
+      }
+      if (authClaim.value === null) {
+        // 同じ支払いの注文が保存済み (done) か処理中 (pending)。txHash の鍵と同じ読み分けと応答。
+        // 自分が取った txHash の鍵は戻す (この通知は何も保存しないので、pending を残さない)。
+        const existingAuth = await kvGet(authKey);
+        await releaseClaim();
+        if (!existingAuth.ok) return fail('kv_error', 503);
+        return existingAuth.value === ORDER_MARK_DONE
+          ? NextResponse.json({ ok: true, duplicate: true }) : fail('processing', 409);
+      }
+      holdsAuthKey = true;
+    }
+
     const receiptValue = binding.value ?? result.value;
     const snapshot = binding.order;
 
@@ -713,11 +875,24 @@ export async function POST(req: Request): Promise<NextResponse> {
       // 逆順 (昇格→保存) だと昇格後に保存失敗した tx が 7 日ブロックのまま喪失する (P1-F を悪化)。
       // 保存→昇格の順なら最悪でも「未昇格 pending の自然失効 → 再 POST で復旧」に倒れる (喪失より二重が安全)。
       // マーカーが消えた後の同じ tx は上の 30 分窓 (tx_too_old) が弾く (C10/R6・tests の characterization)。
-      const promote = await kvSet(usedKey, ORDER_MARK_DONE, { ttlSec: ORDER_DONE_TTL_SEC });
-      if (!promote.ok) {
-        // finalize 失敗。受注は保存済ゆえ本体は止めない (fail-quiet) が、昇格漏れは pending 失効後の
-        // 再 POST を許し二重注文になり得るため observable にする (掟13: 波及は断つが黙殺はしない)。
-        logger.warn('order.notify.promote_failed', { reason: promote.reason, chainId, merchant });
+      // txHash の鍵は、自分が持っているときだけ昇格する。multi でない注文はここで必ず持っている (既存の印が
+      // あれば上の重複の応答で終わっている) ので、今までと同じ昇格。multi で持っていないのは、ほかの通知の印が
+      // あるか、ほかの支払いのエージェントの予約のために上で消したとき (どちらも done を書かない)。
+      if (holdsTxKey) {
+        const promote = await kvSet(usedKey, ORDER_MARK_DONE, { ttlSec: ORDER_DONE_TTL_SEC });
+        if (!promote.ok) {
+          // finalize 失敗。受注は保存済ゆえ本体は止めない (fail-quiet) が、昇格漏れは pending 失効後の
+          // 再 POST を許し二重注文になり得るため observable にする (掟13: 波及は断つが黙殺はしない)。
+          logger.warn('order.notify.promote_failed', { reason: promote.reason, chainId, merchant });
+        }
+      }
+      // 支払いごとの鍵の昇格 (multi で pending を取ったときだけ)。txHash の鍵と同じ扱い: 受注は保存済みなので
+      // 失敗しても応答は変えず、昇格漏れ (pending の失効後の再送で二重の注文になりうる) を warn で見えるようにする。
+      if (holdsAuthKey && authKey) {
+        const promoteAuth = await kvSet(authKey, ORDER_MARK_DONE, { ttlSec: ORDER_DONE_TTL_SEC });
+        if (!promoteAuth.ok) {
+          logger.warn('order.notify.promote_failed', { reason: promoteAuth.reason, chainId, merchant, key: 'authorization' });
+        }
       }
       await kvLtrim(key, 0, ORDER_LIST_MAX - 1); // 上限 200 (古いものから押し出し)
       await kvExpire(key, ORDER_LIST_TTL_SEC); // LTRIM は TTL を更新しないので毎回張り直す
@@ -747,6 +922,10 @@ export async function POST(req: Request): Promise<NextResponse> {
       after(() => notifyPaymentReceived(merchant, 'order'));
     }
     if (
+      // multi では呼ばない。この後追いの照合は通常の送金 (standard) の利用料のためのもので、受注の一覧から
+      // txHash が同じ未収の行を探す。複数の支払いの receipt では同じお店に txHash が同じ行が 2 つありうるので、
+      // bind で確かめた relay の注文から呼ぶと、別の行の利用料を取り違える。
+      !multi &&
       orderStored &&
       feeObligation &&
       (!feeObligation.collectedInline ||
