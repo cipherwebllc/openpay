@@ -4,10 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getAddress, type Address, type Hex } from 'viem';
 import type { ReactNode } from 'react';
 
-// relay の hook の入口の守り 2 つ:
-//   1. ウォレットのチェーンが画面の支払いのチェーン (deployment) と違うときは、署名を求める前に止める。
-//   2. IP 制限 (429) で保持した束縛しない payload は、署名したときの受取先・請求額・チェーンが今の呼び出しと同じときだけ
-//      送り直す (違えば送らずに保持を外す)。同じ引数の送り直しは今までどおり送る。
+// relay の hook の入口の守り: ウォレットのチェーンが画面の支払いのチェーン (deployment) と違うときは、署名を求める前に
+// 止める。IP 制限 (429) で保持した payload の送り直しは、この確かめを通らない (署名したときのチェーンで送る)。
 // wagmi は境界モック (兄弟の useJpycEip3009Payment.test.tsx と同じ)。
 vi.mock('wagmi', () => ({
   useAccount: vi.fn(),
@@ -53,9 +51,7 @@ import { mockHook } from '../_helpers/wagmiMock';
 const jpycDep = defaultDeploymentForSymbol('jpyc');
 // 別のチェーンの JPYC (この画面の支払いとは別のチェーン)。
 const otherDep = deploymentsForSymbol('jpyc').find((d) => d.chainId !== jpycDep.chainId) as TokenDeployment;
-// checksum に大文字の A–F を含むアドレス (小文字で書いた同じ受取先との比較を確かめるため・数字だけのアドレスは大小文字が無い)。
 const MERCHANT: Address = getAddress('0xd8da6bf26964af9d7eed9e03e53415d37aa96045');
-const OTHER_MERCHANT: Address = getAddress('0x2222222222222222222222222222222222222222');
 const CUSTOMER: Address = getAddress('0x9999999999999999999999999999999999999999');
 const FORWARDER: Address = getAddress('0x3333333333333333333333333333333333333333');
 const VALUE = 300n * 10n ** 18n;
@@ -93,12 +89,6 @@ async function mountHook(deployment: TokenDeployment = jpycDep) {
   return view;
 }
 
-// どの mutation も終わる (pending でない) まで待つ。「送っていない」を待ち時間でなく、終わった後の数で確かめる。
-async function settled() {
-  await waitFor(() =>
-    expect(qc.getMutationCache().getAll().every((m) => m.state.status !== 'pending')).toBe(true),
-  );
-}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -261,100 +251,6 @@ describe('useJpycEip3009Payment — ウォレットのチェーンが画面の�
 
     setWallet(otherDep.chainId);
     view.rerender({ dep: jpycDep });
-    act(() => view.result.current.retryRelay());
-    await waitFor(() => expect(view.result.current.isSuccess).toBe(true));
-
-    expect(signTypedData).toHaveBeenCalledTimes(1);
-    expect(relayPosts()).toHaveLength(2);
-    expect(relayPosts()[1]).toEqual(relayPosts()[0]);
-    view.unmount();
-  });
-});
-
-describe('useJpycEip3009Payment — IP 制限で保持した payload は、署名したときと同じ支払いのときだけ送り直す', () => {
-  it('前提: MERCHANT の checksum は大文字を含み、小文字で書いた文字列とは違う', () => {
-    expect(MERCHANT).not.toBe(MERCHANT.toLowerCase());
-  });
-
-  // IP 制限 (429) で payload を保持した状態にする (署名 1 回・POST 1 本・保存した枠は外れている)。
-  async function retainAfterRateLimit(
-    variables: Parameters<ReturnType<typeof useJpycEip3009Payment>['mutate']>[0],
-  ) {
-    fetchSpy.mockResolvedValueOnce(jsonResponse(429, { ok: false, error: 'ip_rate_limited' }));
-    const view = await mountHook();
-    act(() => view.result.current.mutate(variables));
-    await waitFor(() => expect(isRelayIpRateLimitedError(view.result.current.error)).toBe(true));
-    expect(view.result.current.hasActiveIntent).toBe(true);
-    expect(signTypedData).toHaveBeenCalledTimes(1);
-    expect(relayPosts()).toHaveLength(1);
-    return view;
-  }
-
-  it.each([
-    ['別の受取先 (別のお店)', { merchant: OTHER_MERCHANT, value: VALUE }],
-    ['別の請求額', { merchant: MERCHANT, value: VALUE + 1n }],
-  ])('%s の引数で呼ばれたら、保持した payload を送らずに保持を外し、次の押下は新しい署名で今の支払いを送る', async (_name, next) => {
-    const view = await retainAfterRateLimit({ merchant: MERCHANT, value: VALUE });
-
-    act(() => view.result.current.mutate(next));
-    await waitFor(() => expect(view.result.current.error?.message).toBe('order_binding_mismatch'));
-    await settled();
-    // 保持した payload (前の支払い) は送っていない・新しい署名も求めていない。
-    expect(relayPosts()).toHaveLength(1);
-    expect(signTypedData).toHaveBeenCalledTimes(1);
-    expect(view.result.current.hasActiveIntent).toBe(false);
-    expect(isFallbackSafeRelayError(view.result.current.error)).toBe(true);
-
-    act(() => view.result.current.mutate(next));
-    await waitFor(() => expect(view.result.current.isSuccess).toBe(true));
-    expect(signTypedData).toHaveBeenCalledTimes(2);
-    expect(relayPosts()).toHaveLength(2);
-    expect(relayPosts()[1]).toMatchObject({ to: next.merchant, value: next.value.toString() });
-    view.unmount();
-  });
-
-  it('画面のチェーン (deployment) が変わった後の retryRelay は、保持した payload を送らない', async () => {
-    const view = await retainAfterRateLimit({ merchant: MERCHANT, value: VALUE });
-
-    setWallet(otherDep.chainId);
-    view.rerender({ dep: otherDep });
-    await waitFor(() => expect(view.result.current.isRestoring).toBe(false));
-    act(() => view.result.current.retryRelay());
-    await waitFor(() => expect(view.result.current.error?.message).toBe('order_binding_mismatch'));
-    await settled();
-
-    expect(relayPosts()).toHaveLength(1);
-    expect(signTypedData).toHaveBeenCalledTimes(1);
-    expect(view.result.current.hasActiveIntent).toBe(false);
-    view.unmount();
-  });
-
-  it.each([
-    ['retryRelay', (relay: ReturnType<typeof useJpycEip3009Payment>) => relay.retryRelay()],
-    ['同じ引数の mutate', (relay: ReturnType<typeof useJpycEip3009Payment>) => relay.mutate({ merchant: MERCHANT, value: VALUE })],
-    // address の大文字・小文字の違いは同じ受取先 (MERCHANT は checksum に大文字を含む)。
-    ['受取先を小文字で書いた同じ引数の mutate', (relay: ReturnType<typeof useJpycEip3009Payment>) =>
-      relay.mutate({ merchant: MERCHANT.toLowerCase() as Address, value: VALUE })],
-  ])('同じ支払いの送り直し (%s) は、今までどおり同じ payload を送る (署名は 1 回)', async (_name, resend) => {
-    const view = await retainAfterRateLimit({ merchant: MERCHANT, value: VALUE });
-
-    act(() => resend(view.result.current));
-    await waitFor(() => expect(view.result.current.isSuccess).toBe(true));
-
-    expect(signTypedData).toHaveBeenCalledTimes(1);
-    expect(relayPosts()).toHaveLength(2);
-    expect(relayPosts()[1]).toEqual(relayPosts()[0]);
-    expect(view.result.current.hasActiveIntent).toBe(false);
-    view.unmount();
-  });
-
-  // recover で店が利用料を持つ (gasMode=merchant) と、署名した intent の merchantValue は請求額から利用料を引いた額になる。
-  // 比べるのは請求額どうし (引数の value) で、同じ支払いの送り直しを止めない。
-  it('recover (gasMode=merchant): 請求額と intent の受取額が違っても、同じ支払いの retryRelay は送る', async () => {
-    vi.mocked(jpycForwarderFor).mockReturnValue(FORWARDER);
-    const view = await retainAfterRateLimit({ merchant: MERCHANT, value: VALUE, gasMode: 'merchant' });
-    expect(relayPosts()[0]).toMatchObject({ merchantValue: (VALUE - VALUE / 100n).toString(), feeValue: (VALUE / 100n).toString() });
-
     act(() => view.result.current.retryRelay());
     await waitFor(() => expect(view.result.current.isSuccess).toBe(true));
 

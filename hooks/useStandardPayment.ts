@@ -9,7 +9,6 @@
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -244,35 +243,6 @@ export function useStandardPayment({ enabled = true }: { enabled?: boolean } = {
   // 1 回の writeContract の中のことで、hook からは見えない。
   // null = 予約していない。true・false = 予約している (true は、予約した送信の 4001 で解いてよい接続で送った)。
   const markReservedRef = useRef<boolean | null>(null);
-  // ウォレットへ要求を出してから、その要求を見た描画が画面に反映される (commit) までは、次の要求を出さない
-  // (mutate・retryFee・merchant の確定の後の自動の利用料の送信のどれが先でも、最初の 1 件だけ)。
-  // 何の波及を断つか: 入口の守り (phase・保存された印の有無・receipt) も画面のボタンの止め (isPending) も、画面に反映された
-  // 描画のときの値で、1 回目の要求が書き換えても、次の commit までは古いまま見える。その間の 2 回目 (同じ tick の二度押し・
-  // 再描画が Suspense で中断されたまま残った元のボタン・自動の送信と同じ commit の retryFee) がウォレットへの 2 つ目の
-  // 要求になり、両方承認されると店への送金 (または利用料) が 2 本になる。
-  // なぜ commit に結び付けるか: 描画は中断・破棄されうる (画面に出ないまま終わる)。画面に残るのは最後に commit された
-  // 描画の closure なので、開けるのは「要求の後に始まった描画が commit されたとき」だけにする。
-  // 数え方: 要求を出すたびに requestsRef を進め、同じ値を state (requestSeq) にも渡す。commit の layout effect が「画面に
-  // 反映された描画の state の値」を committedRequestsRef に写す。2 つが違う間 = まだ画面に反映されていない要求がある。
-  // state にも持つのは、描画の中で ref を読まないため (描画が読むのは state だけ・ref は event と effect の中でだけ読み書き
-  // する)。要求の前に始まった描画は古い state を持つので、その commit では開かない。
-  // 真偽 1 つを layout effect で下ろす形にしない理由: 同じ commit の中で、この hook の layout effect より先に走る
-  // layout effect (子の component・先に宣言された effect) が要求を出すと、要求の前に始まった描画の commit で下りてしまう。
-  // 外す処理は無い: 要求を出すと state (requestSeq) が変わって必ず次の描画が来るので、拒否・送信の失敗・receipt の失敗・
-  // 復元のどれの後も、次の commit で開く。
-  // 次の commit からは今までどおり: 要求が出たままの間の送り直し (reset → 新しい試み) は止めない (H-D の登録簿と K4b の
-  // 印の予約が前提にしている動きで、画面が isPending で止める)。relay・gasless の hook の「試み中の印」(結果が出るまで
-  // 握る) と違うのはここ。
-  const requestsRef = useRef(0);
-  const committedRequestsRef = useRef(0);
-  const [requestSeq, setRequestSeq] = useState(0);
-  useLayoutEffect(() => {
-    committedRequestsRef.current = requestSeq;
-  });
-  const requestAwaitsCommit = useCallback(
-    () => requestsRef.current !== committedRequestsRef.current,
-    [],
-  );
   // K4b (Fable の最終監査の MUST・全員に付けるときの条件): 4001 で予約を解くのは、この画面で 1 回まで。1 回目の 4001 で解き
   // (2 回目の送信は印つき)、2 回目の印つきも 4001 なら解かない (3 回目からの送信は印なし)。画面 = この hook の 1 つの mount
   // (読み直す・開き直すと新しい画面)。
@@ -575,9 +545,6 @@ export function useStandardPayment({ enabled = true }: { enabled?: boolean } = {
       merchantBlockNumber: bigint,
     ) => {
       setPhase('fee-sending');
-      // 要求を数える (上の requestsRef)。見るのは呼ぶ側 (retryFee・自動の送信)。
-      requestsRef.current += 1;
-      setRequestSeq(requestsRef.current);
       const vars = {
         chainId: params.chainId,
         address: params.tokenAddress,
@@ -703,8 +670,6 @@ export function useStandardPayment({ enabled = true }: { enabled?: boolean } = {
     ) {
       return;
     }
-    // まだ画面に反映されていない要求がある間は、何も送らず、状態も変えない (上の requestsRef)。
-    if (requestAwaitsCommit()) return;
     setExternalError(null);
     if (params.merchantAmount <= 0n) {
       setExternalError(new Error('店舗への送金額が 0 のため送金できません'));
@@ -745,9 +710,6 @@ export function useStandardPayment({ enabled = true }: { enabled?: boolean } = {
     } as const;
     // H-D: unmount の後に承認された merchant の hash を、hook の options の onSuccess が保存できるように置く。
     merchantAttemptRef.current = { vars, params };
-    // 要求を数える (上の requestsRef)。数えた直後に必ず要求を出す。
-    requestsRef.current += 1;
-    setRequestSeq(requestsRef.current);
     merchantWrite.writeContract(
       vars,
       {
@@ -794,10 +756,7 @@ export function useStandardPayment({ enabled = true }: { enabled?: boolean } = {
       params.feeAmount <= 0n ||
       !merchantSettledTxHash ||
       merchantBlockNumber === undefined ||
-      standardWalletRequestElsewhere(requestOwner) !== null ||
-      // まだ画面に反映されていない要求 (利用料の二度押しの 1 回目・同じ commit の自動の送信) がある間は送らない
-      // (上の requestsRef。数えるのは下の submitFee)。
-      requestAwaitsCommit()
+      standardWalletRequestElsewhere(requestOwner) !== null
     ) {
       return;
     }
@@ -824,7 +783,6 @@ export function useStandardPayment({ enabled = true }: { enabled?: boolean } = {
     persistIntent,
     submitFee,
     requestOwner,
-    requestAwaitsCommit,
   ]);
 
   const retryReceipt = useCallback(() => {
@@ -903,10 +861,7 @@ export function useStandardPayment({ enabled = true }: { enabled?: boolean } = {
           // merchant 送信後の wallet 切替を fee leg へ波及させず、元 payer が明示 retry
           // できる fee-awaiting latch を維持する。
           setPhase('fee-error');
-        } else if (!requestAwaitsCommit()) {
-          // まだ画面に反映されていない要求がある = この commit のうちに、呼び出し側の retryFee が先に利用料を送っている。
-          // そのときは自動では送らない (同じ利用料の 2 本目にしない・上の requestsRef)。利用料の結果は、下の effect が
-          // その要求のものを今までどおり追う。
+        } else {
           submitFee(params, merchantHash, merchantBlockNumber);
         }
       } else if (params.feeAmount === 0n) {
@@ -939,7 +894,6 @@ export function useStandardPayment({ enabled = true }: { enabled?: boolean } = {
     isOriginalPayerConnected,
     persistIntent,
     submitFee,
-    requestAwaitsCommit,
   ]);
 
   useEffect(() => {
