@@ -84,8 +84,12 @@ if (dsn) {
       // 受け止められずに onunhandledrejection へ漏れる。2026-10-04 mainnet 実観測: iPhone /
       // Mobile Safari・トップ・"UnknownError: Error creating Records table (13) - database or disk
       // is full" (OPENPAY-3C)。端末側の状態で自前のバグではなく、自前コードは IndexedDB を使わない
-      // (tests/instrumentation-client.test.ts が検査) ので実シグナルは落ちない。
-      /database or disk is full/,
+      // (tests/instrumentation-client.test.ts が検査) ので実シグナルは落ちない。文全体 (1 行) に固定するのは、
+      // 同じ文を Details: に含む viem の TransactionExecutionError (自前の決済失敗の報告) を落とさないため。
+      // WebKit の文言は「UnknownError: <何をしていたか> (<SQLite の番号>) - database or disk is full」の形で、
+      // 何をしていたか (Records table の作成など) は場面で変わるので、そこだけ任意にしている。ただしコロンと
+      // 行の区切り (\n・\r・U+2028・U+2029) は許さない: 別の文を前に付けて包み直した形や、行をまたぐ形を残すため。
+      /^(?:Error: )?UnknownError: [^:\r\n\u2028\u2029]+ \(\d+\) - database or disk is full$/,
       // サイトのデータへのアクセスが拒否された訪問で、IndexedDB を開けない (Chrome の文言)。
       // 上の容量不足と同じく、開いただけでウォレット SDK が IndexedDB を開き、拒否が受け止められずに
       // onunhandledrejection へ漏れる。2026-11-28 mainnet 実観測: /:locale/tip/:address・1 件・

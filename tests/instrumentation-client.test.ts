@@ -160,13 +160,64 @@ describe('instrumentation-client telemetry hooks', () => {
     await import('@/instrumentation-client');
     const options = sentry.init.mock.calls[0][0] as { ignoreErrors: RegExp[] };
     const matches = (msg: string) => options.ignoreErrors.some((re) => re.test(msg));
-    // 2026-10-04 mainnet 実観測 (iPhone / Mobile Safari・トップ・OPENPAY-3C)
+    // 2026-10-04 mainnet 実観測 (iPhone / Mobile Safari・トップ・OPENPAY-3C・type Error・value に UnknownError を含む)
     expect(
       matches('UnknownError: Error creating Records table (13) - database or disk is full'),
+    ).toBe(true);
+    expect(
+      matches('Error: UnknownError: Error creating Records table (13) - database or disk is full'),
+    ).toBe(true);
+    // 何をしていたかが違っても、同じ形 (WebKit の IndexedDB の SQLite エラー) なら落とす
+    expect(
+      matches('UnknownError: Error creating ObjectStoreInfo table (13) - database or disk is full'),
     ).toBe(true);
     // 似て非なる実シグナルは落とさない
     expect(matches('QuotaExceededError: The quota has been exceeded.')).toBe(false);
     expect(matches('Error: database query failed')).toBe(false);
+    // 同じ文を Details: に含む決済の失敗 (viem の TransactionExecutionError の形) は残す
+    expect(
+      matches(
+        'TransactionExecutionError: An unknown RPC error occurred.\n\n' +
+          'Details: UnknownError: Error creating Records table (13) - database or disk is full\n' +
+          'Version: viem@2.0.0',
+      ),
+    ).toBe(false);
+    // 両端のアンカー: 前に別の文がある・後ろに続きがある・行をまたぐものは残す
+    expect(
+      matches(
+        'Error: Checkout failed: UnknownError: Error creating Records table (13) - database or disk is full',
+      ),
+    ).toBe(false);
+    expect(
+      matches(
+        'UnknownError: Error creating Records table (13) - database or disk is full while saving the order',
+      ),
+    ).toBe(false);
+    // 行の区切りはどれでも残す (\n だけでなく \r・U+2028・U+2029 も)
+    for (const lineBreak of ['\n', '\r', '\r\n', '\u2028', '\u2029']) {
+      expect(
+        matches(
+          `UnknownError: The order could not be saved.${lineBreak}` +
+            'Error creating Records table (13) - database or disk is full',
+        ),
+      ).toBe(false);
+    }
+    // 末尾に改行が付いた形も残す (正規表現に m フラグを足す退行を見つける)
+    expect(
+      matches('UnknownError: Error creating Records table (13) - database or disk is full\n'),
+    ).toBe(false);
+    // 先頭が同じでも、別の文を前に付けて包み直した形は残す
+    expect(
+      matches(
+        'UnknownError: Checkout failed: UnknownError: Error creating Records table (13) - database or disk is full',
+      ),
+    ).toBe(false);
+    expect(
+      matches(
+        'UnknownError: Checkout failed: Error creating Records table (13) - database or disk is full',
+      ),
+    ).toBe(false);
+    expect(matches('Error: database or disk is full')).toBe(false);
   });
 
   it('ignoreErrors がアプリ内ブラウザ (WKWebView) の破棄で届かなかったネイティブ宛てメッセージを落とす', async () => {
@@ -244,6 +295,7 @@ describe('instrumentation-client telemetry hooks', () => {
       'IndexedDB の拒否の文言 (サイトのデータの拒否フィルタ)',
       /denied permission to access the database/,
     ],
+    ['容量不足の文言 (容量不足フィルタ)', /database or disk is full/],
   ])('自前コードは %s を使わない', (_label, pattern) => {
     const users = ownSourceFiles()
       .filter((file) => file !== 'instrumentation-client.ts')
