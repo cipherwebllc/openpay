@@ -14,6 +14,7 @@ const sentry = vi.hoisted(() => ({
   captureRequestError: vi.fn(),
   captureRouterTransitionStart: vi.fn(),
   httpIntegration: vi.fn((options: unknown) => ({ name: 'Http', options })),
+  requestDataIntegration: vi.fn((options: unknown) => ({ name: 'RequestData', options })),
 }));
 vi.mock('@sentry/nextjs', () => sentry);
 vi.mock('@/lib/sentryReplayLazy', () => ({ installSentryReplay: vi.fn() }));

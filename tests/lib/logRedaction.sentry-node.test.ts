@@ -167,6 +167,29 @@ describe('server の transaction の span (location が無い環境)', () => {
     expect(event.request?.url).toBe(OWN);
   });
 
+  // origin 化は 1 つの欄に 1 回だけ。期待値は、この直しの前の main の lib/telemetryRedaction.ts に同じ入力を通して採った値
+  // (location が無い環境 = server)。2 回通すと、about:blank と mailto: の "null" が "[invalid-url]" になる。
+  it.each([
+    ['about:blank', 'null'],
+    ['mailto:info@example.invalid', 'null'],
+    ['https://shop.example/path?t=secret#frag', 'https://shop.example'],
+    ['/relative/path?t=1', '[invalid-url]'],
+    ['', '[invalid-url]'],
+  ])('referer と location の値 %j は、main と同じ %j になる (request.headers・属性・root と子の span)', (value, expected) => {
+    expect(globalThis.location).toBeUndefined();
+    const data = () => ({ 'http.request.header.referer': value, 'http.response.header.location': value });
+    const event = scrubSentryServerTransaction({
+      type: 'transaction',
+      request: { headers: { referer: value } },
+      contexts: { trace: { trace_id: '1'.repeat(32), span_id: '2'.repeat(16), op: 'http.server', data: data() } },
+      spans: [{ span_id: '3'.repeat(16), trace_id: '1'.repeat(32), start_timestamp: 1, data: data() }],
+    } as TransactionEvent)!;
+    const scrubbed = { 'http.request.header.referer': expected, 'http.response.header.location': expected };
+    expect(event.request?.headers).toEqual({ referer: expected });
+    expect(event.contexts?.trace?.data).toEqual(scrubbed);
+    expect(event.spans?.[0].data).toEqual(scrubbed);
+  });
+
   it('受けた request が event に無いときは、絶対 URL の span を全部別の origin として扱う (http.server は今までのまま)', () => {
     const event = scrubSentryServerTransaction(rawServerTransaction(false))!;
     expect(JSON.stringify(event)).not.toContain(API_KEY);
