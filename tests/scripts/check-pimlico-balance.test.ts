@@ -3,7 +3,7 @@
 // chain 追加 / required=false の skip / threshold breach 通知の各経路を実走。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { base, kaia, polygon } from 'viem/chains';
-import { PIMLICO_BALANCE_HEADER } from '@/scripts/lib/pimlico-balance-output.mjs';
+import { PIMLICO_BALANCE_HEADER, redactUrls } from '@/scripts/lib/pimlico-balance-output.mjs';
 
 // viem の境界モック (HTTP / RPC layer)
 const readContractMock = vi.fn();
@@ -679,5 +679,59 @@ describe('check-pimlico-balance: 並列 fetch + chain ごとの独立性', () =>
     expect(result.breached).toBe(true);
     expect(result.lines.join('\n')).toMatch(/しきい値 10 POL/);
     expect(result.lines.join('\n')).toMatch(/しきい値 0\.05 ETH/);
+  });
+});
+
+// RPC の URL は path・query・ホスト名に API キーを持つことがある。失敗の文は Actions のログと通知の webhook に出る。
+describe('check-pimlico-balance: 失敗の文の URL を伏せる', () => {
+  const KEY = 'sEcReT-aPi-KeY-123';
+
+  it.each([
+    ['path の鍵', `URL: https://polygon-mainnet.g.alchemy.com/v2/${KEY}`, 'URL: [URL]'],
+    ['query の鍵', `HTTP request failed. URL: https://lb.drpc.org/ogrpc?network=polygon&dkey=${KEY} Status: 401`, 'HTTP request failed. URL: [URL] Status: 401'],
+    ['ホスト名の鍵・http・大文字', `failed HTTP://${KEY}.matic.quiknode.pro:8545/ now`, 'failed [URL] now'],
+    ['引用符で囲まれた URL', `fetch "https://rpc.example/${KEY}" failed`, 'fetch "[URL]" failed'],
+    ['複数の URL と改行', `a https://one.example/${KEY}\nb https://two.example/?k=${KEY}`, 'a [URL]\nb [URL]'],
+  ])('%s', (_name, text, expected) => {
+    const out = redactUrls(text);
+    expect(out).toBe(expected);
+    expect(out).not.toContain(KEY);
+  });
+
+  it('URL の無い文はそのまま・文字列でない値は文字列にして返す', () => {
+    expect(redactUrls('base RPC timeout')).toBe('base RPC timeout');
+    expect(redactUrls('')).toBe('');
+    expect(redactUrls(503)).toBe('503');
+  });
+
+  it('RPC の失敗の文に入った URL を、ログ・通知の本文・戻り値のどれにも出さない', async () => {
+    process.env.PIMLICO_PAYMASTER_POLYGON = '0x000000000000000000000000000000000000B011';
+    process.env.PIMLICO_PAYMASTER_BASE = '0x000000000000000000000000000000000000bA5e';
+    // 0.8 は参照だけ (しきい値なし) = warning の行。0.7 は通知対象 = 通知の本文。
+    const message = `HTTP request failed.\n\nStatus: 401\nURL: https://polygon-mainnet.g.alchemy.com/v2/${KEY}\nRequest body: {"method":"eth_call"}`;
+    readContractMock.mockRejectedValue(new Error(message));
+    readV08ContractMock.mockRejectedValue(new Error(message));
+    const logger = { log: vi.fn(), error: vi.fn() };
+
+    const { runBalanceCheck } = await loadScript();
+    const result = await runBalanceCheck({ configs: makeConfigs(), webhookUrl: 'https://hook.example.com', logger });
+
+    expect(result.failures).toHaveLength(2);
+    const [, init] = fetchMock.mock.calls[0];
+    if (!init) throw new Error('fetch called without init');
+    const outputs = [
+      init.body as string,
+      JSON.stringify(result),
+      JSON.stringify(logger.log.mock.calls),
+      JSON.stringify(logger.error.mock.calls),
+    ];
+    for (const output of outputs) {
+      expect(output).not.toContain(KEY);
+      expect(output).not.toContain('alchemy.com');
+    }
+    // 伏せた後も、どのチェーンが・なぜ失敗したかは読める。
+    expect(result.failures[0]).toContain('Polygon (EntryPoint 0.7): HTTP request failed.');
+    expect(result.failures[0]).toContain('URL: [URL]');
+    expect(logger.log).toHaveBeenCalledWith(expect.stringMatching(/::warning::Polygon \(EntryPoint 0\.8\): 取得不能 .*URL: \[URL\]/s));
   });
 });

@@ -19,7 +19,7 @@ import {
   getAddress,
 } from 'viem';
 import { base, kaia, polygon } from 'viem/chains';
-import { PIMLICO_BALANCE_HEADER } from './lib/pimlico-balance-output.mjs';
+import { PIMLICO_BALANCE_HEADER, redactUrls } from './lib/pimlico-balance-output.mjs';
 import { entryPoint07Address, entryPoint08Address } from 'viem/account-abstraction';
 
 // simpleAccount=0.8、metamask/mav2=0.7。0.8 のアラートは版別しきい値で明示 opt-in。
@@ -186,10 +186,12 @@ export async function runBalanceCheck({
     const limit = t.threshold === null ? '通知対象外' : `しきい値 ${formatEther(t.threshold)} ${t.config.nativeSymbol}`;
 
     if (outcome.status === 'rejected') {
-      const reason =
+      // 失敗の文はこの下でログ・通知の本文・戻り値に入る。RPC の URL (API キーを含みうる) をここで伏せる。
+      const reason = redactUrls(
         outcome.reason instanceof Error
           ? outcome.reason.message
-          : String(outcome.reason);
+          : String(outcome.reason),
+      );
       if (t.threshold === null) {
         // 参照専用の 0.8 RPC 障害を、従来の 0.7 監視の失敗・通知に波及させない。
         logger.log(`::warning::${label}: 取得不能 (${reason})・通知対象外`);
