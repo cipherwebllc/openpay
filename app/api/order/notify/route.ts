@@ -869,6 +869,18 @@ export async function POST(req: Request): Promise<NextResponse> {
           orderIdAgentPrefix: orderId.startsWith('agent-'),
         });
       }
+      // 追加のみ (掟 12): 複数の支払いが束ねられた取引の注文を、支払いごとの冪等で保存したことを warn で残す。
+      // OpenPay のリレーは 1 つの取引に 1 つの支払いしか入れないので、この道に入るのは第三者が束ねたときだけ。
+      // 運営が束ねられたことに気づけるようにする (txHash はオンチェーンで公開の値。bind・署名・IP は載せない)。
+      if (multi) {
+        logger.warn('order.notify.multi_settle_stored', {
+          chainId,
+          merchant,
+          txHash,
+          txMarker: existingMarker ?? 'own',
+          foreignReservation,
+        });
+      }
       // 月次メトリクス (運営ヒント・no-throw)。応答後に after() で完了させる (投げっぱなしは凍結で途切れる・第 7 回レビュー F9)。
       recordMetricAfterResponse('order');
       // ステージ2 = pending → done 昇格 (TTL を ORDER_DONE_TTL_SEC = 7 日へ上書き)。**保存確定の後**に昇格するのが肝:

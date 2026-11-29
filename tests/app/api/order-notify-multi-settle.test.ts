@@ -238,6 +238,8 @@ afterEach(() => {
 describe('普通の注文は今までと同じ (支払いごとの鍵に触れない)', () => {
   afterEach(() => {
     expect(callsOn(AUTH_PREFIX)).toEqual([]);
+    // 束ねられた取引を運営に知らせる warn も、普通の注文では出さない。
+    expect(spies.warn.mock.calls.filter(([event]) => event === 'order.notify.multi_settle_stored')).toEqual([]);
   });
 
   it('AuthorizationUsed が 1 つの bind つきの注文: 保存 → txHash の鍵を done に (KV の呼び出しの列を固定)', async () => {
@@ -428,6 +430,10 @@ describe('複数の支払いの receipt: bind で確かめた支払いの注文'
       expect(spies.after).not.toHaveBeenCalled();
       expect(spies.feePair).not.toHaveBeenCalled();
       expect(spies.getBlock).toHaveBeenCalledTimes(1);
+      // 束ねられた取引の注文を保存したことを、運営が気づけるように warn で残す (bind・署名・IP は載せない)。
+      expect(spies.warn).toHaveBeenCalledWith('order.notify.multi_settle_stored', {
+        chainId: CHAIN, merchant: MERCHANT, txHash: BIND_TX, txMarker: 'done', foreignReservation: false,
+      });
     });
 
     it('お客様が先: txHash の鍵と支払いごとの鍵の両方が done・束ねた側は自分のお店に保存される (害なし)', async () => {
