@@ -47,6 +47,7 @@ import {
 } from '@/lib/relay/relayResponseError';
 import { relayErrorKey } from '@/lib/relay/relayErrorMessage';
 import { RELAY_INTENT_PROBE_KEY, RELAY_INTENT_STORAGE_KEY } from '@/lib/paymentIntentStorage';
+import { canonicalOrder } from '@/lib/orderBind';
 import { mockHook } from '../_helpers/wagmiMock';
 
 const jpycDep = defaultDeploymentForSymbol('jpyc');
@@ -210,6 +211,33 @@ describe('useJpycEip3009Payment — ウォレットのチェーンが画面の�
       await waitFor(() => expect(view.result.current.isError).toBe(true));
 
       expect(view.result.current.error?.message).toBe(code);
+      expect(signTypedData).not.toHaveBeenCalled();
+      expect(relayPosts()).toHaveLength(0);
+      view.unmount();
+    });
+
+    // 束縛した注文: 注文のチェーン (= 画面のチェーン) とウォレットのチェーンが違うと、束縛の不一致とチェーンの不一致の両方が
+    // 成り立つ。先に出るのは今までどおり束縛の不一致。
+    it('束縛した注文でチェーンが違うときは、今までどおり order_binding_mismatch が先 (署名も POST もしない)', async () => {
+      setWallet(otherDep.chainId);
+      const view = await mountHook();
+      const order = canonicalOrder({
+        chainId: jpycDep.chainId,
+        tokenAddress: jpycDep.address,
+        merchant: MERCHANT,
+        handle: 'alice',
+        orderId: 'bound-order',
+        items: [{ name: 'Tea', qty: 1, price: '300' }],
+        statusToken: 's'.repeat(43),
+      });
+      // 前提: 両方の条件が成り立つ入力。
+      expect(order.chainId).not.toBe(otherDep.chainId);
+      expect(otherDep.chainId).not.toBe(jpycDep.chainId);
+
+      act(() => view.result.current.mutate({ merchant: MERCHANT, value: VALUE, order }));
+      await waitFor(() => expect(view.result.current.isError).toBe(true));
+
+      expect(view.result.current.error?.message).toBe('order_binding_mismatch');
       expect(signTypedData).not.toHaveBeenCalled();
       expect(relayPosts()).toHaveLength(0);
       view.unmount();

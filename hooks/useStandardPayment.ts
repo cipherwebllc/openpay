@@ -252,20 +252,22 @@ export function useStandardPayment({ enabled = true }: { enabled?: boolean } = {
   // 要求になり、両方承認されると店への送金 (または利用料) が 2 本になる。
   // なぜ commit に結び付けるか: 描画は中断・破棄されうる (画面に出ないまま終わる)。画面に残るのは最後に commit された
   // 描画の closure なので、開けるのは「要求の後に始まった描画が commit されたとき」だけにする。
-  // 数え方: 要求を出すたびに requestsRef を進める。描画はそのときの値を読み、commit の layout effect が「画面に反映された
-  // 描画が読んだ値」を committedRequestsRef に写す。2 つが違う間 = まだ画面に反映されていない要求がある。
+  // 数え方: 要求を出すたびに requestsRef を進め、同じ値を state (requestSeq) にも渡す。commit の layout effect が「画面に
+  // 反映された描画の state の値」を committedRequestsRef に写す。2 つが違う間 = まだ画面に反映されていない要求がある。
+  // state にも持つのは、描画の中で ref を読まないため (描画が読むのは state だけ・ref は event と effect の中でだけ読み書き
+  // する)。要求の前に始まった描画は古い state を持つので、その commit では開かない。
   // 真偽 1 つを layout effect で下ろす形にしない理由: 同じ commit の中で、この hook の layout effect より先に走る
   // layout effect (子の component・先に宣言された effect) が要求を出すと、要求の前に始まった描画の commit で下りてしまう。
-  // 外す処理は無い: 要求を出すと wagmi の mutation の状態か phase が必ず変わって次の描画が来るので、拒否・送信の失敗・
-  // receipt の失敗・復元のどれの後も、次の commit で開く。
+  // 外す処理は無い: 要求を出すと state (requestSeq) が変わって必ず次の描画が来るので、拒否・送信の失敗・receipt の失敗・
+  // 復元のどれの後も、次の commit で開く。
   // 次の commit からは今までどおり: 要求が出たままの間の送り直し (reset → 新しい試み) は止めない (H-D の登録簿と K4b の
   // 印の予約が前提にしている動きで、画面が isPending で止める)。relay・gasless の hook の「試み中の印」(結果が出るまで
   // 握る) と違うのはここ。
   const requestsRef = useRef(0);
   const committedRequestsRef = useRef(0);
-  const requestsAtRender = requestsRef.current;
+  const [requestSeq, setRequestSeq] = useState(0);
   useLayoutEffect(() => {
-    committedRequestsRef.current = requestsAtRender;
+    committedRequestsRef.current = requestSeq;
   });
   const requestAwaitsCommit = useCallback(
     () => requestsRef.current !== committedRequestsRef.current,
@@ -575,6 +577,7 @@ export function useStandardPayment({ enabled = true }: { enabled?: boolean } = {
       setPhase('fee-sending');
       // 要求を数える (上の requestsRef)。見るのは呼ぶ側 (retryFee・自動の送信)。
       requestsRef.current += 1;
+      setRequestSeq(requestsRef.current);
       const vars = {
         chainId: params.chainId,
         address: params.tokenAddress,
@@ -744,6 +747,7 @@ export function useStandardPayment({ enabled = true }: { enabled?: boolean } = {
     merchantAttemptRef.current = { vars, params };
     // 要求を数える (上の requestsRef)。数えた直後に必ず要求を出す。
     requestsRef.current += 1;
+    setRequestSeq(requestsRef.current);
     merchantWrite.writeContract(
       vars,
       {

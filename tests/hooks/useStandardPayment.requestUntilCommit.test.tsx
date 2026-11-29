@@ -455,6 +455,8 @@ describe('useStandardPayment: 要求を出してから次の commit までの 2 
     async (order) => {
       const tab = await makeTab();
       const armed = { on: true };
+      // layout effect の retryFee() の前後の mutation の数 (手動の呼び出し自身が要求を 1 件出したことを確かめる)。
+      const manual: { before: number; after: number } = { before: -1, after: -1 };
       const view = renderHook(
         () => {
           const api = useRef<ReturnType<typeof useStandardPayment> | null>(null);
@@ -462,7 +464,9 @@ describe('useStandardPayment: 要求を出してから次の commit までの 2 
             const standard = api.current;
             if (!armed.on || !standard || standard.merchantBlockNumber === undefined) return;
             armed.on = false;
+            manual.before = tab.mutationStatuses().length;
             standard.retryFee();
+            manual.after = tab.mutationStatuses().length;
           };
           useLayoutEffect(() => {
             if (order === 'before') retryFeeOnceMined();
@@ -487,8 +491,10 @@ describe('useStandardPayment: 要求を出してから次の commit までの 2 
       receiptByHash.set(MERCHANT_TX, receipt(MERCHANT_TX, 'success', 100n));
       view.rerender();
       await waitForWalletSends(2);
-      // 前提: layout effect の retryFee が実際に呼ばれた。
+      // 前提: layout effect の retryFee が実際に呼ばれ、その呼び出し自身が利用料の要求を 1 件出した (merchant の 1 件に
+      // 足して 2 件目)。手動が何もせず自動の送信だけで 1 件になったのではない。
       expect(armed.on).toBe(false);
+      expect(manual).toEqual({ before: 1, after: 2 });
       await expectNoMoreWalletSends(tab, 2);
       expect(view.result.current.phase).toBe('fee-sending');
 
