@@ -758,7 +758,7 @@ describe('OrderFulfillmentBoard', () => {
     siwe.isSignedIn = false;
     tokenHold.stored = 'd'.repeat(43);
     feedHold.isError = true;
-    feedHold.error = new Error('invalid_token');
+    feedHold.error = Object.assign(new Error('invalid_token'), { status: 401 }); // 実際の失敗と同じく HTTP の status を持つ
     renderWithIntl(<OrderFulfillmentBoard mode="kitchen" />);
     expect(tokenHold.stored).toBeNull(); // localStorage の失効トークンを破棄
     expect(screen.getByRole('button', { name: 'サインイン' })).toBeInTheDocument(); // SIWE 要求へ

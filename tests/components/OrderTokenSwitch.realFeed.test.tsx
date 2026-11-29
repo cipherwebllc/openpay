@@ -100,9 +100,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderReal(ui: React.ReactElement) {
+function renderReal(ui: React.ReactElement, reactStrictMode = false) {
   // 再試行は react-query の既定 (3 回・1 秒から倍々) のまま = 本番の hook と同じ。
-  return renderWithIntl(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
+  return renderWithIntl(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>, {
+    reactStrictMode,
+  });
 }
 
 describe('店員用リンクの切り替えの確認 (本物の feed)', () => {
@@ -147,6 +149,25 @@ describe('店員用リンクの切り替えの確認 (本物の feed)', () => {
     expect(screen.queryByRole('button', { name: 'サインイン' })).toBeNull();
     // 切り替えた後も保存は URL のトークンのまま (前のトークンの 401 で消していない)。
     expect(tokenHold.stored).toBe(LINK);
+  });
+
+  it('ボード (StrictMode・effect が 2 回走る): 保存済みなしの初めてのリンクを 1 度で保存して読む', async () => {
+    feedByToken = { [LINK]: [order('LINK01', 'カレー')] };
+    window.history.replaceState(null, '', `/ja/orders/kitchen?t=${LINK}`);
+    renderReal(<OrderFulfillmentBoard mode="kitchen" initialToken={LINK} />, true);
+    expect(await screen.findByRole('button', { name: /カレー/ })).toBeInTheDocument();
+    expect(tokenHold.stored).toBe(LINK);
+    expect(screen.queryByText(PROMPT)).toBeNull();
+    expect(window.location.search).toBe('');
+  });
+
+  it('ボード (StrictMode): 保存済みが有効 → カード (保存は変わらない)', async () => {
+    tokenHold.stored = STORED;
+    feedByToken = { [STORED]: [order('STORE1', '牛丼')], [LINK]: [order('LINK01', 'カレー')] };
+    renderReal(<OrderFulfillmentBoard mode="kitchen" initialToken={LINK} />, true);
+    expect(await screen.findByText(PROMPT)).toBeInTheDocument();
+    expect(tokenHold.stored).toBe(STORED);
+    expect(new Set(feedCalls)).toEqual(new Set([STORED]));
   });
 
   it('呼出モニター: 保存済みが無効 (401) → 確認なしで URL のトークンに切り替わる', async () => {

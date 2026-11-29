@@ -17,7 +17,13 @@ export async function fetchOrderFeed(token?: string): Promise<StoredOrder[]> {
   const res = await fetch('/api/order/feed', token ? { headers: { 'x-order-token': token } } : undefined);
   const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   // KV 障害 (503) を「受注ゼロ」と偽装しない (isError でエラー表示)。
-  if (!res.ok) throw new Error(typeof json.error === 'string' ? json.error : `http_${res.status}`);
+  // message は今までどおり (既存の呼び元は message を見る)。HTTP の status も持たせ、トークンの失効
+  // (401 かつ invalid_token) を message だけで決めないようにする (hooks/useOrderStaffToken.ts)。
+  if (!res.ok) {
+    throw Object.assign(new Error(typeof json.error === 'string' ? json.error : `http_${res.status}`), {
+      status: res.status,
+    });
+  }
   return Array.isArray(json.orders) ? (json.orders as StoredOrder[]) : [];
 }
 

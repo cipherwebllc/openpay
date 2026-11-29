@@ -15,7 +15,11 @@ export async function fetchOrderCalls(token?: string): Promise<StoredCall[]> {
   );
   const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok) {
-    throw new Error(typeof json.error === 'string' ? json.error : `http_${response.status}`);
+    // message は今までどおり。HTTP の status も持たせる (トークンの失効 = 401 かつ invalid_token の判定用)。
+    throw Object.assign(
+      new Error(typeof json.error === 'string' ? json.error : `http_${response.status}`),
+      { status: response.status },
+    );
   }
   return Array.isArray(json.calls) ? (json.calls as StoredCall[]) : [];
 }

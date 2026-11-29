@@ -38,11 +38,14 @@ vi.mock('@/lib/orderTokenClient', () => ({
 const siwe = vi.hoisted(() => ({
   isSignedIn: false,
   sessionAddress: null as string | null,
+  // サインインの判定がどこまで決まったか (resolving = /me の取得やウォレットの復元の途中・failed = /me を取れない)。
+  signInCheck: 'settled' as 'resolving' | 'failed' | 'settled',
 }));
 vi.mock('@/hooks/useSiweSession', () => ({
   useSiweSession: () => ({
     isSignedIn: siwe.isSignedIn,
     sessionAddress: siwe.sessionAddress,
+    signInCheck: siwe.signInCheck,
     signIn: vi.fn(),
     isSigningIn: false,
     signInError: null,
@@ -62,10 +65,13 @@ const feedHold = vi.hoisted(() => ({
   byToken: {} as Record<string, FeedState>,
   // 最後に useOrderFeed に渡された token 引数 (null = SIWE で読む)。
   lastToken: undefined as string | null | undefined,
+  // これまでに useOrderFeed に渡された token (そのトークンで feed を読もうとしたか)。
+  tokens: new Set<string>(),
 }));
 vi.mock('@/hooks/useOrderFeed', () => ({
   useOrderFeed: (_addr: unknown, _signed: unknown, _ms: unknown, token: string | null | undefined) => {
     feedHold.lastToken = token;
+    if (token) feedHold.tokens.add(token);
     const state = feedHold.byToken[token ?? 'siwe'] ?? {};
     return {
       feed: {
@@ -101,6 +107,11 @@ import { OrderPickupMonitor } from '@/components/OrderPickupMonitor';
 // 保存済み (いまのお店) と、いま開いたリンク (別のお店) のトークン。
 const STORED = 's'.repeat(43);
 const LINK = 'n'.repeat(43);
+// 別のタブ (もう一方の画面) が後から保存したトークン。
+const OTHER = 'o'.repeat(43);
+// feed の実際の失敗と同じ形 (fetchOrderFeed は message に error・status に HTTP の status を持たせる)。
+const feedError = (message: string, status: number) => Object.assign(new Error(message), { status });
+const invalidToken = () => feedError('invalid_token', 401);
 const PROMPT = 'この端末には、別の店員用リンクが保存されています。いま開いたリンクのお店に切り替えますか？';
 
 function order(orderId: string, name: string): StoredOrder {
@@ -148,6 +159,7 @@ const SCREENS = [
 const STORED_ORDER = order('STORE1', '牛丼');
 const LINK_ORDER = order('LINK01', 'カレー');
 const OWNER_ORDER = order('OWNER1', 'うどん');
+const OTHER_ORDER = order('OTHER1', 'そば');
 
 const card = () => screen.queryByText(PROMPT);
 
@@ -156,9 +168,12 @@ beforeEach(() => {
   tokenHold.stored = null;
   siwe.isSignedIn = false;
   siwe.sessionAddress = null;
+  siwe.signInCheck = 'settled';
+  feedHold.tokens = new Set();
   feedHold.byToken = {
     [STORED]: { data: [STORED_ORDER] },
     [LINK]: { data: [LINK_ORDER] },
+    [OTHER]: { data: [OTHER_ORDER] },
     [SIWE_SCOPE]: { data: [OWNER_ORDER] },
   };
   feedHold.lastToken = undefined;
@@ -215,7 +230,7 @@ describe.each(SCREENS)('店員用リンクの切り替えの確認: $name', ({ p
 
   it('保存済みが無効 (401): 確認なしで URL のトークンに切り替わる', () => {
     tokenHold.stored = STORED;
-    feedHold.byToken[STORED] = { isError: true, error: new Error('invalid_token') };
+    feedHold.byToken[STORED] = { isError: true, error: invalidToken() };
     openLink(LINK);
     render(LINK);
     expect(card()).toBeNull();
@@ -230,7 +245,7 @@ describe.each(SCREENS)('店員用リンクの切り替えの確認: $name', ({ p
   it('保存済みが無効 (再試行の途中の最初の 401): 再試行の終わりを待たずに切り替わる', () => {
     tokenHold.stored = STORED;
     // react-query が再試行している間 (isError はまだ false・failureReason に最初の失敗が入る)。
-    feedHold.byToken[STORED] = { isLoading: true, failureReason: new Error('invalid_token') };
+    feedHold.byToken[STORED] = { isLoading: true, failureReason: invalidToken() };
     openLink(LINK);
     render(LINK);
     expect(card()).toBeNull();
@@ -252,7 +267,7 @@ describe.each(SCREENS)('店員用リンクの切り替えの確認: $name', ({ p
 
   it('確かめる読み取りが一時の障害 (401 以外): 取得できない表示のまま、切り替えも確認もしない', () => {
     tokenHold.stored = STORED;
-    feedHold.byToken[STORED] = { isError: true, error: new Error('kv_error') };
+    feedHold.byToken[STORED] = { isError: true, error: feedError('kv_error', 503) };
     openLink(LINK);
     render(LINK);
     expect(
@@ -268,7 +283,7 @@ describe.each(SCREENS)('店員用リンクの切り替えの確認: $name', ({ p
     openLink(LINK);
     const view = render(LINK);
     expect(card()).not.toBeNull();
-    feedHold.byToken[STORED] = { isError: true, error: new Error('invalid_token') };
+    feedHold.byToken[STORED] = { isError: true, error: invalidToken() };
     view.rerender(element(LINK));
     expect(card()).toBeNull();
     expect(tokenHold.stored).toBe(LINK);
@@ -298,10 +313,12 @@ describe.each(SCREENS)('店員用リンクの切り替えの確認: $name', ({ p
   const signIn = () => {
     siwe.isSignedIn = true;
     siwe.sessionAddress = '0x52d4901142e2B5680027da5EB47C86CB02a3cA81';
+    siwe.signInCheck = 'settled';
   };
   const signOut = () => {
     siwe.isSignedIn = false;
     siwe.sessionAddress = null;
+    siwe.signInCheck = 'settled';
   };
 
   it('サインイン済み + 保存済みと違うトークン: 確認を出さず SIWE で読み、保存は変えない', () => {
@@ -353,7 +370,7 @@ describe.each(SCREENS)('店員用リンクの切り替えの確認: $name', ({ p
   it('サインイン済み + 保存済みが無効 → サインイン中は保存を変えず、サインアウトしたら確認なしで切り替わる', () => {
     signIn();
     tokenHold.stored = STORED;
-    feedHold.byToken[STORED] = { isError: true, error: new Error('invalid_token') };
+    feedHold.byToken[STORED] = { isError: true, error: invalidToken() };
     openLink(LINK);
     const view = render(LINK);
     // サインイン中は保存済みのトークンで読まない (無効かどうかを確かめる余分な読み取りをしない)。
@@ -368,15 +385,129 @@ describe.each(SCREENS)('店員用リンクの切り替えの確認: $name', ({ p
     expect(screen.queryByRole('button', { name: 'サインイン' })).toBeNull();
   });
 
-  it('サインイン済み + 保存済みなし: 今までどおり URL のトークンを保存する (確認なし)', () => {
+  it('サインイン済み + 保存済みなし: サインイン中は保存せず、同じ画面でサインアウトしたら保存する', () => {
     signIn();
     openLink(LINK);
-    render(LINK);
+    const view = render(LINK);
     expect(card()).toBeNull();
     expect(feedHold.lastToken).toBeNull();
     expect(shown(OWNER_ORDER)).toBe(true);
-    expect(tokenHold.stored).toBe(LINK);
+    expect(tokenHold.stored).toBeNull(); // サインイン中は保存しない (保存済みが空でも)
+    expect(feedHold.tokens.has(LINK)).toBe(false);
     expect(window.location.search).toBe('');
+
+    signOut();
+    view.rerender(element(LINK));
+    expect(card()).toBeNull(); // 保存済みなし = 確認は要らない
+    expect(tokenHold.stored).toBe(LINK);
+    expect(shown(LINK_ORDER)).toBe(true);
+  });
+
+  it('判定が決まる前 + 保存済みなし: 読み込みの表示で待ち、保存しない → 未サインインが確定したら保存する', () => {
+    siwe.signInCheck = 'resolving';
+    openLink(LINK);
+    const view = render(LINK);
+    expect(screen.getByText('読み込み中…')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'サインイン' })).toBeNull(); // 待つ間にサインインを促さない
+    expect(tokenHold.stored).toBeNull();
+    expect(feedHold.tokens.has(LINK)).toBe(false); // URL のトークンで読み始めない
+    expect(window.location.search).toBe(''); // URL からはすぐ外す
+
+    siwe.signInCheck = 'settled';
+    view.rerender(element(LINK));
+    expect(tokenHold.stored).toBe(LINK);
+    expect(shown(LINK_ORDER)).toBe(true);
+  });
+
+  it('判定が決まる前 + 保存済みなし → サインイン済みと決まった: 保存しない', () => {
+    siwe.signInCheck = 'resolving';
+    openLink(LINK);
+    const view = render(LINK);
+    expect(tokenHold.stored).toBeNull();
+
+    signIn();
+    view.rerender(element(LINK));
+    expect(tokenHold.stored).toBeNull();
+    expect(feedHold.tokens.has(LINK)).toBe(false);
+    expect(shown(OWNER_ORDER)).toBe(true);
+  });
+
+  it('判定が決まる前に保存済みの 401 が返っても URL のトークンで上書きしない → 未サインインが確定したら切り替わる', () => {
+    siwe.signInCheck = 'resolving';
+    tokenHold.stored = STORED;
+    feedHold.byToken[STORED] = { isError: true, error: invalidToken() };
+    openLink(LINK);
+    const view = render(LINK);
+    expect(tokenHold.stored).not.toBe(LINK); // 判定が決まるまで URL のトークンを保存しない
+    expect(feedHold.tokens.has(LINK)).toBe(false);
+    expect(screen.getByText('読み込み中…')).toBeInTheDocument();
+    expect(card()).toBeNull();
+
+    siwe.signInCheck = 'settled';
+    view.rerender(element(LINK));
+    expect(tokenHold.stored).toBe(LINK);
+    expect(shown(LINK_ORDER)).toBe(true);
+    expect(card()).toBeNull();
+  });
+
+  it('判定が決まる前に保存済みの 401 が返った → サインイン済みと決まった: URL のトークンは保存しない', () => {
+    siwe.signInCheck = 'resolving';
+    tokenHold.stored = STORED;
+    feedHold.byToken[STORED] = { isError: true, error: invalidToken() };
+    openLink(LINK);
+    const view = render(LINK);
+
+    signIn();
+    view.rerender(element(LINK));
+    expect(tokenHold.stored).not.toBe(LINK);
+    expect(feedHold.tokens.has(LINK)).toBe(false);
+    expect(shown(OWNER_ORDER)).toBe(true);
+  });
+
+  it('判定が決まる前 + 保存済みが有効: 読み込みの表示で待つ (一覧もカードも出さない) → 確定したらカード', () => {
+    siwe.signInCheck = 'resolving';
+    tokenHold.stored = STORED;
+    openLink(LINK);
+    const view = render(LINK);
+    expect(screen.getByText('読み込み中…')).toBeInTheDocument();
+    expect(card()).toBeNull();
+    expect(shown(STORED_ORDER)).toBe(false);
+    expect(tokenHold.stored).toBe(STORED);
+
+    siwe.signInCheck = 'settled';
+    view.rerender(element(LINK));
+    expect(card()).not.toBeNull();
+    expect(tokenHold.stored).toBe(STORED);
+  });
+
+  it('判定が決まる前でも、リンクなしの再訪は今までどおり保存済みのトークンですぐ読む', () => {
+    siwe.signInCheck = 'resolving';
+    tokenHold.stored = STORED;
+    window.history.replaceState(null, '', path);
+    render();
+    expect(shown(STORED_ORDER)).toBe(true);
+    expect(feedHold.lastToken).toBe(STORED);
+  });
+
+  it('/me を取れない (判定できない) + 保存済みなし: 保存せず、今までどおりサインインを促す', () => {
+    siwe.signInCheck = 'failed';
+    openLink(LINK);
+    render(LINK);
+    expect(tokenHold.stored).toBeNull();
+    expect(feedHold.tokens.has(LINK)).toBe(false);
+    expect(screen.getByRole('button', { name: 'サインイン' })).toBeInTheDocument();
+    expect(window.location.search).toBe('');
+  });
+
+  it('/me を取れない (判定できない) + 保存済みが有効: 保存済みのお店のまま (カードも保存の変更もなし)', () => {
+    siwe.signInCheck = 'failed';
+    tokenHold.stored = STORED;
+    openLink(LINK);
+    render(LINK);
+    expect(card()).toBeNull();
+    expect(tokenHold.stored).toBe(STORED);
+    expect(shown(STORED_ORDER)).toBe(true);
+    expect(feedHold.tokens.has(LINK)).toBe(false);
   });
 
   it('サインイン済み + 保存済みと同じトークン: 今までどおり (確認なし・保存は同じまま)', () => {
@@ -424,6 +555,125 @@ describe.each(SCREENS)('店員用リンクの切り替えの確認: $name', ({ p
     expect(card()).toBeNull();
     expect(tokenHold.stored).toBe(STORED);
     expect(screen.getByRole('button', { name: 'サインイン' })).toBeInTheDocument();
+  });
+
+  // 厨房 / ホール / 呼出モニターは同じ localStorage を使う。片方が新しいお店を保存した後に、もう片方へ
+  // 前のトークンの 401 が届いても、新しい保存値を上書き・削除しない。
+  it('別のタブが新しいトークンを保存した後の古い 401 (リンクなし): 保存値を消さず、読み直して使う', () => {
+    tokenHold.stored = STORED;
+    window.history.replaceState(null, '', path);
+    const view = render();
+    expect(shown(STORED_ORDER)).toBe(true);
+
+    tokenHold.stored = OTHER; // 別のタブが保存した
+    feedHold.byToken[STORED] = { isError: true, error: invalidToken() }; // 前のトークンへの 401
+    view.rerender(element());
+    expect(tokenHold.stored).toBe(OTHER);
+    expect(feedHold.lastToken).toBe(OTHER);
+    expect(shown(OTHER_ORDER)).toBe(true);
+    expect(screen.queryByRole('button', { name: 'サインイン' })).toBeNull();
+  });
+
+  it('別のタブが新しいトークンを保存した後の古い 401 (確認待ち): URL のトークンで上書きせず、確認を続ける', () => {
+    tokenHold.stored = STORED;
+    openLink(LINK);
+    const view = render(LINK);
+    expect(card()).not.toBeNull();
+
+    tokenHold.stored = OTHER;
+    feedHold.byToken[STORED] = { isError: true, error: invalidToken() };
+    view.rerender(element(LINK));
+    expect(tokenHold.stored).toBe(OTHER); // 無効と確かめたのは前のトークンで、いまの保存値ではない
+    expect(feedHold.lastToken).toBe(OTHER);
+    expect(card()).not.toBeNull(); // いまの保存値 (有効) と URL のトークンの確認に戻る
+    expect(shown(LINK_ORDER)).toBe(false);
+  });
+
+  it('別のタブが URL と同じトークンを保存した後の古い 401: 確認は要らなくなり、そのまま使う', () => {
+    tokenHold.stored = STORED;
+    openLink(LINK);
+    const view = render(LINK);
+    expect(card()).not.toBeNull();
+
+    tokenHold.stored = LINK;
+    feedHold.byToken[STORED] = { isError: true, error: invalidToken() };
+    view.rerender(element(LINK));
+    expect(tokenHold.stored).toBe(LINK);
+    expect(card()).toBeNull();
+    expect(shown(LINK_ORDER)).toBe(true);
+  });
+
+  it('t が複数ある URL (トークンは採らない) でも、URL から t を全部外す', () => {
+    tokenHold.stored = STORED;
+    window.history.replaceState(null, '', path + '?t=' + LINK + '&x=1&t=' + OTHER);
+    render(); // page は t が複数だと initialToken を渡さない
+    expect(window.location.search).toBe('?x=1');
+    expect(tokenHold.stored).toBe(STORED);
+    expect(card()).toBeNull();
+    expect(shown(STORED_ORDER)).toBe(true);
+  });
+
+  it('enableOrderToken がオフでも、URL の t は外す', () => {
+    envHold.enableOrderToken = false;
+    openLink(LINK);
+    render(LINK);
+    expect(window.location.search).toBe('');
+  });
+
+  it('形の合わない URL のトークン: 保存も保留もしない (URL からは外す・保存済みのお店のまま)', () => {
+    tokenHold.stored = STORED;
+    openLink('short');
+    render('short');
+    expect(window.location.search).toBe('');
+    expect(card()).toBeNull();
+    expect(tokenHold.stored).toBe(STORED);
+    expect(feedHold.tokens.has('short')).toBe(false);
+    expect(shown(STORED_ORDER)).toBe(true);
+  });
+
+  it('形の合わない URL のトークン + 保存済みなし: 保存せず、サインインを促す', () => {
+    openLink('short');
+    render('short');
+    expect(tokenHold.stored).toBeNull();
+    expect(feedHold.tokens.has('short')).toBe(false);
+    expect(screen.getByRole('button', { name: 'サインイン' })).toBeInTheDocument();
+  });
+
+  it('形の合わない保存値 (前の版が保存) + 正しいリンク: 無効と同じ扱いで、確認なしで切り替わる', () => {
+    tokenHold.stored = 'short';
+    openLink(LINK);
+    render(LINK);
+    expect(card()).toBeNull();
+    expect(tokenHold.stored).toBe(LINK);
+    expect(shown(LINK_ORDER)).toBe(true);
+  });
+
+  it('同じ画面で次のリンク (保存済みと同じトークン) を受けたら、前の保留を消す', () => {
+    tokenHold.stored = STORED;
+    openLink(LINK);
+    const view = render(LINK);
+    expect(card()).not.toBeNull();
+
+    view.rerender(element(STORED));
+    expect(card()).toBeNull();
+    expect(tokenHold.stored).toBe(STORED);
+    expect(shown(STORED_ORDER)).toBe(true);
+  });
+
+  it.each([
+    ['401 だが error が invalid_token でない', feedError('unauthorized', 401)],
+    ['invalid_token だが 401 でない', feedError('invalid_token', 400)],
+    ['invalid_token だが HTTP の status が無い', new Error('invalid_token')],
+  ])('失効の判定は 401 と invalid_token の両方: %s → 切り替えも破棄もしない', (_name, error) => {
+    tokenHold.stored = STORED;
+    feedHold.byToken[STORED] = { isError: true, error };
+    openLink(LINK);
+    render(LINK);
+    expect(tokenHold.stored).toBe(STORED);
+    expect(card()).toBeNull();
+    expect(
+      screen.getByText('受注を取得できませんでした。時間をおいて再試行してください。'),
+    ).toBeInTheDocument();
   });
 
   it('主ボタン (brand 色・先頭) は安全側の「いまのお店のまま使う」', () => {

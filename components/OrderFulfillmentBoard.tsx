@@ -37,16 +37,22 @@ export function OrderFulfillmentBoard({
   initialToken?: string;
 }) {
   const t = useTranslations('OrderFulfillment');
-  const { isSignedIn, sessionAddress, signIn, isSigningIn, signInError } = useSiweSession();
+  const { isSignedIn, sessionAddress, signIn, isSigningIn, signInError, signInCheck } =
+    useSiweSession();
+  // 未サインインが確定しているか。isSignedIn は /me の取得とウォレットの復元が終わるまで false なので、
+  // 判定が決まる途中 ('resolving') と /me を取れなかったとき ('failed') は確定に数えない。
+  const signedOutConfirmed =
+    !isSignedIn && signInCheck !== 'resolving' && signInCheck !== 'failed';
   // 受注閲覧トークン (店員端末・enableOrderToken 時のみ)。?t= を一度開けば localStorage に保持し、
-  // 以降は SIWE 無し (資金鍵不要) で受注を閲覧/操作できる。保存済みと違う店員用リンクを開いたときは
-  // 上書きせず、切り替えの確認を待つ (pendingToken・取り込みは hooks/useOrderStaffToken.ts)。
+  // 以降は SIWE 無し (資金鍵不要) で受注を閲覧/操作できる。URL のトークンを保存するのは未サインインが
+  // 確定している間だけで、保存済みと違うときは上書きせず切り替えの確認を待つ
+  // (pendingToken = まだ保存していない URL のトークン・取り込みは hooks/useOrderStaffToken.ts)。
   const { token, pendingToken, switchToPending, keepCurrent, discardInvalidToken } =
-    useOrderStaffToken(initialToken);
+    useOrderStaffToken(initialToken, signedOutConfirmed);
   // token モード = 店員端末 (未サインイン)。**サインイン済みなら SIWE を優先**: 別店舗の保存トークンが
   // 残っていても、署名済みオーナーは常に自分の受取アドレスの受注を見る (取り違え防止)。
-  // サインイン中は、保存済みと違う URL のトークンを保存せず保留のまま持つ (確認のカードも出さない)。
-  // 同じ画面でサインアウトすると token モードに入り、下の確認のカード / 失効の切り替えを通る。
+  // サインイン中は URL のトークンを保存せず保留のまま持つ (確認のカードも出さない)。同じ画面で
+  // サインアウトして未サインインが確定すると、下の確認のカード / 失効の切り替えを通る。
   const tokenMode = env.enableOrderToken && Boolean(token) && !isSignedIn;
   // 稼働画面なので少し短めの 8s ポーリング。token があれば SIWE 不要でそのトークンの受注を読む。
   const { feed, update } = useOrderFeed(sessionAddress, isSignedIn, 8_000, tokenMode ? token : null);
@@ -239,6 +245,18 @@ export function OrderFulfillmentBoard({
     );
   };
 
+  // 店員用リンクを保留している間 (未サインインの確定を待つ・確定してから取り込むまで) は、サインインの
+  // 案内も一覧もカードも出さず、既存の読み込みの表示にする。/me を取れなかったとき ('failed') は待っても
+  // 決まらないので、ここで止めず下の今までどおりの表示へ進む (リンクは保存しない)。
+  if (
+    pendingToken !== null &&
+    !isSignedIn &&
+    signInCheck !== 'failed' &&
+    (signInCheck === 'resolving' || !tokenMode)
+  ) {
+    return <p className="text-center text-sm text-slate-500">{t('loading')}</p>;
+  }
+
   // token モード (店員端末) は SIWE 不要。それ以外は受取ウォレットのサインインを促す。
   if (!tokenMode && !isSignedIn) {
     return (
@@ -259,7 +277,7 @@ export function OrderFulfillmentBoard({
 
   // 保存済みと違う店員用リンクを開いた店員端末: 受注の一覧の代わりに、切り替えの確認を出す。
   // 保存済みのトークンがまだ有効か (feed を読めるか) を確かめている間は、一覧もカードも出さない。
-  if (tokenMode && pendingToken !== null) {
+  if (tokenMode && pendingToken !== null && signedOutConfirmed) {
     if (feed.isError && !tokenExpired) {
       return (
         <p className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">

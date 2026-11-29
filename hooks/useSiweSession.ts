@@ -59,7 +59,7 @@ async function postJson(url: string, body?: unknown): Promise<Response> {
 }
 
 export function useSiweSession() {
-  const { address, chainId } = useAccount();
+  const { address, chainId, status: accountStatus } = useAccount();
   const { signMessageAsync } = useSignMessage();
   const qc = useQueryClient();
 
@@ -120,10 +120,31 @@ export function useSiweSession() {
     !!address &&
     sessionAddress.toLowerCase() === address.toLowerCase();
 
+  // サインインの判定 (isSignedIn) がどこまで決まったか。isSignedIn は /me の取得とウォレットの復元が
+  // 終わるまで false なので、false だけでは「未サインイン」と「まだ決まっていない」を区別できない。
+  //  - resolving: /me をまだ取れていない、またはセッションはあるがウォレットの接続 / 復元の途中
+  //    (復元が終わると isSignedIn が true になりうる)。
+  //  - failed: /me を取れなかった (セッションの有無が分からない)。
+  //  - settled: 決まった。セッションが無ければウォレットの状態によらず未サインインで決まり。
+  const walletRestoring = accountStatus === 'connecting' || accountStatus === 'reconnecting';
+  const signInCheck: 'resolving' | 'failed' | 'settled' =
+    me.data === undefined
+      ? me.isError
+        ? 'failed'
+        : 'resolving'
+      : sessionAddress && !sameAddress && walletRestoring
+        ? 'resolving'
+        : 'settled';
+
   return {
     sessionAddress,
     /** セッションが現在接続中の wallet と一致してログイン済か。 */
     isSignedIn: sameAddress,
+    /**
+     * isSignedIn の判定がどこまで決まったか (上のコメント)。「未サインインが確定」= !isSignedIn かつ 'settled'。
+     * サインイン中かもしれない間にしてはいけない処理 (店員用リンクのトークンの保存) の待ちに使う。
+     */
+    signInCheck,
     /**
      * サインイン済みの本人が画像のアップロード・一覧・削除を使えるか (/me の imageUpload)。今の取得が成功していて、
      * セッションが接続中の wallet と一致しているときだけ true (取り直しの失敗中・別の wallet に切り替えた後は、前の true を使わない)。
