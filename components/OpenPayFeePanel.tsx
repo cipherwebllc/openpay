@@ -46,11 +46,11 @@ export function OpenPayFeePanel() {
     isPending: isSwitching,
     failed: switchFailed,
   } = useSwitchChainWithFeedback('fee-panel');
-  const { isSignedIn, sessionAddress, signIn, isSigningIn, mismatch, signInError } =
+  const { isSignedIn, signIn, isSigningIn, mismatch, signInError } =
     useSiweSession();
 
   const billingOn = env.enableUsageFee;
-  const invoice = useBillingInvoice(isSignedIn && billingOn, sessionAddress);
+  const invoice = useBillingInvoice(isSignedIn && billingOn);
 
   const payDeployment = useMemo(
     () => (chainId != null ? resolveDeployment('jpyc', chainId) : undefined),
@@ -62,11 +62,7 @@ export function OpenPayFeePanel() {
 
   // 送金確定後の txHash を **期間別に** 保持し、settle 失敗時はこの hash で settle だけ再試行する
   // (再送金しない)。期間別清算 (owed 複数) でも単一 due フローでも同じ ref を期間キーで使い回す。
-  // 鍵は「セッションのアドレス + 期間」(payTxKey)。期間だけの鍵だと、パネルを開いたままサインインする人が替わったとき、
-  // 同じ期間の前の人の送金の hash で「確認を再試行」が出る (期間は月なので、別の人でも同じ値になる)。
-  // アドレスが戻れば、その人の hash はそのまま使える (消さないので、送金済みの期間をもう一度払わせない)。
   const payTxByPeriod = useRef<Map<string, Hex>>(new Map());
-  const payTxKey = (period: string) => `${sessionAddress?.toLowerCase() ?? ''}:${period}`;
   // pending (relay 未確定) になった期間。再送せず確定待ちを促す。
   const [pendingPeriod, setPendingPeriod] = useState<string | null>(null);
   // on-chain で revert した期間 (送金は成立していない)。throw ではなく success=false の
@@ -121,7 +117,7 @@ export function OpenPayFeePanel() {
       return;
     }
     if (r.success && r.txHash) {
-      payTxByPeriod.current.set(payTxKey(line.period), r.txHash);
+      payTxByPeriod.current.set(line.period, r.txHash);
       settle.mutate({ txHash: r.txHash, period: line.period });
       return;
     }
@@ -131,7 +127,7 @@ export function OpenPayFeePanel() {
 
   // settle 失敗後の再試行 (再送金せず、保持済み txHash で settle のみ再実行)。
   function retrySettle(period: string) {
-    const tx = payTxByPeriod.current.get(payTxKey(period));
+    const tx = payTxByPeriod.current.get(period);
     if (!tx) return;
     setActivePeriod(period);
     settle.mutate({ txHash: tx, period });
@@ -160,7 +156,7 @@ export function OpenPayFeePanel() {
     feeWei: string;
   }): ReactElement {
     const isPending = pendingPeriod === line.period;
-    const hasTx = payTxByPeriod.current.has(payTxKey(line.period));
+    const hasTx = payTxByPeriod.current.has(line.period);
     const isActive = activePeriod === line.period;
     // settle のエラー/進行/成功はグローバル mutation の状態を「今その期間を清算中か」で絞る。
     const settleErrored = isActive && settle.isError && hasTx;
