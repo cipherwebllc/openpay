@@ -834,6 +834,30 @@ describe('hosted creator-store paid route', () => {
     expect(routeMocks.settle).not.toHaveBeenCalled();
   });
 
+  // facilitator にだけ、同じ authorization の別の resource の予約がある場合。以前は verify が通り、signed → settling を
+  // 経て settle の 409 で failed_prebroadcast になっていた。verify が先に断るので、402 で intent は quoted のまま。
+  it('verify が reservation_invalid → 402 で intent を進めない (signed CAS・settle・失敗の記録なし)', async () => {
+    routeMocks.verify.mockResolvedValue(
+      NextResponse.json({ isValid: false, invalidReason: 'reservation_invalid', payer: PAYER }),
+    );
+    const route = await loadRoute();
+    const response = await callHosted(
+      route,
+      `/api/paid/hosted/${RESOURCE_ID}?payer=${PAYER}`,
+      { 'X-PAYMENT': paymentHeader() },
+    );
+
+    expect(response.status).toBe(402);
+    expect(await response.json()).toMatchObject({
+      error: 'reservation_invalid',
+    });
+    expect(routeMocks.verify).toHaveBeenCalledTimes(1);
+    expect(routeMocks.claimSigned).not.toHaveBeenCalled();
+    expect(routeMocks.claimSettlement).not.toHaveBeenCalled();
+    expect(routeMocks.settle).not.toHaveBeenCalled();
+    expect(routeMocks.markFailedPrebroadcast).not.toHaveBeenCalled();
+  });
+
   it('同じ intent の別署名は conflict で再 verify/broadcast しない', async () => {
     routeMocks.getIntent.mockResolvedValue(intentFixture('signed'));
     routeMocks.authorizationMatches.mockReturnValue(false);

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { getAddress, type Hex } from 'viem';
 import {
   consumeFacilitatorPayment,
+  readFacilitatorReservation,
   RESERVATION_ADMISSION_MARGIN_SECONDS,
   reserveFacilitatorPayment,
 } from '@/lib/x402/facilitatorReservation';
@@ -459,5 +460,96 @@ describe('x402 facilitator reservation', () => {
         unavailable,
       ),
     ).resolves.toEqual({ status: 'unavailable' });
+  });
+});
+
+// verify が「前からある予約」を読む関数。settle の consume と判定がずれると、verify は通ったのに settle が
+// 必ず断る組 (または正しい送り直しを verify が断る組) ができるので、送る Lua・key・resource の値を固定する。
+// 本物の Lua での突き合わせは tests/lib/x402/facilitatorReservation-lua.test.ts。
+describe('x402 facilitator reservation read (verify 用)', () => {
+  function replyStore(
+    reply: { ok: true; value: number } | { ok: false; reason: string },
+  ) {
+    const evalFn = vi.fn(
+      async (_script: string, _keys: string[], _args: string[]) => reply,
+    );
+    const set = vi.fn(async () => ({ ok: true as const, value: null }));
+    return { store: { set, eval: evalFn }, eval: evalFn, set };
+  }
+
+  it.each([
+    [1, 'same_resource'],
+    [-1, 'other_resource'],
+    [0, 'missing'],
+    [-2, 'invalid_record'],
+  ] as const)('Lua の返り値 %i を %s と読む', async (value, expected) => {
+    const { store } = replyStore({ ok: true, value });
+    await expect(
+      readFacilitatorReservation({ ...IDENTITY, raw: rawPayment() }, store),
+    ).resolves.toBe(expected);
+  });
+
+  it('KV の失敗は unavailable (違う resource とは言わない)', async () => {
+    const { store } = replyStore({ ok: false, reason: 'timeout' });
+    await expect(
+      readFacilitatorReservation({ ...IDENTITY, raw: rawPayment() }, store),
+    ).resolves.toBe('unavailable');
+  });
+
+  it('key と resource は consume と同じ値を送り、token は送らない・何も書かない', async () => {
+    const withoutResource = rawPayment();
+    delete (withoutResource.paymentRequirements as Record<string, unknown>)
+      .resource;
+    const nonStringResource = rawPayment();
+    (nonStringResource.paymentRequirements as Record<string, unknown>).resource =
+      42;
+    for (const raw of [
+      rawPayment(),
+      rawPayment('https://seller.example/paid/report?b=2&a=1'),
+      rawPayment(''),
+      withoutResource,
+      nonStringResource,
+      'not-an-object',
+    ]) {
+      const read = replyStore({ ok: true, value: 0 });
+      const consume = replyStore({ ok: true, value: 0 });
+      await readFacilitatorReservation({ ...IDENTITY, raw }, read.store);
+      await consumeFacilitatorPayment({ ...IDENTITY, raw }, consume.store);
+
+      const [, readKeys, readArgs] = read.eval.mock.calls[0];
+      const [, consumeKeys, consumeArgs] = consume.eval.mock.calls[0];
+      expect(readKeys).toEqual(consumeKeys);
+      expect(readArgs).toEqual([consumeArgs[0]]);
+      expect(read.set).not.toHaveBeenCalled();
+    }
+  });
+
+  it('読む Lua は consume の Lua の先頭 (resource の比較まで) と同じ文で、その後は return 1 だけ', async () => {
+    const read = replyStore({ ok: true, value: 0 });
+    const consume = replyStore({ ok: true, value: 0 });
+    await readFacilitatorReservation(
+      { ...IDENTITY, raw: rawPayment() },
+      read.store,
+    );
+    await consumeFacilitatorPayment(
+      { ...IDENTITY, raw: rawPayment() },
+      consume.store,
+    );
+    const readScript = read.eval.mock.calls[0][0];
+    const consumeScript = consume.eval.mock.calls[0][0];
+
+    const resourceCheck = 'if record.resource~=ARGV[1] then return -1 end; ';
+    const end = consumeScript.indexOf(resourceCheck);
+    expect(end).toBeGreaterThan(0);
+    const head = consumeScript.slice(0, end + resourceCheck.length);
+    // consume が resource より先に見るのは「record の有無」と「JSON・version」だけ (token・state・TTL は後)。
+    expect(head).not.toContain('record.token');
+    expect(head).not.toContain('record.state');
+    expect(head).not.toContain("'TTL'");
+    expect(readScript).toBe(`${head}return 1`);
+    // 読むだけ: GET 以外の命令を呼ばない。
+    expect(readScript.match(/redis\.call\('([A-Z]+)'/g)).toEqual([
+      "redis.call('GET'",
+    ]);
   });
 });

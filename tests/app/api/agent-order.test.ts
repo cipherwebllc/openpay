@@ -1497,6 +1497,23 @@ describe('agent-order pay route', () => {
     expect(routeMocks.settle).not.toHaveBeenCalled();
     expect(routeMocks.finalize).not.toHaveBeenCalled();
   });
+
+  // facilitator にだけ、同じ authorization の別の resource の予約がある場合。verify が先に断るので、注文の予約を作る前の
+  // 402 になる (以前は注文を予約してから settle の 409 で断っていた)。
+  it('verify が reservation_invalid → 注文の予約を作る前の 402 (settle しない・受注しない)', async () => {
+    routeMocks.verify.mockResolvedValue(
+      NextResponse.json({ isValid: false, invalidReason: 'reservation_invalid', payer: PAYER }),
+    );
+    const { pay } = await load();
+    const res = await pay.GET(
+      payReq(`h=shop&cart=${CART}`, { 'X-PAYMENT': paymentHeader() }),
+    );
+    expect(res.status).toBe(402);
+    expect((await res.json()).error).toBe('reservation_invalid');
+    expect(reservationMocks.reserve).not.toHaveBeenCalled();
+    expect(routeMocks.settle).not.toHaveBeenCalled();
+    expect(routeMocks.finalize).not.toHaveBeenCalled();
+  });
 });
 
 // Keep the unit mock honest about both reservation conflict exits; neither may introduce 409.

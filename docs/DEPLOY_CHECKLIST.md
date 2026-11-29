@@ -2169,8 +2169,14 @@ Polygon (mainnet) / Amoy (testnet)。
    (`node scripts/verify-production-config.mjs` の「x402 receipt signer」で確認)。
 7. **optional reservation / mainnet hardening の前提**:
    - `/verify` の reservation は best-effort。KV が利用可能で記録に成功した場合だけ
-     `reservationToken` を追加する。KV 未設定・障害・予約競合でも、従来の verify 成功条件と応答を
-     変えず `reservation_unavailable` 等を返さない。
+     `reservationToken` を追加する。KV 未設定・障害・同じ resource の予約競合でも、従来の verify 成功条件と
+     応答を変えず `reservation_unavailable` 等を返さない。
+   - 例外は 1 つだけ: 自分で予約を作れなかった verify は、同じ authorization (chainId / from / nonce) に前から
+     ある予約を読み、**別の resource の予約**だと読めたときだけ HTTP 200 の
+     `{ isValid:false, invalidReason:'reservation_invalid', payer }` を返す (この組は `/settle` が必ず 409
+     `reservation_invalid` で断るので、売り手が verify の後に upstream を走らせないようにする)。resource は
+     `paymentRequirements.resource` の文字列の完全一致で比べる (query の順や encode が違えば別)。予約なし・
+     壊れた record・同じ resource・読み取りの失敗 (KV 障害) は従来どおり `isValid:true`。
    - `/settle` は予約不在・予約 KV 障害なら従来の冪等・nonce 使用済み検証へ進む。KV 上に既存予約が
      あり、その resource または明示 token が食い違う場合だけ追加防御として拒否する。
    - facilitator server/routes、SDK、MCP の **wire rollout 順序に制約はない**:
@@ -2225,8 +2231,10 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
 1. **登録**: SIWE サインイン → `/discovery` で resource 登録 (POST /api/facilitator/resources) → 201 +
    paywallSnippet。公開カタログ (`/api/discovery`) に accepts (fee 込み) 付きで現れる。
    first-party resource (`/api/paid/demo`, `/api/paid/stores`) が `/api/discovery` の先頭に並ぶことも確認。
-2. **verify**: 正しい署名 → 常に従来どおり `isValid:true`。KV 正常時は `reservationToken` が追加され、
-   KV 未設定・障害時も reservation 系エラーにならないこと。改竄 feeValue →
+2. **verify**: 正しい署名 → 従来どおり `isValid:true` (同じ resource への送り直しを含む)。KV 正常時は
+   `reservationToken` が追加され、KV 未設定・障害時も reservation 系エラーにならないこと。例外は、同じ
+   authorization に別の resource の予約が前からある場合だけで、`isValid:false`・`reservation_invalid`
+   (同じ authorization を resource だけ変えて 2 回 verify すると、2 回目がこうなる)。改竄 feeValue →
    `fee_value_mismatch` (broadcast せず)。SDK の同一 gate instance では同じ authorization の並列
    verify が一件だけ settlement capability を得ること。
 3. **settle**: token あり・なしの両方が従来の settle core へ進み、既存予約との resource/token

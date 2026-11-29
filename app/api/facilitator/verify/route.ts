@@ -2,6 +2,8 @@
 // body { x402Version, paymentPayload, paymentRequirements } を **broadcast せず** 検証し
 // { isValid, invalidReason?, payer? } を返す (x402 v2 の VerifyResponse 形)。
 // 検証本体は共有 verifyForwarderSettle (recover relay /settle と同一実装) を使う。
+// 署名が正しくても、同じ authorization に別の resource の予約が前からあると読めたときは
+// { isValid:false, invalidReason:'reservation_invalid' } (settle が同じ理由で必ず断る組だけ)。
 // flag OFF は 404・facilitator 未準備 (forwarder/feeReceiver/JPYC 欠落) は 503。
 
 import { NextResponse } from 'next/server';
@@ -16,7 +18,10 @@ import { clientIp } from '@/lib/net/ipHash';
 import { checkReadRateLimit } from '@/lib/relay/relayGuards';
 import { MAX_BODY_BYTES, anonymizeIp } from '@/lib/relay/relayRoute';
 import { readTextBodyCapped } from '@/lib/httpBodyCap';
-import { reserveFacilitatorPayment } from '@/lib/x402/facilitatorReservation';
+import {
+  readFacilitatorReservation,
+  reserveFacilitatorPayment,
+} from '@/lib/x402/facilitatorReservation';
 
 export const runtime = 'nodejs';
 export const maxDuration = 15;
@@ -85,6 +90,8 @@ export async function POST(req: Request): Promise<NextResponse> {
   }
 
   let reservationToken: string | undefined;
+  // 自分で予約を作れなかったとき (KV の失敗と例外を除く) だけ、前からある予約と照合する。
+  let checkExistingReservation = false;
   try {
     const reservation = await reserveFacilitatorPayment({
       raw,
@@ -96,8 +103,34 @@ export async function POST(req: Request): Promise<NextResponse> {
       nowSec: Math.ceil(Date.now() / 1000),
     });
     if (reservation.ok) reservationToken = reservation.token;
+    else checkExistingReservation = reservation.reason !== 'reservation_unavailable';
   } catch {
     // 補助 reservation の KV 障害を、従来の署名検証と支払い可否へ波及させない。
+  }
+
+  if (checkExistingReservation) {
+    // 同じ authorization に別の resource の予約が前からあると、settle は必ず reservation_invalid で断る。
+    // ここで isValid: true を返すと、売り手が verify の後に走らせる upstream が支払われないまま残るので、
+    // settle と同じ比べ方 (同じ Lua の先頭) で読み、resource が違うと分かったときだけ同じ理由で断る。
+    // 予約なし・壊れた record・同じ resource は settle も予約の照合を通すので、今までどおり isValid: true。
+    let existing: Awaited<ReturnType<typeof readFacilitatorReservation>> | undefined;
+    try {
+      existing = await readFacilitatorReservation({
+        raw,
+        chainId,
+        from: params.from,
+        nonce: verified.nonce,
+      });
+    } catch {
+      // 補助 reservation の読み取りの障害を、従来の署名検証と支払い可否へ波及させない (読めなければ従来どおり)。
+    }
+    if (existing === 'other_resource') {
+      return NextResponse.json({
+        isValid: false,
+        invalidReason: 'reservation_invalid',
+        payer: params.from,
+      });
+    }
   }
 
   return NextResponse.json({

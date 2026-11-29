@@ -234,6 +234,29 @@ describe('first-party paid x402 routes', () => {
     expect(routeMocks.settle).not.toHaveBeenCalled();
   });
 
+  // facilitator にだけ、同じ authorization の別の resource の予約がある場合。以前は verify が通り、claim の後の settle が
+  // 409 reservation_invalid で断っていた。verify が先に断るので、claim の前の 402 と PAYMENT-REQUIRED になる。
+  it('verify が reservation_invalid → claim も settle もせず 402 + PAYMENT-REQUIRED', async () => {
+    routeMocks.verify.mockResolvedValue(
+      NextResponse.json({ isValid: false, invalidReason: 'reservation_invalid', payer: PAYER }),
+    );
+    const { demo } = await load();
+    const res = await demo.GET(req('/api/paid/demo', paymentHeader()));
+    expect(res.status).toBe(402);
+    const body = (await res.json()) as { error: string; accepts: unknown[] };
+    expect(body.error).toBe('reservation_invalid');
+    expect(body.accepts).toHaveLength(1);
+    const required = JSON.parse(
+      Buffer.from(res.headers.get('PAYMENT-REQUIRED')!, 'base64').toString(),
+    ) as { error: string; accepts: unknown[] };
+    expect(required.error).toBe('reservation_invalid');
+    expect(required.accepts).toHaveLength(1);
+    // 再配信の claim (SET NX) を作らない = この支払いを first-party の側で押さえない。
+    expect(routeMocks.kvSetNxGet).not.toHaveBeenCalled();
+    expect(routeMocks.store.size).toBe(0);
+    expect(routeMocks.settle).not.toHaveBeenCalled();
+  });
+
   it('正しい payment → verify→settle 後に demo JSON + X-PAYMENT-RESPONSE', async () => {
     routeMocks.verify.mockResolvedValue(NextResponse.json({ isValid: true, payer: PAYER }));
     routeMocks.settle.mockImplementation(
