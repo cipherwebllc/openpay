@@ -37,7 +37,9 @@ const sentryDataCollection: DataCollection = {
 
 // RequestData integration (event.request を作る) に渡す。httpHeaders: false は span の属性だけでなく request.headers も
 // 丸ごと外すので、そのままでは user-agent などの残す header まで Sentry から消える。include.headers: true で、
-// この integration だけが request.headers を採る (span の属性には載らないまま)。採った request.headers から SDK が外すのは
+// この integration だけが request.headers を採る。span の属性に載らないままなのは、今の transaction の方式に限る:
+// traceLifecycle: 'stream' にすると、SDK (RequestData の processSegmentSpan) は同じ設定で採った header を segment span の
+// 属性にも付ける。今の設定ではその道は動かない。動いても、scrubber が属性を残す一覧で絞る。採った request.headers から SDK が外すのは
 // cookie と、SDK が IP を読む 12 個だけで、ほかを外す設定は SDK に無い。残す一覧に無い header (Next.js が middleware の
 // Set-Cookie を写した x-middleware-set-cookie・SDK が読まない IP の header など) は、scrubber (scrubSentryServerEvent)
 // だけが落とす。Node と edge の両方の init に渡す (同じ名前の integration は既定を置き換える)。

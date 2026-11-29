@@ -125,6 +125,7 @@ describe('本物の Sentry の SDK を通した、受けた request の header�
       Sentry.startSpan({ name: 'GET /api/x', op: 'http.server', forceTransaction: true }, (span) => {
         span.setAttributes(httpHeadersToSpanAttributes(req.headers as Record<string, string>, getClient()!.getDataCollectionOptions()));
         span.setAttributes(HAND_SET_TRACE_DATA);
+        Sentry.startSpan({ name: 'child' }, () => undefined);
         Sentry.captureException(new Error('boom-in-handler'));
       });
       // instrumentation.ts の onRequestError と同じ入口。
@@ -166,6 +167,8 @@ describe('本物の Sentry の SDK を通した、受けた request の header�
             'x-vercel-ip-city': 'Tokyo',
             'X-Azure-ClientIP-Country': 'JP',
             'x-totally-made-up': 'anything',
+            // `.` を含む名前の header (RFC 9110 の token は `.` を含められる)。
+            'accept.extra': 'anything',
           },
         },
         (res) => {
@@ -222,10 +225,13 @@ describe('本物の Sentry の SDK を通した、受けた request の header�
       expect(names).not.toContain('cookie');
       // SDK が IP を読む header は、SDK が request.headers から外す。
       for (const name of Object.keys(IP_HEADERS_SDK_REMOVES)) expect(names).not.toContain(name.toLowerCase());
-      // span の属性: header の属性があるなら、値は伏せてある (属性そのものが無くてもよい)。手で付けた属性は見ない。
+      // span の属性: httpHeaders: false なので、SDK は header の属性を 1 つも作らない (root と子の span)。手で付けた属性は
+      // 除く。SDK が user-agent やでたらめな名前の header を span に採るようになったら、ここで落ちる。
       const traceData = Object.fromEntries(
         Object.entries(event.contexts?.trace?.data ?? {}).filter(([key]) => !(key in HAND_SET_TRACE_DATA)),
       );
+      expect(headerAttributes(traceData)).toEqual([]);
+      for (const span of event.spans ?? []) expect(headerAttributes(span.data)).toEqual([]);
       expect(JSON.stringify(traceData)).not.toContain(IP);
       expect(JSON.stringify(traceData)).not.toContain(MIDDLEWARE_COOKIE);
       // request.headers: 一段目では、残す一覧に無い header も残る (SDK に外す設定が無い)。生の IP や middleware の cookie の
@@ -236,6 +242,9 @@ describe('本物の Sentry の SDK を通した、受けた request の header�
         if (value.includes(MIDDLEWARE_COOKIE)) expect(['set-cookie', 'x-middleware-set-cookie']).toContain(name.toLowerCase());
       }
     }
+    // 子の span が写しに入っている (上の「子の span に header の属性が無い」が空振りでないこと)。
+    const transaction = (seen.beforeScrub as SentEvent[]).find((event) => event.type === 'transaction')!;
+    expect(transaction.spans?.map((span) => span.description)).toContain('child');
   });
 
   it('送信の中身 (二段目の scrubber まで): cookie の値も接続元の IP も残らず、header は残す一覧のものだけ', () => {

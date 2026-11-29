@@ -541,7 +541,7 @@ describe('残す一覧の header だけを送る (cookie の値と接続元の I
     const responseData = Object.fromEntries(
       plain(KEPT_RESPONSE_HEADER_NAMES).flatMap((name) => [
         [`http.response.header.${snake(name)}`, value(name)],
-        [`http.response.header.${name}.sub`, value(name)],
+        [`HTTP.Response.Header.${upper(name)}`, [value(name)]],
       ]),
     );
     const input = () => ({
@@ -553,6 +553,79 @@ describe('残す一覧の header だけを送る (cookie の値と接続元の I
 
     expect(event).toEqual(input());
     expect(event.request?.headers).toMatchObject({ 'x-vercel-ip-country': value('x-vercel-ip-country'), 'cf-ipcountry': value('cf-ipcountry') });
+  });
+
+  // header の名前は `.` を含められる (RFC 9110 の token)。SDK がその header を属性にすると http.request.header.accept.extra に
+  // なり、「header accept の副の名前 extra」と区別できない。接頭辞の後ろに `.` がある属性は、残す名前で始まっていても落とす。
+  it.each([
+    ['error の event', scrubSentryServerEvent],
+    ['transaction', scrubSentryServerTransaction],
+  ] as const)('%s: `.` を含む名前は、残す header の名前で始まっていても落ちる (request.headers と属性)', (_label, scrub) => {
+    const dotted = () => ({
+      'http.request.header.accept.extra': LEAK,
+      'http.request.header.accept.': LEAK,
+      'HTTP.Request.Header.User_Agent.X': LEAK,
+      'http.request.header.x-vercel-ip-country.sub': [LEAK],
+      'http.response.header.content-type.sub': LEAK,
+      'http.response.header.location.sub': `https://files.example/${COOKIE}`,
+      // 改行つきの名前も、接頭辞の後ろの全部を名前として比べる。
+      'http.request.header.accept\nextra': LEAK,
+      'http.request.header.accept': '*/*',
+      'http.response.header.content-type': 'text/html',
+    });
+    const event = scrub({
+      type: 'transaction',
+      request: { headers: { 'accept.extra': LEAK, 'Accept.Extra.More': LEAK, 'user-agent.x': LEAK, accept: '*/*' } },
+      contexts: { trace: { trace_id: 't', span_id: 's', data: dotted() } },
+      spans: [{ span_id: 'a', trace_id: 't', start_timestamp: 0, data: dotted() }],
+    } as never)!;
+
+    const kept = { 'http.request.header.accept': '*/*', 'http.response.header.content-type': 'text/html' };
+    expect(event.request?.headers).toEqual({ accept: '*/*' });
+    expect(event.contexts?.trace?.data).toEqual(kept);
+    expect(event.spans?.[0].data).toEqual(kept);
+    expect(JSON.stringify(event)).not.toContain(COOKIE);
+    expect(JSON.stringify(event)).not.toContain(IP);
+  });
+
+  // origin 化は 1 つの欄に 1 回だけ。2 回通すと、1 回目の結果 ("null") を URL として解き直して別の値になる (page の origin が
+  // ある環境ではその page の origin)。期待値は、この直しの前の main の lib/telemetryRedaction.ts に同じ入力を通して採った値
+  // (page の origin がある環境 = この file の jsdom)。location が無い環境の値は tests/lib/logRedaction.sentry-node.test.ts。
+  it.each([
+    ['about:blank', 'null'],
+    ['mailto:info@example.invalid', 'null'],
+    ['https://shop.example/path?t=secret#frag', 'https://shop.example'],
+    ['/relative/path?t=1', 'https://test.local'],
+    ['', 'https://test.local'],
+  ])('referer と location の値 %j は、main と同じ %j になる (request.headers・属性・root と子の span・error と transaction)', (value, expected) => {
+    expect(window.location.origin).toBe('https://test.local');
+    for (const scrub of [scrubSentryServerEvent, scrubSentryServerTransaction]) {
+      const data = () => ({ 'http.request.header.referer': value, 'http.response.header.location': value });
+      const event = scrub({
+        type: 'transaction',
+        request: { headers: { referer: value } },
+        contexts: { trace: { trace_id: 't', span_id: 's', op: 'http.server', data: data() } },
+        spans: [{ span_id: 'a', trace_id: 't', start_timestamp: 0, data: data() }],
+      } as never)!;
+      const scrubbed = { 'http.request.header.referer': expected, 'http.response.header.location': expected };
+      expect(event.request?.headers).toEqual({ referer: expected });
+      expect(event.contexts?.trace?.data).toEqual(scrubbed);
+      expect(event.spans?.[0].data).toEqual(scrubbed);
+    }
+  });
+
+  // ほかの表記の属性 (main では origin 化されなかった) も、1 回だけ origin 化する。
+  it('表記の違う referer と location の属性も、1 回だけ origin 化する (about:blank は "null")', () => {
+    const event = scrubSentryServerEvent({
+      contexts: {
+        trace: {
+          trace_id: 't',
+          span_id: 's',
+          data: { 'HTTP.Request.Header.Referer': 'about:blank', 'HTTP.Response.Header.Location': 'mailto:info@example.invalid' },
+        },
+      },
+    } as Parameters<typeof scrubSentryServerEvent>[0])!;
+    expect(event.contexts?.trace?.data).toEqual({ 'HTTP.Request.Header.Referer': 'null', 'HTTP.Response.Header.Location': 'null' });
   });
 
   it('残す referer と location は、URL を origin だけにする (属性の表記を問わない・文字列でない値は落とす)', () => {
@@ -568,7 +641,8 @@ describe('残す一覧の header だけを送る (cookie の値と接続元の I
             'HTTP.Request.Header.Referer': url,
             'http.response.header.location': url,
             'HTTP.Response.Header.Location': url,
-            'http.response.header.location.sub': [url],
+            'http.response.header.Location': [url],
+            'http.request.header.Referer': [url],
             // request の一覧に location は無く、response の一覧に referer は無い。
             'http.request.header.location': url,
             'http.response.header.referer': url,

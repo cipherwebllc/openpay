@@ -11,10 +11,6 @@ const URL_BREADCRUMB_CATEGORIES = new Set([
 const BREADCRUMB_URL_KEYS = ['url', 'from', 'to', 'location', 'Location'] as const;
 const TRACE_URL_KEYS = ['http.url', 'url.full', 'http.response.header.location'] as const;
 const REFERER_HEADER_NAMES = new Set(['referer', 'referrer']);
-const REFERER_TRACE_KEYS = new Set([
-  'http.request.header.referer',
-  'http.request.header.referrer',
-]);
 
 function currentOrigin(): string | undefined {
   return typeof globalThis.location?.origin === 'string'
@@ -279,22 +275,32 @@ function scrubRequestHeaders(headers: Record<string, string> | undefined): void 
   }
 }
 
-// span の属性の http.request.header.<名前> と http.response.header.<名前>。名前は、接頭辞の後ろの最初の `.` まで
-// (SDK は cookie を http.request.header.cookie.<cookie の名前> の形にもする。header の名前そのものに `.` は入らない
-// 前提で、`.` の後ろは名前に含めない)。残す一覧に無い名前の属性を落とし、残す referer と location の URL は origin
-// だけにする (文字列でない値は落とす。属性の名前の大文字小文字と `-` / `_` の表記を問わない)。
-const TRACE_HEADER_KEY_RE = /^http\.(request|response)\.header\.([^.]*)/;
+// span の属性の http.request.header.<名前> と http.response.header.<名前>。接頭辞の後ろの全部を header の名前として
+// 残す一覧と比べ、一覧に無い名前の属性を落とす (属性の名前の大文字小文字と `-` / `_` の表記を問わない)。
+// 接頭辞の後ろに `.` がある属性は、必ず落ちる (残す一覧の名前は `.` を持たない)。header の名前は `.` を含められる
+// (RFC 9110 の token) ので、http.request.header.accept.extra は「header accept.extra」なのか「header accept の副の名前
+// extra」(SDK は cookie を ….cookie.<cookie の名前> の形にもする) なのかを属性の名前から区別できない。区別できない
+// ものを、残す header の名前で通さない。
+const TRACE_HEADER_PREFIXES = [
+  ['http.request.header.', KEPT_REQUEST_HEADER_NAMES],
+  ['http.response.header.', KEPT_RESPONSE_HEADER_NAMES],
+] as const;
 
 function scrubTraceHeader(data: Record<string, unknown>, key: string): void {
-  const match = TRACE_HEADER_KEY_RE.exec(key.toLowerCase());
-  if (!match) return;
-  const name = headerNameOf(match[2]);
-  if (!isKeptHeader(name, match[1] === 'request' ? KEPT_REQUEST_HEADER_NAMES : KEPT_RESPONSE_HEADER_NAMES)) {
+  const lower = key.toLowerCase();
+  const entry = TRACE_HEADER_PREFIXES.find(([prefix]) => lower.startsWith(prefix));
+  if (!entry) return;
+  const name = headerNameOf(lower.slice(entry[0].length));
+  if (!isKeptHeader(name, entry[1])) {
     delete data[key];
   } else if (name === 'referer' || name === 'location') {
+    // 残す referer と location の URL は origin だけにする (文字列でない値は落とす)。origin 化は 1 つの属性に 1 回だけ:
+    // 2 回通すと、1 回目の結果 (about:blank や mailto: の "null" など) を URL として解き直して、別の値になる。
+    // http.response.header.location (TRACE_URL_KEYS にあるこの表記そのもの) は、先に scrubTraceUrlFields が origin だけに
+    // してあるので、ここでは通さない (scrubTraceUrlFields は client の transaction と共用で、変えない)。
     const value = data[key];
-    if (typeof value === 'string') assign(data, key, urlOriginForTelemetry(value));
-    else delete data[key];
+    if (typeof value !== 'string') delete data[key];
+    else if (!(TRACE_URL_KEYS as readonly string[]).includes(key)) assign(data, key, urlOriginForTelemetry(value));
   }
 }
 
@@ -323,11 +329,6 @@ function scrubServerTraceData(span: TraceSpan | undefined): void {
   delete data['http.fragment'];
   if (typeof data['http.target'] === 'string') {
     assign(data, 'http.target', withoutQueryOrFragment(data['http.target']));
-  }
-  for (const [key, value] of Object.entries(data)) {
-    if (REFERER_TRACE_KEYS.has(key.toLowerCase()) && typeof value === 'string') {
-      assign(data, key, urlOriginForTelemetry(value));
-    }
   }
 }
 
