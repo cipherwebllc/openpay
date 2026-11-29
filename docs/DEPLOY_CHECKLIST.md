@@ -2231,8 +2231,9 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
 1. **登録**: SIWE サインイン → `/discovery` で resource 登録 (POST /api/facilitator/resources) → 201 +
    paywallSnippet。公開カタログ (`/api/discovery`) に accepts (fee 込み) 付きで現れる。
    first-party resource (`/api/paid/demo`, `/api/paid/stores`) が `/api/discovery` の先頭に並ぶことも確認。
-2. **verify**: 正しい署名 → 従来どおり `isValid:true` (同じ resource への送り直しを含む)。KV 正常時は
-   `reservationToken` が追加され、KV 未設定・障害時も reservation 系エラーにならないこと。例外は、同じ
+2. **verify**: 正しい署名 → 従来どおり `isValid:true`。KV 正常時、**初回**の verify には
+   `reservationToken` が追加される。**同じ resource への送り直し**は `isValid:true` で token なし (正常)。
+   KV 未設定・障害時も reservation 系エラーにならないこと。例外は、同じ
    authorization に別の resource の予約が前からある場合だけで、`isValid:false`・`reservation_invalid`
    (同じ authorization を resource だけ変えて 2 回 verify すると、2 回目がこうなる)。改竄 feeValue →
    `fee_value_mismatch` (broadcast せず)。SDK の同一 gate instance では同じ authorization の並列

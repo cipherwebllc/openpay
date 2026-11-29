@@ -317,8 +317,11 @@ it('Attestation の価格と法的証明でない旨を開示する', () => {
   expect(line).toContain('確定を保証しない');
   expect(line).toContain('confirmations・finality は署名対象外');
   expect(line).toContain('未確定・確定状況不明でも署名');
-  // 課金前に止まる分岐 (未採掘・JPYC 転送なし・RPC 障害) を AI に伝える。
+  // 課金前に止まる分岐 (未採掘・組み替えで外れたと確認できた tx・JPYC 転送なし・RPC 障害) を AI に伝える。
   expect(line).toContain('課金なし');
+  // 組み替えで外れたと確認できた tx は署名も課金もしない (lib/jpyc/paymentRecord.ts)。この条件だけが文から消えると、
+  // AI が「未確定でも署名される = 外れた tx でも課金される」と読むので、開示の後退を検出する。
+  expect(line).toContain('チェーンの組み替えで外れたと確認できた tx');
 });
 
 it('tip disclosure distinguishes all three fee models unconditionally', () => {

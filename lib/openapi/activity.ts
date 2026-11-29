@@ -63,7 +63,7 @@ export const ACTIVITY_OPENAPI_PATHS = {
           } },
         },
         '400': { description: 'Invalid or duplicate query parameters; missing required parameters with payment. No settlement.' },
-        '404': { description: 'tx_not_found: receipt not mined or absent. no_jpyc_transfer: reverted or no JPYC Transfer logs. No settlement.' },
+        '404': { description: 'tx_not_found: receipt not mined or absent, or its block was confirmed to be reorged out of the canonical chain. no_jpyc_transfer: reverted or no JPYC Transfer logs. No settlement.' },
         '402': JPYC_LIVE_402,
         '503': {
           description: 'RPC unavailable. No settlement.',
