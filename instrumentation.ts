@@ -40,8 +40,9 @@ const sentryDataCollection: DataCollection = {
 // この integration だけが request.headers を採る。span の属性に載らないままなのは、今の transaction の方式に限る:
 // traceLifecycle: 'stream' にすると、SDK (RequestData の processSegmentSpan) は同じ設定で採った header を segment span の
 // 属性にも付ける。今の設定ではその道は動かない。その道は span を transaction に入れずに直接送るので、beforeSend と
-// beforeSendTransaction (scrubber) を通らない。traceLifecycle: 'stream' にするときは、span 用の絞り込み (beforeSendSpan) が
-// 要る (@sentry/core の tracing/spans/captureSpan.js・spanBuffer.js)。採った request.headers から SDK が外すのは
+// beforeSendTransaction (scrubber) を通らない。traceLifecycle: 'stream' にするときは、span 用の絞り込みを
+// beforeSendSpan: withStreamedSpan(...) で渡す必要がある (普通の関数を渡すと stream にならない・@sentry/core の
+// tracing/spans/beforeSendSpan.js・captureSpan.js)。採った request.headers から SDK が外すのは
 // cookie と、SDK が IP を読む 12 個だけで、ほかを外す設定は SDK に無い。残す一覧に無い header (Next.js が middleware の
 // Set-Cookie を写した x-middleware-set-cookie・SDK が読まない IP の header など) は、scrubber (scrubSentryServerEvent)
 // だけが落とす。Node と edge の両方の init に渡す (同じ名前の integration は既定を置き換える)。

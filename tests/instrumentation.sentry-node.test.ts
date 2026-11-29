@@ -77,7 +77,7 @@ const IP_HEADERS_SDK_KEEPS = {
   'x-appengine-remote-addr': IP,
   'x-amzn-remote-ip': IP,
 };
-// 手で付ける span の属性 (応答側・`-` の表記)。今の設定の SDK は header の属性を作らないので、scrubber だけを通る形を
+// 手で付ける span の属性。今の設定の SDK は header の属性を作らないので、scrubber だけを通る形を
 // 手で作る。一段目の検査からは外し、送信の中身に残らないことだけを見る (値は上の定数と別にしてある)。
 const HAND_SET_COOKIE = 'hand-set-response-cookie-value-must-not-leak';
 const HAND_SET_IP = '192.0.2.77';
@@ -171,8 +171,9 @@ describe('本物の Sentry の SDK を通した、受けた request の header�
             'x-vercel-ip-city': 'Tokyo',
             'X-Azure-ClientIP-Country': 'JP',
             'x-totally-made-up': 'anything',
-            // `.` を含む名前の header (RFC 9110 の token は `.` を含められる)。
-            'accept.extra': 'anything',
+            // `.` を含む名前の header (RFC 9110 の token は `.` を含められる)。手で付ける属性 (accept.extra) と名前を分け、
+            // SDK がこの header を自動で属性にする回帰が、手で付けた属性に隠れないようにする。
+            'accept.from-request': 'anything',
           },
         },
         (res) => {
