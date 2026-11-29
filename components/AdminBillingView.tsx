@@ -10,6 +10,7 @@ import { formatUnits } from 'viem';
 import { useTranslations, useLocale } from 'next-intl';
 import { useAccount } from 'wagmi';
 import { useSiweSession } from '@/hooks/useSiweSession';
+import { IMAGE_LIBRARY_WALLET_HEADER } from '@/lib/images/library';
 import { txExplorerUrl, chainNameForId } from '@/lib/chains';
 import { shortAddress } from '@/lib/format';
 
@@ -49,7 +50,12 @@ export function AdminBillingView() {
     enabled: isSignedIn,
     retry: false,
     queryFn: async () => {
-      const res = await fetch('/api/admin/billing/revenue');
+      // key に使ったアドレスを header で送り、server に cookie の本人と照合させる (違えば 401 session_mismatch =
+      // 下の loadError)。別のタブでサインインし直された後の cookie の人の収益を、この key の cache に入れない。
+      const res = await fetch(
+        '/api/admin/billing/revenue',
+        sessionAddress ? { headers: { [IMAGE_LIBRARY_WALLET_HEADER]: sessionAddress } } : undefined,
+      );
       if (res.status === 403) throw new Error('forbidden');
       const json = (await res.json().catch(() => ({}))) as
         | RevenueResponse

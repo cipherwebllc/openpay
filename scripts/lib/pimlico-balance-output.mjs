@@ -10,6 +10,7 @@ export const PIMLICO_BALANCE_HEADER = 'Pimlico EntryPoint deposit 残高:';
 // 見分けずに URL ごと伏せる (どのチェーンの失敗かは行の見出しで分かる)。
 // 引用符や括弧では止めない: URL の path・query にはそれらの文字も入れられるので、止めると後ろの鍵が残る。URL に続く
 // 閉じの引用符・句読点も一緒に伏せられるが、伏せすぎは害が無い。
+// 仕様: 鍵を残さないことを優先して、空白までを伏せる (URL の後ろに空白なしで続く文も `[URL]` に含まれる)。
 export function redactUrls(text) {
   return String(text).replace(/https?:\/\/\S+/gi, '[URL]');
 }

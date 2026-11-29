@@ -695,6 +695,8 @@ describe('check-pimlico-balance: 失敗の文の URL を伏せる', () => {
     ['path に単一引用符のある URL', `URL: https://rpc.example/v2/pre'${KEY}`, 'URL: [URL]'],
     ['path に引用符・括弧・不等号のある URL', `URL: https://rpc.example/a"b\`c<d>e(f)/${KEY}?k='${KEY}' Status: 401`, 'URL: [URL] Status: 401'],
     ['タブで終わる URL', `URL:\thttps://rpc.example/${KEY}\tStatus: 401`, 'URL:\t[URL]\tStatus: 401'],
+    // 鍵を残さないことを優先して、空白までを伏せる: 句読点の後に空白なしで続く文 (status=403) も [URL] に含まれる。
+    ['句読点の後に空白なしで文が続く URL', `failed https://rpc.example/${KEY}/path,status=403 retrying`, 'failed [URL] retrying'],
     ['複数の URL と改行', `a https://one.example/${KEY}\nb https://two.example/?k=${KEY}`, 'a [URL]\nb [URL]'],
   ])('%s', (_name, text, expected) => {
     const out = redactUrls(text);

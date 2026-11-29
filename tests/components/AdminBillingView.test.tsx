@@ -96,6 +96,53 @@ describe('AdminBillingView', () => {
     vi.restoreAllMocks();
   });
 
+  // 別のタブで運営者がサインインすると、cookie は運営者に替わるが、この画面の /me (key のアドレス) は前の人のまま。
+  // 画面は key のアドレスを header で送り、server は cookie の本人と違えば 401 session_mismatch を返す。
+  it('画面が運営者でない人・cookie が運営者のとき、収益を描かず、その人の key の cache にも入れない', async () => {
+    const SCREEN = '0x00000000000000000000000000000000000000A1';
+    const COOKIE_ADMIN = '0x00000000000000000000000000000000000000B2';
+    // server の照合の模擬: header があり cookie の本人と違えば 401、header が無ければ今までどおり 200。
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      const wallet = new Headers(init?.headers).get('x-openpay-wallet');
+      return wallet !== null && wallet.toLowerCase() !== COOKIE_ADMIN.toLowerCase()
+        ? new Response(JSON.stringify({ ok: false, error: 'session_mismatch' }), { status: 401 })
+        : new Response(JSON.stringify(okBody), { status: 200 });
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    Object.assign(h.siwe, { sessionAddress: SCREEN });
+    renderWithIntl(
+      <QueryClientProvider client={qc}>
+        <AdminBillingView />
+      </QueryClientProvider>,
+      { locale: 'ja' },
+    );
+
+    // 新しい文言は足さない: 既存の取得の失敗の表示になる。
+    expect(await screen.findByText('収益情報の取得に失敗しました。')).toBeInTheDocument();
+    expect(screen.queryByText('入金済み')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /収益CSVをダウンロード/ })).not.toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls[0][0]).toBe('/api/admin/billing/revenue');
+    expect(new Headers(fetchSpy.mock.calls[0][1]?.headers).get('x-openpay-wallet')).toBe(SCREEN);
+    expect(qc.getQueryData(['admin-billing-revenue', SCREEN])).toBeUndefined();
+    expect(qc.getQueriesData({ queryKey: ['admin-billing-revenue'] }).every(([, data]) => data === undefined)).toBe(true);
+    vi.restoreAllMocks();
+  });
+
+  it('画面と cookie が同じ運営者なら、key のアドレスを header で送って収益を描く', async () => {
+    const ADMIN = '0x00000000000000000000000000000000000000B2';
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify(okBody), { status: 200 }),
+    );
+    Object.assign(h.siwe, { sessionAddress: ADMIN });
+    render();
+    await screen.findByRole('link', { name: /収益CSVをダウンロード/ });
+    expect(new Headers(fetchSpy.mock.calls[0][1]?.headers).get('x-openpay-wallet')).toBe(ADMIN);
+    // アドレスは URL に載せない (URL はログに残る)。
+    expect(fetchSpy.mock.calls[0][0]).toBe('/api/admin/billing/revenue');
+    vi.restoreAllMocks();
+  });
+
   it('同じタブでサインインする人が替わったら、取り直しが返る前に、前の運営者の収益を描かない', async () => {
     const ADMIN = '0x00000000000000000000000000000000000000A1';
     const OTHER = '0x00000000000000000000000000000000000000B2';
