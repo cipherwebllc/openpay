@@ -389,6 +389,21 @@ export function kvMget(
   return call(['MGET', ...keys], parseMgetReply);
 }
 
+// HGETALL: Upstash の REST は field と値を交互に並べた平たい配列で返す。field → 値の Map にする。
+// 長さが奇数・文字列でない要素は parse_error (field と値の対応を取り違えて読ませない)。
+const parseFlatHash: ResultParser<Map<string, string>> = (value) => {
+  if (!Array.isArray(value) || value.length % 2 !== 0 || !value.every((item) => typeof item === 'string')) {
+    return undefined;
+  }
+  const map = new Map<string, string>();
+  for (let i = 0; i < value.length; i += 2) map.set(value[i] as string, value[i + 1] as string);
+  return { value: map };
+};
+
+export function kvHgetall(key: string): Promise<KvResult<Map<string, string>>> {
+  return call(['HGETALL', key], parseFlatHash);
+}
+
 // SET key value [EX ttl] [NX]。nx 時、既存キーなら null (set されず)、新規なら 'OK'。
 // idempotency (SET NX) や seed 値の保存に使う。
 export function kvSet(

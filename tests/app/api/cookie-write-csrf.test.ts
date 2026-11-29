@@ -89,6 +89,10 @@ type Case = {
 };
 
 const CASES: Case[] = [
+  { file: 'admin/shops/delist/route.ts', method: 'POST', json: true,
+    load: () => import('@/app/api/admin/shops/delist/route') },
+  { file: 'admin/shops/relist/route.ts', method: 'POST', json: true,
+    load: () => import('@/app/api/admin/shops/relist/route') },
   { file: 'admin/store/products/[id]/takedown/route.ts', method: 'POST', json: true, params: { id: 'x' },
     load: () => import('@/app/api/admin/store/products/[id]/takedown/route') },
   { file: 'agent/proof/unbind/route.ts', method: 'POST', json: true,

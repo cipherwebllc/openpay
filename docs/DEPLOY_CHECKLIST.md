@@ -3112,6 +3112,59 @@ console.log(response.status, await response.json());
   metadata API / marketplace で公開され得る。出品者単位の ban ではなく、別 ID での再出品も防がない。
   画像などの公開情報の削除や再出品への対処が必要な場合は、別途対応する。
 
+### 16.11 AI 向けのお店の検索の掲載を運営が外す (外部の監査 M-05・2026-11-30)
+
+AI 向けのお店の検索 (`/api/shops`・`/api/shops/find`・`/api/paid/jpyc-shops/search`) の掲載の枠 `shops:agent-index` は
+上限 500 件。無料の SIWE で handle を作れるので、枠を埋められると新しいお店が掲載できなくなる (`listing: 'index_full'`)。
+運営は枠を見て、選んだお店の掲載を外せる。**外しても、お店のページ (`/@handle`)・注文・チップは止まらない** (止まるのは
+検索への表示だけ)。設計は `plans/m05-shop-delist.md` (ローカル)。
+
+- **外すと**: 枠と検索用の summary から消し、印 (`shops:agent-delisted`: handle → 外したときの持ち主) と記録
+  (`shops:agent-delisted:meta`: いつ・誰が・理由・メモ) を付ける。印の持ち主が今の持ち主と同じ間は、店主が保存し直しても
+  枠に戻らない (保存そのものは成功し、応答に `listing: 'delisted'` が付く)。同じ持ち主が handle を消して同じ名前を取り直しても
+  戻らない。**別の名前・別のウォレットで作り直されたものは止まらない** (無料の SIWE なので、どの単位の印でも同じ)。
+  埋め直しが続くときは、入口の制限を別に決める。
+- **戻すと**: 印と記録を消し、持ち主が同じで掲載を選んでいるお店は、その場で枠の先頭に戻す。満杯なら戻さず、印もそのまま
+  (`index_full`)。handle が別の人に渡っていたら、古い印だけを消す (`unmarked`・今の持ち主のお店には触れない)。
+- 運営の API (どれも SIWE の EOA の署名 + `ADMIN_WALLETS`・公開の flag は見ない・応答は `private, no-store`):
+  - `GET /api/admin/shops` → `{ ok, max, count, listed: [{ handle, name, itemCount, minPrice, maxPrice, updatedAt }],
+    delisted: [{ handle, owner, at, by, reason, note, currentlyListed }] }`。`count` は枠の list の長さそのまま。`name: null` は
+    summary が無い (検索には出ないが枠は使っている)。`currentlyListed: true` の印は、別の持ち主が取った handle の古い印。
+    掲載中の行に持ち主は出ない (handle の record を読まない: 大きい record で埋められても一覧が読めるように)。
+  - `POST /api/admin/shops/delist` `{ handles: [...] (1〜25 件), reason: 'flood' | 'content' | 'other', note?: 120 字まで }`
+    → `results: [{ handle, result: 'delisted' | 'marked' | 'slot_freed' | 'not_found' }]`。`marked` = 枠に居なかった・印だけ。
+    `slot_freed` = record が無い・壊れている (印は付けられない)・枠だけ空けた。
+  - `POST /api/admin/shops/relist` `{ handles: [...] (1〜25 件) }` → `results: [{ handle, result: 'relisted' | 'index_full' |
+    'unmarked' | 'not_marked' }]`。
+  - 1 回 25 件まで (外す処理は record を 1 件ずつ読むので、大きい record で埋められても 1 回の処理を重くしない)。500 件は
+    25 件ずつ 20 回 (回数制限 30 回 / 60 秒の内)。どちらも同じ内容で送り直してよい (同じ結果になる)。
+  - エラー: `401` は再サインイン・`403` は運営の wallet・EOA の署名・origin・`400` は本文 (`invalid_handles`・
+    `invalid_reason`・`invalid_note`)・`413`・`415`・`429` は `Retry-After: 60`・`503 storage_unavailable` は外れたか
+    分からない (一覧を読み直して確かめ、残っていれば送り直す)。
+- 画面ができるまでは、`/admin/store` と同じく、同じ origin にサインインしたブラウザの DevTools で実行する
+  (cookie・秘密鍵はコピーしない):
+
+```js
+// 一覧 (枠の使用数と掲載中・外した掲載)
+const list = await (await fetch('/api/admin/shops', { credentials: 'same-origin' })).json();
+console.log(list.count, '/', list.max, list.listed.slice(0, 20), list.delisted.slice(0, 20));
+// 外す (25 件ずつ)
+const handles = ['spam1', 'spam2']; // 対象の handle に置換
+const res = await fetch('/api/admin/shops/delist', {
+  method: 'POST',
+  credentials: 'same-origin',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ handles, reason: 'flood', note: '11/30 の一斉の作成' }),
+});
+console.log(res.status, await res.json());
+```
+
+- 記録: 運営のログの `admin.shops.delist`・`admin.shops.relist` (wallet・理由・メモ・件数・handle の並び・at。**持ち主の
+  アドレスは入れない**) と、KV の `shops:agent-delisted:meta`。検索の結果から消えるまで最大 60 秒 (共有の cache)。
+- 印は自動では消えない (TTL なし)。1 件 約 250 byte。数千件を超えたら、record の無い古い印をまとめて消す手段を考える。
+- 外されたお店の店主には、保存したときの応答 (`listing: 'delisted'`) のほかに通知の手段が無い (連絡先はウォレットだけ)。
+  理由は LINE で聞かれたら答える。
+
 ### Arc testnet smoke (公開文言・flag 点灯は user 承認後)
 
 - [ ] テスト環境を `NEXT_PUBLIC_NETWORK_ENV=testnet` + `NEXT_PUBLIC_ENABLE_USDC_ARC=1` で用意する (本番 flag は既定 OFF のまま)。
