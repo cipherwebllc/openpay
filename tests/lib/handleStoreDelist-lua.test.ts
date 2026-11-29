@@ -200,6 +200,28 @@ describe('DELIST_AGENT_SHOPS (real Lua)', () => {
     expect(agentIndex()).toEqual([]);
   });
 
+  it('同じお店を 2 回外しても 1 回目の写しは残り、取り消しで外す前の summary (byte 列) に戻る (Codex の 4 回目の MUST)', async () => {
+    await claim('alice', { storefront: LISTED });
+    const before = store.strings.get(agentShopSummaryKey('alice'));
+    expect(before).toBeDefined();
+    expect(outcomes(await delist(['alice'], { at: 1_000 }))).toEqual(['delisted']);
+    expect(outcomes(await delist(['alice'], { at: 2_000 }))).toEqual(['marked']);
+    expect(copy('alice')).toBe(before);
+    expect(outcomes(await relistAgentShops({ handles: ['alice'] }))).toEqual(['relisted']);
+    expect(store.strings.get(agentShopSummaryKey('alice'))).toBe(before);
+    expect(agentIndex()).toEqual(['alice']);
+    expect(copyKeys()).toEqual([]);
+  });
+
+  it('別の持ち主の古い印の写しは、summary の無いお店を外し直すと消える (古い持ち主の summary を今の持ち主に戻さない)', async () => {
+    markWithCopy('alice', OTHER.toLowerCase(), 1_000, '{"handle":"alice","updatedAt":1000}');
+    store.lists.set(AGENT_SHOP_INDEX_KEY, fillers(AGENT_SHOP_INDEX_MAX));
+    expect(await claim('alice', { owner: OWNER, storefront: LISTED })).toMatchObject({ listing: 'index_full' });
+    expect(outcomes(await delist(['alice']))).toEqual(['marked']);
+    expect(marks()?.get('alice')).toBe(OWNER.toLowerCase());
+    expect(copy('alice')).toBeUndefined();
+  });
+
   it('印は今の持ち主で付け替わる (手放して別の人が取った後に外すと、その人の印になる)', async () => {
     mark('alice', OTHER.toLowerCase(), '{"at":1}');
     await claim('alice', { owner: OWNER, storefront: LISTED });

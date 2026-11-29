@@ -357,14 +357,17 @@ export async function releaseHandle(input: {
 //
 // 外すと: 枠 (shops:agent-index) と summary から消し、印 (持ち主) と記録を付ける。印の持ち主が今の持ち主と同じ間は、
 // 店主が保存し直しても syncagent が 3 を返して枠に戻らない。お店のページと注文は止めない (record に触れない)。
-// 取り消すと: 印と記録を消し、持ち主が同じで掲載を選んでいるお店は、その場で枠に戻す。
+// 取り消すと: 印・記録・summary の写しを消す。外したときから保存し直していない (updatedAt が写しと同じ) 同じ持ち主の
+// 掲載を選んでいるお店で、枠に空きがあれば、写しをそのまま戻して枠の先頭へ (外す前と同じ状態)。それ以外のお店は、
+// 店主が次に保存したときに今の形で検索に戻る。
 
 export type AgentShopDelistReason = 'flood' | 'content' | 'other';
 export const AGENT_SHOP_DELIST_REASONS: readonly AgentShopDelistReason[] = ['flood', 'content', 'other'];
 
 // handle の record の key は handleKey と同じ ('handle:' + handle)。
 // KEYS なし。ARGV[1] = 記録の JSON (その回の全件に共通)・ARGV[2..] = handle。handle ごとの戻り:
-// 1 = 枠から外して印を付けた / 2 = 枠には居なかった・印だけ付けた (どちらも検索用 summary があれば写しを取っておく) /
+// 1 = 枠から外して印を付けた / 2 = 枠には居なかった・印だけ付けた (どちらも検索用 summary があれば写しを取っておく。
+//   summary が無いとき、同じ持ち主に付いていた印の写しは残す: 同じお店を 2 回外しても、1 回目の写しで戻せるように) /
 // 3 = record が無い・壊れている (持ち主が分からないので印は付けない)・枠だけ空けた / 0 = 何も無かった。
 // pcall(cjson.decode) は RELEASE_HANDLE と同じ形: 壊れた 1 件の record が、同じ回のほかの件を巻き込んで EVAL ごと
 // 落ちるのを断つ。持ち主は EVAL の時点の record から読む。応答を読めなかったときに同じ内容を送り直すと、その間に
@@ -376,8 +379,8 @@ const DELIST_AGENT_SHOPS =
   "local c=redis.call('GET','handle:'..h); " +
   "if c then local ok,o=pcall(cjson.decode,c); if ok and type(o)=='table' and type(o.owner)=='string' then owner=string.lower(o.owner) end end; " +
   "local sk='shops:summary:'..h; local sv=redis.call('GET',sk); local removed=redis.call('LREM',idx,0,h); redis.call('DEL',sk); " +
-  "if owner then redis.call('HSET',dk,h,owner); redis.call('HSET',mk,h,ARGV[1]); " +
-  "if sv then redis.call('SET','shops:agent-delisted:summary:'..h,sv) else redis.call('DEL','shops:agent-delisted:summary:'..h) end; " +
+  "if owner then local prev=redis.call('HGET',dk,h); redis.call('HSET',dk,h,owner); redis.call('HSET',mk,h,ARGV[1]); " +
+  "if sv then redis.call('SET','shops:agent-delisted:summary:'..h,sv) elseif prev~=owner then redis.call('DEL','shops:agent-delisted:summary:'..h) end; " +
   'if removed>0 then out[#out+1]=1 else out[#out+1]=2 end ' +
   'else if removed>0 then out[#out+1]=3 else out[#out+1]=0 end end end; ' +
   'return out';
