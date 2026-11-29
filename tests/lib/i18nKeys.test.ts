@@ -181,6 +181,24 @@ describe('i18n: pendingStoreUnavailableResendBody (3 form 名前空間 × ja/en)
   });
 });
 
+// 混雑 (429) の再試行の欄に足す、額を変えたい人への案内 (user 承認済みの文・2026-11-29)。承認の範囲はチップの画面だけなので、
+// TipForm の namespace だけに ja/en で入る (ipRateLimited* のほかの key は 3 フォームにあるので、入った先を namespace ごとに確かめる)。
+describe('i18n: ipRateLimitedChangeAmountHint (TipForm だけ × ja/en)', () => {
+  const KEY = 'ipRateLimitedChangeAmountHint';
+  const TEXT = {
+    ja: '金額を変えるときは、ページを読み込み直してください。',
+    en: 'To change the amount, reload the page.',
+  } as const;
+  it.each(['ja', 'en'] as const)('%s: TipForm の namespace だけにあり、承認済みの文と一致する', (locale) => {
+    const messages = { ja, en }[locale] as Record<string, unknown>;
+    const holders = Object.entries(messages)
+      .filter(([, value]) => typeof value === 'object' && value !== null && KEY in value)
+      .map(([ns]) => ns);
+    expect(holders).toEqual(['TipForm']);
+    expect((messages.TipForm as Record<string, unknown>)[KEY]).toBe(TEXT[locale]);
+  });
+});
+
 describe('i18n: onramp keys (3 form 名前空間 × ja/en)', () => {
   for (const ns of FORM_NAMESPACES) {
     for (const key of ONRAMP_KEYS) {

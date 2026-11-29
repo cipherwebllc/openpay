@@ -5,6 +5,8 @@ import { Loader2 } from 'lucide-react';
 type PaymentStatusPanelProps = {
   title: string;
   body: string;
+  // 本文の後ろに置く補足の 1 行 (本文と同じ大きさ・同じ色)。渡さない画面の DOM は変わらない。
+  hint?: string;
   titleWithIcon?: boolean;
   showSpinner?: boolean;
   identifier?: string;
@@ -21,6 +23,7 @@ const ACTION_CLASS =
 export function PaymentStatusPanel({
   title,
   body,
+  hint,
   titleWithIcon = false,
   showSpinner = false,
   identifier,
@@ -45,6 +48,7 @@ export function PaymentStatusPanel({
         {title}
       </p>
       <p className="mt-1 break-words">{body}</p>
+      {hint && <p className="mt-1 break-words">{hint}</p>}
       {identifier && (
         <p className="mt-2 break-all font-mono text-xs">
           {identifier}
