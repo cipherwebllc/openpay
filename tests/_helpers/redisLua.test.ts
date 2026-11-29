@@ -12,6 +12,7 @@ import {
   dispatchRedisCommand,
   fakeUpstashFetch,
   runRedisLua,
+  runRedisPipeline,
   type FakeRedisStore,
 } from './redisLua';
 
@@ -704,5 +705,9 @@ describe('HGET / HDEL (運営の掲載の印が使う)', () => {
     call('HSET', 'h', 'f', 'v');
     expect(call('MGET', 'a', 'missing', 'h')).toEqual(['1', false, false]);
     expect(() => call('MGET')).toThrow('wrong number of arguments');
+  });
+  it('MGET: REST では無い値の位置が null (Upstash と同じ・false にしない)', () => {
+    call('SET', 'a', '1');
+    expect(runRedisPipeline(store, [['MGET', 'a', 'missing']])).toEqual([{ result: ['1', null] }]);
   });
 });

@@ -627,6 +627,15 @@ describe('運営の一覧 (readAdminShopsSnapshot) を本物の Lua の 1 本の
     expect(await readAdminShopsSnapshot()).toEqual({ max: AGENT_SHOP_INDEX_MAX, count: 0, listed: [], delisted: [] });
   });
 
+  it('枠に居るのに summary が欠けたお店があっても、一覧は読める (name は null・数は 0)', async () => {
+    await claim('cafe', { storefront: LISTED });
+    store.strings.delete(agentShopSummaryKey('cafe'));
+    const snap = await readAdminShopsSnapshot();
+    expect(snap).not.toBeNull();
+    expect(snap!.count).toBe(1);
+    expect(snap!.listed).toEqual([expect.objectContaining({ handle: 'cafe', name: null })]);
+  });
+
   it('掲載中・外した掲載・別の持ち主の古い印が、同じ時点の 1 本の読み取りで並ぶ (record は読まない)', async () => {
     await claim('cafe', { storefront: LISTED });
     await claim('tea', { owner: OTHER, storefront: LISTED });

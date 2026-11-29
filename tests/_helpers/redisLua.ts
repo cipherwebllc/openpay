@@ -645,6 +645,8 @@ export async function closeRedisLuaEngine(): Promise<void> {
 // Redis の返り値を Upstash REST の result の形にする: nil (false) は null、status reply ({ok}) は文字列 ("OK" 等)。
 function restResult(reply: RedisReply): unknown {
   if (reply === false) return null;
+  // MGET の無い値の位置: Upstash の REST は配列の中の nil も null で返す。
+  if (Array.isArray(reply)) return reply.map((v) => (v === false ? null : v));
   if (typeof reply === 'object' && !Array.isArray(reply) && 'ok' in reply) return reply.ok;
   return reply;
 }

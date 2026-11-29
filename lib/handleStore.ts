@@ -61,6 +61,7 @@ function sameOwner(a: string, b: string): boolean {
 // 3=運営が外した掲載 (印の持ち主が今の持ち主と同じ・record 保存は成功・枠にも summary にも触れない)。
 // 掲載をやめる保存 (cleanup) では、運営が外したときの summary の写しも消す: プライバシーポリシー 3-2 の「掲載の解除時には
 // summary を削除し、保持しない」を、外されている間に店主が掲載をやめた場合にも守る (写しは取り消しでしか使わない)。
+// summary と同じ 1 つの DEL に入れて、掲載しないお店の取得・保存のコマンド数を今と同じにする。
 // 3 のとき枠と summary を消さないのは、印を付ける DELIST_AGENT_SHOPS が同じ EVAL の中で枠と summary を消すので、
 // 「印が持ち主に合う handle は枠に居ない」が常に成り立つため。掲載しないお店の保存は印を読まない (コマンドを増やさない)。
 const AGENT_LISTING_LUA =
@@ -73,8 +74,8 @@ const AGENT_LISTING_LUA =
   "af=af..string.rep('0',n-string.len(af)); bf=bf..string.rep('0',n-string.len(bf)); return af<bf end; " +
   'local function syncagent(r,h,cleanup) local idx=\'' + AGENT_SHOP_INDEX_KEY + "'; " +
   "local sk='shops:summary:'..h; local sf=r.storefront; " +
-  "if type(sf)~='table' or sf.agentListing~=true then if cleanup then redis.call( 'LREM',idx,0,h); redis.call( 'DEL',sk); " +
-  "redis.call( 'DEL','shops:agent-delisted:summary:'..h) end; return 1 end; " +
+  "if type(sf)~='table' or sf.agentListing~=true then if cleanup then redis.call( 'LREM',idx,0,h); redis.call( 'DEL',sk,'shops:agent-delisted:summary:'..h) end; " +
+  'return 1 end; ' +
   "local dv=redis.call( 'HGET','" + AGENT_SHOP_DELISTED_KEY + "',h); if dv and dv==string.lower(r.owner) then return 3 end; " +
   "local members=redis.call( 'LRANGE',idx,0,-1); local found=false; " +
   'for _,v in ipairs(members) do if v==h then found=true; break end end; ' +
@@ -130,7 +131,7 @@ const RELEASE_HANDLE =
   "if string.lower(o.owner)~=string.lower(ARGV[1]) then return 0 end; " +
   "redis.call('DEL',KEYS[1]); redis.call('LREM',KEYS[2],0,ARGV[2]); " +
   "redis.call('DEL',KEYS[3]); redis.call('LREM','" + AGENT_SHOP_INDEX_KEY + "',0,ARGV[2]); " +
-  "redis.call('DEL','shops:summary:'..ARGV[2]); redis.call('DEL','shops:agent-delisted:summary:'..ARGV[2]); return 1";
+  "redis.call('DEL','shops:summary:'..ARGV[2],'shops:agent-delisted:summary:'..ARGV[2]); return 1";
 
 // handle 解決の結果。KV エラー (ok:false) を「未存在」(ok:true, record:null) と区別する。
 // outage 中に @handle ページが 404 / availability が「空き」と誤答するのを防ぐため。
@@ -402,6 +403,7 @@ const DELIST_AGENT_SHOPS =
 // なりうる (公開の検索が受け付けない summary で枠を使い続ける) ため。変わっていたら印だけ外し、お店は店主が次に保存した
 // ときに今の形で検索に戻る。全部を 1 本の EVAL で行う (TS で先に読まない = 読んでから書くまでの間の変化が無い)。
 // 持ち主が違う (handle が別の人に渡った) ときは古い印と写しだけを消し、今の持ち主のお店の枠・順位・summary に触れない。
+// 消すときは写し・記録・印の順 (印が最後): 途中の redis.call が落ちても「写しがあれば印がある」を崩さない。
 const RELIST_AGENT_SHOPS =
   "local idx='" + AGENT_SHOP_INDEX_KEY + "'; local dk='" + AGENT_SHOP_DELISTED_KEY + "'; " +
   "local mk='" + AGENT_SHOP_DELISTED_META_KEY + "'; local out={}; " +
@@ -416,8 +418,8 @@ const RELIST_AGENT_SHOPS =
   'for _,v in ipairs(members) do if v==h then found=true; break end end; ' +
   'if not found and #members>=' + AGENT_SHOP_INDEX_MAX + ' then res=2 ' +
   "else redis.call('LREM',idx,0,h); redis.call('LPUSH',idx,h); redis.call('SET','shops:summary:'..h,saved); " +
-  "redis.call('HDEL',dk,h); redis.call('HDEL',mk,h); redis.call('DEL',ck); res=1 end " +
-  "else redis.call('HDEL',dk,h); redis.call('HDEL',mk,h); redis.call('DEL',ck); res=4 end end; " +
+  "redis.call('DEL',ck); redis.call('HDEL',mk,h); redis.call('HDEL',dk,h); res=1 end " +
+  "else redis.call('DEL',ck); redis.call('HDEL',mk,h); redis.call('HDEL',dk,h); res=4 end end; " +
   'out[#out+1]=res end; ' +
   'return out';
 

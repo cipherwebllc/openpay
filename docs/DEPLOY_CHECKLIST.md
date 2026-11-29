@@ -3122,15 +3122,16 @@ AI 向けのお店の検索 (`/api/shops`・`/api/shops/find`・`/api/paid/jpyc-
 - **外すと**: 枠と検索用の summary から消し、印 (`shops:agent-delisted`: handle → 外したときの持ち主) と記録
   (`shops:agent-delisted:meta`: いつ・誰が・理由・メモ) を付ける。summary は写し (`shops:agent-delisted:summary:{handle}`) を
   取っておく (取り消しで、そのまま戻すため)。写しは、外されている間に店主が掲載をやめて保存したとき・handle を手放した
-  ときにも消える (プライバシーポリシー 3-2 の「解除時には summary を保持しない」を守る)。印は残る。印の持ち主が今の持ち主と同じ間は、店主が保存し直しても
-  枠に戻らない (保存そのものは成功し、応答に `listing: 'delisted'` が付く)。同じ持ち主が handle を消して同じ名前を取り直しても
+  ときにも消える (プライバシーポリシー 3-2 の「解除時には summary を保持しない」を守る)。印は残る。同じお店を 2 回外すと
+  (2 回目は `marked`)、1 回目の写しが残る (戻すと 1 回目に外す前の状態に戻る)。印の持ち主が今の持ち主と同じ間は、
+  店主が保存し直しても枠に戻らない (保存そのものは成功し、応答に `listing: 'delisted'` が付く)。同じ持ち主が handle を消して同じ名前を取り直しても
   戻らない。**別の名前・別のウォレットで作り直されたものは止まらない** (無料の SIWE なので、どの単位の印でも同じ)。
   埋め直しが続くときは、入口の制限を別に決める。
 - **戻すと**: 印と記録を消す。**外したときから record が変わっていない** (店主が保存し直していない) お店は、外したときに
   取っておいた検索用の summary の写しで、その場で枠の先頭に戻す (外す前と同じ状態・`relisted`)。満杯なら戻さず、印もそのまま
   (`index_full`)。外した後に店主が保存し直した・掲載をやめた・handle が別の人に渡った・record が無い・写しが無い (枠に
-  居ないお店を外した `marked` のとき・満杯で未掲載だったとき) ときは、印だけを消す (`unmarked`)。そのお店は、店主が次に保存したときに今の形で検索に戻る (summary を作り直さない: 作り直すと店主の保存と違う形に
-  なりうるため)。handle が別の人に渡っていたら、今の持ち主のお店には触れない。
+  居ないお店を初めて外した `marked` のとき・満杯で未掲載だったとき) ときは、印だけを消す (`unmarked`)。そのお店は、店主が
+  次に保存したときに今の形で検索に戻る (summary を作り直さない: 作り直すと店主の保存と違う形になりうるため)。handle が別の人に渡っていたら、今の持ち主のお店には触れない。
 - 運営の API (どれも SIWE の EOA の署名 + `ADMIN_WALLETS`・公開の flag は見ない・応答は `private, no-store`):
   - `GET /api/admin/shops` → `{ ok, max, count, listed: [{ handle, name, itemCount, minPrice, maxPrice, updatedAt }],
     delisted: [{ handle, owner, at, by, reason, note, currentlyListed }] }`。`count` は枠の list の長さそのまま。`name: null` は
@@ -3166,6 +3167,11 @@ const res = await fetch('/api/admin/shops/delist', {
   body: JSON.stringify({ handles, reason: 'flood', note: '11/30 の一斉の作成' }),
 });
 console.log(res.status, await res.json());
+```
+
+戻すときは、外す例と別に実行する (同じ欄に貼ると、外した直後に戻してしまう):
+
+```js
 // 戻す (25 件ずつ・外した掲載の欄の handle)
 const back = await fetch('/api/admin/shops/relist', {
   method: 'POST',
