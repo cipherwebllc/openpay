@@ -222,6 +222,23 @@ export function TipForm({
     setStandardReady(true);
   }, []);
   const submittedByThisFormRef = useRef<StandardPaymentParams | null>(null);
+  // 通常決済 (Arc) の二度押しの印 (同期)。最後に engine の mutate を呼んだ押下が見ていた standard (engine から届いた状態の
+  // object) を持つ。
+  // 何の波及を断つか: 送信のボタンを止める standard.isPending は、engine (別の component) の effect から setStandard を経て
+  // 届くので、engine の hook が送信中になってから TipForm が描き直すまでに 1 描画ぶんの間がある。その間の 2 回目の押下は、
+  // まだ押せるままのボタンから engine の mutate に届き、ウォレットへの要求がもう 1 つ出る (useStandardPayment は送信中の
+  // mutate を新しい試みとして受ける)。両方を承認すると二重送金になる。relay・ガスレスは hook の中に試み中の印があるが、
+  // 通常決済の hook は engine の向こうにあるので、印は TipForm に置く。
+  // 立てる: onSubmit が engine の mutate を呼ぶ直前 (同期)。
+  // 下りる: engine から次の状態が届いて描き直したとき。setStandard に届くのは毎回新しい object なので、印と一致しなくなる
+  // (下ろす処理を別に持たない = 下ろし忘れる道が無い)。engine が状態を届け直すのは、送信中になった・ウォレットが断った・
+  // 送信が失敗した・receipt の結果が出た・engine を作り直した (経路の切り替え・unmount の後の mount) のどれでも同じ。
+  // 届いた状態が送信中なら、そこからは今までどおり canSubmit がボタンを止める (ウォレットの確認が出ている間の払い直しは、
+  // 今までもこの画面からはできない)。
+  // 印が残るのは「押したのに engine の状態が何も変わらない」間だけで、それは engine の mutate が何も始めなかったとき
+  // (保存した試み・確認中・別の画面の要求が出たまま。同じ状態からもう一度押しても同じく何も始まらない) なので、払える押下は
+  // 止めない。
+  const standardPressedOnRef = useRef<TipStandardState | null>(null);
   // 出所を持たない復元 intent を現在のチップへ誤帰属させない。mutate に渡した同一 snapshot のみ採用。
   const ownsStandardAttempt = isStandard && !standard.restoredFromStorage &&
     submittedByThisFormRef.current !== null && standard.lastSubmittedParams === submittedByThisFormRef.current;
@@ -379,6 +396,15 @@ export function TipForm({
     breakdown,
     insufficientBalance,
   });
+
+  // 額の欄 (preset のボタン・カスタム額の欄) とメッセージの欄を閉じる条件。送信の途中 (flowPending) に加えて、混雑 (429) で
+  // 断られた署名を hook が保持している間 (下の「同じ内容で再試行」が出ている間) も閉じる。
+  // 何の波及を断つか: 断られた後に額やメッセージを変えてから再試行を押し、画面に出ている内容と違う内容 (変える前の額・
+  // メッセージ) が送られること。再試行は今の入力を読まず、保持した署名済みの payload をそのまま送り直す
+  // (hooks/useJpycEip3009Payment の retryRelay)。断られた後は送信の途中ではないので、flowPending だけでは欄が開いていた。
+  // /pay の額の欄と同じ考え方 (送り直せるのが同じ内容だけの間は入力を閉じる)。再試行のボタンを出す条件と同じ値で閉じ、
+  // 成功・失敗で保持が外れると (relay.error が 429 でなくなると) 戻る。
+  const inputsLocked = flowPending || relayIpRateLimited !== null;
 
   // 決済結果を mode 中立に正規化 (relay は txHash のみ・blockNumber/userOpHash 無し)。
   const directFlowSuccess = isStandard
@@ -633,6 +659,9 @@ export function TipForm({
 
   function onSubmit() {
     if (preview || !canSubmit) return;
+    // 通常決済の二度押し (standardPressedOnRef の注記): この描画が見ている engine の状態からは、もう mutate を呼んである。
+    // 断った押下は何も変えない (控えの snapshot・engine の試みを上書きしない)。
+    if (isStandard && standardPressedOnRef.current === standard) return;
     // 完了画面のチャイムを iOS でも鳴らせるよう、この gesture 内で AudioContext を解錠。
     primeChimeAudio();
     // 送信時点の値を固定 (控えはこのスナップショットを使い、後続の編集による drift を排除する)。
@@ -652,6 +681,7 @@ export function TipForm({
         mode: 'standard',
       };
       submittedByThisFormRef.current = snapshot;
+      standardPressedOnRef.current = standard;
       // engine 未到達なら canSubmit が false なので到達しない (standardReady ゲート)。
       standardApiRef.current?.mutate(snapshot);
       return;
@@ -849,7 +879,7 @@ export function TipForm({
                 key={preset.amount}
                 type="button"
                 onClick={() => selectPreset(preset.amount)}
-                disabled={flowPending}
+                disabled={inputsLocked}
                 className={`rounded-xl border ${
                   preset.label ? 'px-2 py-2' : 'px-2 py-3'
                 } text-center text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
@@ -895,7 +925,7 @@ export function TipForm({
               type="text"
               inputMode="decimal"
               value={customAmount}
-              disabled={flowPending}
+              disabled={inputsLocked}
               onFocus={selectCustom}
               onChange={(e) => changeCustomAmount(e.target.value)}
               placeholder={
@@ -929,7 +959,7 @@ export function TipForm({
               placeholder={t('privateTipMessagePlaceholder')}
               maxLength={300}
               rows={3}
-              disabled={flowPending || !canAttachPrivateTipMessage}
+              disabled={inputsLocked || !canAttachPrivateTipMessage}
               // スマホは 16px (16px 未満だと iOS が入力時に画面を拡大する)・placeholder は白地で AA。
               className="mt-2 w-full resize-y rounded-lg border border-slate-300 bg-white px-3 py-2 text-base placeholder:text-slate-500 focus:border-brand focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50 disabled:opacity-70 sm:text-sm"
             />
