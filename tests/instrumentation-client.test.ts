@@ -193,10 +193,28 @@ describe('instrumentation-client telemetry hooks', () => {
         'UnknownError: Error creating Records table (13) - database or disk is full while saving the order',
       ),
     ).toBe(false);
+    // 行の区切りはどれでも残す (\n だけでなく \r・U+2028・U+2029 も)
+    for (const lineBreak of ['\n', '\r', '\r\n', '\u2028', '\u2029']) {
+      expect(
+        matches(
+          `UnknownError: The order could not be saved.${lineBreak}` +
+            'Error creating Records table (13) - database or disk is full',
+        ),
+      ).toBe(false);
+    }
+    // 末尾に改行が付いた形も残す (正規表現に m フラグを足す退行を見つける)
+    expect(
+      matches('UnknownError: Error creating Records table (13) - database or disk is full\n'),
+    ).toBe(false);
+    // 先頭が同じでも、別の文を前に付けて包み直した形は残す
     expect(
       matches(
-        'UnknownError: The order could not be saved.\n' +
-          'Error creating Records table (13) - database or disk is full',
+        'UnknownError: Checkout failed: UnknownError: Error creating Records table (13) - database or disk is full',
+      ),
+    ).toBe(false);
+    expect(
+      matches(
+        'UnknownError: Checkout failed: Error creating Records table (13) - database or disk is full',
       ),
     ).toBe(false);
     expect(matches('Error: database or disk is full')).toBe(false);
