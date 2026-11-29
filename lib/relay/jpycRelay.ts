@@ -12,6 +12,7 @@ import { recheckRevertedAuthorization } from './revertRecheck';
 import type { RelayResult, RelayTaskOutcome } from './relayTypes';
 import {
   encodeTransferWithAuthorizationCalldata,
+  isSplittableSignature,
   recoverTransferAuthorizationSigner,
   validateAuthorization,
   type Eip3009Authorization,
@@ -138,6 +139,13 @@ export async function relayJpycAuthorization(
   }
 
   // 3. 署名 recover == from (無効署名で relay 枠を浪費しない)。
+  // 先に署名の形 (65 byte = 0x + 130 文字) を確かめる。viem の recover は 1 文字欠けた署名 (0x + 129 文字) も
+  // 受け付けて from を返すことがあり、そのまま進むと relayBroadcast の encodeCalldata (splitSignature) が冪等の claim と
+  // 日次予算の確保の後で throw する。claim と予算の枠が戻らないまま 500 になる波及を、claim / rate-limit / 予算より
+  // 前のここで断つ。応答は recover が署名を読めないときと同じ (新しいコードを足さない)。
+  if (!isSplittableSignature(signature)) {
+    return { kind: 'rejected', httpStatus: 400, reason: 'signature_invalid' };
+  }
   let signer: Address;
   try {
     signer = await recoverTransferAuthorizationSigner(

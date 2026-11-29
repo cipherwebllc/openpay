@@ -22,6 +22,7 @@ import {
   encodeSettleCalldata,
   recoverReceiveWithAuthorizationSigner,
 } from '@/lib/relay/forwarderSettle';
+import { isSplittableSignature } from '@/lib/jpycEip3009';
 import { logger } from '@/lib/logger';
 import { relayBroadcast } from './relayBroadcast';
 import { recheckRevertedAuthorization } from './revertRecheck';
@@ -211,6 +212,14 @@ export async function verifyForwarderSettle(
   }
 
   // 署名 recover == from。
+  // 先に署名の形 (65 byte = 0x + 130 文字) を確かめる。viem の recover は 1 文字欠けた署名 (0x + 129 文字) も
+  // 受け付けて from を返すことがあり、そのまま進むと relayBroadcast の encodeCalldata (splitSignatureToVRS) が冪等の
+  // claim と日次予算の確保の後で throw する。claim と予算の枠が戻らないまま 500 になる波及を、ここ (副作用のない
+  // 検証の中) で断つ。この関数を通る入口 (recover relay・売上の移動・x402 facilitator の verify / settle・お店の端末の
+  // 受け渡し) すべてに効く。応答は recover が署名を読めないときと同じ (新しいコードを足さない)。
+  if (!isSplittableSignature(signature)) {
+    return { ok: false, result: rejected(400, 'signature_invalid') };
+  }
   let signer: Address;
   try {
     signer = await recoverReceiveWithAuthorizationSigner(

@@ -7,6 +7,9 @@
 // 「結論を出さない」(indeterminate) に戻る (この経路を足す前の nonce の照会と同じ応答)。
 //
 // 予算と重複の抑止の鍵に、未署名の validBefore は入れない (値を変えて予算や重複の抑止を避けられないように)。
+//
+// お店の端末の受け渡しの結論の照会 (/api/register/handoff/resolve・lib/storeHandoffDeps.ts の resolveDeps) も署名が
+// 要らないので、同じ関門を通す。予算と重複の鍵はここと共有する (経路を足してもチェーンごとの上限は増えない)。
 
 import { randomUUID } from 'node:crypto';
 import type { Address, Hex } from 'viem';

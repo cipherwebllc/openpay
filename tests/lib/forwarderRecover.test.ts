@@ -1,5 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
-import { getAddress, type Address, type Hex } from 'viem';
+import {
+  getAddress,
+  parseSignature,
+  serializeCompactSignature,
+  signatureToCompactSignature,
+  type Address,
+  type Hex,
+} from 'viem';
 import { logger } from '@/lib/logger';
 import { privateKeyToAccount } from 'viem/accounts';
 import {
@@ -9,6 +16,7 @@ import {
 } from '@/lib/relay/forwarderIntent';
 import {
   recoverViaForwarder,
+  verifyForwarderSettle,
   type ForwarderRecoverDeps,
   type ForwarderRecoverInput,
 } from '@/lib/relay/forwarderRecover';
@@ -833,5 +841,105 @@ describe('recoverViaForwarder — revert 後の authorization 再確認 (A-01)',
     const res = await recoverViaForwarder(await makeInput(), deps);
     expect(res.kind).toBe(outcome.state === 'error' ? 'relay_error' : outcome.state);
     expect(readAtRevert).not.toHaveBeenCalled();
+  });
+});
+
+// 外部の監査 M-09: 入口は isHex だけなので、65 byte でない署名が共有の検証 (verifyForwarderSettle) まで届く。viem の
+// recover は 1 文字欠けた署名 (0x + 129 文字) を 65 byte と数えて受け付け、v が 28 (末尾 1c → 1) なら from を返す。
+// そのまま進むと relayBroadcast の encodeCalldata が冪等の claim と日次予算の確保の後で throw し、枠が戻らないまま 500 に
+// なる。recover の前に形で断る (recover relay・売上の移動・x402 facilitator・お店の端末の受け渡しが同じ検証を通る)。
+describe('verifyForwarderSettle / recoverViaForwarder — 署名は 65 byte (0x + 130 文字) だけ', () => {
+  // 末尾の v が 28 (1c) の署名: 末尾 1 文字を落とすと v = 1 と読まれ、recover が from を返す (形の確かめが無ければ先へ進む)。
+  async function inputWithV28(): Promise<ForwarderRecoverInput> {
+    for (let i = 1; i <= 64; i++) {
+      const input = await makeInput({ intentSalt: `0x${i.toString(16).padStart(64, '0')}` });
+      if (input.signature.endsWith('1c')) return input;
+    }
+    throw new Error('v = 28 の署名を作れなかった');
+  }
+
+  function guardedDeps() {
+    return makeDeps({
+      checkAuthorizationUsed: vi.fn(async () => false),
+      claimIdempotency: vi.fn(async () => ({ status: 'first' as const })),
+      releaseIdempotency: vi.fn(async () => {}),
+      recordRelayHash: vi.fn(async () => {}),
+      checkSubfloorPayerRateLimit: vi.fn(async () => true),
+      checkSubfloorBudget: vi.fn(async () => subfloorBudget(true, true)),
+      refundSubfloorBudget: vi.fn(async () => {}),
+      checkGasBudget: vi.fn(async () => gasBudget(true, true)),
+      refundGasBudget: vi.fn(async () => {}),
+    });
+  }
+
+  const MANGLED: [string, (sig: Hex) => Hex, number][] = [
+    ['129 文字 (末尾の 1 文字が欠けた)', (sig) => sig.slice(0, -1) as Hex, 129],
+    ['131 文字 (1 文字多い)', (sig) => `${sig}0` as Hex, 131],
+    [
+      '128 文字 (EIP-2098 の 64 byte)',
+      (sig) => serializeCompactSignature(signatureToCompactSignature(parseSignature(sig))),
+      128,
+    ],
+    ['132 文字 (1 byte 多い)', (sig) => `${sig}00` as Hex, 132],
+  ];
+
+  it.each(MANGLED)(
+    '%s → 400 signature_invalid (claim・rate-limit・予算・RPC に触れない)',
+    async (_label, mangle, hexLength) => {
+      const input = await inputWithV28();
+      const signature = mangle(input.signature);
+      expect(signature.length - 2).toBe(hexLength);
+      const deps = guardedDeps();
+      const res = await recoverViaForwarder({ ...input, signature }, deps);
+      expect(res).toEqual({ kind: 'rejected', httpStatus: 400, reason: 'signature_invalid' });
+      expect(deps.getBalance).not.toHaveBeenCalled();
+      expect(deps.checkAuthorizationUsed).not.toHaveBeenCalled();
+      expect(deps.claimIdempotency).not.toHaveBeenCalled();
+      expect(deps.releaseIdempotency).not.toHaveBeenCalled();
+      expect(deps.checkRateLimit).not.toHaveBeenCalled();
+      expect(deps.checkSubfloorPayerRateLimit).not.toHaveBeenCalled();
+      expect(deps.checkSubfloorBudget).not.toHaveBeenCalled();
+      expect(deps.refundSubfloorBudget).not.toHaveBeenCalled();
+      expect(deps.checkGasBudget).not.toHaveBeenCalled();
+      expect(deps.refundGasBudget).not.toHaveBeenCalled();
+      expect(deps.submit).not.toHaveBeenCalled();
+    },
+  );
+
+  // x402 facilitator の /verify とお店の端末の受け渡しは、broadcast を伴わない verifyForwarderSettle だけを呼ぶ。
+  it.each(MANGLED)('検証だけの入口 (verifyForwarderSettle) でも %s は signature_invalid', async (_label, mangle) => {
+    const input = await inputWithV28();
+    const deps = guardedDeps();
+    const res = await verifyForwarderSettle({ ...input, signature: mangle(input.signature) }, deps);
+    expect(res).toEqual({
+      ok: false,
+      result: { kind: 'rejected', httpStatus: 400, reason: 'signature_invalid' },
+    });
+    expect(deps.getBalance).not.toHaveBeenCalled();
+  });
+
+  it('形より前の検証の応答は変えない (手数料の不一致は 65 byte でない署名でも fee_value_mismatch)', async () => {
+    const input = await inputWithV28();
+    const deps = guardedDeps();
+    const res = await recoverViaForwarder(
+      {
+        ...input,
+        params: { ...input.params, feeValue: FEE + 1n },
+        signature: input.signature.slice(0, -1) as Hex,
+      },
+      deps,
+    );
+    expect(res).toMatchObject({ kind: 'rejected', reason: 'fee_value_mismatch' });
+  });
+
+  it('130 文字の正しい署名は今までどおり claim → 予算 → submit へ進む', async () => {
+    const input = await inputWithV28();
+    expect(input.signature).toMatch(/^0x[0-9a-f]{130}$/);
+    const deps = guardedDeps();
+    const res = await recoverViaForwarder(input, deps);
+    expect(res.kind).toBe('success');
+    expect(deps.claimIdempotency).toHaveBeenCalledOnce();
+    expect(deps.checkGasBudget).toHaveBeenCalledOnce();
+    expect(deps.submit).toHaveBeenCalledOnce();
   });
 });
