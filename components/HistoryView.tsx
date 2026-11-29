@@ -108,8 +108,8 @@ export function HistoryView() {
   // bypass(アルファ) は全て解放 — 履歴閲覧は原則無料で、確定した延滞店だけ締めてリテンションを守る。
   // (判定は /api/billing/invoice の delinquent = relay ゲートと同一のサーバ権威ロジック。)
   const usageFeeActive = env.enableUsageFee;
-  const { isSignedIn, isLoading: sessionLoading } = useSiweSession();
-  const invoice = useBillingInvoice(isSignedIn && usageFeeActive);
+  const { isSignedIn, sessionAddress, isLoading: sessionLoading } = useSiweSession();
+  const invoice = useBillingInvoice(isSignedIn && usageFeeActive, sessionAddress);
   // a1 延滞ロック (確定した延滞のみ・bypass/未ログイン/読込中は解放)。これは履歴をぼかす唯一の経路。
   const a1Locked =
     usageFeeActive && isSignedIn && invoice.data?.delinquent === true;

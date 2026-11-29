@@ -287,6 +287,99 @@ describe('SIWE routes', () => {
     expect(JSON.parse(h.kvSet.mock.calls[0][1] as string)).toEqual({ address: account.address, signer: 'eoa' });
   });
 
+  // サインインし直すと cookie は新しい token に替わる。前の token の記録を KV から消さないと、TTL (7 日) まで有効なまま残る。
+  describe('verify: サインインし直したとき、前のセッションを消す', () => {
+    // Fixed, test-only accounts; signs locally only, no RPC or real wallet.
+    const account = privateKeyToAccount(`0x${'11'.repeat(32)}`);
+    const stranger = privateKeyToAccount(`0x${'22'.repeat(32)}`);
+    const NONCE_KEY = 'siwe:nonce:relogin1234';
+
+    async function login(signer: typeof account = account) {
+      const issuedAt = new Date();
+      const message = createSiweMessage({
+        domain: 'localhost', uri: 'http://localhost', address: account.address,
+        version: '1', chainId: supportedChains[0].id, nonce: 'relogin1234', issuedAt,
+        expirationTime: new Date(issuedAt.getTime() + 600_000),
+      });
+      const signature = await signer.signMessage({ message });
+      return verifyPOST(new Request('http://localhost/api/auth/siwe/verify', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message, signature }),
+      }));
+    }
+
+    beforeEach(() => {
+      h.kvConfigured = true;
+      h.kvGet.mockResolvedValue({ ok: true, value: '1' });
+      h.kvDel.mockResolvedValue({ ok: true, value: 1 });
+      h.kvSet.mockResolvedValue({ ok: true, value: 'OK' });
+    });
+
+    it('前の cookie のセッションを KV から消し、新しい token の cookie を出す', async () => {
+      h.cookieToken = SESSION_TOKEN;
+      const res = await login();
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, address: account.address });
+      expect(h.kvDel.mock.calls.map((c) => c[0])).toEqual([NONCE_KEY, sessionKey(SESSION_TOKEN)]);
+      // 新しいセッションは別の token で、消したのは前のものだけ。
+      const newKey = h.kvSet.mock.calls[0][0] as string;
+      expect(newKey).not.toBe(sessionKey(SESSION_TOKEN));
+      expect(res.headers.get('set-cookie')).toContain(`op_sess=${newKey.slice(sessionKey('').length)}`);
+    });
+
+    it('前のセッションを消せなくても (KV 障害)、サインインは成功のまま返し、記録に残す', async () => {
+      h.cookieToken = SESSION_TOKEN;
+      h.kvDel.mockImplementation(async (key: string) =>
+        key === NONCE_KEY ? { ok: true, value: 1 } : { ok: false, reason: 'timeout' });
+      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+      try {
+        const res = await login();
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({ ok: true, address: account.address });
+        expect(res.headers.get('set-cookie')).toContain('op_sess=');
+        expect(h.kvDel).toHaveBeenCalledWith(sessionKey(SESSION_TOKEN));
+        expect(warn).toHaveBeenCalledWith('siwe.verify.previous_session_not_revoked', { reason: 'timeout' });
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('cookie が無ければ、DEL は nonce の消費だけ', async () => {
+      const res = await login();
+      expect(res.status).toBe(200);
+      expect(h.kvDel.mock.calls.map((c) => c[0])).toEqual([NONCE_KEY]);
+    });
+
+    it.each(MALFORMED_TOKENS)('形の合わない cookie %j では DEL しない', async (token) => {
+      h.cookieToken = token;
+      const res = await login();
+      expect(res.status).toBe(200);
+      expect(h.kvDel.mock.calls.map((c) => c[0])).toEqual([NONCE_KEY]);
+    });
+
+    it('サインインに失敗したら (別の鍵の署名)、前のセッションは消さない', async () => {
+      h.cookieToken = SESSION_TOKEN;
+      const res = await login(stranger);
+      expect(res.status).toBe(401);
+      expect(res.headers.has('set-cookie')).toBe(false);
+      expect(h.kvDel).not.toHaveBeenCalledWith(sessionKey(SESSION_TOKEN));
+      expect(h.kvSet).not.toHaveBeenCalled();
+    });
+
+    it('新しいセッションを保存できなければ (503)、前のセッションは消さない', async () => {
+      h.cookieToken = SESSION_TOKEN;
+      h.kvSet.mockResolvedValue({ ok: false, reason: 'timeout' });
+      const error = vi.spyOn(logger, 'error').mockImplementation(() => {});
+      try {
+        const res = await login();
+        expect(res.status).toBe(503);
+        expect(res.headers.has('set-cookie')).toBe(false);
+        expect(h.kvDel).not.toHaveBeenCalledWith(sessionKey(SESSION_TOKEN));
+      } finally {
+        error.mockRestore();
+      }
+    });
+  });
+
   // 第 9 回レビュー C-1: 署名検証の public client が CCIP-Read (EIP-3668) を追うと、7702 委任済み EOA +
   // ERC-8010 形の署名 → viem verifyErc1271 → EOA 自身への eth_call → 委任先の OffchainLookup revert で、
   // revert data の任意の URL へサーバーが fetch する (正しい署名なしで届く SSRF)。verifySiweMessage は

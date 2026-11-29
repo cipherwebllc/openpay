@@ -95,4 +95,37 @@ describe('AdminBillingView', () => {
     ).toBeInTheDocument();
     vi.restoreAllMocks();
   });
+
+  it('同じタブでサインインする人が替わったら、取り直しが返る前に、前の運営者の収益を描かない', async () => {
+    const ADMIN = '0x00000000000000000000000000000000000000A1';
+    const OTHER = '0x00000000000000000000000000000000000000B2';
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify(okBody), { status: 200 }),
+    );
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const ui = () => (
+      <QueryClientProvider client={qc}>
+        <AdminBillingView />
+      </QueryClientProvider>
+    );
+    Object.assign(h.siwe, { sessionAddress: ADMIN });
+    const view = renderWithIntl(ui(), { locale: 'ja' });
+    await screen.findByRole('link', { name: /収益CSVをダウンロード/ });
+    expect(screen.getByText('入金済み')).toBeInTheDocument();
+
+    // 運営者がサインアウトし、別の人がサインインした (同じ QueryClient = 同じタブ)。別の人の取り直しはまだ返らない。
+    fetchSpy.mockReturnValueOnce(new Promise<Response>(() => {}));
+    h.siwe = { ...h.siwe, isSignedIn: false };
+    Object.assign(h.siwe, { sessionAddress: null });
+    view.rerender(ui());
+    h.siwe = { ...h.siwe, isSignedIn: true };
+    Object.assign(h.siwe, { sessionAddress: OTHER });
+    view.rerender(ui());
+
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText('入金済み')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /収益CSVをダウンロード/ })).not.toBeInTheDocument();
+    expect(screen.getByText('収益情報を読み込み中…')).toBeInTheDocument();
+    vi.restoreAllMocks();
+  });
 });

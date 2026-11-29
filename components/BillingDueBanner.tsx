@@ -24,9 +24,9 @@ function formatJpyc(wei: string): string {
 export function BillingDueBanner() {
   const t = useTranslations('UsageFee');
   const locale = useLocale();
-  const { isSignedIn } = useSiweSession();
+  const { isSignedIn, sessionAddress } = useSiweSession();
   const enabled = env.enableUsageFee && isSignedIn;
-  const invoice = useBillingInvoice(enabled);
+  const invoice = useBillingInvoice(enabled, sessionAddress);
 
   const data = invoice.data;
   if (!enabled || !data) return null;

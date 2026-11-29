@@ -53,4 +53,27 @@ describe('useBillingInvoice (実コード)', () => {
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect((result.current.error as Error).message).toBe('billing_disabled');
   });
+
+  it('セッションのアドレスが替わったら、取り直しが返る前に、前の人のインボイスを返さない (戻れば、その人の cache を返す)', async () => {
+    const A = '0x00000000000000000000000000000000000000A1';
+    const B = '0x00000000000000000000000000000000000000B2';
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify(sampleData), { status: 200 }));
+    const { result, rerender } = renderHook(
+      ({ address }: { address: string }) => useBillingInvoice(true, address),
+      { wrapper, initialProps: { address: A } },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data?.due.feeWei).toBe('50');
+
+    // B の取り直しはまだ返らない。
+    fetchSpy.mockReturnValue(new Promise<Response>(() => {}));
+    rerender({ address: B });
+    expect(result.current.data).toBeUndefined();
+    expect(result.current.isLoading).toBe(true);
+
+    rerender({ address: A });
+    expect(result.current.data?.due.feeWei).toBe('50');
+  });
 });

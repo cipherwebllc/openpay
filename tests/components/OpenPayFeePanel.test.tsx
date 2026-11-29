@@ -385,6 +385,43 @@ describe('OpenPayFeePanel', () => {
     expect(fetchSpy.mock.calls.filter((c) => c[0] === '/api/billing/settle').length).toBe(2);
     fetchSpy.mockRestore();
   });
+
+  it('settle 失敗の後にサインインする人が替わったら、前の人の送金の hash で「確認を再試行」を出さない (戻れば出す)', async () => {
+    const A = '0x00000000000000000000000000000000000000A1';
+    const B = '0x00000000000000000000000000000000000000B2';
+    h.pay = {
+      mutateAsync: vi.fn(async () => ({ txHash: '0xabc', success: true, pending: false })),
+      isPending: false,
+      isError: false,
+      error: null,
+      isAttemptInFlight: () => false,
+    };
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ ok: false, error: 'verify_unavailable' }), { status: 503 }),
+    );
+    const { default: userEvent } = await import('@testing-library/user-event');
+    Object.assign(h.siwe, { sessionAddress: A });
+    const view = renderPanel();
+    await userEvent.click(screen.getByRole('button', { name: /100 JPYC を支払う/ }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /確認を再試行/ })).toBeInTheDocument(),
+    );
+
+    // 同じ期間 (2026-07) の請求を持つ別の人がサインインした。
+    h.siwe = { ...h.siwe };
+    Object.assign(h.siwe, { sessionAddress: B });
+    view.rerender();
+    expect(screen.queryByRole('button', { name: /確認を再試行/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /100 JPYC を支払う/ })).toBeInTheDocument();
+
+    // 元の人に戻れば、送金済みの hash での再試行が残っている (もう一度払わせない)。大文字小文字の違いは同じ人。
+    h.siwe = { ...h.siwe };
+    Object.assign(h.siwe, { sessionAddress: A.toLowerCase() });
+    view.rerender();
+    expect(screen.getByRole('button', { name: /確認を再試行/ })).toBeInTheDocument();
+    expect(h.pay.mutateAsync).toHaveBeenCalledTimes(1);
+    fetchSpy.mockRestore();
+  });
 });
 
 // 第 9 回レビュー F-03: 「… に切り替える」が失敗したら (ウォレットでの取り消しを除く)、ボタンの下に知らせ、

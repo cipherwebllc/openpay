@@ -39,11 +39,13 @@ export function AdminBillingView() {
   const t = useTranslations('AdminBilling');
   const locale = useLocale();
   const { isConnected } = useAccount();
-  const { isSignedIn, isSigningIn, mismatch, signIn, signInError } =
+  const { isSignedIn, sessionAddress, isSigningIn, mismatch, signIn, signInError } =
     useSiweSession();
 
   const q = useQuery<RevenueResponse, Error>({
-    queryKey: ['admin-billing-revenue'],
+    // key にセッションのアドレスを入れる。アドレスの無い key だと、運営者がサインアウトした後に同じタブで別の人が
+    // サインインしたとき、取り直しが 403 で返るまで、前の運営者の cache (収益) がそのまま描かれる。
+    queryKey: ['admin-billing-revenue', sessionAddress],
     enabled: isSignedIn,
     retry: false,
     queryFn: async () => {
