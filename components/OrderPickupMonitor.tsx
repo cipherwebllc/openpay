@@ -3,16 +3,13 @@
 // 店頭のお客様向け呼出モニター。受注閲覧トークンまたは受取ウォレットの SIWE で feed を読み、
 // 未配膳注文の 6 桁受付番号だけを「準備中 / 呼出中」に表示する。品目・金額・メモは描画しない。
 
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { useTranslations } from 'next-intl';
 import { env } from '@/lib/env';
 import { useOrderFeed } from '@/hooks/useOrderFeed';
 import { useSiweSession } from '@/hooks/useSiweSession';
-import {
-  clearStoredOrderToken,
-  getStoredOrderToken,
-  setStoredOrderToken,
-} from '@/lib/orderTokenClient';
+import { isInvalidOrderTokenError, useOrderStaffToken } from '@/hooks/useOrderStaffToken';
+import { OrderTokenSwitchCard } from '@/components/OrderTokenSwitchCard';
 import type { StoredOrder } from '@/lib/orderRelay';
 
 const orderReceivedAt = (order: StoredOrder): number =>
@@ -24,27 +21,10 @@ export function OrderPickupMonitor({ initialToken }: { initialToken?: string }) 
   const t = useTranslations('OrderPickupMonitor');
   const tFulfillment = useTranslations('OrderFulfillment');
   const { isSignedIn, sessionAddress, signIn, isSigningIn, signInError } = useSiweSession();
-  const [token, setToken] = useState<string | null>(null);
-
-  // kitchen / hall と同じ受注閲覧トークンを保持し、URL からは取り込み後に除去する。
-  useEffect(() => {
-    if (!env.enableOrderToken) return;
-    if (initialToken) {
-      setStoredOrderToken(initialToken);
-      setToken(initialToken);
-      try {
-        const url = new URL(window.location.href);
-        if (url.searchParams.has('t')) {
-          url.searchParams.delete('t');
-          window.history.replaceState(null, '', url.pathname + url.search + url.hash);
-        }
-      } catch {
-        /* history/URL API 障害をモニター表示へ波及させない。token は state/localStorage で保持済み。 */
-      }
-    } else {
-      setToken(getStoredOrderToken());
-    }
-  }, [initialToken]);
+  // kitchen / hall と同じ受注閲覧トークンを保持し、URL からは取り込み後に除去する。保存済みと違う
+  // 店員用リンクを開いたときは上書きせず、切り替えの確認を待つ (pendingToken)。
+  const { token, pendingToken, switchToPending, keepCurrent, discardInvalidToken } =
+    useOrderStaffToken(initialToken, isSignedIn);
 
   // サインイン済みのオーナーは保存済み token より SIWE を優先し、店舗の取り違えを防ぐ。
   const tokenMode = env.enableOrderToken && Boolean(token) && !isSignedIn;
@@ -56,17 +36,14 @@ export function OrderPickupMonitor({ initialToken }: { initialToken?: string }) 
   );
 
   // rotate/revoke 済み token は保存から破棄してサインイン要求へ戻す。KV 障害では破棄しない。
+  // 切り替えの確認待ちの間に保存済みのトークンが失効と分かったら、確認なしで URL のトークンに切り替える
+  // (確認待ちの間だけは再試行の終わりを待たず、最初の 401 = failureReason で切り替える)。
+  const tokenExpired =
+    (feed.isError && isInvalidOrderTokenError(feed.error)) ||
+    (pendingToken !== null && isInvalidOrderTokenError(feed.failureReason));
   useEffect(() => {
-    if (
-      tokenMode &&
-      feed.isError &&
-      feed.error instanceof Error &&
-      feed.error.message === 'invalid_token'
-    ) {
-      clearStoredOrderToken();
-      setToken(null);
-    }
-  }, [tokenMode, feed.isError, feed.error]);
+    if (tokenMode && tokenExpired) discardInvalidToken();
+  }, [tokenMode, tokenExpired, discardInvalidToken]);
 
   if (!tokenMode && !isSignedIn) {
     return (
@@ -87,7 +64,10 @@ export function OrderPickupMonitor({ initialToken }: { initialToken?: string }) 
     );
   }
 
-  if (feed.isError) {
+  // 確認待ちの間に保存済みのトークンが失効と分かった瞬間は、切り替えが終わるまで読み込みの表示にする。
+  const switchPending = tokenMode && pendingToken !== null;
+
+  if (feed.isError && !(switchPending && tokenExpired)) {
     return (
       <p className="rounded-2xl border border-amber-300 bg-amber-50 px-5 py-4 text-base text-amber-800">
         {tFulfillment('loadError')}
@@ -95,12 +75,18 @@ export function OrderPickupMonitor({ initialToken }: { initialToken?: string }) 
     );
   }
 
-  if (feed.isLoading) {
+  // 保存済みのトークンがまだ有効か (feed を読めるか) を確かめている間は、番号もカードも出さない。
+  if (feed.isLoading || (switchPending && (tokenExpired || feed.data === undefined))) {
     return (
       <p className="py-16 text-center text-base text-slate-500">
         {tFulfillment('loading')}
       </p>
     );
+  }
+
+  // 保存済みと違う店員用リンクを開いた端末: 受付番号の代わりに、切り替えの確認を出す。
+  if (switchPending) {
+    return <OrderTokenSwitchCard size="monitor" onSwitch={switchToPending} onKeep={keepCurrent} />;
   }
 
   const activeOrders = (feed.data ?? []).filter((order) => !order.fulfilled);

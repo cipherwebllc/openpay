@@ -20,9 +20,10 @@ import { useNewOrderFlash } from '@/hooks/useNewOrderFlash';
 import { OrderCard } from '@/components/OrderCard';
 import { isOrderAlertSoundEnabled, setOrderAlertSoundEnabled } from '@/lib/soundPref';
 import { unlockChimeAudio, playNewOrderChime } from '@/lib/successChime';
-import { getStoredOrderToken, setStoredOrderToken, clearStoredOrderToken } from '@/lib/orderTokenClient';
+import { isInvalidOrderTokenError, useOrderStaffToken } from '@/hooks/useOrderStaffToken';
 import { orderDeadlineKey, type StoredOrder, uncookedItemTotals } from '@/lib/orderRelay';
 import { OrderCallSection } from '@/components/OrderCallSection';
+import { OrderTokenSwitchCard } from '@/components/OrderTokenSwitchCard';
 
 // 受注カードのレスポンシブグリッド (active / 折りたたみ done で共有 = 列数を一致させる)。
 const CARD_GRID = 'grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3';
@@ -38,30 +39,10 @@ export function OrderFulfillmentBoard({
   const t = useTranslations('OrderFulfillment');
   const { isSignedIn, sessionAddress, signIn, isSigningIn, signInError } = useSiweSession();
   // 受注閲覧トークン (店員端末・enableOrderToken 時のみ)。?t= を一度開けば localStorage に保持し、
-  // 以降は SIWE 無し (資金鍵不要) で受注を閲覧/操作できる。
-  const [token, setToken] = useState<string | null>(null);
-  useEffect(() => {
-    if (!env.enableOrderToken) return;
-    if (initialToken) {
-      setStoredOrderToken(initialToken);
-      setToken(initialToken);
-      // 取り込んだら URL から ?t= を除去 (履歴/スクショ/肩越しでのトークン露出を減らす)。localStorage に
-      // 保持済みなので再読込・再訪でも機能継続。sandboxed iframe 等で history 不可なら無視 (機能影響なし)。
-      // 取り込んだら URL から ?t= を除去 (履歴/スクショ/肩越しでのトークン露出を減らす)。localStorage に
-      // 保持済みなので再読込・再訪でも機能継続。sandboxed iframe 等で history 不可なら無視 (機能影響なし)。
-      try {
-        const url = new URL(window.location.href);
-        if (url.searchParams.has('t')) {
-          url.searchParams.delete('t');
-          window.history.replaceState(null, '', url.pathname + url.search + url.hash);
-        }
-      } catch {
-        /* history/URL API 不可環境はそのまま (トークンは localStorage で機能継続) */
-      }
-    } else {
-      setToken(getStoredOrderToken());
-    }
-  }, [initialToken]);
+  // 以降は SIWE 無し (資金鍵不要) で受注を閲覧/操作できる。保存済みと違う店員用リンクを開いたときは
+  // 上書きせず、切り替えの確認を待つ (pendingToken・取り込みは hooks/useOrderStaffToken.ts)。
+  const { token, pendingToken, switchToPending, keepCurrent, discardInvalidToken } =
+    useOrderStaffToken(initialToken, isSignedIn);
   // token モード = 店員端末 (未サインイン)。**サインイン済みなら SIWE を優先**: 別店舗の保存トークンが
   // 残っていても、署名済みオーナーは常に自分の受取アドレスの受注を見る (取り違え防止)。
   const tokenMode = env.enableOrderToken && Boolean(token) && !isSignedIn;
@@ -75,19 +56,18 @@ export function OrderFulfillmentBoard({
   );
   // 失効トークン (rotate/revoke 済み) は feed が 401 invalid_token を返す → 保存を破棄し token モードを
   // 抜ける (サインイン要求へ)。失効リンクで 401 を繰り返さない。KV 障害 (503) では消さない (再試行で復帰)。
+  // 切り替えの確認待ちの間に保存済みのトークンが失効と分かったら、確認なしで URL のトークンに切り替える
+  // (店員用リンクを再発行したお店が新しいリンクを開いたとき、無効なトークンを残させない)。確認待ちの
+  // 間だけは react-query の再試行 (数秒) の終わりを待たず、最初の 401 (failureReason) で切り替える。
+  const tokenExpired =
+    (feed.isError && isInvalidOrderTokenError(feed.error)) ||
+    (callFeed.calls.isError && isInvalidOrderTokenError(callFeed.calls.error)) ||
+    (pendingToken !== null &&
+      (isInvalidOrderTokenError(feed.failureReason) ||
+        isInvalidOrderTokenError(callFeed.calls.failureReason)));
   useEffect(() => {
-    if (!tokenMode) return;
-    const feedExpired =
-      feed.isError && feed.error instanceof Error && feed.error.message === 'invalid_token';
-    const callsExpired =
-      callFeed.calls.isError &&
-      callFeed.calls.error instanceof Error &&
-      callFeed.calls.error.message === 'invalid_token';
-    if (feedExpired || callsExpired) {
-      clearStoredOrderToken();
-      setToken(null);
-    }
-  }, [tokenMode, feed.isError, feed.error, callFeed.calls.isError, callFeed.calls.error]);
+    if (tokenMode && tokenExpired) discardInvalidToken();
+  }, [tokenMode, tokenExpired, discardInvalidToken]);
   // テーブル訂正 (setTable op)。編集中の注文 txHash + 入力ドラフト。
   const [editTx, setEditTx] = useState<string | null>(null);
   const [tableDraft, setTableDraft] = useState('');
@@ -273,6 +253,22 @@ export function OrderFulfillmentBoard({
         {signInError && <p className="mt-2 text-xs text-red-600">{t('signInError')}</p>}
       </div>
     );
+  }
+
+  // 保存済みと違う店員用リンクを開いた店員端末: 受注の一覧の代わりに、切り替えの確認を出す。
+  // 保存済みのトークンがまだ有効か (feed を読めるか) を確かめている間は、一覧もカードも出さない。
+  if (tokenMode && pendingToken !== null) {
+    if (feed.isError && !tokenExpired) {
+      return (
+        <p className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          {t('loadError')}
+        </p>
+      );
+    }
+    if (tokenExpired || feed.data === undefined) {
+      return <p className="text-center text-sm text-slate-500">{t('loading')}</p>;
+    }
+    return <OrderTokenSwitchCard size="board" onSwitch={switchToPending} onKeep={keepCurrent} />;
   }
 
   return (

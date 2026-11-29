@@ -842,6 +842,8 @@
     "errorAmountPrecision": "Amount can have at most {decimals} decimal places. Trim the digits so the displayed amount matches what is actually sent.",
     "successTitle": "Thank you for your support!",
     "successTx": "Transaction",
+    "receiptUnknownTitle": "Your transfer was sent, but we couldn't confirm the result yet",
+    "receiptUnknownBody": "Please don't send it again. Check the result on the explorer using the link below.",
     "viewOnExplorer": "View on explorer",
     "poweredBy": "Powered by",
     "urlInvalidTitle": "Invalid URL"
@@ -3359,7 +3361,10 @@
     "tableLabel": "Table number",
     "tableSave": "Save",
     "tableEdit": "Edit",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "tokenSwitchPrompt": "This device already has a different staff link saved. Switch to the shop of the link you just opened?",
+    "tokenSwitchConfirm": "Switch",
+    "tokenSwitchKeep": "Keep the current shop"
   },
   "OrderPickupMonitor": {
     "title": "Pickup monitor",

@@ -842,6 +842,8 @@
     "errorAmountPrecision": "金額の小数点以下は最大 {decimals} 桁までです。表示額と実際の送金額がずれないよう、桁を減らしてください。",
     "successTitle": "応援ありがとうございます！",
     "successTx": "トランザクション",
+    "receiptUnknownTitle": "送金は送信済みです。結果をまだ確認できていません",
+    "receiptUnknownBody": "もう一度送らないでください。下のリンクからエクスプローラで結果を確かめてください。",
     "viewOnExplorer": "エクスプローラで確認",
     "poweredBy": "Powered by",
     "urlInvalidTitle": "URL が不正です"
@@ -3359,7 +3361,10 @@
     "tableLabel": "テーブル番号",
     "tableSave": "保存",
     "tableEdit": "訂正",
-    "cancel": "キャンセル"
+    "cancel": "キャンセル",
+    "tokenSwitchPrompt": "この端末には、別の店員用リンクが保存されています。いま開いたリンクのお店に切り替えますか？",
+    "tokenSwitchConfirm": "切り替える",
+    "tokenSwitchKeep": "いまのお店のまま使う"
   },
   "OrderPickupMonitor": {
     "title": "呼出モニター",

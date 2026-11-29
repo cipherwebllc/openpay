@@ -127,6 +127,10 @@ export function NativeTipForm({ params }: { params: NativeTipParams }) {
   const confirmed = receipt.isSuccess && receipt.data?.status === 'success';
   const reverted = receipt.data?.status === 'reverted';
   const isMining = !!txHash && receipt.isLoading;
+  // 送金は送信済み (txHash あり) だが、receipt の取得 (RPC) が失敗して結果が分からない状態。成功とも
+  // 失敗とも言えないので、再送はさせず (canSubmit は txHash で無効のまま)、エクスプローラで確かめて
+  // もらう。receipt が後から取れたら isError が解け、既存の成功 / revert の表示に切り替わる。
+  const receiptUnknown = !!txHash && receipt.isError && receipt.data === undefined;
 
   // 送信中・確定済 (成功) は再送金を禁止し二重チップを防ぐ。ただし revert (チェーン上で失敗)
   // 後は再送を許す: txHash が残るが結果は失敗なので、リロードせずに金額調整→再試行できる。
@@ -371,6 +375,29 @@ export function NativeTipForm({ params }: { params: NativeTipParams }) {
               target="_blank"
               rel="noreferrer noopener"
               className="mt-2 inline-block underline hover:text-emerald-900"
+            >
+              {t('viewOnExplorer')} ↗
+            </a>
+          )}
+        </div>
+      )}
+
+      {receiptUnknown && txHash && (
+        <div
+          role="alert"
+          className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800"
+        >
+          <p className="font-semibold">{t('receiptUnknownTitle')}</p>
+          <p className="mt-1">{t('receiptUnknownBody')}</p>
+          <dl className="mt-3 space-y-1">
+            <ResultRow label={t('successTx')} value={txHash} copyable />
+          </dl>
+          {explorerTxUrl && (
+            <a
+              href={explorerTxUrl}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="mt-2 inline-block underline hover:text-amber-900"
             >
               {t('viewOnExplorer')} ↗
             </a>
