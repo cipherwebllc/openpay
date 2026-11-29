@@ -1,6 +1,9 @@
-// useSiweSession の signInCheck (isSignedIn の判定がどこまで決まったか) を検証する。
+// useSiweSession の signInCheck / signInLastKnown (isSignedIn の判定がどこまで決まったか) を検証する。
 // isSignedIn は /me の取得とウォレットの復元が終わるまで false なので、false だけでは「未サインイン」と
 // 「まだ決まっていない」を区別できない。店員用リンクのトークンは、未サインインが確定するまで保存しない。
+//  - signInCheck: いまの取得まで含めた判定 (保存の判定)。cache に前の結果があっても、/me を取得中は
+//    resolving、最後の取得が失敗なら failed。
+//  - signInLastKnown: 最後に取れた /me (cache) で見た判定 (表示用)。取り直しの間も前の結果のまま。
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -24,13 +27,31 @@ function jsonResponse(ok: boolean, body: unknown, status: number): Response {
   return { ok, status, json: async () => body } as Response;
 }
 
-function render() {
+// cached: 前に取れた /me の結果 (60 秒より古い = マウントで取り直される)。
+function render(cached?: { address: string | null }) {
   const client = new QueryClient({ defaultOptions: { queries: { gcTime: 0, retryDelay: 0 } } });
+  if (cached) {
+    client.setQueryData(
+      ['siwe', 'me'],
+      { address: cached.address, imageUpload: false, imageUploadSignIn: false, imageUploadOpen: false },
+      { updatedAt: Date.now() - 120_000 },
+    );
+  }
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
   Wrapper.displayName = 'SignInCheckTestWrapper';
-  return renderHook(() => useSiweSession(), { wrapper: Wrapper });
+  // 描画ごとの (signInCheck, isSignedIn)。「一度も〜にならない」を確かめるために全部の描画を残す。
+  const renders: Array<[string, boolean]> = [];
+  const view = renderHook(
+    () => {
+      const session = useSiweSession();
+      renders.push([session.signInCheck, session.isSignedIn]);
+      return session;
+    },
+    { wrapper: Wrapper },
+  );
+  return { ...view, renders };
 }
 
 describe('useSiweSession: signInCheck', () => {
@@ -53,10 +74,59 @@ describe('useSiweSession: signInCheck', () => {
     const { result } = render();
     expect(result.current.isSignedIn).toBe(false);
     expect(result.current.signInCheck).toBe('resolving');
+    expect(result.current.signInLastKnown).toBe('resolving');
 
     resolveMe(jsonResponse(true, { ok: true, address: null }, 200));
     await waitFor(() => expect(result.current.signInCheck).toBe('settled'));
+    expect(result.current.signInLastKnown).toBe('settled');
     expect(result.current.isSignedIn).toBe(false);
+  });
+
+  // cache に前回の「セッションなし」がある状態での /me の取り直し。
+  describe('cache はセッションなし + /me を取り直す', () => {
+    function pendingMe() {
+      let resolveMe: (response: Response) => void = () => {};
+      fetchSpy.mockReturnValueOnce(new Promise<Response>((resolve) => (resolveMe = resolve)));
+      return (response: Response) => resolveMe(response);
+    }
+
+    it('取り直しの間: signInCheck は resolving (cache を信じない)・signInLastKnown は settled のまま', async () => {
+      const resolveMe = pendingMe();
+      const { result } = render({ address: null });
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+      expect(result.current.signInCheck).toBe('resolving');
+      expect(result.current.signInLastKnown).toBe('settled');
+      expect(result.current.isSignedIn).toBe(false);
+
+      resolveMe(jsonResponse(true, { ok: true, address: null }, 200));
+      await waitFor(() => expect(result.current.signInCheck).toBe('settled'));
+      expect(result.current.isSignedIn).toBe(false);
+    });
+
+    it('取り直しが接続中のウォレットのアドレスを返す: 途中で settled にならず、サインイン済みで決まる', async () => {
+      wallet.status = 'connected';
+      wallet.address = OWNER;
+      const resolveMe = pendingMe();
+      const { result, renders } = render({ address: null });
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+      expect(result.current.signInCheck).toBe('resolving');
+
+      resolveMe(jsonResponse(true, { ok: true, address: OWNER }, 200));
+      await waitFor(() => expect(result.current.isSignedIn).toBe(true));
+      expect(result.current.signInCheck).toBe('settled');
+      // 「未サインインが確定」(settled かつ !isSignedIn) の描画が一度も無い。
+      expect(renders.filter(([check, signedIn]) => check === 'settled' && !signedIn)).toEqual([]);
+    });
+
+    it('取り直しが 503: signInCheck は failed (cache があっても)・signInLastKnown は settled のまま', async () => {
+      fetchSpy.mockResolvedValue(
+        jsonResponse(false, { ok: false, error: 'session_storage_unavailable' }, 503),
+      );
+      const { result } = render({ address: null });
+      await waitFor(() => expect(result.current.signInCheck).toBe('failed'));
+      expect(result.current.signInLastKnown).toBe('settled');
+      expect(result.current.isSignedIn).toBe(false);
+    });
   });
 
   it('セッションなし: ウォレットの復元の途中でも settled (未サインインで決まり・待つのは /me の 1 往復だけ)', async () => {
@@ -113,6 +183,7 @@ describe('useSiweSession: signInCheck', () => {
     );
     const { result } = render();
     await waitFor(() => expect(result.current.signInCheck).toBe('failed'));
+    expect(result.current.signInLastKnown).toBe('failed');
     expect(result.current.isSignedIn).toBe(false);
   });
 });

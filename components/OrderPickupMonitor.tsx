@@ -20,17 +20,37 @@ const orderReadyAt = (order: StoredOrder): number =>
 export function OrderPickupMonitor({ initialToken }: { initialToken?: string }) {
   const t = useTranslations('OrderPickupMonitor');
   const tFulfillment = useTranslations('OrderFulfillment');
-  const { isSignedIn, sessionAddress, signIn, isSigningIn, signInError, signInCheck } =
-    useSiweSession();
-  // 未サインインが確定しているか。isSignedIn は /me の取得とウォレットの復元が終わるまで false なので、
-  // 判定が決まる途中 ('resolving') と /me を取れなかったとき ('failed') は確定に数えない。
+  const {
+    isSignedIn,
+    sessionAddress,
+    signIn,
+    isSigningIn,
+    signInError,
+    signInCheck,
+    signInLastKnown,
+    refreshSession,
+  } = useSiweSession();
+  // 未サインインが確定しているか (URL のトークンを保存してよいか)。isSignedIn は /me の取得とウォレットの
+  // 復元が終わるまで false なので、決まる途中 ('resolving') と /me を取れなかったとき ('failed') は確定に
+  // 数えない。signInCheck は /me の取り直しの間と取り直しの失敗も数える (前回の「セッションなし」の cache で
+  // 保存しない)。
   const signedOutConfirmed =
     !isSignedIn && signInCheck !== 'resolving' && signInCheck !== 'failed';
+  // 画面の表示用: 最後に取れた /me で見た未サインイン。/me を取り直すたびに表示中のカードを消さないよう、
+  // 表示には signInCheck を使わない (取り直しの間に止まるのは保存だけ)。
+  const signedOutShown =
+    !isSignedIn && signInLastKnown !== 'resolving' && signInLastKnown !== 'failed';
   // kitchen / hall と同じ受注閲覧トークンを保持し、URL からは取り込み後に除去する。URL のトークンを保存
   // するのは未サインインが確定している間だけで、保存済みと違うときは上書きせず切り替えの確認を待つ
   // (pendingToken = まだ保存していない URL のトークン)。
   const { token, pendingToken, switchToPending, keepCurrent, discardInvalidToken } =
-    useOrderStaffToken(initialToken, signedOutConfirmed);
+    useOrderStaffToken(initialToken, signedOutConfirmed, isSignedIn);
+  // 「切り替える」。未サインインが確定していない間に押されたら hook は保存せずに覚えておき、確定したら
+  // 切り替える。/me の最後の取得が失敗のままだと確定しないので、そのときは取り直す。
+  const onSwitchShop = () => {
+    switchToPending();
+    if (signInCheck === 'failed') void refreshSession();
+  };
 
   // サインイン済みのオーナーは保存済み token より SIWE を優先し、店舗の取り違えを防ぐ。
   // サインイン中は URL のトークンを保存せず保留のまま持つ (確認のカードも出さない)。同じ画面で
@@ -53,14 +73,15 @@ export function OrderPickupMonitor({ initialToken }: { initialToken?: string }) 
     if (tokenMode && tokenExpired) discardInvalidToken();
   }, [tokenMode, tokenExpired, discardInvalidToken]);
 
-  // 店員用リンクを保留している間 (未サインインの確定を待つ・確定してから取り込むまで) は、サインインの
-  // 案内も番号もカードも出さず、既存の読み込みの表示にする。/me を取れなかったとき ('failed') は待っても
+  // 店員用リンクを保留していて、まだ何も出せない間は、サインインの案内も番号もカードも出さず、既存の
+  // 読み込みの表示にする: (1) サインインの判定が一度も決まっていない (2) 保存済みのトークンが無く、
+  // 未サインインの確定 (/me の取り直しを含む) を待っている。/me を取れなかったとき ('failed') は待っても
   // 決まらないので、ここで止めず下の今までどおりの表示へ進む (リンクは保存しない)。
   if (
     pendingToken !== null &&
     !isSignedIn &&
-    signInCheck !== 'failed' &&
-    (signInCheck === 'resolving' || !tokenMode)
+    (signInLastKnown === 'resolving' ||
+      (!tokenMode && signInCheck !== 'failed' && signInLastKnown !== 'failed'))
   ) {
     return (
       <p className="py-16 text-center text-base text-slate-500">
@@ -89,7 +110,7 @@ export function OrderPickupMonitor({ initialToken }: { initialToken?: string }) 
   }
 
   // 確認待ちの間に保存済みのトークンが失効と分かった瞬間は、切り替えが終わるまで読み込みの表示にする。
-  const switchPending = tokenMode && pendingToken !== null && signedOutConfirmed;
+  const switchPending = tokenMode && pendingToken !== null && signedOutShown;
 
   if (feed.isError && !(switchPending && tokenExpired)) {
     return (
@@ -110,7 +131,7 @@ export function OrderPickupMonitor({ initialToken }: { initialToken?: string }) 
 
   // 保存済みと違う店員用リンクを開いた端末: 受付番号の代わりに、切り替えの確認を出す。
   if (switchPending) {
-    return <OrderTokenSwitchCard size="monitor" onSwitch={switchToPending} onKeep={keepCurrent} />;
+    return <OrderTokenSwitchCard size="monitor" onSwitch={onSwitchShop} onKeep={keepCurrent} />;
   }
 
   const activeOrders = (feed.data ?? []).filter((order) => !order.fulfilled);

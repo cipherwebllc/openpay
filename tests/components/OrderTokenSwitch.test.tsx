@@ -39,13 +39,19 @@ const siwe = vi.hoisted(() => ({
   isSignedIn: false,
   sessionAddress: null as string | null,
   // サインインの判定がどこまで決まったか (resolving = /me の取得やウォレットの復元の途中・failed = /me を取れない)。
+  // いまの取得まで含めた判定 (/me の取り直しの間は resolving・取り直しの失敗は failed)。保存の判定に使う。
   signInCheck: 'settled' as 'resolving' | 'failed' | 'settled',
+  // 最後に取れた /me (cache) で見た判定。表示に使う。undefined なら signInCheck と同じ (= cache なしの初回)。
+  signInLastKnown: undefined as 'resolving' | 'failed' | 'settled' | undefined,
+  refreshSession: vi.fn(),
 }));
 vi.mock('@/hooks/useSiweSession', () => ({
   useSiweSession: () => ({
     isSignedIn: siwe.isSignedIn,
     sessionAddress: siwe.sessionAddress,
     signInCheck: siwe.signInCheck,
+    signInLastKnown: siwe.signInLastKnown ?? siwe.signInCheck,
+    refreshSession: siwe.refreshSession,
     signIn: vi.fn(),
     isSigningIn: false,
     signInError: null,
@@ -169,6 +175,8 @@ beforeEach(() => {
   siwe.isSignedIn = false;
   siwe.sessionAddress = null;
   siwe.signInCheck = 'settled';
+  siwe.signInLastKnown = undefined;
+  siwe.refreshSession.mockClear();
   feedHold.tokens = new Set();
   feedHold.byToken = {
     [STORED]: { data: [STORED_ORDER] },
@@ -314,11 +322,22 @@ describe.each(SCREENS)('店員用リンクの切り替えの確認: $name', ({ p
     siwe.isSignedIn = true;
     siwe.sessionAddress = '0x52d4901142e2B5680027da5EB47C86CB02a3cA81';
     siwe.signInCheck = 'settled';
+    siwe.signInLastKnown = undefined;
   };
   const signOut = () => {
     siwe.isSignedIn = false;
     siwe.sessionAddress = null;
     siwe.signInCheck = 'settled';
+    siwe.signInLastKnown = undefined;
+  };
+  // 前回の「セッションなし」が cache にある状態で、/me を取り直している / 取り直しが失敗した。
+  const refetchingMe = () => {
+    siwe.signInLastKnown = 'settled';
+    siwe.signInCheck = 'resolving';
+  };
+  const refetchOfMeFailed = () => {
+    siwe.signInLastKnown = 'settled';
+    siwe.signInCheck = 'failed';
   };
 
   it('サインイン済み + 保存済みと違うトークン: 確認を出さず SIWE で読み、保存は変えない', () => {
@@ -554,6 +573,180 @@ describe.each(SCREENS)('店員用リンクの切り替えの確認: $name', ({ p
     render(LINK);
     expect(card()).toBeNull();
     expect(tokenHold.stored).toBe(STORED);
+    expect(screen.getByRole('button', { name: 'サインイン' })).toBeInTheDocument();
+  });
+
+  // /me は取り直されることがある。cache に前回の「セッションなし」があっても、取り直しの間と取り直しの
+  // 失敗の後は、その cache を根拠に保存しない (取り直しがサインイン済みを返すかもしれない)。
+  it('cache はセッションなし + /me を取り直し中: 保存しない → サインイン済みと決まったら保存しないまま', () => {
+    refetchingMe();
+    openLink(LINK);
+    const view = render(LINK);
+    expect(tokenHold.stored).toBeNull();
+    expect(feedHold.tokens.has(LINK)).toBe(false);
+    expect(screen.getByText('読み込み中…')).toBeInTheDocument();
+    expect(window.location.search).toBe('');
+
+    signIn(); // 取り直しが、接続中のウォレットのアドレスを返した
+    view.rerender(element(LINK));
+    expect(tokenHold.stored).toBeNull();
+    expect(feedHold.tokens.has(LINK)).toBe(false);
+    expect(shown(OWNER_ORDER)).toBe(true);
+  });
+
+  it('cache はセッションなし + /me を取り直し中: 保存しない → 取り直しもセッションなしなら保存する', () => {
+    refetchingMe();
+    openLink(LINK);
+    const view = render(LINK);
+    expect(tokenHold.stored).toBeNull();
+
+    signOut(); // 取り直しが null を返した (未サインインが確定)
+    view.rerender(element(LINK));
+    expect(tokenHold.stored).toBe(LINK);
+    expect(shown(LINK_ORDER)).toBe(true);
+  });
+
+  it('cache はセッションなし + /me の取り直しが失敗 (503): 保存せず、サインインを促す', () => {
+    refetchingMe();
+    openLink(LINK);
+    const view = render(LINK);
+
+    refetchOfMeFailed();
+    view.rerender(element(LINK));
+    expect(tokenHold.stored).toBeNull();
+    expect(feedHold.tokens.has(LINK)).toBe(false);
+    expect(screen.getByRole('button', { name: 'サインイン' })).toBeInTheDocument();
+  });
+
+  it('cache はセッションなし + /me を取り直し中に保存済みの 401: URL のトークンで上書きしない → 確定したら切り替わる', () => {
+    refetchingMe();
+    tokenHold.stored = STORED;
+    feedHold.byToken[STORED] = { isError: true, error: invalidToken() };
+    openLink(LINK);
+    const view = render(LINK);
+    expect(tokenHold.stored).not.toBe(LINK);
+    expect(feedHold.tokens.has(LINK)).toBe(false);
+
+    signOut();
+    view.rerender(element(LINK));
+    expect(tokenHold.stored).toBe(LINK);
+    expect(shown(LINK_ORDER)).toBe(true);
+  });
+
+  // 取り直しの間に止まるのは保存だけ。表示中のカード・一覧は消さない (ちらつかせない)。
+  it('カードの表示中に /me を取り直し → 取り直しが失敗: カードは出たまま (読み込みの表示に替わらない)', () => {
+    tokenHold.stored = STORED;
+    openLink(LINK);
+    const view = render(LINK);
+    expect(card()).not.toBeNull();
+
+    refetchingMe();
+    view.rerender(element(LINK));
+    expect(card()).not.toBeNull();
+    expect(screen.queryByText('読み込み中…')).toBeNull();
+
+    refetchOfMeFailed();
+    view.rerender(element(LINK));
+    expect(card()).not.toBeNull();
+    expect(screen.queryByText('読み込み中…')).toBeNull();
+    expect(tokenHold.stored).toBe(STORED);
+  });
+
+  it('一覧の表示中に /me を取り直し → 取り直しが失敗: 一覧は出たまま', () => {
+    tokenHold.stored = STORED;
+    window.history.replaceState(null, '', path);
+    const view = render();
+    expect(shown(STORED_ORDER)).toBe(true);
+
+    refetchingMe();
+    view.rerender(element());
+    expect(shown(STORED_ORDER)).toBe(true);
+    expect(screen.queryByText('読み込み中…')).toBeNull();
+
+    refetchOfMeFailed();
+    view.rerender(element());
+    expect(shown(STORED_ORDER)).toBe(true);
+    expect(tokenHold.stored).toBe(STORED);
+  });
+
+  it('/me の取り直しの間に「切り替える」: その場では保存せず、未サインインが確定したら切り替わる', () => {
+    tokenHold.stored = STORED;
+    openLink(LINK);
+    const view = render(LINK);
+    refetchingMe();
+    view.rerender(element(LINK));
+
+    fireEvent.click(screen.getByRole('button', { name: '切り替える' }));
+    expect(tokenHold.stored).toBe(STORED); // 確定するまで保存しない
+    expect(feedHold.tokens.has(LINK)).toBe(false);
+    expect(siwe.refreshSession).not.toHaveBeenCalled(); // 取得中は重ねて取り直さない
+
+    signOut();
+    view.rerender(element(LINK));
+    expect(tokenHold.stored).toBe(LINK);
+    expect(shown(LINK_ORDER)).toBe(true);
+    expect(card()).toBeNull();
+  });
+
+  it('/me の取り直しの間に「切り替える」→ サインイン済みと決まった: 保存しない。サインアウト後は確認を出し直す', () => {
+    tokenHold.stored = STORED;
+    openLink(LINK);
+    const view = render(LINK);
+    refetchingMe();
+    view.rerender(element(LINK));
+    fireEvent.click(screen.getByRole('button', { name: '切り替える' }));
+
+    signIn();
+    view.rerender(element(LINK));
+    expect(tokenHold.stored).toBe(STORED);
+    expect(shown(OWNER_ORDER)).toBe(true);
+
+    signOut();
+    view.rerender(element(LINK));
+    expect(tokenHold.stored).toBe(STORED); // 前に押した「切り替える」で黙って切り替えない
+    expect(card()).not.toBeNull();
+    expect(feedHold.tokens.has(LINK)).toBe(false);
+  });
+
+  it('/me の取り直しの間に「切り替える」→「いまのお店のまま使う」: 確定しても切り替えない', () => {
+    tokenHold.stored = STORED;
+    openLink(LINK);
+    const view = render(LINK);
+    refetchingMe();
+    view.rerender(element(LINK));
+    fireEvent.click(screen.getByRole('button', { name: '切り替える' }));
+    fireEvent.click(screen.getByRole('button', { name: 'いまのお店のまま使う' }));
+
+    signOut();
+    view.rerender(element(LINK));
+    expect(tokenHold.stored).toBe(STORED);
+    expect(card()).toBeNull();
+    expect(shown(STORED_ORDER)).toBe(true);
+  });
+
+  it('/me の取り直しが失敗した後に「切り替える」: 保存せず /me を取り直す → 確定したら切り替わる', () => {
+    tokenHold.stored = STORED;
+    openLink(LINK);
+    const view = render(LINK);
+    refetchOfMeFailed();
+    view.rerender(element(LINK));
+
+    fireEvent.click(screen.getByRole('button', { name: '切り替える' }));
+    expect(tokenHold.stored).toBe(STORED);
+    expect(siwe.refreshSession).toHaveBeenCalledOnce();
+
+    signOut();
+    view.rerender(element(LINK));
+    expect(tokenHold.stored).toBe(LINK);
+    expect(shown(LINK_ORDER)).toBe(true);
+  });
+
+  it('リンクなしの再訪 + 形の合わない保存値: feed に渡さずに破棄し、サインインを促す', () => {
+    tokenHold.stored = 'not a token\n';
+    window.history.replaceState(null, '', path);
+    render();
+    expect(feedHold.tokens.size).toBe(0);
+    expect(tokenHold.stored).toBeNull();
     expect(screen.getByRole('button', { name: 'サインイン' })).toBeInTheDocument();
   });
 

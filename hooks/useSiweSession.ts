@@ -122,29 +122,37 @@ export function useSiweSession() {
 
   // サインインの判定 (isSignedIn) がどこまで決まったか。isSignedIn は /me の取得とウォレットの復元が
   // 終わるまで false なので、false だけでは「未サインイン」と「まだ決まっていない」を区別できない。
-  //  - resolving: /me をまだ取れていない、またはセッションはあるがウォレットの接続 / 復元の途中
-  //    (復元が終わると isSignedIn が true になりうる)。
-  //  - failed: /me を取れなかった (セッションの有無が分からない)。
+  //  - resolving: 決まる途中。  - failed: /me を取れなかった (セッションの有無が分からない)。
   //  - settled: 決まった。セッションが無ければウォレットの状態によらず未サインインで決まり。
+  // 2 つの見方を返す:
+  //  - signInLastKnown: 最後に取れた /me (cache) で見た判定。/me を取り直している間・取り直しに失敗した
+  //    後も、前に取れた結果があればそれで決まりとする。画面の表示に使う (取り直しのたびに表示を変えない)。
+  //  - signInCheck: いまの取得まで含めた判定。cache に前の結果があっても、/me を取得中なら resolving、
+  //    最後の取得が失敗なら failed。前回の「セッションなし」の cache を信じてはいけない処理
+  //    (店員用リンクのトークンの保存) の判定に使う。
   const walletRestoring = accountStatus === 'connecting' || accountStatus === 'reconnecting';
-  const signInCheck: 'resolving' | 'failed' | 'settled' =
+  type SignInCheck = 'resolving' | 'failed' | 'settled';
+  const signInLastKnown: SignInCheck =
     me.data === undefined
       ? me.isError
         ? 'failed'
         : 'resolving'
       : sessionAddress && !sameAddress && walletRestoring
-        ? 'resolving'
+        ? 'resolving' // セッションはあるがウォレットの接続 / 復元の途中 (終わると isSignedIn が true になりうる)
         : 'settled';
+  const signInCheck: SignInCheck = me.isFetching ? 'resolving' : me.isError ? 'failed' : signInLastKnown;
 
   return {
     sessionAddress,
     /** セッションが現在接続中の wallet と一致してログイン済か。 */
     isSignedIn: sameAddress,
     /**
-     * isSignedIn の判定がどこまで決まったか (上のコメント)。「未サインインが確定」= !isSignedIn かつ 'settled'。
-     * サインイン中かもしれない間にしてはいけない処理 (店員用リンクのトークンの保存) の待ちに使う。
+     * isSignedIn の判定がどこまで決まったか・いまの取得まで含めた見方 (上のコメント)。「未サインインが確定」=
+     * !isSignedIn かつ 'settled'。サインイン中かもしれない間にしてはいけない処理の判定に使う。
      */
     signInCheck,
+    /** 同じ判定の、最後に取れた /me で見た見方 (上のコメント)。画面の表示に使う。 */
+    signInLastKnown,
     /**
      * サインイン済みの本人が画像のアップロード・一覧・削除を使えるか (/me の imageUpload)。今の取得が成功していて、
      * セッションが接続中の wallet と一致しているときだけ true (取り直しの失敗中・別の wallet に切り替えた後は、前の true を使わない)。

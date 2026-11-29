@@ -37,18 +37,38 @@ export function OrderFulfillmentBoard({
   initialToken?: string;
 }) {
   const t = useTranslations('OrderFulfillment');
-  const { isSignedIn, sessionAddress, signIn, isSigningIn, signInError, signInCheck } =
-    useSiweSession();
-  // 未サインインが確定しているか。isSignedIn は /me の取得とウォレットの復元が終わるまで false なので、
-  // 判定が決まる途中 ('resolving') と /me を取れなかったとき ('failed') は確定に数えない。
+  const {
+    isSignedIn,
+    sessionAddress,
+    signIn,
+    isSigningIn,
+    signInError,
+    signInCheck,
+    signInLastKnown,
+    refreshSession,
+  } = useSiweSession();
+  // 未サインインが確定しているか (URL のトークンを保存してよいか)。isSignedIn は /me の取得とウォレットの
+  // 復元が終わるまで false なので、決まる途中 ('resolving') と /me を取れなかったとき ('failed') は確定に
+  // 数えない。signInCheck は /me の取り直しの間と取り直しの失敗も数える (前回の「セッションなし」の cache で
+  // 保存しない)。
   const signedOutConfirmed =
     !isSignedIn && signInCheck !== 'resolving' && signInCheck !== 'failed';
+  // 画面の表示用: 最後に取れた /me で見た未サインイン。/me を取り直すたびに表示中のカードを消さないよう、
+  // 表示には signInCheck を使わない (取り直しの間に止まるのは保存だけ)。
+  const signedOutShown =
+    !isSignedIn && signInLastKnown !== 'resolving' && signInLastKnown !== 'failed';
   // 受注閲覧トークン (店員端末・enableOrderToken 時のみ)。?t= を一度開けば localStorage に保持し、
   // 以降は SIWE 無し (資金鍵不要) で受注を閲覧/操作できる。URL のトークンを保存するのは未サインインが
   // 確定している間だけで、保存済みと違うときは上書きせず切り替えの確認を待つ
   // (pendingToken = まだ保存していない URL のトークン・取り込みは hooks/useOrderStaffToken.ts)。
   const { token, pendingToken, switchToPending, keepCurrent, discardInvalidToken } =
-    useOrderStaffToken(initialToken, signedOutConfirmed);
+    useOrderStaffToken(initialToken, signedOutConfirmed, isSignedIn);
+  // 「切り替える」。未サインインが確定していない間に押されたら hook は保存せずに覚えておき、確定したら
+  // 切り替える。/me の最後の取得が失敗のままだと確定しないので、そのときは取り直す。
+  const onSwitchShop = () => {
+    switchToPending();
+    if (signInCheck === 'failed') void refreshSession();
+  };
   // token モード = 店員端末 (未サインイン)。**サインイン済みなら SIWE を優先**: 別店舗の保存トークンが
   // 残っていても、署名済みオーナーは常に自分の受取アドレスの受注を見る (取り違え防止)。
   // サインイン中は URL のトークンを保存せず保留のまま持つ (確認のカードも出さない)。同じ画面で
@@ -245,14 +265,15 @@ export function OrderFulfillmentBoard({
     );
   };
 
-  // 店員用リンクを保留している間 (未サインインの確定を待つ・確定してから取り込むまで) は、サインインの
-  // 案内も一覧もカードも出さず、既存の読み込みの表示にする。/me を取れなかったとき ('failed') は待っても
+  // 店員用リンクを保留していて、まだ何も出せない間は、サインインの案内も一覧もカードも出さず、既存の
+  // 読み込みの表示にする: (1) サインインの判定が一度も決まっていない (2) 保存済みのトークンが無く、
+  // 未サインインの確定 (/me の取り直しを含む) を待っている。/me を取れなかったとき ('failed') は待っても
   // 決まらないので、ここで止めず下の今までどおりの表示へ進む (リンクは保存しない)。
   if (
     pendingToken !== null &&
     !isSignedIn &&
-    signInCheck !== 'failed' &&
-    (signInCheck === 'resolving' || !tokenMode)
+    (signInLastKnown === 'resolving' ||
+      (!tokenMode && signInCheck !== 'failed' && signInLastKnown !== 'failed'))
   ) {
     return <p className="text-center text-sm text-slate-500">{t('loading')}</p>;
   }
@@ -277,7 +298,7 @@ export function OrderFulfillmentBoard({
 
   // 保存済みと違う店員用リンクを開いた店員端末: 受注の一覧の代わりに、切り替えの確認を出す。
   // 保存済みのトークンがまだ有効か (feed を読めるか) を確かめている間は、一覧もカードも出さない。
-  if (tokenMode && pendingToken !== null && signedOutConfirmed) {
+  if (tokenMode && pendingToken !== null && signedOutShown) {
     if (feed.isError && !tokenExpired) {
       return (
         <p className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
@@ -288,7 +309,7 @@ export function OrderFulfillmentBoard({
     if (tokenExpired || feed.data === undefined) {
       return <p className="text-center text-sm text-slate-500">{t('loading')}</p>;
     }
-    return <OrderTokenSwitchCard size="board" onSwitch={switchToPending} onKeep={keepCurrent} />;
+    return <OrderTokenSwitchCard size="board" onSwitch={onSwitchShop} onKeep={keepCurrent} />;
   }
 
   return (

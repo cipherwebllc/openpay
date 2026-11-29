@@ -57,6 +57,8 @@ import { NativeTipForm } from '@/components/NativeTipForm';
 const TO = getAddress('0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913');
 const POLYGON = chainForSlug('polygon');
 const HASH: `0x${string}` = `0x${'a'.repeat(64)}`;
+// revert の後に送り直した送金の hash。
+const HASH2: `0x${string}` = `0x${'b'.repeat(64)}`;
 const TITLE = '送金は送信済みです。結果をまだ確認できていません';
 const BODY = 'もう一度送らないでください。下のリンクからエクスプローラで結果を確かめてください。';
 
@@ -121,6 +123,37 @@ describe('NativeTipForm: 送ったあと wagmi の待ちが失敗したとき', 
     expect(screen.queryByText(/応援ありがとう/)).toBeNull();
     // revert の後は txHash が残っても再送を許す (既存の canSubmit の条件)。
     expect(sendButton().disabled).toBe(false);
+    sendButton().click();
+    expect(h.send.sendTransaction).toHaveBeenCalledOnce();
+  });
+
+  it('revert の後に送り直す: 新しい tx の確定待ち → 成功で、成功の表示になりボタンが閉じる', () => {
+    h.wait = WAIT_FAILED;
+    h.recheck = { data: { status: 'reverted' }, isLoading: false, isError: false };
+    const view = renderWithIntl(form());
+    sendButton().click();
+    expect(h.send.sendTransaction).toHaveBeenCalledOnce();
+
+    // ウォレットが新しい hash を返し、その tx の確定を待っている (前の tx の revert は出さない)。
+    h.send = { ...h.send, data: HASH2 };
+    h.wait = { data: undefined, isLoading: true, isSuccess: false, isError: false };
+    view.rerender(form());
+    expect(screen.getByRole('button', { name: /確定待ち/ })).toBeDisabled();
+    expect(screen.queryByText(/ネットワーク上で失敗/)).toBeNull();
+    expect(screen.queryByText(TITLE)).toBeNull();
+    expect(h.recheckArgs).toEqual({ hash: HASH2, chainId: POLYGON.id, query: { enabled: false } });
+
+    // 新しい tx が成功: 成功の表示・新しい tx のリンク・ボタンは閉じる (三重に送らせない)。
+    h.wait = { data: { status: 'success' }, isLoading: false, isSuccess: true, isError: false };
+    view.rerender(form());
+    expect(screen.getByText(/応援ありがとう/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /エクスプローラで確認/ })).toHaveAttribute(
+      'href',
+      `${blockExplorerUrl(POLYGON.id)}/tx/${HASH2}`,
+    );
+    expect(screen.queryByText(/ネットワーク上で失敗/)).toBeNull();
+    expect(screen.queryByText(TITLE)).toBeNull();
+    expect(sendButton().disabled).toBe(true);
     sendButton().click();
     expect(h.send.sendTransaction).toHaveBeenCalledOnce();
   });

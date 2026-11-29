@@ -52,10 +52,23 @@ function stripTokenFromUrl(): void {
   }
 }
 
+// 保存値を読む。形の合わない保存値 (前の版が保存したもの) は無効と同じに扱い、ここで破棄する: server は
+// 形の合わないトークンを必ず断るうえ、ヘッダに載せられない文字があると取得そのものが例外になって 401 が
+// 届かず、失効の扱い (破棄) に入れないまま残る。feed には渡さない。
+function readStoredToken(): string | null {
+  const stored = getStoredOrderToken();
+  if (stored === null || isOrderTokenLike(stored)) return stored;
+  clearStoredOrderToken();
+  return null;
+}
+
 export function useOrderStaffToken(
   initialToken: string | undefined,
-  // 未サインインが確定しているか (サインイン中・判定がまだ決まらない間は false)。false の間は保存しない。
+  // 未サインインが確定しているか。サインイン中・判定が決まる途中・/me を取得中 (取り直しを含む)・/me を
+  // 取れなかったときは false (useSiweSession の signInCheck)。false の間は保存しない。
   signedOutConfirmed: boolean,
+  // サインイン済みか。サインイン済みと決まったら、押してあった「切り替える」を取り消す (下)。
+  isSignedIn: boolean,
 ) {
   // いま使っているトークン (= 保存済みのトークン)。
   const [token, setToken] = useState<string | null>(null);
@@ -63,8 +76,18 @@ export function useOrderStaffToken(
   const [pendingToken, setPendingToken] = useState<string | null>(null);
   const signedOutRef = useRef(signedOutConfirmed);
   signedOutRef.current = signedOutConfirmed;
+  // 利用者が「切り替える」を押したが、その時点で未サインインが確定していなかった (/me の取り直しの途中など)。
+  // 押した時点では保存せず、確定したら切り替える (確定せずサインイン済みと決まったら保存しない)。
+  const switchRequestedRef = useRef(false);
+
+  // サインイン済みと決まったら、覚えていた「切り替える」は捨てる (後でサインアウトしたときに、確認を
+  // 出し直さずに切り替えない)。
+  useEffect(() => {
+    if (isSignedIn) switchRequestedRef.current = false;
+  }, [isSignedIn]);
 
   const adopt = useCallback((next: string) => {
+    switchRequestedRef.current = false;
     setStoredOrderToken(next);
     setToken(next);
     setPendingToken(null);
@@ -74,9 +97,10 @@ export function useOrderStaffToken(
   // 読み直す (別のタブ = もう一方の画面が保存を変えていることがある)。
   const reconcile = useCallback(
     (link: string | null) => {
-      const stored = getStoredOrderToken();
+      const stored = readStoredToken();
       if (link === null || link === stored) {
         // リンクなし・保存済みと同じ: 保存済みをそのまま使う (前の保留があれば消す)。
+        switchRequestedRef.current = false;
         setToken(stored);
         setPendingToken(null);
         return;
@@ -87,8 +111,8 @@ export function useOrderStaffToken(
         setPendingToken(link);
         return;
       }
-      if (!stored || !isOrderTokenLike(stored)) {
-        // 保存済みなし。形の合わない保存値は無効と同じに扱う (server は形の合わないトークンを必ず断る)。
+      if (stored === null || switchRequestedRef.current) {
+        // 保存済みなし (形の合わない保存値は readStoredToken が破棄済み)・または「切り替える」を押してある。
         adopt(link);
         return;
       }
@@ -102,6 +126,7 @@ export function useOrderStaffToken(
   useEffect(() => {
     stripTokenFromUrl();
     if (!env.enableOrderToken) return;
+    switchRequestedRef.current = false; // 前のリンクへの「切り替える」を次のリンクに持ち越さない
     // 形の合わないトークンは保存も保留もしない (リンクなしと同じ)。
     reconcile(initialToken !== undefined && isOrderTokenLike(initialToken) ? initialToken : null);
   }, [initialToken, reconcile]);
@@ -112,13 +137,21 @@ export function useOrderStaffToken(
     if (pendingToken !== null) reconcile(pendingToken);
   }, [pendingToken, signedOutConfirmed, token, reconcile]);
 
-  /** 「切り替える」: URL のトークンを保存して、そのお店の受注を読む。 */
+  /**
+   * 「切り替える」: URL のトークンを保存して、そのお店の受注を読む。押した時点で未サインインが確定して
+   * いなければ (カードの表示中に /me を取り直している等)、保存せずに覚えておき、確定したら切り替える。
+   */
   const switchToPending = useCallback(() => {
-    if (pendingToken !== null) adopt(pendingToken);
+    if (pendingToken === null) return;
+    if (signedOutRef.current) adopt(pendingToken);
+    else switchRequestedRef.current = true;
   }, [pendingToken, adopt]);
 
   /** 「いまのお店のまま使う」: 保存済みのトークンのまま。URL のトークンは捨てる。 */
-  const keepCurrent = useCallback(() => setPendingToken(null), []);
+  const keepCurrent = useCallback(() => {
+    switchRequestedRef.current = false;
+    setPendingToken(null);
+  }, []);
 
   /**
    * いま使っているトークン (token) での読み取りが無効 (401 invalid_token) だったとき。
@@ -127,7 +160,7 @@ export function useOrderStaffToken(
    * 確認なしでそれに切り替え、そうでなければ保存を破棄して token モードを抜ける (保留は持ったまま)。
    */
   const discardInvalidToken = useCallback(() => {
-    if (getStoredOrderToken() !== token) {
+    if (readStoredToken() !== token) {
       reconcile(pendingToken);
       return;
     }
