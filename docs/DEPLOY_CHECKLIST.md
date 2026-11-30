@@ -3201,15 +3201,15 @@ AI 向けのお店の検索 (`/api/shops`・`/api/shops/find`・`/api/paid/jpyc-
   読み直さず、送る前の一覧と選択を捨てる (サインインし直してから「一覧を読む」)。
   結果の欄に種類ごとの件数と、戻らなかった (か分からない) お店の handle が出る。持ち主のアドレスとメモは画面にだけ出し、
   console には出さない。「今も掲載中の欄にあります」の行は、別の持ち主の古い印か、古い版 (Threshold の前) を経由して
-  戻った掲載。外すなら掲載中の欄から外し直す (この行を戻すと、印だけが消えて今の掲載はそのまま)。
+  戻った掲載。外すなら掲載中の欄から外し直す。
 - **本番で最初に使う順**: ① dev の Upstash に向けた環境で、書く EVAL (外す・戻す) と 25 件 × 約 250 KiB の record の時間を
   確かめる ② deploy → Skew Protection Threshold をその deploy に ③ 本番で「一覧を読む」だけ ④ 自社のお店 1 件を外す →
-  60 秒後に公開の検索から消える → 戻す (`relisted`) ⑤ 第三者のお店を外す前に、プライバシーポリシー 3-2 の文を決める
+  90 秒ほど後に公開の検索から消える → 戻す (`relisted`) ⑤ 第三者のお店を外す前に、プライバシーポリシー 3-2 の文を決める
   (外した掲載の印・記録・summary の写しを持つこと)。
 - 運営の API (どれも SIWE の EOA の署名 + `ADMIN_WALLETS`・公開の flag は見ない・応答は `private, no-store`):
   - `GET /api/admin/shops` → `{ ok, max, count, listed: [{ handle, name, itemCount, minPrice, maxPrice, updatedAt }],
     delisted: [{ handle, owner, at, by, reason, note, currentlyListed }] }`。`count` は枠の list の長さそのまま。`name: null` は
-    summary が無い (検索には出ないが枠は使っている)。`currentlyListed: true` の印は、別の持ち主が取った handle の古い印か、古い版 (Threshold の前) を経由して掲載に戻ったもの (外すなら掲載中の欄から外し直す)。
+    summary が無い (検索には出ないが枠は使っている)。`currentlyListed: true` の印は、別の持ち主が取った handle の古い印か、古い版 (Threshold の前) を経由して掲載に戻ったもの (外すなら掲載中の欄から外し直す。戻したときの結果は、持ち主と保存の有無で `unmarked` にも `relisted` にもなる)。
     掲載中の行に持ち主は出ない (handle の record を読まない: 大きい record で埋められても一覧が読めるように)。
   - `POST /api/admin/shops/delist` `{ handles: [...] (1〜25 件), reason: 'flood' | 'content' | 'other', note?: 120 字まで }`
     → `results: [{ handle, result: 'delisted' | 'marked' | 'slot_freed' | 'not_found' }]`。`marked` = 枠に居なかった・印だけ。
@@ -3261,7 +3261,7 @@ console.log(back.status, await back.json());
 
 - 記録: 運営のログの `admin.shops.delist`・`admin.shops.relist` (wallet・理由・メモの有無・件数・handle の並び・at。**持ち主の
   アドレスとメモの本文は入れない** = メモに店主のアドレスなどを貼っても、ログと Sentry に残らない) と、KV の
-  `shops:agent-delisted:meta` (メモの本文はここにだけ残る)。検索の結果から消えるまで最大 60 秒 (共有の cache)。
+  `shops:agent-delisted:meta` (メモの本文はここにだけ残る)。検索の結果から消えるまで最大 90 秒ほど (共有の cache: `s-maxage=30` + `stale-while-revalidate=60`)。
 - 印は自動では消えない (TTL なし)。1 件 約 250 byte。数千件を超えたら、record の無い古い印をまとめて消す手段を考える。
 - 外されたお店の店主には、保存したときの応答 (`listing: 'delisted'`) のほかに通知の手段が無い (連絡先はウォレットだけ)。
   理由は LINE で聞かれたら答える。

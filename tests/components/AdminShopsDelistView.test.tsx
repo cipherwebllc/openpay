@@ -454,6 +454,9 @@ describe('AdminShopsDelistView', () => {
     view.rerender(<AdminShopsDelistView />);
     expect(screen.getByRole('button', { name: '一覧を読む' })).toBeEnabled();
     expect(screen.queryByRole('button', { name: /の掲載を外す/ })).not.toBeInTheDocument();
+    // 読み直すと同じ 30 件が出るが、選ばれていない。
+    await user.click(screen.getByRole('button', { name: '一覧を読む' }));
+    expect(await screen.findByRole('button', { name: '選んだ 0 件の掲載を外す' })).toBeDisabled();
     expect(posted()).toHaveLength(2);
   });
 
@@ -469,6 +472,12 @@ describe('AdminShopsDelistView', () => {
     expect(calls.filter((c) => c.method === 'GET')).toHaveLength(1);
     expect(screen.getByRole('button', { name: '一覧を読む' })).toBeEnabled();
     expect(screen.queryByRole('checkbox', { name: /@a/ })).not.toBeInTheDocument();
+    // 何も外していないので、検索から消えるまでの案内は出さない。
+    expect(screen.queryByText(/公開の検索から消えるまで/)).not.toBeInTheDocument();
+    // 読み直すと同じ handle が出るが、選ばれていない (送る前の選択を捨てている)。
+    await user.click(screen.getByRole('button', { name: '一覧を読む' }));
+    expect(await screen.findByRole('checkbox', { name: /@a/ })).not.toBeChecked();
+    expect(screen.getByRole('button', { name: '選んだ 0 件の掲載を外す' })).toBeDisabled();
   });
 
   it('送っている間はサインインのボタンを押せない (途中で別のウォレットのセッションに替えない)', async () => {
@@ -539,7 +548,7 @@ describe('AdminShopsDelistView', () => {
     await user.click(screen.getByRole('button', { name: '外す' }));
     await screen.findByText('外しました: 3 件');
     expect(posted()[0].body!.handles).toEqual(['spam1', 'spam2', 'cafe']);
-    expect(screen.getByText('公開の検索から消えるまで、最大 60 秒かかります。')).toBeInTheDocument();
+    expect(screen.getByText('公開の検索から消えるまで、最大 90 秒ほどかかります（共有のキャッシュ）。')).toBeInTheDocument();
   });
 
   it('「表示中を選ぶ」「選択を外す」で確かめを閉じる', async () => {
@@ -619,7 +628,7 @@ describe('AdminShopsDelistView', () => {
     await user.click(screen.getByRole('button', { name: '戻す' }));
     expect(await screen.findByText('掲載に戻しました: 1 件')).toBeInTheDocument();
     expect(screen.getByText('枠が満杯のため戻せませんでした（印はそのまま）: 1 件')).toBeInTheDocument();
-    expect(screen.getByText('印だけを外しました（掲載中の欄に無いお店は、店主が次に掲載を選んで保存したときに戻ります）: 1 件')).toBeInTheDocument();
+    expect(screen.getByText('印だけを外しました（掲載中の欄に無いお店は、店主が次に掲載を選んで保存したとき、枠に空きがあれば戻ります）: 1 件')).toBeInTheDocument();
     expect(screen.getByText('印がありませんでした: 1 件')).toBeInTheDocument();
     expect(posted()).toEqual([{ url: '/api/admin/shops/relist', method: 'POST', body: { handles: ['a', 'b', 'c', 'd'] } }]);
     // 戻らなかったお店だけ handle を並べる。

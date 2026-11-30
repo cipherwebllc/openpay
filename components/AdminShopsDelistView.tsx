@@ -618,7 +618,8 @@ function RunPanel({ run, t }: { run: RunResult; t: T }) {
           ))}
       </ul>
       {run.stop && <p className="mt-2 text-sm text-red-600">{t(`stop.${run.stop}`)}</p>}
-      {run.kind === 'delist' && <p className="mt-2 text-xs text-slate-600">{t('cacheNote')}</p>}
+      {/* 実際に掲載を外した結果があるときだけ (全部が処理されなかったときは出さない)。 */}
+      {counts.has('delisted') && <p className="mt-2 text-xs text-slate-600">{t('cacheNote')}</p>}
       {problems.length > 0 && (
         <ul className="mt-2 space-y-1 text-xs">
           {problems.map((row) => (

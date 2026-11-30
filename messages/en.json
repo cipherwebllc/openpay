@@ -2523,7 +2523,7 @@
     "delistedAt": "Removed {date}",
     "owner": "Owner {owner}",
     "by": "By {by}",
-    "currentlyListed": "Also in the listed section (an old mark from before the handle passed to another owner, or a listing that came back through an old version). To remove it, remove it again from the listed section. Restoring this row only removes the mark (the current listing stays as it is).",
+    "currentlyListed": "Also in the listed section (an old mark from before the handle passed to another owner, or a listing that came back through an old version). To remove it, remove it again from the listed section.",
     "relistSelected": "Restore {count} selected",
     "confirmRelist": "Remove the mark from {count} shops. Shops whose search data from the removal is still kept and whose owner has not saved since return to the listing right away (if a new slot is needed and the slots are full, they are not restored and the mark stays). For other shops only the mark is removed, and they return to the search when the owner next saves with listing selected. If a handle has passed to another owner, the current owner's shop is not touched.",
     "confirmRelistButton": "Restore",
@@ -2534,7 +2534,7 @@
       "delist": "Removal results",
       "relist": "Restore results"
     },
-    "cacheNote": "It can take up to 60 seconds to disappear from the public search.",
+    "cacheNote": "It can take up to about 90 seconds to disappear from the public search (shared cache).",
     "outcome": {
       "delisted": "Removed: {count}",
       "marked": "Marked (not in the slots): {count}",
@@ -2542,7 +2542,7 @@
       "not_found": "Not in the slots or records: {count}",
       "relisted": "Restored to the listing: {count}",
       "index_full": "Not restored because the slots are full (mark kept): {count}",
-      "unmarked": "Mark removed only (shops not in the listed section return when the owner next saves with listing selected): {count}",
+      "unmarked": "Mark removed only (shops not in the listed section return when the owner next saves with listing selected, if a slot is free): {count}",
       "not_marked": "No mark: {count}",
       "unknown": "Could not confirm the result: {count}",
       "notSent": "Not processed: {count}"
