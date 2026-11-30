@@ -917,14 +917,21 @@ describe('StorefrontPublishPanel: 検索に載らなかったときの 1 文', (
     renderPanel({ storefront: STORE });
     fireEvent.click(await readyButton('公開する'));
     expect(await screen.findByText(DELISTED_NOTE)).toBeInTheDocument();
+    // 送っている間は「公開しました」も 1 文も出ない。2 回目の応答が届いて「公開しました」が出た状態で、どちらの 1 文も無いことを
+    // 1 つの waitFor で確かめる (送っている間に消えただけで通らないように)。
     fireEvent.click(await readyButton('公開する'));
-    await waitFor(() => expect(screen.queryByText(DELISTED_NOTE)).toBeNull());
-    await waitFor(() => expect(screen.getByText('公開しました 🎉')).toBeInTheDocument());
-    expect(screen.queryByText(FULL_NOTE)).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByText('公開しました 🎉')).toBeInTheDocument();
+      expect(screen.queryByText(DELISTED_NOTE)).toBeNull();
+      expect(screen.queryByText(FULL_NOTE)).toBeNull();
+    });
     fireEvent.click(await readyButton('公開する'));
     expect(await screen.findByText(FULL_NOTE)).toBeInTheDocument();
+    // 4 回目は失敗: 帯の失敗の表示 (role=alert) が出るまで待ってから、1 文と「公開しました」が無いことを見る。
     fireEvent.click(await readyButton('公開する'));
-    await waitFor(() => expect(screen.queryByText(FULL_NOTE)).toBeNull());
+    expect(await screen.findByRole('alert')).toHaveTextContent('公開に失敗しました');
+    expect(screen.queryByText(FULL_NOTE)).toBeNull();
+    expect(screen.queryByText(DELISTED_NOTE)).toBeNull();
     expect(screen.queryByText('公開しました 🎉')).toBeNull();
   });
 
