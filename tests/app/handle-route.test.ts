@@ -57,6 +57,9 @@ const store = vi.hoisted(() => ({
   releaseHandle: vi.fn(),
 }));
 vi.mock('@/lib/handleStore', () => store);
+// チップのリンクの handle= の写しを捨てる呼び出し (付帯)。保存・解放の成功のときだけ呼ぶことを確かめる。
+const tipCard = vi.hoisted(() => ({ invalidateTipHandleCard: vi.fn() }));
+vi.mock('@/lib/tipHandleCard', () => tipCard);
 
 import { GET as mineGET, POST } from '@/app/api/handle/route';
 import { GET as availGET, DELETE } from '@/app/api/handle/[handle]/route';
@@ -737,6 +740,37 @@ describe('POST /api/handle', () => {
   });
 });
 
+describe('POST /api/handle → チップのリンクの写しを捨てる', () => {
+  it.each(['created', 'updated'] as const)('%s → その handle の写しを 1 回捨てる (応答は今と同じ)', async (status) => {
+    store.reserveOrUpdateHandle.mockResolvedValue({ status, record: savedRecord(101) });
+    const res = await POST(
+      postReq({ handle: '@Alice', config: CFG, ...(status === 'updated' ? { expectedUpdatedAt: 100 } : {}) }),
+    );
+    expect(res.status).toBe(status === 'created' ? 201 : 200);
+    expect(tipCard.invalidateTipHandleCard).toHaveBeenCalledTimes(1);
+    expect(tipCard.invalidateTipHandleCard).toHaveBeenCalledWith('alice');
+  });
+
+  it.each([
+    [{ status: 'reserved' }],
+    [{ status: 'conflict' }],
+    [{ status: 'taken' }],
+    [{ status: 'limit' }],
+    [{ status: 'kv_unavailable' }],
+    [{ status: 'kv_error' }],
+  ])('%o → 捨てない', async (result) => {
+    store.reserveOrUpdateHandle.mockResolvedValue(result);
+    await POST(postReq({ handle: 'alice', config: CFG }));
+    expect(tipCard.invalidateTipHandleCard).not.toHaveBeenCalled();
+  });
+
+  it('入力の誤りで止めたときは捨てない', async () => {
+    const res = await POST(postReq({ handle: 'a', config: CFG }));
+    expect(res.status).toBe(400);
+    expect(tipCard.invalidateTipHandleCard).not.toHaveBeenCalled();
+  });
+});
+
 describe('GET /api/handle (mine)', () => {
   it('flag OFF → 404', async () => {
     h.enableHandles = false;
@@ -863,5 +897,18 @@ describe('DELETE /api/handle/[handle]', () => {
   it('unauthenticated → 401', async () => {
     h.authed = false;
     expect((await DELETE(new Request('http://x'), params('alice'))).status).toBe(401);
+  });
+  it('released → チップのリンクの写しを 1 回捨てる・ほかの結果では捨てない', async () => {
+    store.releaseHandle.mockResolvedValue('released');
+    await DELETE(new Request('http://x'), params('@Alice'));
+    expect(tipCard.invalidateTipHandleCard).toHaveBeenCalledTimes(1);
+    expect(tipCard.invalidateTipHandleCard).toHaveBeenCalledWith('alice');
+
+    tipCard.invalidateTipHandleCard.mockClear();
+    for (const status of ['not_found', 'forbidden', 'kv_unavailable', 'kv_error']) {
+      store.releaseHandle.mockResolvedValue(status);
+      await DELETE(new Request('http://x'), params('alice'));
+    }
+    expect(tipCard.invalidateTipHandleCard).not.toHaveBeenCalled();
   });
 });

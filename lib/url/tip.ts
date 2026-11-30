@@ -5,6 +5,8 @@
 //   message (任意, 説明文 200 文字まで切詰)
 //   color   (任意, "#rrggbb" 形式)
 //   preset  (任意, "100|☕ コーヒー1杯,500,1000|🍰 ケーキ" カンマ区切り、最大 6 件)
+//   handle  (任意, @handle。プロフのチップの受取先がこの address と同じときだけ、ヘッダーの丸にプロフのアバターを出す。
+//            見た目だけ。読み書きは lib/tipHandle.ts・照会は lib/tipHandleCard.ts。TipParams には入れない)
 //
 // Tip widget は gas=customer 固定 (preset セマンティクス: クリエイターが preset 額から運営手数料控除後を受け取る、ファンが gas を上乗せ支払い)。
 import { isArcTipEnabled } from '../env';

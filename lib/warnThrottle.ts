@@ -13,7 +13,10 @@ import { logger } from '@/lib/logger';
 export type ThrottledWarnEvent =
   | 'x402.discovery.read_failed'
   | 'x402.discovery.requirements_failed'
-  | 'x402.dualrail.accepts_failed';
+  | 'x402.dualrail.accepts_failed'
+  // チップのリンクの handle= の照会 (lib/tipHandleCard.ts)。/tip のページは回数の制限が無く、KV の障害の間は表示の数だけ出る。
+  | 'tip.handle_card.unavailable'
+  | 'tip.handle_card.invalidate_failed';
 
 export const WARN_THROTTLE_INTERVAL_MS = 60_000;
 

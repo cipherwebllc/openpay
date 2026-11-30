@@ -30,6 +30,7 @@ import {
 } from '@/lib/handleStore';
 import { checkClientIpBucketRateLimit } from '@/lib/net/clientRateLimit';
 import { imageUploadAvailableFor } from '@/lib/images/config';
+import { invalidateTipHandleCard } from '@/lib/tipHandleCard';
 
 export const runtime = 'nodejs';
 export const maxDuration = 10;
@@ -320,6 +321,8 @@ export async function POST(req: Request) {
     case 'reserved':
       return NextResponse.json({ ok: false, error: 'reserved' }, { status: 400 });
     case 'created':
+      // チップのリンクの handle= の写し (lib/tipHandleCard.ts) を捨てる (アバター・受取先の変更を次の表示から出す)。
+      invalidateTipHandleCard(validated.handle);
       return NextResponse.json(
         {
           ok: true,
@@ -331,6 +334,7 @@ export async function POST(req: Request) {
         { status: 201 },
       );
     case 'updated':
+      invalidateTipHandleCard(validated.handle);
       return NextResponse.json({
         ok: true,
         handle: validated.handle,

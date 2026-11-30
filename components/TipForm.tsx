@@ -119,9 +119,10 @@ export function TipForm({
   params: TipParams;
   preview?: boolean;
   /**
-   * 受け取る人のアバター画像 (https)。@handle のページ (components/ReceiveMethodPicker) だけが、同じページの上に出している
-   * プロフのアバターを渡す。ヘッダーの丸 (既定は表示名の頭文字) をこの画像にする。読み込めないときは頭文字に戻す。
-   * /tip/[address] と /create の見本は渡さない (URL の項目に画像は無い)。見た目だけで、送る先・金額・送信には使わない。
+   * 受け取る人のアバター画像 (https)。ヘッダーの丸 (既定は表示名の頭文字) をこの画像にする。読み込めないときは頭文字に戻す。
+   * 渡すのは @handle のページ (components/ReceiveMethodPicker・同じページの上に出しているプロフのアバター) と、
+   * /tip/[address] の handle= がプロフのチップの受取先と一致したとき (lib/tipHandleCard.ts) だけ。URL に画像の URL は
+   * 載せない。見た目だけで、送る先・金額・送信には使わない。
    */
   avatarUrl?: string;
   /**

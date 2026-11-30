@@ -20,6 +20,8 @@ import {
   type TipCardFacts,
   type TipOgLocale,
 } from '@/lib/ogTipCard';
+import { parseTipHandleParam } from '@/lib/tipHandle';
+import { tipHandleAvatarFor } from '@/lib/tipHandleCard';
 
 // SNS シェア時の OGP を creator ごとに動的生成する。受取人名・トークンを反映した
 // title/description と、/api/og/tip の動的 OG 画像 (1200x630) を返す。URL 不正は
@@ -136,8 +138,13 @@ export default async function TipPage({
     const parsed = parseTipParams(address, sp);
     const t = await getTranslations('TipForm');
     const tu = await getTranslations('UrlErrors');
+    // handle= (任意): その @handle のプロフのチップの受取先がこのリンクの受取先と同じときだけ、丸にプロフのアバター。
+    // 見た目だけ (送る先・金額・送信には使わない)。handle= が無い・形式が違うときは照会しない (今と同じ描画)。
+    const tipHandle = parsed.ok ? parseTipHandleParam(sp) : undefined;
+    const avatarUrl =
+      parsed.ok && tipHandle ? await tipHandleAvatarFor(tipHandle, parsed.params.to) : undefined;
     inner = parsed.ok ? (
-      <TipForm params={parsed.params} />
+      <TipForm params={parsed.params} avatarUrl={avatarUrl} />
     ) : (
       <div className="rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-700">
         <p className="font-semibold">{t('urlInvalidTitle')}</p>

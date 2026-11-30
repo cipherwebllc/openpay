@@ -2524,6 +2524,16 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
     `x402.discovery.requirements_failed` は抑えない。
   - relay の verify / settle は `x402-dual-rail` の枠 (IP ごとに 60 回 / 60 秒) のままで、requirements を呼ばれても
     この枠は減らない。verify / settle から呼ばれた `x402.dualrail.accepts_failed` は抑えない (失敗のたびに出る)。
+- **チップのリンクの `handle=` (2026-12-01)**: `/tip/<address>?…&handle=<handle>` は、その @handle の記録から小さい写し
+  (受取先・アバター・名前) を作って Vercel Data Cache (`unstable_cache`・タグ `tip-handle-card:<handle>`) に 1 時間ためる
+  (`lib/tipHandleCard.ts`)。KV は **1 つの handle につき 1 時間に 1 回ほど** (表示の数に比例しない・目安の下限で、Data Cache
+  の追い出しや保存の直後の同時の表示で増えることはある)。`handle=` の無いリンクは 0。プロフが無い handle もためる。
+  持ち主の保存 (`POST /api/handle` の created・updated) と解放 (`DELETE` の released) でその handle の写しを捨てる
+  (`revalidateTag`)。`/tip` は `/api/` でないので Cloudflare の `api-per-ip` は効かない (`/@handle` のページと同じ立場・
+  形式の違う handle は KV を読まない)。
+  - **急に増えたとき**: (1) Upstash の stats で増えた日を見る → (2) Cloudflare で `/tip` のうち query に `handle=` を含むものを
+    IP ごとに制限する rule を入れる (運営者が dashboard で) か、`lib/tipHandleCard.ts` の `tipHandleAvatarFor` を止めて再デプロイ
+    (丸は頭文字に戻るだけで、チップは送れる)。`NEXT_PUBLIC_ENABLE_HANDLES` を消すのは @handle 全体が止まるので最後の手段。
 - 総数は `INFO stats` の `total_commands_processed` で見られるが、複数ノードで値が分かれる (書き込みは主ノード側の値)。
 
 ### §14.9b OpenPay Agent の North Star (月間の外部 JPYC Agent 購入者数)
@@ -3674,6 +3684,14 @@ route は `POST /api/relay/jpyc/move` (Polygon と Amoy だけ)。画面は /cre
   画像を隠す)。
 - ライセンス NFT の metadata (`/api/license/metadata/[id]`) は商品の `imageUrl` を返し続けるので、欄を外すまで消した画像の URL を返す。
 - ブラウザなどのキャッシュには残りうる (置くときの cacheControlMaxAge は 1 年)。
+- **チップのリンクの `handle=` のアバター** (`lib/tipHandleCard.ts`・§14.9c): 写しは handle ごとに 1 時間ためている。
+  アップロードした画像なら Blob を消せば、表示側は読めない画像を隠して頭文字に戻る。外の URL の画像で、@handle の記録を
+  Upstash で直接直した・消したときは、運営者が `vercel cache dangerously-delete --tag tip-handle-card:<handle> --yes` を
+  実行する (`invalidate` は古い値を 1 回返してから読み直す)。しなければ最大 1 時間ほど、その handle を付けたチップのリンクに
+  前のアバターが残る。持ち主が自分で保存・解放したときは自動で捨てる。
+  - 他人の受取先を自分のプロフのチップの受取先にすると、その人の `/tip/<address>?handle=<自分>` に自分の選んだアバターを
+    出せる (サインインして保存した記録なので、記録を直す・消す + 上のコマンドで止める。`/@<自分>` のページでも同じことは
+    今もできる)。
 
 ### 20.6 `all` にする前
 - アップロードした画像の一覧と削除 (PR 3A・`/me/images`) を admin で 20.2 の 5 のとおり確かめてから (上限 200 枚に届いた人が
