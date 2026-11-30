@@ -227,7 +227,7 @@ Richer discovery data and filters remain behind the paid x402 search. Listings a
 
 Responses use only information the shop has already made public, exclude phone numbers, and include per-shop attribution plus a bilingual license notice.
 
-Shops can opt out by clearing the option and republishing; the index and materialized search summary are deleted, with shared-cache removal taking up to 60 seconds.
+Shops can opt out by clearing the option and republishing; the index and materialized search summary are deleted, with shared-cache removal taking up to about 90 seconds.
 
 The feature is default-off and requires all four guards: `NEXT_PUBLIC_ENABLE_SHOPS_API`, `NEXT_PUBLIC_ENABLE_X402_FACILITATOR`, `NEXT_PUBLIC_ENABLE_ORDER_RELAY`, and server-only `ENABLE_AGENT_ORDER`.
 

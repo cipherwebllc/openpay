@@ -248,6 +248,17 @@ export function StorefrontPublishPanel({
 
   const shopUrl = origin && effectiveSelected ? `${origin}/@${effectiveSelected}` : '';
 
+  // 公開はできたが AI エージェント検索に載らなかったとき (運営が外した掲載・掲載数の上限) に、店主へ伝える 1 文 (外部の監査 M-05)。
+  // POST /api/handle の listing をそのまま読む。公開した @handle を今選んでいるときだけ出す (別の @handle に結果を見せない)。
+  const publishedListing =
+    publish.isSuccess && publish.data.publishedHandle === effectiveSelected ? publish.data.json.listing : undefined;
+  const listingNote =
+    publishedListing === 'delisted'
+      ? t('agentListingDelistedNote')
+      : publishedListing === 'index_full'
+        ? t('agentListingIndexFullNote')
+        : null;
+
   // 卓上プラカード (印刷用 QR) の表示情報。公開ページ (handleStorefrontConfig) と同じ優先順で
   // 解決する: builder 由来の storefront → 公開済み storefront → @handle config 名 → @handle。
   // チェーンは表示ラベル (Polygon/Kaia…) へ変換。受取先・着金は @handle 側が権威 (ここは表示専用)。
@@ -376,6 +387,11 @@ export function StorefrontPublishPanel({
                 <div className="mt-2">
                   {publish.isSuccess ? (
                     <p className="text-sm font-semibold text-emerald-700">{t('published')}</p>
+                  ) : null}
+                  {listingNote ? (
+                    <p className="my-1.5 rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900 ring-1 ring-amber-200">
+                      {listingNote}
+                    </p>
                   ) : null}
                   <p className="break-all text-xs text-slate-500">{shopUrl}</p>
                   <div className="mt-1.5 flex flex-wrap gap-2">

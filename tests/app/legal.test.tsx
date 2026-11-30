@@ -65,7 +65,7 @@ describe('Legal pages', () => {
       expect(screen.getByText((_, element) => element?.tagName === 'P' && !!element.textContent?.includes('(18)'))).toHaveTextContent(clause);
       expect(LEGAL_ENTITY.termsEffectiveDate).toBe('2026-11-20');
       expect(messages.Privacy.section3.body).toContain(locale === 'ja' ? '購入歴のないライセンス保有者' : 'license holders without a purchase history');
-      expect(LEGAL_ENTITY.privacyEffectiveDate).toBe('2026-11-25');
+      expect(LEGAL_ENTITY.privacyEffectiveDate).toBe('2026-12-01');
     });
 
     it('第13条: license の政策値・売り手・権利・返金・公開情報を同じ namespace 内で固定する', async () => {
@@ -849,7 +849,8 @@ describe('Legal pages', () => {
       //   (ウォレットアドレスを含む警告を送ることがある) を足す (施行日は仮置き・点灯日で確定する)。
       // 2026-11-20 改定: 画像のアップロード (1-(12)・2-(14)・委託先の Vercel Blob・3-3 の画像の配信元・4. の保管) を足す。
       // 2026-11-25 改定案: 1-(4) のお問い合わせで取得する情報に、LINE・Discord・X 等のアカウント名・表示名を足す (Privacy のみ)。
-      expect(LEGAL_ENTITY.privacyEffectiveDate).toBe('2026-11-25');
+      // 2026-12-01 改定: 3-2 に当社が掲載を外すときに保持するものと消すとき・解除の目安 90 秒ほど・4. に 3-2 を指す 1 文 (Privacy のみ)。
+      expect(LEGAL_ENTITY.privacyEffectiveDate).toBe('2026-12-01');
     });
   });
 
