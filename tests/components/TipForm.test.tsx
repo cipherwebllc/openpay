@@ -361,6 +361,42 @@ describe('TipForm — レンダリング', () => {
     expect(screen.getByRole('button', { name: '1000 JPYC' })).toBeInTheDocument();
   });
 
+  it('avatarUrl が無ければヘッダーの丸は表示名の頭文字 (画像は出さない)', () => {
+    render(<TipForm params={JPYC_PARAMS} />);
+    const header = screen.getByText('OpenPay Tip').closest('header')!;
+    expect(header.querySelector('img')).toBeNull();
+    expect(header.querySelector('span[aria-hidden]')).toHaveTextContent('山');
+  });
+
+  it('avatarUrl があれば丸にその画像を出し、読み込めなければ頭文字に戻す', () => {
+    const avatar = 'https://example.com/avatar.png';
+    render(<TipForm params={JPYC_PARAMS} avatarUrl={avatar} />);
+    const header = screen.getByText('OpenPay Tip').closest('header')!;
+    const img = header.querySelector('img')!;
+    expect(img).toHaveAttribute('src', avatar);
+    expect(img).toHaveAttribute('alt', '');
+    expect(img).toHaveAttribute('referrerpolicy', 'no-referrer');
+    expect(img.closest('span[aria-hidden]')).not.toBeNull();
+    // 名前は今までどおり見出しで読む
+    expect(screen.getByText(/山田太郎 さんへ/)).toBeInTheDocument();
+
+    fireEvent.error(img);
+    expect(header.querySelector('img')).toBeNull();
+    expect(header.querySelector('span[aria-hidden]')).toHaveTextContent('山');
+  });
+
+  it('表示名が無くても avatarUrl があれば丸に画像を出す', () => {
+    render(
+      <TipForm
+        params={{ mode: 'gasless', to: CREATOR, token: 'usdc' }}
+        avatarUrl="https://example.com/avatar.png"
+      />,
+    );
+    expect(screen.getByText('クリエイターへチップを送る')).toBeInTheDocument();
+    const header = screen.getByText('OpenPay Tip').closest('header')!;
+    expect(header.querySelector('img')).toHaveAttribute('src', 'https://example.com/avatar.png');
+  });
+
   it('name が無いときは汎用文言', () => {
     render(<TipForm params={{ mode: 'gasless', to: CREATOR, token: 'usdc' }} />);
     expect(screen.getByText('クリエイターへチップを送る')).toBeInTheDocument();

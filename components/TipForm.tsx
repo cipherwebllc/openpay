@@ -9,6 +9,7 @@ import { formatUnits, type Address } from 'viem';
 import { useAccount } from 'wagmi';
 import { useSwitchChainWithFeedback } from '@/hooks/useSwitchChainWithFeedback';
 import { ConnectButton } from './ConnectButton';
+import { ExternalImage } from './ExternalImage';
 import { SmartAccountFallbackBanner } from './SmartAccountFallbackBanner';
 import { breakdownRow } from './PaymentBreakdownRows';
 import { OnrampCta } from './OnrampCta';
@@ -113,9 +114,16 @@ export function TipForm({
   params,
   preview = false,
   recipientFromHandleConfig = false,
+  avatarUrl,
 }: {
   params: TipParams;
   preview?: boolean;
+  /**
+   * 受け取る人のアバター画像 (https)。@handle のページ (components/ReceiveMethodPicker) だけが、同じページの上に出している
+   * プロフのアバターを渡す。ヘッダーの丸 (既定は表示名の頭文字) をこの画像にする。読み込めないときは頭文字に戻す。
+   * /tip/[address] と /create の見本は渡さない (URL の項目に画像は無い)。見た目だけで、送る先・金額・送信には使わない。
+   */
+  avatarUrl?: string;
   /**
    * 受取先 (params.to) が URL でなく handle の設定から来た (@handle のページ・components/ReceiveMethodPicker だけが true を渡す)。
    * 既定は false = 受取先は URL で決まる (/tip/[address]・/create の見本)。使うのは、復元した前の支払いの確定がこの画面の
@@ -162,6 +170,9 @@ export function TipForm({
     : undefined;
   const creatorName = params.name ?? '';
   const creatorMessage = params.message ?? '';
+  // 読み込めなかったアバターの URL。URL が変われば自動で再試行になる (失敗の印を URL ごとに持つ)。
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
+  const showAvatar = !!avatarUrl && failedAvatarUrl !== avatarUrl;
 
   const { address, isConnected } = useAccount();
   // 切り替えの失敗を画面に知らせ、記録に残す (hooks/useSwitchChainWithFeedback.ts)。
@@ -819,16 +830,34 @@ export function TipForm({
         }
       >
         <div className="flex items-center gap-3">
-          {/* イニシャル円 = 「誰に送るか」の視覚アンカー。装飾なので読み上げ対象外。
+          {/* イニシャル円 = 「誰に送るか」の視覚アンカー。装飾なので読み上げ対象外 (名前は隣の見出しで読む)。
               bg-white/20 は着色ヘッダー用・ring-black/10 は outline 等の白地でも
-              円の輪郭が残るための保険。 */}
-          {creatorName && (
+              円の輪郭が残るための保険。アバターがあれば同じ円に画像を入れる (@handle のページだけ)。 */}
+          {showAvatar ? (
             <span
               aria-hidden
-              className="grid h-11 w-11 flex-shrink-0 select-none place-items-center rounded-full bg-white/20 text-lg font-bold ring-1 ring-black/10"
+              className="h-11 w-11 flex-shrink-0 select-none overflow-hidden rounded-full bg-white/20 ring-1 ring-black/10"
             >
-              {[...creatorName][0]}
+              {/* 任意の第三者 https 画像 (プロフのアバターと同じ URL)。開いた直後に画面内なので lazy にしない。 */}
+              <ExternalImage
+                src={avatarUrl}
+                alt=""
+                referrerPolicy="no-referrer"
+                loading={undefined}
+                decoding="async"
+                className="h-full w-full object-cover"
+                onError={() => setFailedAvatarUrl(avatarUrl ?? null)}
+              />
             </span>
+          ) : (
+            creatorName && (
+              <span
+                aria-hidden
+                className="grid h-11 w-11 flex-shrink-0 select-none place-items-center rounded-full bg-white/20 text-lg font-bold ring-1 ring-black/10"
+              >
+                {[...creatorName][0]}
+              </span>
+            )
           )}
           <div className="min-w-0">
             <p className="text-xs uppercase tracking-wider opacity-80">

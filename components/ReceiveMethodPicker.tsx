@@ -107,9 +107,11 @@ function ExpandOnMount({ children }: { children: React.ReactNode }) {
 function MethodForm({
   config,
   method,
+  avatar,
 }: {
   config: HandleTipConfig;
   method: HandleReceiveMethod;
+  avatar?: string;
 }) {
   const parsed = useMemo(() => {
     const pc = methodToPublishableConfig(config, method);
@@ -129,7 +131,12 @@ function MethodForm({
   // 受取先 (config.to) は URL でなく handle の設定で決まり、後から変えられる。TipForm は復元した前の支払いの確定の判定で
   // 受取先を比べない (recipientFromHandleConfig・第 10 回レビュー H-S)。
   return (
-    <TipForm key={`${method.token}:${method.chain}`} params={parsed.params} recipientFromHandleConfig />
+    <TipForm
+      key={`${method.token}:${method.chain}`}
+      params={parsed.params}
+      recipientFromHandleConfig
+      avatarUrl={avatar}
+    />
   );
 }
 
@@ -138,11 +145,14 @@ const DEFAULT_ACCENT = '#2563eb';
 export function ReceiveMethodPicker({
   config,
   theme,
+  avatar,
 }: {
   config: HandleTipConfig;
   // 着せ替えテーマ (任意)。既定 (未指定/clean) は現行の見た目で完全に不変。決済動作には一切
   // 影響しない — night のときだけ見出し/説明文の色を暗背景でも読める明色に切替える (掟12: 追加のみ)。
   theme?: HandleTheme;
+  // プロフのアバター (https・任意)。開いた TipForm のヘッダーの丸に出す (無ければ今までどおり頭文字)。見た目だけ。
+  avatar?: string;
 }) {
   const t = useTranslations('HandleProfile');
   // null = どれも未展開 (初期状態はスッキリ表示)
@@ -240,7 +250,7 @@ export function ReceiveMethodPicker({
               {isActive && (
                 <ExpandOnMount>
                   <div className="pt-3">
-                    <MethodForm config={config} method={m} />
+                    <MethodForm config={config} method={m} avatar={avatar} />
                   </div>
                 </ExpandOnMount>
               )}

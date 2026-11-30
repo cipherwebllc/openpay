@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   renderedStorefrontLayout: undefined as string | undefined,
   renderedOtherProducts: [] as Array<{ id: string }>,
   record: null as unknown,
+  pickerAvatars: [] as Array<string | undefined>,
 }));
 const listAvailableHostedForOwner = vi.hoisted(() => vi.fn());
 
@@ -85,7 +86,10 @@ vi.mock('@/components/HandleProfile', () => ({
 }));
 
 vi.mock('@/components/ReceiveMethodPicker', () => ({
-  ReceiveMethodPicker: () => null,
+  ReceiveMethodPicker: ({ avatar }: { avatar?: string }) => {
+    state.pickerAvatars.push(avatar);
+    return null;
+  },
 }));
 
 vi.mock('@/components/HandleShareButton', () => ({
@@ -225,9 +229,30 @@ beforeEach(() => {
   state.renderedFocusProduct = undefined;
   state.renderedOtherProducts = [];
   state.record = null;
+  state.pickerAvatars = [];
   listAvailableHostedForOwner.mockImplementation(
     async () => state.hostedProducts,
   );
+});
+
+describe('@handle のチップの欄のアバター', () => {
+  it.each([
+    ['https のアバター', 'https://example.com/avatar.png', 'https://example.com/avatar.png'],
+    ['アバターなし', undefined, undefined],
+    ['https でないアバター', 'http://example.com/avatar.png', undefined],
+  ])('%s → ReceiveMethodPicker に渡す avatar を確かめる', async (_label, avatar, expected) => {
+    const base = record();
+    await renderHandlePage(
+      record({
+        profile: {
+          ...base.profile,
+          ...(avatar ? { avatar } : { avatar: undefined }),
+        },
+      }),
+    );
+    expect(state.pickerAvatars.length).toBeGreaterThan(0);
+    expect(state.pickerAvatars.every((value) => value === expected)).toBe(true);
+  });
 });
 
 describe('@handle ProfilePage JSON-LD', () => {
