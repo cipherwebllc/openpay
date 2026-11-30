@@ -12,6 +12,7 @@ import { validateHandle } from '@/lib/handle';
 import { resolveHandle, releaseHandle } from '@/lib/handleStore';
 import { checkClientIpPrefixRateLimit } from '@/lib/net/clientRateLimit';
 import { checkClientIpBucketRateLimit } from '@/lib/net/clientRateLimit';
+import { invalidateTipHandleCard } from '@/lib/tipHandleCard';
 
 export const runtime = 'nodejs';
 export const maxDuration = 10;
@@ -82,6 +83,8 @@ export async function DELETE(
   });
   switch (status) {
     case 'released':
+      // チップのリンクの handle= の写し (lib/tipHandleCard.ts) を捨てる (手放した handle のアバターを次の表示から出さない)。
+      invalidateTipHandleCard(validated.handle);
       return NextResponse.json({ ok: true });
     case 'not_found':
       return NextResponse.json({ ok: false, error: 'not_found' }, { status: 404 });
