@@ -3204,8 +3204,8 @@ AI 向けのお店の検索 (`/api/shops`・`/api/shops/find`・`/api/paid/jpyc-
   戻った掲載。外すなら掲載中の欄から外し直す。
 - **本番で最初に使う順**: ① dev の Upstash に向けた環境で、書く EVAL (外す・戻す) と 25 件 × 約 250 KiB の record の時間を
   確かめる ② deploy → Skew Protection Threshold をその deploy に ③ 本番で「一覧を読む」だけ ④ 自社のお店 1 件を外す →
-  最大 90 秒ほどを目安に、公開の検索から消えたことを確かめる → 戻す (`relisted`) ⑤ 第三者のお店を外す前に、プライバシーポリシー 3-2 の文を決める
-  (外した掲載の印・記録・summary の写しを持つこと)。
+  最大 90 秒ほどを目安に、公開の検索から消えたことを確かめる → 戻す (`relisted`) ⑤ 第三者のお店を外すのは、プライバシーポリシー 3-2 の改定
+  (外した掲載の印・記録・summary の写しを持つこと・2026-12-01 施行) が本番に出てから。
 - 運営の API (どれも SIWE の EOA の署名 + `ADMIN_WALLETS`・公開の flag は見ない・応答は `private, no-store`):
   - `GET /api/admin/shops` → `{ ok, max, count, listed: [{ handle, name, itemCount, minPrice, maxPrice, updatedAt }],
     delisted: [{ handle, owner, at, by, reason, note, currentlyListed }] }`。`count` は枠の list の長さそのまま。`name: null` は
@@ -3263,7 +3263,8 @@ console.log(back.status, await back.json());
   アドレスとメモの本文は入れない** = メモに店主のアドレスなどを貼っても、ログと Sentry に残らない) と、KV の
   `shops:agent-delisted:meta` (メモの本文はここにだけ残る)。検索の結果から消えるまで最大 90 秒ほど (共有の cache: `s-maxage=30` + `stale-while-revalidate=60`)。
 - 印は自動では消えない (TTL なし)。1 件 約 250 byte。数千件を超えたら、record の無い古い印をまとめて消す手段を考える。
-- 外されたお店の店主には、保存したときの応答 (`listing: 'delisted'`) のほかに通知の手段が無い (連絡先はウォレットだけ)。
+- 外されたお店の店主には、公開を更新した直後に「公開しました」の下に出る 1 文 (応答の `listing: 'delisted'`・枠が満杯の `index_full` も同じ欄)
+  のほかに通知の手段が無い (連絡先はウォレットだけ・開き直した画面と画面下の帯には出ない)。
   理由は LINE で聞かれたら答える。
 
 ### Arc testnet smoke (公開文言・flag 点灯は user 承認後)

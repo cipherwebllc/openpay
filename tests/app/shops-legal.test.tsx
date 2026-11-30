@@ -7,13 +7,23 @@ import TermsPage from '@/app/[locale]/terms/page';
 import { LEGAL_ENTITY } from '@/lib/legal';
 
 describe('Shops API legal disclosure pack', () => {
-  it('Privacy ja: 同意・目的・項目・電話除外・解除60秒・index/summary削除を表示', () => {
+  it('Privacy ja: 同意・目的・項目・電話除外・解除 90 秒ほど・index/summary削除・当社が外すときの保持と削除を表示', () => {
     renderWithIntl(<PrivacyPage />, { locale: 'ja' });
     const main = screen.getByRole('main').textContent ?? '';
     expect(main).toContain('明示的な同意');
     expect(main).toContain('店舗検索および注文支援');
     expect(main).toContain('電話番号は提供しません');
-    expect(main).toContain('最大 60 秒');
+    expect(main).toContain('最大 90 秒ほど');
+    expect(main).not.toContain('最大 60 秒');
+    // 当社が掲載を外すとき (外部の監査 M-05): 保持するもの・Shops API で提供しないこと・写しを消す 3 つの場面・そのほかは取り消すまで。
+    expect(main).toContain('店舗の掲載を AI エージェント検索から外すことがあります');
+    expect(main).toContain('当該店舗の @handle、外した時点の店舗（@handle の持ち主）のウォレットアドレス、外した日時・理由・当社の対応メモ、ならびに外した時点の検索用 summary の写しを保持します');
+    expect(main).toContain('これらは Shops API では提供しません');
+    expect(main).toContain('当社が外した扱いを取り消したとき、店舗が掲載チェックを外して公開更新したとき、または店舗が @handle を手放したときに削除');
+    // 同じ @handle を外し直すと記録 (日時・理由・メモ・持ち主) は上書きされる (lib/handleStore.ts の HSET) = 直近のものだけ。
+    expect(main).toContain('そのほかの記録は、同じ @handle について直近に外したときのものを、当社が外した扱いを取り消すまで保持します');
+    // 4. が指すのは 3-2 の記録だけ (運営の操作のサーバーログは 4. の 90 日)。
+    expect(main).toContain('AI エージェント検索の掲載を当社が外したときに 3-2 のとおり保持する記録は、3-2 に定める間保管します');
     expect(main).toContain('掲載 index と検索用 summary を削除');
     expect(main).toContain(`施行日: ${LEGAL_ENTITY.privacyEffectiveDate}`);
   });
@@ -24,7 +34,23 @@ describe('Shops API legal disclosure pack', () => {
     expect(main).toContain('explicit consent');
     expect(main).toContain('search and ordering assistance');
     expect(main).toContain('Phone numbers are not provided');
-    expect(main).toContain('60 seconds');
+    expect(main).toContain('about 90 seconds at most');
+    // 保護配布のチケットの 60 秒 (3.) は別の話なので、直した文だけを見る。
+    expect(main).not.toContain('shared-cache maximum of 60 seconds');
+    expect(main).toContain('remove a shop’s listing from AI agent search under the Terms of Use');
+    expect(main).toContain('These are not provided through the Shops API');
+    expect(main).toContain(
+      'the Company keeps the shop @handle, the wallet address of the shop (the @handle owner) at the time of removal, the date, reason and the Company’s notes on the removal, and a copy of the search summary as of the removal',
+    );
+    expect(main).toContain(
+      'The copy of the search summary is deleted when the Company cancels the removal, when the shop clears the listing option and republishes, or when the shop releases the @handle',
+    );
+    expect(main).toContain(
+      'for the other records, those from the most recent removal of the same @handle are kept until the Company cancels the removal',
+    );
+    expect(main).toContain(
+      'The records that the Company keeps under Section 3-2 when it removes a listing from AI agent search are retained for the periods stated in Section 3-2',
+    );
     expect(main).toContain('listing index and search summary are deleted');
   });
 

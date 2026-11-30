@@ -296,7 +296,7 @@ describe('StorefrontPublishPanel', () => {
     expect(checkbox).not.toBeChecked();
     expect(
       screen.getByText(
-        '掲載すると、店名・紹介文・住所・営業時間・メニュー概要・受付状況が、OpenPay の有料 API を通じて第三者の AI エージェントやアプリに提供されます。電話番号は提供されません。解除はこのチェックを外して公開を更新（反映まで最大 60 秒）。住所が自宅を兼ねる場合は掲載前にご確認ください。',
+        '掲載すると、店名・紹介文・住所・営業時間・メニュー概要・受付状況が、OpenPay の有料 API を通じて第三者の AI エージェントやアプリに提供されます。電話番号は提供されません。解除はこのチェックを外して公開を更新（反映まで最大 90 秒ほど）。住所が自宅を兼ねる場合は掲載前にご確認ください。',
       ),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '公開する' }));
@@ -827,7 +827,7 @@ describe('StorefrontPublishPanel', () => {
     });
     // 法的同意文はトグル開閉に依存せず常に DOM に存在する (一字不変フェンス)
     const consent = screen.getByText(
-      '掲載すると、店名・紹介文・住所・営業時間・メニュー概要・受付状況が、OpenPay の有料 API を通じて第三者の AI エージェントやアプリに提供されます。電話番号は提供されません。解除はこのチェックを外して公開を更新（反映まで最大 60 秒）。住所が自宅を兼ねる場合は掲載前にご確認ください。',
+      '掲載すると、店名・紹介文・住所・営業時間・メニュー概要・受付状況が、OpenPay の有料 API を通じて第三者の AI エージェントやアプリに提供されます。電話番号は提供されません。解除はこのチェックを外して公開を更新（反映まで最大 90 秒ほど）。住所が自宅を兼ねる場合は掲載前にご確認ください。',
     );
     const details = consent.closest('details');
     expect(details).not.toBeNull();
@@ -835,5 +835,129 @@ describe('StorefrontPublishPanel', () => {
     expect(details!.open).toBe(false);
     fireEvent.click(screen.getByText('提供項目と解除方法'));
     await waitFor(() => expect(details!.open).toBe(true));
+  });
+});
+
+// 公開できたが AI エージェント検索に載らなかったとき (運営が外した掲載・掲載数の上限) の 1 文 (外部の監査 M-05)。
+// 文言は 2026-11-30 に user 承認 (一字不変で固定する)。
+describe('StorefrontPublishPanel: 検索に載らなかったときの 1 文', () => {
+  const DELISTED_NOTE =
+    'お店は公開しましたが、AI エージェント検索への掲載は運営が止めているため、検索には載りません（お店のページと注文はそのまま使えます）。心当たりがない場合は運営へお問い合わせください。';
+  const FULL_NOTE =
+    'お店は公開しましたが、AI エージェント検索の掲載数が上限に達しているため、今は検索に載りません（お店のページと注文はそのまま使えます）。しばらくしてから公開を更新すると、空きがあれば載ります。';
+
+  function stubPublish(listing: string | undefined, handles: unknown[] = [{ handle: 'shop', config: CFG, updatedAt: 100 }]) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) =>
+        init?.method === 'POST'
+          ? {
+              ok: true,
+              status: 200,
+              json: async () => ({ ok: true, status: 'updated', updatedAt: 200, ...(listing ? { listing } : {}) }),
+            }
+          : { ok: true, status: 200, json: async () => ({ handles }) },
+      ),
+    );
+  }
+
+  it.each([
+    ['delisted', DELISTED_NOTE, FULL_NOTE],
+    ['index_full', FULL_NOTE, DELISTED_NOTE],
+  ])('listing=%s → 「公開しました」の下にその 1 文だけを出す', async (listing, shown, other) => {
+    stubPublish(listing);
+    renderPanel({ storefront: STORE });
+    fireEvent.click(await readyButton('公開する'));
+    await waitFor(() => expect(screen.getByText('公開しました 🎉')).toBeInTheDocument());
+    expect(screen.getByText(shown)).toBeInTheDocument();
+    expect(screen.queryByText(other)).toBeNull();
+  });
+
+  it.each([[undefined], ['something_else']])('listing=%s → どちらの 1 文も出さない', async (listing) => {
+    stubPublish(listing);
+    renderPanel({ storefront: STORE });
+    fireEvent.click(await readyButton('公開する'));
+    await waitFor(() => expect(screen.getByText('公開しました 🎉')).toBeInTheDocument());
+    expect(screen.queryByText(DELISTED_NOTE)).toBeNull();
+    expect(screen.queryByText(FULL_NOTE)).toBeNull();
+  });
+
+  it('公開した @handle と別の @handle を選ぶと出さない (別のお店の結果を見せない)・戻すとまた出る', async () => {
+    stubPublish('delisted', [
+      { handle: 'shop', config: CFG, updatedAt: 100 },
+      { handle: 'shop2', config: CFG, updatedAt: 100 },
+    ]);
+    renderPanel({ storefront: STORE });
+    fireEvent.click(await readyButton('公開する'));
+    await waitFor(() => expect(screen.getByText(DELISTED_NOTE)).toBeInTheDocument());
+    const select = screen.getByRole('combobox', { name: '公開先の @handle' });
+    fireEvent.change(select, { target: { value: 'shop2' } });
+    await waitFor(() => expect(screen.queryByText(DELISTED_NOTE)).toBeNull());
+    fireEvent.change(select, { target: { value: 'shop' } });
+    expect(await screen.findByText(DELISTED_NOTE)).toBeInTheDocument();
+  });
+
+  it('次に公開を押すと、その応答に listing が無ければ消える・失敗したときも消える', async () => {
+    const replies = [
+      { ok: true, status: 200, body: { ok: true, status: 'updated', updatedAt: 200, listing: 'delisted' } },
+      { ok: true, status: 200, body: { ok: true, status: 'updated', updatedAt: 300 } },
+      { ok: true, status: 200, body: { ok: true, status: 'updated', updatedAt: 400, listing: 'index_full' } },
+      { ok: false, status: 503, body: { ok: false, error: 'kv_error' } },
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          const next = replies.shift()!;
+          return { ok: next.ok, status: next.status, json: async () => next.body };
+        }
+        return { ok: true, status: 200, json: async () => ({ handles: [{ handle: 'shop', config: CFG, updatedAt: 100 }] }) };
+      }),
+    );
+    renderPanel({ storefront: STORE });
+    fireEvent.click(await readyButton('公開する'));
+    expect(await screen.findByText(DELISTED_NOTE)).toBeInTheDocument();
+    // 送っている間は「公開しました」も 1 文も出ない。2 回目の応答が届いて「公開しました」が出た状態で、どちらの 1 文も無いことを
+    // 1 つの waitFor で確かめる (送っている間に消えただけで通らないように)。
+    fireEvent.click(await readyButton('公開する'));
+    await waitFor(() => {
+      expect(screen.getByText('公開しました 🎉')).toBeInTheDocument();
+      expect(screen.queryByText(DELISTED_NOTE)).toBeNull();
+      expect(screen.queryByText(FULL_NOTE)).toBeNull();
+    });
+    fireEvent.click(await readyButton('公開する'));
+    expect(await screen.findByText(FULL_NOTE)).toBeInTheDocument();
+    // 4 回目は失敗: 帯の失敗の表示 (role=alert) が出るまで待ってから、1 文と「公開しました」が無いことを見る。
+    fireEvent.click(await readyButton('公開する'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('公開に失敗しました');
+    expect(screen.queryByText(FULL_NOTE)).toBeNull();
+    expect(screen.queryByText(DELISTED_NOTE)).toBeNull();
+    expect(screen.queryByText('公開しました 🎉')).toBeNull();
+  });
+
+  it.each([
+    [
+      'delisted',
+      'Your shop is published, but OpenPay has stopped listing it in AI agent search, so it will not appear in search results (your shop page and orders still work). If you think this is a mistake, please contact OpenPay.',
+    ],
+    [
+      'index_full',
+      'Your shop is published, but AI agent search has reached its listing limit, so it will not appear in search results for now (your shop page and orders still work). Update the published shop again later and it will be listed if there is space.',
+    ],
+  ])('en: listing=%s の 1 文の英語', async (listing, text) => {
+    stubPublish(listing);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const slot = document.createElement('div');
+    document.body.appendChild(slot);
+    renderWithIntl(
+      <QueryClientProvider client={qc}>
+        <StorefrontPublishPanel storefront={STORE} receiver={null} barSlots={[slot]} />
+      </QueryClientProvider>,
+      { locale: 'en' },
+    );
+    const btn = await screen.findByRole('button', { name: 'Publish' });
+    await waitFor(() => expect(btn).toBeEnabled());
+    fireEvent.click(btn);
+    expect(await screen.findByText(text)).toBeInTheDocument();
   });
 });
