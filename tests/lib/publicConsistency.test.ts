@@ -4,6 +4,8 @@
 import { describe, expect, it } from 'vitest';
 import ja from '@/messages/ja.json';
 import en from '@/messages/en.json';
+import { readFileSync } from 'node:fs';
+import { DISCLOSED_STORE_USDC_PAYMENT } from '@/lib/legal';
 
 describe('トップ FAQ と QR を作る画面の説明の整合', () => {
   it('ウォレットの案内はウォレットのガイドと同じ (試していない Rabby を勧めない)', () => {
@@ -33,5 +35,19 @@ describe('トップ FAQ と QR を作る画面の説明の整合', () => {
     expect(ja.QrGenerator.payModeGaslessDesc.startsWith('お客様はガス代用のトークンを用意せずに支払えます。')).toBe(true);
     expect(en.QrGenerator.payModeGaslessDesc.startsWith('Customers pay without gas tokens.')).toBe(true);
     expect(en.QrGenerator.payModeGaslessDesc).not.toContain('customers pay gas in USDC');
+  });
+});
+
+describe('README・FEATURES のデジタル商品の USDC (Base) 購入の利用料', () => {
+  // 開示の SoT (lib/legal.ts の DISCLOSED_STORE_USDC_PAYMENT) が 0 bps の間だけ「0%」と書ける。料率を変えたらここが落ちる。
+  it('「USDC (Base) 購入は 0%」は SoT の openPayFeeBps = 0 と同じ', () => {
+    expect(DISCLOSED_STORE_USDC_PAYMENT.openPayFeeBps).toBe(0);
+    expect(DISCLOSED_STORE_USDC_PAYMENT.chainName).toBe('Base');
+    expect(readFileSync('README.md', 'utf8')).toContain(
+      'for USDC (Base) purchases, which the seller can allow per product, the OpenPay fee is **0%**.',
+    );
+    const features = readFileSync('docs/FEATURES.md', 'utf8');
+    expect(features).toContain('USDC (Base) purchases, when the seller allows them, carry a 0% OpenPay fee');
+    expect(features).toContain('For USDC (Base) purchases, which the seller can allow per product, the OpenPay fee is **0%**.');
   });
 });
