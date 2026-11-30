@@ -2476,6 +2476,93 @@
       "failed": "Could not stop it. Please press the button again."
     }
   },
+  "AdminShops": {
+    "title": "AI shop search listings (admin)",
+    "intro": "Shops listed in the shop search for AI agents. You can remove the listing of the shops you select. The shop page and orders keep working. Removed listings can be restored below (admin only).",
+    "connectRequired": "Connect your wallet.",
+    "mismatch": "The signed-in wallet does not match the connected wallet. Switch the connection.",
+    "signInStatement": "Sign in to manage OpenPay shop search listings for AI agents.",
+    "signIn": "Sign in to start",
+    "signingIn": "Signing in…",
+    "signInError": "Sign-in failed. Please try again.",
+    "load": "Load the list",
+    "reload": "Reload",
+    "loading": "Loading…",
+    "loadError": {
+      "signIn": "Your sign-in expired. Sign in again.",
+      "forbidden": "This wallet does not have admin rights.",
+      "rateLimited": "Rate limit reached. Wait a minute, then reload.",
+      "failed": "Could not load the list. Wait a moment, then reload."
+    },
+    "slots": "Listing slots {count} / {max}",
+    "full": "The slots are full. New shops are not listed in the search (even after slots are freed, shops that were refused while full are not listed until the owner saves again).",
+    "progress": "Sent {done} of {total}…",
+    "listedTitle": "Listed ({count})",
+    "noListed": "No shops are listed.",
+    "filterLabel": "Filter (text in the @name or shop name)",
+    "selectShown": "Select the {count} shown",
+    "clearSelection": "Clear selection",
+    "noSummary": "No search data (uses a slot only)",
+    "menu": "{count} items · {min}–{max}",
+    "savedAt": "Last saved {date}",
+    "openShop": "Open shop",
+    "reasonLabel": "Reason",
+    "reason": {
+      "flood": "Mass creation (filling the slots)",
+      "content": "Content problem",
+      "other": "Other"
+    },
+    "reasonUnknown": "No reason recorded",
+    "noteLabel": "Note (optional, up to 120 characters)",
+    "noteHelp": "Kept only in the admin record. Shop owners do not see it.",
+    "delistSelected": "Remove the listing of {count} selected",
+    "confirmDelist": "Remove {count} shops from the search for AI agents. The shop page and orders keep working. You can restore them later (a shop whose owner saved again after removal stays out of the search until the owner saves next).",
+    "confirmDelistButton": "Remove",
+    "delistedTitle": "Removed listings ({count})",
+    "noDelisted": "No listings have been removed.",
+    "delistedAt": "Removed {date}",
+    "owner": "Owner {owner}",
+    "by": "By {by}",
+    "currentlyListed": "Also in the listed section (an old mark from before the handle passed to another owner, or a listing that came back through an old version). To remove it, remove it again from the listed section.",
+    "relistSelected": "Restore {count} selected",
+    "confirmRelist": "Remove the mark from {count} shops. Shops whose search data from the removal is still kept and whose owner has not saved since return to the listing right away (if a new slot is needed and the slots are full, they are not restored and the mark stays). For other shops only the mark is removed, and they return to the search when the owner next saves with listing selected, if a slot is free. If a handle has passed to another owner, the current owner's shop is not touched.",
+    "confirmRelistButton": "Restore",
+    "cancel": "Cancel",
+    "andMore": "and {count} more",
+    "hiddenSelected": "{count} of them are hidden by the filter.",
+    "resultsTitle": {
+      "delist": "Removal results",
+      "relist": "Restore results"
+    },
+    "cacheNote": "It can take up to about 90 seconds to disappear from the public search (shared cache).",
+    "outcome": {
+      "delisted": "Removed: {count}",
+      "marked": "Marked (not in the slots): {count}",
+      "slot_freed": "Freed a slot (no shop record, so no mark): {count}",
+      "not_found": "Not in the slots or records: {count}",
+      "relisted": "Restored to the listing: {count}",
+      "index_full": "Not restored because the slots are full (mark kept): {count}",
+      "unmarked": "Mark removed only (shops not in the listed section return when the owner next saves with listing selected, if a slot is free): {count}",
+      "not_marked": "No mark: {count}",
+      "unknown": "Could not confirm the result: {count}",
+      "notSent": "Not processed: {count}"
+    },
+    "outcomeShort": {
+      "not_found": "not in slots or records",
+      "index_full": "full, not restored",
+      "unmarked": "mark removed only",
+      "not_marked": "no mark",
+      "unknown": "not confirmed",
+      "notSent": "not processed"
+    },
+    "stop": {
+      "signIn": "Stopped because your sign-in expired. Sign in again, reload the list, and select again.",
+      "forbidden": "Stopped because this wallet does not have admin rights.",
+      "rateLimited": "Stopped at the rate limit. Wait a minute, then select again from the reloaded list.",
+      "unknown": "Stopped because the response could not be confirmed. Do not resend the same request; select again from the reloaded list.",
+      "failed": "Stopped because the request was rejected (for example, its format). Select again from the reloaded list."
+    }
+  },
   "FreeeSync": {
     "title": "freee sync (auto-journaling)",
     "signInRequired": "Sign in with your wallet to connect freee (\"Sign in\" at top right).",

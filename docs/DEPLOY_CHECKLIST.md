@@ -3191,11 +3191,25 @@ AI 向けのお店の検索 (`/api/shops`・`/api/shops/find`・`/api/paid/jpyc-
   取っておいた検索用の summary の写しで、その場で枠の先頭に戻す (外す前と同じ状態・`relisted`)。満杯なら戻さず、印もそのまま
   (`index_full`)。外した後に店主が保存し直した・掲載をやめた・handle が別の人に渡った・record が無い・写しが無い (枠に
   居ないお店を初めて外した `marked` のとき・満杯で未掲載だったとき) ときは、印だけを消す (`unmarked`)。そのお店は、店主が
-  次に保存したときに今の形で検索に戻る (summary を作り直さない: 作り直すと店主の保存と違う形になりうるため)。handle が別の人に渡っていたら、今の持ち主のお店には触れない。
+  次に保存したときに、枠に空きがあれば今の形で検索に戻る (summary を作り直さない: 作り直すと店主の保存と違う形になりうるため)。handle が別の人に渡っていたら、今の持ち主のお店には触れない。
+- **画面から (2026-11-30 から)**: `/ja/admin/shops` で運営の wallet でサインインし、「一覧を読む」。枠の使用数 (満杯は赤) と
+  掲載中・外した掲載が出る。外す = 絞り込み (`@名前` か店名) →「表示中の n 件を選ぶ」か行を選ぶ → 理由・メモ →
+  「選んだ n 件の掲載を外す」→ 確かめ (件数と先頭 10 件の handle) →「外す」。戻す = 外した掲載の欄で選ぶ →「選んだ n 件を
+  戻す」→ 確かめ →「戻す」。どちらも 25 件ずつ順に送り、401・403・429・応答が分からない (503・読めない応答・通信の切断)・
+  断られた (400・413・415) で残りを送らずに止める (送り直さない)。断られた回と残りは「処理していません」、それ以外の
+  分からない回は「確かめられず」。終わったら一覧を読み直し、選択は一覧に残っている行だけになる。401・403 で止めたときは
+  読み直さず、送る前の一覧と選択を捨てる (サインインし直してから「一覧を読む」)。
+  結果の欄に種類ごとの件数と、戻らなかった (か分からない) お店の handle が出る。持ち主のアドレスとメモは画面にだけ出し、
+  console には出さない。「今も掲載中の欄にあります」の行は、別の持ち主の古い印か、古い版 (Threshold の前) を経由して
+  戻った掲載。外すなら掲載中の欄から外し直す。
+- **本番で最初に使う順**: ① dev の Upstash に向けた環境で、書く EVAL (外す・戻す) と 25 件 × 約 250 KiB の record の時間を
+  確かめる ② deploy → Skew Protection Threshold をその deploy に ③ 本番で「一覧を読む」だけ ④ 自社のお店 1 件を外す →
+  最大 90 秒ほどを目安に、公開の検索から消えたことを確かめる → 戻す (`relisted`) ⑤ 第三者のお店を外す前に、プライバシーポリシー 3-2 の文を決める
+  (外した掲載の印・記録・summary の写しを持つこと)。
 - 運営の API (どれも SIWE の EOA の署名 + `ADMIN_WALLETS`・公開の flag は見ない・応答は `private, no-store`):
   - `GET /api/admin/shops` → `{ ok, max, count, listed: [{ handle, name, itemCount, minPrice, maxPrice, updatedAt }],
     delisted: [{ handle, owner, at, by, reason, note, currentlyListed }] }`。`count` は枠の list の長さそのまま。`name: null` は
-    summary が無い (検索には出ないが枠は使っている)。`currentlyListed: true` の印は、別の持ち主が取った handle の古い印。
+    summary が無い (検索には出ないが枠は使っている)。`currentlyListed: true` の印は、別の持ち主が取った handle の古い印か、古い版 (Threshold の前) を経由して掲載に戻ったもの (外すなら掲載中の欄から外し直す。戻したときの結果は、持ち主と保存の有無で `unmarked` にも `relisted` にもなる)。
     掲載中の行に持ち主は出ない (handle の record を読まない: 大きい record で埋められても一覧が読めるように)。
   - `POST /api/admin/shops/delist` `{ handles: [...] (1〜25 件), reason: 'flood' | 'content' | 'other', note?: 120 字まで }`
     → `results: [{ handle, result: 'delisted' | 'marked' | 'slot_freed' | 'not_found' }]`。`marked` = 枠に居なかった・印だけ。
@@ -3209,7 +3223,7 @@ AI 向けのお店の検索 (`/api/shops`・`/api/shops/find`・`/api/paid/jpyc-
     分からない。**同じ内容をそのまま送り直さず、一覧を読み直して選び直す**: 外す (delist) なら、まだ掲載中に残っているものを
     選び直す (その間に handle が別の人に渡っていると、別の人のお店を外しうるため)。戻す (relist) なら、外した掲載の欄に
     残っている印を選び直す。
-- 画面ができるまでは、`/admin/store` と同じく、同じ origin にサインインしたブラウザの DevTools で実行する
+- 画面が使えないときは、`/admin/store` と同じく、同じ origin にサインインしたブラウザの DevTools で実行する
   (cookie・秘密鍵はコピーしない):
 
 ```js
@@ -3247,7 +3261,7 @@ console.log(back.status, await back.json());
 
 - 記録: 運営のログの `admin.shops.delist`・`admin.shops.relist` (wallet・理由・メモの有無・件数・handle の並び・at。**持ち主の
   アドレスとメモの本文は入れない** = メモに店主のアドレスなどを貼っても、ログと Sentry に残らない) と、KV の
-  `shops:agent-delisted:meta` (メモの本文はここにだけ残る)。検索の結果から消えるまで最大 60 秒 (共有の cache)。
+  `shops:agent-delisted:meta` (メモの本文はここにだけ残る)。検索の結果から消えるまで最大 90 秒ほど (共有の cache: `s-maxage=30` + `stale-while-revalidate=60`)。
 - 印は自動では消えない (TTL なし)。1 件 約 250 byte。数千件を超えたら、record の無い古い印をまとめて消す手段を考える。
 - 外されたお店の店主には、保存したときの応答 (`listing: 'delisted'`) のほかに通知の手段が無い (連絡先はウォレットだけ)。
   理由は LINE で聞かれたら答える。
