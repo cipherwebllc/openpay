@@ -181,7 +181,8 @@ export function AdminShopsDelistView() {
           type="button"
           // 署名の失敗 (断った場合を含む) は握りつぶし、エラーの文は signInError で出す (WalletBadge と同じ)。
           onClick={() => void signIn(t('signInStatement')).catch(() => undefined)}
-          disabled={isSigningIn}
+          // 送っている間は押せない (途中で別のウォレットのセッションに替わって、残りの回を送らない)。
+          disabled={isSigningIn || running}
           className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
         >
           {isSigningIn ? t('signingIn') : t('signIn')}
@@ -196,7 +197,6 @@ export function AdminShopsDelistView() {
   // 一覧に残っている行だけを選んだままにする (読み直しの前に選んだお店を、確かめ直さずに送らない)。
   async function load(): Promise<Snapshot | null> {
     const who = viewer;
-    const sameViewer = loaded?.viewer === who;
     setConfirming(null);
     setLoading(true);
     setLoadError(null);
@@ -220,7 +220,7 @@ export function AdminShopsDelistView() {
     setLoaded(next ? { viewer: who, data: next } : null);
     setLoadError(error);
     const keep = (prev: Set<string>, items: { handle: string }[] | undefined) =>
-      sameViewer && items ? new Set(items.map((s) => s.handle).filter((h) => prev.has(h))) : new Set<string>();
+      items ? new Set(items.map((s) => s.handle).filter((h) => prev.has(h))) : new Set<string>();
     setSelectedListed((prev) => keep(prev, next?.listed));
     setSelectedDelisted((prev) => keep(prev, next?.delisted));
     // サインインが切れたら、画面のサインインの状態を読み直して、サインインのボタンを出す。
@@ -230,7 +230,8 @@ export function AdminShopsDelistView() {
 
   const listed = snapshot?.listed ?? [];
   const delisted = snapshot?.delisted ?? [];
-  const needle = filter.trim().toLowerCase();
+  // 行は @handle と出すので、先頭の @ を付けて入れても絞り込めるようにする。
+  const needle = filter.trim().replace(/^@+/, '').toLowerCase();
   const shownListed = needle
     ? listed.filter((s) => s.handle.includes(needle) || (s.name ?? '').toLowerCase().includes(needle))
     : listed;
@@ -299,9 +300,14 @@ export function AdminShopsDelistView() {
     }
     setRun({ viewer: who, kind, rows, stop });
     setProgress(null);
-    if (stop === 'signIn') {
-      void refreshSession();
-    } else if (stop !== 'forbidden') {
+    if (stop === 'signIn' || stop === 'forbidden') {
+      // 読み直せないので、送る前の一覧と選択を捨てる (サインインし直した後に、外し終えたお店を含めて同じ選択を
+      // 送り直さない: その間に handle が別の人に渡っていると、別の人のお店を外しうる)。
+      setLoaded(null);
+      setSelectedListed(new Set());
+      setSelectedDelisted(new Set());
+      if (stop === 'signIn') void refreshSession();
+    } else {
       // 読み直す (load が選択を一覧に残っている行だけに絞る = 外れた・戻ったお店を選んだまま残さない)。
       await load();
     }
@@ -455,6 +461,7 @@ export function AdminShopsDelistView() {
                   {confirming === 'delist' && (
                     <Confirm
                       text={t('confirmDelist', { count: delistTargets.length })}
+                      hidden={delistTargets.filter((h) => !shownListed.some((s) => s.handle === h)).length}
                       handles={delistTargets}
                       t={t}
                       action={t('confirmDelistButton')}
@@ -545,17 +552,20 @@ type T = ReturnType<typeof useTranslations<'AdminShops'>>;
 // 確かめの箱: 件数と、送るお店の先頭 10 件の handle を出す (絞り込みで見えていない行も含めて、何を送るかを見せる)。
 function Confirm(props: {
   text: string;
+  /** 絞り込みで見えていない選択の件数 (送る対象に含む)。 */
+  hidden?: number;
   handles: string[];
   t: T;
   action: string;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  const { text, handles, t, action, onConfirm, onCancel } = props;
+  const { text, hidden = 0, handles, t, action, onConfirm, onCancel } = props;
   const head = handles.slice(0, 10);
   return (
     <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3">
       <p className="text-sm text-red-800">{text}</p>
+      {hidden > 0 && <p className="mt-1 text-sm font-semibold text-red-800">{t('hiddenSelected', { count: hidden })}</p>}
       <p className="mt-1 font-mono text-xs text-red-800 break-all">
         {head.map((h) => `@${h}`).join(' ')}
         {handles.length > head.length && ` ${t('andMore', { count: handles.length - head.length })}`}
@@ -608,6 +618,7 @@ function RunPanel({ run, t }: { run: RunResult; t: T }) {
           ))}
       </ul>
       {run.stop && <p className="mt-2 text-sm text-red-600">{t(`stop.${run.stop}`)}</p>}
+      {run.kind === 'delist' && <p className="mt-2 text-xs text-slate-600">{t('cacheNote')}</p>}
       {problems.length > 0 && (
         <ul className="mt-2 space-y-1 text-xs">
           {problems.map((row) => (

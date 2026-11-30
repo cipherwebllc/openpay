@@ -158,7 +158,7 @@ describe('AdminShopsDelistView', () => {
     const links = screen.getAllByRole('link', { name: 'お店を開く' });
     expect(links.map((a) => a.getAttribute('href'))).toEqual(['/ja/@cafe', '/ja/@ghost']);
     expect(links[0]).toHaveAttribute('target', '_blank');
-    expect(screen.queryByText('枠が満杯です。新しいお店は検索に載りません。')).not.toBeInTheDocument();
+    expect(screen.queryByText('枠が満杯です。新しいお店は検索に載りません（枠を空けても、満杯で断られていたお店は、店主が保存し直すまで載りません）。')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '読み直す' })).toBeEnabled();
   });
 
@@ -166,7 +166,7 @@ describe('AdminShopsDelistView', () => {
     snapshots = [{ status: 200, body: snap([shop('a')], [], 500) }];
     await openList();
     expect(await screen.findByText('掲載の枠 500 / 500 件')).toHaveClass('text-red-600');
-    expect(screen.getByText('枠が満杯です。新しいお店は検索に載りません。')).toBeInTheDocument();
+    expect(screen.getByText('枠が満杯です。新しいお店は検索に載りません（枠を空けても、満杯で断られていたお店は、店主が保存し直すまで載りません）。')).toBeInTheDocument();
   });
 
   it.each([
@@ -252,7 +252,7 @@ describe('AdminShopsDelistView', () => {
     expect(posted().flatMap((c) => c.body!.handles)).toEqual(many.map((s) => s.handle));
   });
 
-  it('途中の 429 で止める: 残りは送らず「送っていない」・読み直す・選択は一覧に残る行だけ', async () => {
+  it('途中の 429 で止める: 残りは送らず「処理していません」・読み直す・選択は一覧に残る行だけ', async () => {
     const many = Array.from({ length: 60 }, (_, i) => shop(`s${String(i).padStart(2, '0')}`));
     const left = many.slice(25);
     snapshots = [{ status: 200, body: snap(many) }, { status: 200, body: snap(left, many.slice(0, 25).map((s) => mark(s.handle))) }];
@@ -433,6 +433,127 @@ describe('AdminShopsDelistView', () => {
     expect(calls.filter((c) => c.method === 'GET')).toHaveLength(1);
   });
 
+  it('途中の 401 で止めたら、送る前の一覧と選択を捨てる (サインインし直しても、外し終えたお店を含めて送り直せない)', async () => {
+    const many = Array.from({ length: 30 }, (_, i) => shop(`s${String(i).padStart(2, '0')}`));
+    snapshots = [{ status: 200, body: snap(many) }];
+    posts = [ok('delisted'), { status: 401, body: { ok: false, error: 'unauthenticated' } }];
+    const user = userEvent.setup();
+    const view = renderWithIntl(<AdminShopsDelistView />, { locale: 'ja' });
+    await user.click(screen.getByRole('button', { name: '一覧を読む' }));
+    await user.click(await screen.findByRole('button', { name: '表示中の 30 件を選ぶ' }));
+    await user.click(screen.getByRole('button', { name: '選んだ 30 件の掲載を外す' }));
+    await user.click(screen.getByRole('button', { name: '外す' }));
+    expect(await screen.findByText('外しました: 25 件')).toBeInTheDocument();
+    // サインインが切れた画面: 結果の欄 (サインインし直しの案内) は出したまま。
+    h.siwe = { ...h.siwe, isSignedIn: false };
+    view.rerender(<AdminShopsDelistView />);
+    expect(screen.getByText('サインインが切れたので止めました。サインインし直し、一覧を読み直してから選び直してください。')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'サインインして始める' })).toBeEnabled();
+    // 同じウォレットでサインインし直すと、一覧は読み直すまで出ない (送る前の選択で送れない)。
+    h.siwe = { ...h.siwe, isSignedIn: true };
+    view.rerender(<AdminShopsDelistView />);
+    expect(screen.getByRole('button', { name: '一覧を読む' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /の掲載を外す/ })).not.toBeInTheDocument();
+    expect(posted()).toHaveLength(2);
+  });
+
+  it('POST の 403 で止めたら、読み直さず、送る前の一覧と選択を捨てる', async () => {
+    snapshots = [{ status: 200, body: snap([shop('a')]) }];
+    posts = [{ status: 403, body: { ok: false, error: 'forbidden' } }];
+    const user = await openList();
+    await user.click(await screen.findByRole('checkbox', { name: /@a/ }));
+    await user.click(screen.getByRole('button', { name: '選んだ 1 件の掲載を外す' }));
+    await user.click(screen.getByRole('button', { name: '外す' }));
+    expect(await screen.findByText('このウォレットには運営の権限がないので止めました。')).toBeInTheDocument();
+    expect(screen.getByText('処理していません: 1 件')).toBeInTheDocument();
+    expect(calls.filter((c) => c.method === 'GET')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: '一覧を読む' })).toBeEnabled();
+    expect(screen.queryByRole('checkbox', { name: /@a/ })).not.toBeInTheDocument();
+  });
+
+  it('送っている間はサインインのボタンを押せない (途中で別のウォレットのセッションに替えない)', async () => {
+    snapshots = [{ status: 200, body: snap([shop('a')]) }];
+    let release!: () => void;
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      calls.push({ url: String(input), method, body: null });
+      if (method === 'GET') return json(200, snap([shop('a')]));
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return json(200, { ok: true, results: [{ handle: 'a', result: 'delisted' }] });
+    });
+    const user = userEvent.setup();
+    const view = renderWithIntl(<AdminShopsDelistView />, { locale: 'ja' });
+    await user.click(screen.getByRole('button', { name: '一覧を読む' }));
+    await user.click(await screen.findByRole('checkbox', { name: /@a/ }));
+    await user.click(screen.getByRole('button', { name: '選んだ 1 件の掲載を外す' }));
+    await user.click(screen.getByRole('button', { name: '外す' }));
+    await screen.findByText('1 件のうち 0 件を送りました…');
+    h.siwe = { ...h.siwe, isSignedIn: false };
+    view.rerender(<AdminShopsDelistView />);
+    expect(screen.getByRole('button', { name: 'サインインして始める' })).toBeDisabled();
+    release();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'サインインして始める' })).toBeEnabled());
+  });
+
+  it('サインインが切れただけなら、理由とメモは消さない (同じウォレットで続けられる)', async () => {
+    snapshots = [{ status: 200, body: snap([shop('a')]) }];
+    const user = userEvent.setup();
+    const view = renderWithIntl(<AdminShopsDelistView />, { locale: 'ja' });
+    await user.click(screen.getByRole('button', { name: '一覧を読む' }));
+    await screen.findByRole('checkbox', { name: /@a/ });
+    await user.selectOptions(screen.getByLabelText('理由'), 'other');
+    await user.type(screen.getByLabelText('メモ（任意・120 字まで）'), '続きのメモ');
+    h.siwe = { ...h.siwe, isSignedIn: false };
+    view.rerender(<AdminShopsDelistView />);
+    h.siwe = { ...h.siwe, isSignedIn: true };
+    view.rerender(<AdminShopsDelistView />);
+    expect(screen.getByLabelText('理由')).toHaveValue('other');
+    expect(screen.getByLabelText('メモ（任意・120 字まで）')).toHaveValue('続きのメモ');
+  });
+
+  it('別のウォレットに替わって、一覧を読まずに戻っても、前の選択は消えている', async () => {
+    snapshots = [{ status: 200, body: snap([shop('a'), shop('b')]) }];
+    const user = userEvent.setup();
+    const view = renderWithIntl(<AdminShopsDelistView />, { locale: 'ja' });
+    await user.click(screen.getByRole('button', { name: '一覧を読む' }));
+    await user.click(await screen.findByRole('checkbox', { name: /@b/ }));
+    h.siwe = { ...h.siwe, sessionAddress: '0x4444444444444444444444444444444444444444' };
+    view.rerender(<AdminShopsDelistView />);
+    h.siwe = { ...h.siwe, sessionAddress: ADMIN };
+    view.rerender(<AdminShopsDelistView />);
+    expect(screen.getByRole('checkbox', { name: /@b/ })).not.toBeChecked();
+    expect(screen.getByRole('button', { name: '選んだ 0 件の掲載を外す' })).toBeDisabled();
+  });
+
+  it('絞り込みは先頭の @ を付けても効く・見えていない選択は確かめに件数を出して送る', async () => {
+    snapshots = [{ status: 200, body: snap([shop('spam1'), shop('spam2'), shop('cafe')]) }];
+    const user = await openList();
+    await user.click(await screen.findByRole('button', { name: '表示中の 3 件を選ぶ' }));
+    await user.type(screen.getByLabelText('絞り込み（@名前か店名に含む文字）'), '@spam');
+    expect(screen.queryByRole('checkbox', { name: /@cafe/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '表示中の 2 件を選ぶ' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: '選んだ 3 件の掲載を外す' }));
+    expect(screen.getByText('うち 1 件は、絞り込みで見えていないお店です。')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '外す' }));
+    await screen.findByText('外しました: 3 件');
+    expect(posted()[0].body!.handles).toEqual(['spam1', 'spam2', 'cafe']);
+    expect(screen.getByText('公開の検索から消えるまで、最大 60 秒かかります。')).toBeInTheDocument();
+  });
+
+  it('「表示中を選ぶ」「選択を外す」で確かめを閉じる', async () => {
+    snapshots = [{ status: 200, body: snap([shop('a'), shop('b')]) }];
+    const user = await openList();
+    await user.click(await screen.findByRole('checkbox', { name: /@a/ }));
+    await user.click(screen.getByRole('button', { name: '選んだ 1 件の掲載を外す' }));
+    await user.click(screen.getByRole('button', { name: '表示中の 2 件を選ぶ' }));
+    expect(screen.queryByRole('button', { name: '外す' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '選んだ 2 件の掲載を外す' }));
+    await user.click(screen.getByRole('button', { name: '選択を外す' }));
+    expect(screen.queryByRole('button', { name: '外す' })).not.toBeInTheDocument();
+  });
+
   it('選び直すと確かめを閉じる・やめるで閉じる', async () => {
     snapshots = [{ status: 200, body: snap([shop('a'), shop('b')]) }];
     const user = await openList();
@@ -498,7 +619,7 @@ describe('AdminShopsDelistView', () => {
     await user.click(screen.getByRole('button', { name: '戻す' }));
     expect(await screen.findByText('掲載に戻しました: 1 件')).toBeInTheDocument();
     expect(screen.getByText('枠が満杯のため戻せませんでした（印はそのまま）: 1 件')).toBeInTheDocument();
-    expect(screen.getByText('印だけを外しました: 1 件')).toBeInTheDocument();
+    expect(screen.getByText('印だけを外しました（掲載中の欄に無いお店は、店主が次に掲載を選んで保存したときに戻ります）: 1 件')).toBeInTheDocument();
     expect(screen.getByText('印がありませんでした: 1 件')).toBeInTheDocument();
     expect(posted()).toEqual([{ url: '/api/admin/shops/relist', method: 'POST', body: { handles: ['a', 'b', 'c', 'd'] } }]);
     // 戻らなかったお店だけ handle を並べる。
@@ -571,7 +692,9 @@ describe('AdminShopsDelistView', () => {
     await user.click(screen.getByRole('button', { name: '外す' }));
     await screen.findByText('外しました: 1 件');
     await waitFor(() => expect(screen.getByText('外した掲載（2 件）')).toBeInTheDocument());
-    const logged = spies.flatMap((s) => s.mock.calls.map((args) => args.map(String).join(' '))).join('\n').toLowerCase();
+    // object を console に出しても見逃さないように、文字列以外は JSON にして見る。
+    const show = (a: unknown) => (typeof a === 'string' ? a : JSON.stringify(a) ?? String(a));
+    const logged = spies.flatMap((s) => s.mock.calls.map((args) => args.map(show).join(' '))).join('\n').toLowerCase();
     expect(logged).not.toContain(OWNER.toLowerCase());
     expect(logged).not.toContain('0x3333333333333333333333333333333333333333');
     expect(logged).not.toContain('メモ');
