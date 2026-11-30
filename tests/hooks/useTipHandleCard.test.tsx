@@ -142,6 +142,25 @@ describe('useTipHandleCard', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('捨てた読みの応答が後から届いても使わない (受取先を A → 空 → A と戻した間)', async () => {
+    let resolveFirst: (res: Response) => void = () => {};
+    fetchMock
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise<Response>(() => {}));
+    const { result, rerender } = renderHook(({ to }) => useTipHandleCard('alice', to), {
+      initialProps: { to: A as Address | null },
+    });
+    expect(result.current.check).toStrictEqual({ state: 'checking' });
+    rerender({ to: null });
+    rerender({ to: A });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      resolveFirst(new Response(JSON.stringify({ ok: true, status: 'match', avatar: 'https://example.com/old.png' }), { status: 200 }));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(result.current.check).toStrictEqual({ state: 'checking' });
+  });
+
   it('設定の読み込みが終わった描画で入った handle は 500 ms 待たずに確かめる', async () => {
     const { result, rerender } = renderHook(({ handle, hydrated }) => useTipHandleCard(handle, A, { hydrated }), {
       initialProps: { handle: '', hydrated: false },
