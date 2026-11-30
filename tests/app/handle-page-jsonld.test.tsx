@@ -240,6 +240,7 @@ describe('@handle のチップの欄のアバター', () => {
     ['https のアバター', 'https://example.com/avatar.png', 'https://example.com/avatar.png'],
     ['アバターなし', undefined, undefined],
     ['https でないアバター', 'http://example.com/avatar.png', undefined],
+    ['大文字の HTTPS のアバター', 'HTTPS://example.com/avatar.png', 'HTTPS://example.com/avatar.png'],
   ])('%s → ReceiveMethodPicker に渡す avatar を確かめる', async (_label, avatar, expected) => {
     const base = record();
     await renderHandlePage(

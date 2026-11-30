@@ -9,11 +9,12 @@ import 'server-only';
 //   KV の失敗はためない (例外で unstable_cache を抜け、次の表示でまた試す・storeListingCache と同じ型)。
 // - 持ち主がプロフを保存・解放したら (POST /api/handle の created・updated と DELETE の released)、
 //   invalidateTipHandleCard でその handle の写しを捨てる (次の表示で読み直す)。運営が Upstash で記録を直接直した・
-//   消したときは最大 1 時間ほど残る (手で消すときは `vercel cache invalidate --tag tip-handle-card:<handle>`)。
+//   消したときは最大 1 時間ほど残る (手で消す手順は docs/DEPLOY_CHECKLIST.md §20.5)。
 // - 写しの形を変えるときはキーの v1 を上げる (Data Cache はデプロイをまたいで残る)。
 // - 運営の掲載外し (AI エージェント検索・M-05) は見ない: 外しても /@handle のページはそのまま使える約束なので、
 //   チップのリンクのアバターも /@handle のページと同じく出す。
 import { unstable_cache, revalidateTag } from 'next/cache';
+import { after } from 'next/server';
 import { isAddress } from 'viem';
 import { env } from '@/lib/env';
 import { isValidHandleFormat, normalizeHandle } from '@/lib/handle';
@@ -51,9 +52,9 @@ async function loadTipHandleCard(handle: string): Promise<TipHandleCard> {
     found: true,
     to: record.config.to.toLowerCase(),
   };
-  // profile.avatar は読むときに https・512 字以内だけが残る (lib/handle/record.ts)。念のため https だけを写す。
+  // profile.avatar は読むとき (parseHandleRecord) に https (大文字の HTTPS:// も含む)・512 字以内だけが残る。
   const avatar = record.profile?.avatar;
-  if (avatar && avatar.startsWith('https://')) card.avatar = avatar;
+  if (avatar) card.avatar = avatar;
   const name = record.config.name?.trim();
   if (name) card.name = name;
   return card;
@@ -129,14 +130,21 @@ export async function tipHandleAvatarFor(handle: string, to: string): Promise<st
 /**
  * 持ち主がプロフを保存・解放した後に、その handle の写しを捨てる (次の表示で読み直す)。throw しない。
  * 何の波及を断つか: キャッシュの無効化 (付帯) の失敗を、プロフの保存・解放 (本体) の応答に波及させない。
- * 失敗しても 1 時間で直る。
+ * - route の中で revalidateTag を直接呼ぶと、Next は応答の本文を送り終える前にタグの無効化を待つ (応答の書き込みの
+ *   waitUntil)。無効化が失敗すると、KV の保存は成功しているのに応答が途中で切れる。そこで after() に入れて、
+ *   応答を閉じた後に呼ぶ (after の中の revalidateTag は Next が callback の後にまとめて実行する・
+ *   next/dist/server/after/after-context.js の runCallbacks)。その失敗は Next が記録し、応答には届かない。
+ * - 失敗しても 1 時間で直る。
  */
 export function invalidateTipHandleCard(rawHandle: string): void {
   const handle = normalizeHandle(rawHandle);
   if (!isValidHandleFormat(handle)) return;
   try {
-    revalidateTag(tipHandleCardTag(handle));
+    after(() => {
+      revalidateTag(tipHandleCardTag(handle));
+    });
   } catch {
+    // after() は request の外 (テスト・スクリプト) では throw する。保存・解放の応答には波及させない。
     warnThrottled('tip.handle_card.invalidate_failed');
   }
 }

@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
 
 // unstable_cache の最小の擬似実装: キーごとに解決した値だけを JSON で覚え (Data Cache と同じく直列化を通す)、
-// 例外は覚えない (Next の挙動と同じ)。revalidateTag はそのタグの値を捨てる。
+// 例外は覚えない (Next の挙動と同じ)。値が無いときは関数の戻り値をそのまま返す (Next と同じ・直列化を通さない)。
+// revalidateTag はそのタグの値を捨てる。
 const cache = vi.hoisted(() => ({
   stored: new Map<string, { value: string; tags: string[] }>(),
   calls: [] as { keyParts: string[]; options: { revalidate?: number; tags?: string[] } }[],
@@ -21,9 +22,17 @@ vi.mock('next/cache', () => ({
       if (hit) return JSON.parse(hit.value);
       const value = await fn();
       cache.stored.set(key, { value: JSON.stringify(value), tags: options.tags ?? [] });
-      return JSON.parse(JSON.stringify(value));
+      return value;
     },
   revalidateTag: cache.revalidateTag,
+}));
+// after(): 登録した callback を覚えるだけ (応答を閉じた後に Next が呼ぶ)。throws = request の外を真似る。
+const afterState = vi.hoisted(() => ({ callbacks: [] as (() => unknown)[], throws: false }));
+vi.mock('next/server', () => ({
+  after: (callback: () => unknown) => {
+    if (afterState.throws) throw new Error('after() outside request scope');
+    afterState.callbacks.push(callback);
+  },
 }));
 
 const flags = vi.hoisted(() => ({ enableHandles: true }));
@@ -84,7 +93,12 @@ function record(over: { avatar?: string | null; name?: string; to?: string } = {
 beforeEach(() => {
   cache.stored.clear();
   cache.calls.length = 0;
-  cache.revalidateTag.mockClear();
+  cache.revalidateTag.mockReset();
+  cache.revalidateTag.mockImplementation((tag: string) => {
+    for (const [key, entry] of cache.stored) if (entry.tags.includes(tag)) cache.stored.delete(key);
+  });
+  afterState.callbacks.length = 0;
+  afterState.throws = false;
   flags.enableHandles = true;
   resolveHandle.mockReset();
   warnThrottled.mockReset();
@@ -114,13 +128,9 @@ describe('readTipHandleCard (写し)', () => {
     expect(resolveHandle).toHaveBeenCalledTimes(1);
   });
 
-  it('https でないアバターは写さない', async () => {
-    resolveHandle.mockResolvedValue(record({ avatar: 'http://example.com/a.png' }));
-    expect(await readTipHandleCard('alice')).toStrictEqual({
-      found: true,
-      to: TO.toLowerCase(),
-      name: '山田太郎',
-    });
+  it('大文字の HTTPS:// のアバター (保存の検証を通る) もそのまま写し、一致なら出す', async () => {
+    resolveHandle.mockResolvedValue(record({ avatar: 'HTTPS://example.com/a.png' }));
+    expect(await tipHandleAvatarFor('alice', TO)).toBe('HTTPS://example.com/a.png');
   });
 
   it('プロフが無いこともためる (2 回目は KV を読まない)', async () => {
@@ -218,11 +228,12 @@ describe('tipHandleAvatarFor (チップのページ)', () => {
     expect(cache.calls).toHaveLength(0);
   });
 
-  it(`値が無い照会は ${TIP_HANDLE_CARD_WAIT_MS} ms で打ち切って undefined (reject しない)`, async () => {
+  it('値が無い照会は 1.5 秒で打ち切って undefined (reject しない)', async () => {
+    expect(TIP_HANDLE_CARD_WAIT_MS).toBe(1500);
     vi.useFakeTimers();
     resolveHandle.mockReturnValue(new Promise(() => {}));
     const pending = tipHandleAvatarFor('alice', TO);
-    await vi.advanceTimersByTimeAsync(TIP_HANDLE_CARD_WAIT_MS - 1);
+    await vi.advanceTimersByTimeAsync(1499);
     let settled = false;
     void pending.then(() => {
       settled = true;
@@ -235,26 +246,30 @@ describe('tipHandleAvatarFor (チップのページ)', () => {
 });
 
 describe('invalidateTipHandleCard (保存・解放の後)', () => {
-  it('正規化した handle のタグを捨て、次の照会で読み直す', async () => {
+  it('応答の後 (after) に、正規化した handle のタグを捨てる。次の照会で読み直す', async () => {
     resolveHandle.mockResolvedValue(record());
     await readTipHandleCard('alice');
     invalidateTipHandleCard('@Alice');
+    // route の中では呼ばない (応答の送信がタグの無効化を待たないように)
+    expect(cache.revalidateTag).not.toHaveBeenCalled();
+    expect(afterState.callbacks).toHaveLength(1);
+    await afterState.callbacks[0]();
     expect(cache.revalidateTag).toHaveBeenCalledWith('tip-handle-card:alice');
     resolveHandle.mockResolvedValue(record({ avatar: 'https://example.com/new.png' }));
     expect(await tipHandleAvatarFor('alice', TO)).toBe('https://example.com/new.png');
     expect(resolveHandle).toHaveBeenCalledTimes(2);
   });
 
-  it('revalidateTag が throw しても throw しない (保存・解放の応答に波及させない)', () => {
-    cache.revalidateTag.mockImplementationOnce(() => {
-      throw new Error('outside request scope');
-    });
+  it('after() が使えない (request の外) ときも throw しない (保存・解放の応答に波及させない)', () => {
+    afterState.throws = true;
     expect(() => invalidateTipHandleCard('alice')).not.toThrow();
     expect(warnThrottled).toHaveBeenCalledWith('tip.handle_card.invalidate_failed');
+    expect(cache.revalidateTag).not.toHaveBeenCalled();
   });
 
-  it('形式の違う handle は何もしない', () => {
+  it('形式の違う handle は何も登録しない', () => {
     invalidateTipHandleCard('a-b');
+    expect(afterState.callbacks).toHaveLength(0);
     expect(cache.revalidateTag).not.toHaveBeenCalled();
   });
 });
