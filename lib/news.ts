@@ -40,6 +40,21 @@ export type NewsItem = {
 // 表示順を強制しないが、可読性のため宣言時点でも新しい順に並べる。
 export const NEWS_ITEMS: readonly NewsItem[] = [
   {
+    // 2026-12-01 user 承認の文案 (チップのリンクの handle= で、プロフのアバターを丸に出す)。
+    id: 'tip-profile-avatar-2026-12-01',
+    date: '2026-12-01',
+    category: 'feature',
+    title: {
+      ja: 'チップのリンクに、プロフのアバターを出せるようになりました',
+      en: 'Tip links can now show your profile avatar',
+    },
+    body: {
+      ja: 'チップのリンクや埋め込みを作る画面で @handle を入れると、チップのページの丸に、そのプロフのアバターが出ます。プロフのチップの受取先が、リンクの受取先と同じときだけ出ます。これまでに作ったリンクと埋め込みは、そのまま変わりません。',
+      en: 'Enter your @handle when you create a tip link or embed, and the tip page shows that profile’s avatar in the circle. It appears only when the profile’s tip recipient is the same as the link’s recipient. Links and embeds you have already created are unchanged.',
+    },
+    link: { href: '/create?tab=tip', labelJa: 'チップのリンクを作る', labelEn: 'Create a tip link' },
+  },
+  {
     // 2026-11-30 user 承認の文案 (施行日 12/1 のプライバシーポリシーの改定・外部の監査 M-05)。
     id: 'privacy-agent-listing-2026-12-01',
     date: '2026-12-01',
