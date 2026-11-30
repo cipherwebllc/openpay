@@ -50,7 +50,7 @@ export const NEWS_ITEMS: readonly NewsItem[] = [
     },
     body: {
       ja: '運営が AI エージェント検索からお店の掲載を外すことがあること、そのときに保持する記録と、それを消すときを、プライバシーポリシー 3-2 に書き足しました。あわせて、掲載をやめてから検索に表示されなくなるまでの目安を、実際に合わせて最大 90 秒ほどに直しました。',
-      en: "We added to Section 3-2 of our Privacy Policy that OpenPay may remove a shop's listing from AI agent search, what records we keep when we do, and when we delete them. We also corrected the time it takes for a listing to disappear from search after a shop stops listing to about 90 seconds at most, to match how it actually works.",
+      en: 'We added to Section 3-2 of our Privacy Policy that OpenPay may remove a shop’s listing from AI agent search, what records we keep when we do, and when we delete them. We also corrected the time it takes for a listing to disappear from search after a shop stops listing to about 90 seconds at most, to match how it actually works.',
     },
     link: { href: '/privacy', labelJa: 'プライバシーポリシーを見る', labelEn: 'See the Privacy Policy' },
   },

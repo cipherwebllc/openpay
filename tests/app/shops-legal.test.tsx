@@ -37,10 +37,10 @@ describe('Shops API legal disclosure pack', () => {
     expect(main).toContain('about 90 seconds at most');
     // 保護配布のチケットの 60 秒 (3.) は別の話なので、直した文だけを見る。
     expect(main).not.toContain('shared-cache maximum of 60 seconds');
-    expect(main).toContain("remove a shop's listing from AI agent search under the Terms of Use");
+    expect(main).toContain('remove a shop’s listing from AI agent search under the Terms of Use');
     expect(main).toContain('These are not provided through the Shops API');
     expect(main).toContain(
-      'the Company keeps the shop @handle, the wallet address of the shop (the @handle owner) at the time of removal, the date, reason and the Company\'s notes on the removal, and a copy of the search summary as of the removal',
+      'the Company keeps the shop @handle, the wallet address of the shop (the @handle owner) at the time of removal, the date, reason and the Company’s notes on the removal, and a copy of the search summary as of the removal',
     );
     expect(main).toContain(
       'The copy of the search summary is deleted when the Company cancels the removal, when the shop clears the listing option and republishes, or when the shop releases the @handle',

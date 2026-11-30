@@ -897,8 +897,48 @@ describe('StorefrontPublishPanel: 検索に載らなかったときの 1 文', (
     expect(await screen.findByText(DELISTED_NOTE)).toBeInTheDocument();
   });
 
-  it('en: 同じ 1 文の英語', async () => {
-    stubPublish('delisted');
+  it('次に公開を押すと、その応答に listing が無ければ消える・失敗したときも消える', async () => {
+    const replies = [
+      { ok: true, status: 200, body: { ok: true, status: 'updated', updatedAt: 200, listing: 'delisted' } },
+      { ok: true, status: 200, body: { ok: true, status: 'updated', updatedAt: 300 } },
+      { ok: true, status: 200, body: { ok: true, status: 'updated', updatedAt: 400, listing: 'index_full' } },
+      { ok: false, status: 503, body: { ok: false, error: 'kv_error' } },
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          const next = replies.shift()!;
+          return { ok: next.ok, status: next.status, json: async () => next.body };
+        }
+        return { ok: true, status: 200, json: async () => ({ handles: [{ handle: 'shop', config: CFG, updatedAt: 100 }] }) };
+      }),
+    );
+    renderPanel({ storefront: STORE });
+    fireEvent.click(await readyButton('公開する'));
+    expect(await screen.findByText(DELISTED_NOTE)).toBeInTheDocument();
+    fireEvent.click(await readyButton('公開する'));
+    await waitFor(() => expect(screen.queryByText(DELISTED_NOTE)).toBeNull());
+    await waitFor(() => expect(screen.getByText('公開しました 🎉')).toBeInTheDocument());
+    expect(screen.queryByText(FULL_NOTE)).toBeNull();
+    fireEvent.click(await readyButton('公開する'));
+    expect(await screen.findByText(FULL_NOTE)).toBeInTheDocument();
+    fireEvent.click(await readyButton('公開する'));
+    await waitFor(() => expect(screen.queryByText(FULL_NOTE)).toBeNull());
+    expect(screen.queryByText('公開しました 🎉')).toBeNull();
+  });
+
+  it.each([
+    [
+      'delisted',
+      'Your shop is published, but OpenPay has stopped listing it in AI agent search, so it will not appear in search results (your shop page and orders still work). If you think this is a mistake, please contact OpenPay.',
+    ],
+    [
+      'index_full',
+      'Your shop is published, but AI agent search has reached its listing limit, so it will not appear in search results for now (your shop page and orders still work). Update the published shop again later and it will be listed if there is space.',
+    ],
+  ])('en: listing=%s の 1 文の英語', async (listing, text) => {
+    stubPublish(listing);
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const slot = document.createElement('div');
     document.body.appendChild(slot);
@@ -911,10 +951,6 @@ describe('StorefrontPublishPanel: 検索に載らなかったときの 1 文', (
     const btn = await screen.findByRole('button', { name: 'Publish' });
     await waitFor(() => expect(btn).toBeEnabled());
     fireEvent.click(btn);
-    expect(
-      await screen.findByText(
-        'Your shop is published, but OpenPay has stopped listing it in AI agent search, so it will not appear in search results (your shop page and orders still work). If you think this is a mistake, please contact OpenPay.',
-      ),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(text)).toBeInTheDocument();
   });
 });
