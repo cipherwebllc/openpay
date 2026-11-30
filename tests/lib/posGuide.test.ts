@@ -264,6 +264,40 @@ describe('POS_GUIDE: 文言フェンス (回帰防止)', () => {
   });
 
 
+  // 2026-11-30 公開情報の整合性 (user 承認): 料金は通常決済 0 円・ガスレス決済だけ 1%・最低 2 JPYC (店舗負担)。
+  // 比較表だけを読んでも通常決済に利用料がかかるように読めないこと・着金の例はガスレス決済の条件つき。
+  it('コスト表: 通常決済は 0 円・ガスレス決済は 1% と条件を分けて書く (両 locale)', () => {
+    const ja = POS_GUIDE.ja.costRows.find((r) => r.label === '決済手数料')!.openpay;
+    expect(ja).toContain('通常決済は利用料 0 円');
+    expect(ja).toContain('ガスレス決済は約 1% (最低 約 2 JPYC・お店の負担');
+    const en = POS_GUIDE.en.costRows.find((r) => r.label === 'Payment fee')!.openpay;
+    expect(en).toContain('Standard payments: no usage fee');
+    expect(en).toContain('Gasless payments: ~1% (min ~2 JPYC), paid by the shop');
+    expect(POS_GUIDE.ja.feeNote).toMatch(/^着金額について: ガスレス決済では/);
+    expect(POS_GUIDE.en.feeNote).toMatch(/^About the amount received: with gasless payments,/);
+  });
+
+  // ノンカストディ: OpenPay が JPYC を受け取る・預かるように読める言い方をしない (比較表の non-custodial と矛盾させない)。
+  it('仕組みと Q&A: JPYC はお店のウォレットに直接届き、OpenPay が受け取るように書かない (両 locale)', () => {
+    expect(POS_GUIDE.ja.overviewBody).toContain('JPYC はお客様のウォレットからお店のウォレットへ直接届きます');
+    expect(POS_GUIDE.en.overviewBody).toContain('the JPYC goes directly from the customer’s wallet to yours');
+    expect(jaJson).not.toContain('JPYC の受け取り」係');
+    expect(jaJson).not.toContain('実際の着金」を担');
+    expect(enJson).not.toMatch(/OpenPay receives the JPYC|OpenPay records the actual receipt/);
+    const jaFaq = POS_GUIDE.ja.faqs.find((f) => f.q === '二重に売上が記録されない？')!;
+    expect(jaFaq.a).toContain('JPYC はお店のウォレットに直接届きます');
+    expect(POS_GUIDE.ja.overviewFlow[1]).toBe('OpenPay の決済QR で、お店のウォレットに JPYC を受け取る');
+    expect(POS_GUIDE.en.overviewFlow[1]).toBe('Receive JPYC in your wallet via an OpenPay payment QR');
+  });
+
+  // 通常決済ではお客様がガス代を払う (比較表と同じ)。手順の「ガス代はかかりません」はガスレス決済の条件つき。
+  it('手順 3: お客様にガス代がかからないのはガスレス決済のとき (両 locale)', () => {
+    const ja = POS_GUIDE.ja.flowSteps.find((s) => s.title === 'お客様がスキャンして支払い')!.body;
+    expect(ja).toContain('(ガスレス決済ならガス代はかかりません)');
+    const en = POS_GUIDE.en.flowSteps.find((s) => s.title === 'The customer scans and pays')!.body;
+    expect(en).toContain('(no gas fee for them with gasless payments)');
+  });
+
   it('安全注記は「着金を確認する前に渡さない」(完了表示頼みにしない)', () => {
     expect(POS_GUIDE.ja.safetyNote).toContain('着金を確認する前');
     expect(POS_GUIDE.en.safetyNote).toMatch(/before confirming receipt/i);

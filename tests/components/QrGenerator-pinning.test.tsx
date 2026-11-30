@@ -1716,12 +1716,12 @@ describe('QrGenerator の pin (生成物の完全一致は採り直さない・D
           ],
         },
         "freshSettingsSheet": {
-          "all": "dcd5ab41b1d090e238f86c33e91ffe88e6422bc1ea97242ec754a2270ed41460",
+          "all": "d158602551a801f7764b3d03a989ff5636d039190a4cb114cf6ef9d5e27caf82",
           "parts": [
             "div 77d610789dd9 ",
             "div 55c66ab14ec3 店名未設定0x8335…2913",
             "aside 99b871383cb3 請求金額1,000 JPYCQR",
-            "div 4e01661f5ebd お店の設定完了受け取り受取先ウォ",
+            "div a6ae5ff4cdbc お店の設定完了受け取り受取先ウォ",
             "div 6bdf93b197f0 請求金額1,000 JPYCQR",
           ],
         },
@@ -1802,12 +1802,12 @@ describe('QrGenerator の pin (生成物の完全一致は採り直さない・D
           ],
         },
         "usdcSettingsSheet": {
-          "all": "5764f8139719fba808f2ca9603e34a9e88ca493065373d868ea1b7bfae321d04",
+          "all": "98c06bdacda7b900257eb85c376561fa296d65b76426b6f19b92c50e4c486fed",
           "parts": [
             "div 77d610789dd9 ",
             "div c4ab1a3accf0 店名未設定0x8335…2913",
             "aside 934ceead99e8 請求金額12.5 USDC≈ ¥",
-            "div 3409558e528d お店の設定完了受け取り受取先ウォ",
+            "div 34530fc920d7 お店の設定完了受け取り受取先ウォ",
             "div 7309dd8672ad 請求金額12.5 USDC≈ ¥",
           ],
         },

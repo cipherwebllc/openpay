@@ -126,8 +126,8 @@ const ja: GuideContent = {
 
   overviewTitle: '仕組み',
   overviewBody:
-    'レジは「売上の記録」係、OpenPay は「JPYC の受け取り」係。別々に動かして、閉店後に突き合わせるだけです。',
-  overviewFlow: ['POS レジで売上を記録', 'OpenPay で JPYC を受け取る', '閉店後に金額・時刻で突き合わせる'],
+    'レジは「売上の記録」係、OpenPay は「JPYC の決済」係。JPYC はお客様のウォレットからお店のウォレットへ直接届きます。別々に動かして、閉店後に突き合わせるだけです。',
+  overviewFlow: ['POS レジで売上を記録', 'OpenPay の決済QR で、お店のウォレットに JPYC を受け取る', '閉店後に金額・時刻で突き合わせる'],
 
   setupTitle: '最初の一度だけの準備 (約 5 分)',
   setupSteps: [
@@ -159,7 +159,7 @@ const ja: GuideContent = {
     {
       n: 3,
       title: 'お客様がスキャンして支払い',
-      body: '画面の QR を提示。お客様はご自分のウォレットで読み取り、JPYC で支払います (ガス代はかかりません)。',
+      body: '画面の QR を提示。お客様はご自分のウォレットで読み取り、JPYC で支払います (ガスレス決済ならガス代はかかりません)。',
     },
     {
       n: 4,
@@ -198,7 +198,7 @@ const ja: GuideContent = {
   costColCard: '一般的なカード決済',
   costColOpenpay: '無料 POS × OpenPay',
   costRows: [
-    { label: '決済手数料', card: '約 3% 程度 (例)', openpay: '利用料 約 1% (最低 約 2 JPYC)・着金から自動差引 (最新は利用規約参照)' },
+    { label: '決済手数料', card: '約 3% 程度 (例)', openpay: '通常決済は利用料 0 円 (ガス代はお客様)・ガスレス決済は約 1% (最低 約 2 JPYC・お店の負担・着金から自動差引)。最新は利用規約参照' },
     { label: '入金', card: '数日後・締めあり', openpay: '即時・直接あなたのウォレットへ' },
     { label: '預かり', card: '決済会社が一旦預かる', openpay: 'ノンカストディ (誰も預からない)' },
   ],
@@ -219,7 +219,7 @@ const ja: GuideContent = {
     },
     {
       q: '二重に売上が記録されない？',
-      a: 'レジは「売上の記録」、OpenPay は「実際の着金」を担います。閉店時に金額と時刻で突き合わせれば、ズレを防げます。',
+      a: 'レジは「売上の記録」、OpenPay は「JPYC の決済」を担い、JPYC はお店のウォレットに直接届きます。閉店時に金額と時刻で突き合わせれば、ズレを防げます。',
     },
     {
       q: '返金したいときは？',
@@ -269,8 +269,8 @@ const en: GuideContent = {
 
   overviewTitle: 'How it works',
   overviewBody:
-    'The POS records the sale; OpenPay receives the JPYC. They run separately — you just reconcile after closing.',
-  overviewFlow: ['Record the sale on the POS', 'Receive JPYC with OpenPay', 'Reconcile by amount and time after closing'],
+    'The POS records the sale; OpenPay handles the JPYC payment, and the JPYC goes directly from the customer’s wallet to yours. They run separately — you just reconcile after closing.',
+  overviewFlow: ['Record the sale on the POS', 'Receive JPYC in your wallet via an OpenPay payment QR', 'Reconcile by amount and time after closing'],
 
   setupTitle: 'One-time setup (about 5 minutes)',
   setupSteps: [
@@ -302,7 +302,7 @@ const en: GuideContent = {
     {
       n: 3,
       title: 'The customer scans and pays',
-      body: 'Show the QR. The customer scans it with their wallet and pays in JPYC (no gas fee for them).',
+      body: 'Show the QR. The customer scans it with their wallet and pays in JPYC (no gas fee for them with gasless payments).',
     },
     {
       n: 4,
@@ -341,14 +341,14 @@ const en: GuideContent = {
   costColCard: 'Typical card payment',
   costColOpenpay: 'Free POS × OpenPay',
   costRows: [
-    { label: 'Payment fee', card: 'about 3% (example)', openpay: 'Usage fee ~1% (min ~2 JPYC), auto-deducted (see Terms)' },
+    { label: 'Payment fee', card: 'about 3% (example)', openpay: 'Standard payments: no usage fee (the customer pays gas). Gasless payments: ~1% (min ~2 JPYC), paid by the shop and auto-deducted (see Terms)' },
     { label: 'Settlement', card: 'days later, with cutoffs', openpay: 'instant, directly to your wallet' },
     { label: 'Custody', card: 'the processor holds funds first', openpay: 'non-custodial (no one holds funds)' },
   ],
   costNote:
     '* For the latest, exact fee terms, see OpenPay’s Terms / legal notice. The comparison is a general example and varies by contract.',
   feeNote:
-    'About the amount received: the usage fee (about 1%, minimum about 2 JPYC) is auto-deducted at settlement (e.g. ¥1,200 → about ¥1,188), so you receive slightly less than the sale amount your POS records.',
+    'About the amount received: with gasless payments, the usage fee (about 1%, minimum about 2 JPYC) is auto-deducted at settlement (e.g. ¥1,200 → about ¥1,188), so you receive slightly less than the sale amount your POS records.',
 
   faqTitle: 'FAQ',
   faqs: [
@@ -362,7 +362,7 @@ const en: GuideContent = {
     },
     {
       q: 'Won’t sales be double-counted?',
-      a: 'The POS records the sale; OpenPay records the actual receipt. Reconcile by amount and time at closing to avoid drift.',
+      a: 'The POS records the sale; OpenPay handles the JPYC payment, which arrives directly in your wallet. Reconcile by amount and time at closing to avoid drift.',
     },
     {
       q: 'How do refunds work?',

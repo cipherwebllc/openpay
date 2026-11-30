@@ -48,9 +48,9 @@
   Payment routes are never served from cache.
 - **Printable store kit** — `/kit` prints an A4 sheet of four A6 "Cash & OpenPay accepted" counter POPs plus a door sticker; with the customer-facing payment-QR poster (token / chain logos + 3-step how-to) from `/create`, a store can be fully signposted with two sheets of paper.
 - **Reference market rate** — a lightweight strip on `/` and `/create` shows `1 USDC = ¥X.XX` via a 5-min server-cached Coinbase proxy; `1 JPYC = ¥1.00 (peg)` is fixed.
-- **Creator digital goods store** *(live in production)* — creators sell digital items on their `@handle` profile for JPYC: **URL products** (share links to PDFs / ZIPs / videos on free hosting) and **text products** (prompts, templates, up to 20k chars, stored by OpenPay for delivery).
+- **Creator digital goods store** *(live in production)* — creators sell digital items on their `@handle` profile for JPYC (and, where the seller allows it, USDC on Base): **URL products** (share links to PDFs / ZIPs / videos on free hosting) and **text products** (prompts, templates, up to 20k chars, stored by OpenPay for delivery).
 
-  No seller fee — the buyer pays price + the x402 facilitator fee (1%, min 1 JPYC); sales settle **directly to the seller wallet** (non-custodial).
+  No seller fee — in JPYC the buyer pays price + the x402 facilitator fee (1%, min 1 JPYC); USDC (Base) purchases, when the seller allows them, carry a 0% OpenPay fee; sales settle **directly to the seller wallet** (non-custodial).
 
   Ships with a Specified-Commercial-Transactions-compliant purchase confirmation, seller-info registration, a **permanent purchase library** (re-download anytime, per-revision), purchase-provenance display (wallet / purchase ID / tx shown with the content as a resale deterrent), product images + gallery (up to 4), and **per-product share links** whose OG cards open the purchase dialog directly (`/@handle?product=…`).
 
@@ -83,7 +83,7 @@ OpenPay generates a **QR with the amount, token, chain, and recipient fixed by t
 | Mode | Gas | Best for |
 |---|---|---|
 | **Standard payment (with gas)** | Customer pays in their own wallet (POL / ETH) | Web3 users who already hold native gas |
-| **Gasless payment** | For JPYC, OpenPay sponsors the gas and charges a per-transaction OpenPay usage fee (see Fees) — works in any wallet. For USDC, the customer pays gas in USDC via the Pimlico / Circle paymaster (OpenPay collects 0) — **requires an EIP-7702 smart-account wallet; ordinary wallets fall back to standard** | JPYC: any wallet. USDC: customers whose wallet is an EIP-7702 smart account |
+| **Gasless payment** | For JPYC, OpenPay sponsors the gas and charges a per-transaction OpenPay usage fee (see Fees) — works in any wallet. For USDC, gas is paid in USDC to the Pimlico / Circle paymaster and is either added for the customer or absorbed by the shop, as the shop chooses (OpenPay collects 0) — **requires an EIP-7702 smart-account wallet; ordinary wallets fall back to standard** | JPYC: any wallet. USDC: customers whose wallet is an EIP-7702 smart account |
 
 - Gasless for **JPYC** uses OpenPay's self-hosted **EIP-3009 relayer**: the customer signs a `receiveWithAuthorization` to a forwarder (or, where no forwarder is configured, a plain `transferWithAuthorization` directly to the merchant — a plain EIP-712 signature, **no EIP-7702 delegation required**, so it works in MetaMask and other injected wallets), and the relayer submits it on-chain.
 
@@ -116,7 +116,7 @@ OpenPay never takes custody: the principal price of goods still moves customer�
 
 For **tips** (`/tip`, `@handle` tip pages) the **tipper pays a flat gas-equivalent floor (about 2 JPYC)** on top of the tip — the **1% does not apply to tips** (tips stay at the flat floor).
 
-There are **no OpenPay usage fees** on receiving a payment itself, on **standard** (with-gas) mode outside mobile orders — including the register's standard JPYC path since 2026-10-07 (see below; the customer pays their own gas, OpenPay does not touch it), or on the **USDC** paths outside mobile orders (gas is paid by the customer in USDC via the Pimlico / Circle paymaster, or directly on Arc; OpenPay collects 0).
+There are **no OpenPay usage fees** on receiving a payment itself, on **standard** (with-gas) mode outside mobile orders — including the register's standard JPYC path since 2026-10-07 (see below; the customer pays their own gas, OpenPay does not touch it), or on the **USDC** paths outside mobile orders (on USDC gasless, gas is paid in USDC to the Pimlico / Circle paymaster and is either added for the customer or absorbed by the shop, as the shop chooses; in standard mode the customer pays their own gas, which on Arc is paid in USDC; OpenPay collects 0).
 
 The usage fee applies to JPYC gasless (recover) payments and tips, plus mobile orders described below.
 
@@ -142,7 +142,7 @@ It is booked as a **system fee** (not a network/gas cost) in history / CSV. `/pa
 
 **Digital goods store (live in production).**
 
-Selling digital items on `@handle` profiles carries **no seller fee**; the buyer pays the listed price plus the **x402 facilitator fee** (1% of price, min 1 JPYC) added on the buyer side — the same fee schedule as other x402 payments, applied because store purchases settle over the x402 rail.
+Selling digital items on `@handle` profiles carries **no seller fee**; when paying in JPYC, the buyer pays the listed price plus the **x402 facilitator fee** (1% of price, min 1 JPYC) added on the buyer side — the same fee schedule as other x402 payments, applied because store purchases settle over the x402 rail. For USDC (Base) purchases, which the seller can allow per product, the OpenPay fee is **0%**.
 
 Disclosed in Terms Article 13 and the Tokutei notice.
 
@@ -180,11 +180,11 @@ Arc can be paid *into* from those chains via Circle forwarding (buyer-paid Circl
 Circle Gateway / CCTP V2 forwards the value to the merchant's selected receiving chain (~5–30 seconds end-to-end depending on path; Arc forwarding can take longer and has a separately quoted buyer-paid Circle forwarding fee).
 For destinations other than Arc (CCTP V2), the buyer burns exactly the invoiced amount and Circle's transfer fee (set by Circle, capped at 0.1% of the payment, or 0.001 USDC for payments under 1 USDC — `DISCLOSED_CCTP_FEE`) is deducted from what the merchant receives; OpenPay charges no fee on this path (Terms Article 5 (3)).
 
-> **Cross-chain is "gas-on" for the buyer.** Eligible same-chain payments are gasless (the buyer pays gas in USDC via the paymaster).
+> **Cross-chain is "gas-on" for the buyer.** Eligible same-chain payments are gasless (gas is paid in USDC to the paymaster and is either added for the buyer or absorbed by the shop, as the shop chooses).
 
 A cross-chain payment bridges from the buyer's wallet via their own EOA, so the buyer needs the **source chain's native gas (ETH/POL etc.)** — it cannot be completed with USDC alone.
 
-> **Ethereum L1 caveat:** USDC payments on Ethereum L1 support both gasless (Pimlico ERC20 Paymaster, customer pays gas in USDC) and standard modes.
+> **Ethereum L1 caveat:** USDC payments on Ethereum L1 support both gasless (Pimlico ERC20 Paymaster; gas paid in USDC, added for the customer or absorbed by the shop as the shop chooses) and standard modes.
 
 L1 gas is still 1–3 orders of magnitude higher than L2 — pick Base / Arbitrum / Optimism / Polygon for routine small-ticket flows; reserve Ethereum L1 for the cases where the buyer or merchant has a hard requirement (e.g. SBI VC Trade USDC withdrawals are L1-only).
 
