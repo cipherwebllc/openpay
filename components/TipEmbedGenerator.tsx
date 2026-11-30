@@ -9,6 +9,8 @@ import { useTranslations } from 'next-intl';
 import { type Address } from 'viem';
 import { useResolveAddress } from '@/hooks/useResolveAddress';
 import { useTipSettings } from '@/hooks/useTipSettings';
+import { tipHandleMatchFor, useTipHandleCard } from '@/hooks/useTipHandleCard';
+import { withTipHandle } from '@/lib/tipHandle';
 import {
   useReceiverAutofill,
   type ReceiverSource,
@@ -120,6 +122,13 @@ export function TipEmbedGenerator() {
     autofill.useConnectedWallet();
   };
 
+  // 「プロフのアバターを出す」: 今の入力と今の受取先で確かめて一致したときだけ、URL に handle= を付け、プレビューの丸に
+  // アバターを出す (確かめ待ちの間に、前の handle が URL に残らない)。
+  const handleCard = useTipHandleCard(settings.handle, effectiveReceiver);
+  const handleMatch = tipHandleMatchFor(handleCard.check, settings.handle, effectiveReceiver);
+  const profileNameToUse =
+    handleMatch?.name && handleMatch.name !== settings.name.trim() ? handleMatch.name : undefined;
+
   const colorValid = COLOR_PATTERN.test(settings.color);
   const deployment = deploymentForSlug(settings.token, settings.chain);
   const capability = resolveTipCapability(settings.token, settings.chain);
@@ -184,8 +193,9 @@ export function TipEmbedGenerator() {
       crossChain:
         settings.token === 'usdc' ? crossChainAllowed(settings.chain, settings.crossChain) : undefined,
     };
-    return buildTipUrl(origin, params);
+    return withTipHandle(buildTipUrl(origin, params), handleMatch?.handle);
   }, [
+    handleMatch?.handle,
     tipMode,
     hydrated,
     effectiveReceiver,
@@ -305,6 +315,10 @@ export function TipEmbedGenerator() {
           setSettings={setSettings}
           colorValid={colorValid}
           deployment={deployment}
+          handleCheck={handleCard.check}
+          onRecheckHandle={handleCard.recheck}
+          recheckingHandle={handleCard.rechecking}
+          profileNameToUse={profileNameToUse}
         />
       </div>
 
@@ -315,6 +329,7 @@ export function TipEmbedGenerator() {
           token={settings.token}
           chain={settings.chain}
           activePresets={activePresets}
+          avatarUrl={handleMatch?.avatar}
         />
 
         {/* 公開する: リンク共有 / サイト埋め込み の 2 択 */}

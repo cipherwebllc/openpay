@@ -97,6 +97,15 @@ describe('HandleProfileView', () => {
     }
   });
 
+  it.each([
+    ['https://example.com/a.png', 'https://example.com/a.png'],
+    ['HTTPS://example.com/a.png', 'https://example.com/a.png'],
+    ['https:cdn.example/a.png', 'https://cdn.example/a.png'],
+  ])('アバター %s は解いた形 %s で描く (// の無い https: をページからの相対にしない)', (avatar, expected) => {
+    const { container } = renderWithIntl(<HandleProfileView config={multiConfig} profile={{ avatar }} />);
+    expect(container.querySelector('img')).toHaveAttribute('src', expected);
+  });
+
   it('keeps the original root and avatar DOM when cover is absent', () => {
     const { container } = renderWithIntl(<HandleProfileView config={multiConfig} profile={{}} />);
     const root = container.firstElementChild!;

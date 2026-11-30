@@ -24,3 +24,27 @@ export function parseTipHandleParam(searchParams: SearchParamsLike): string | un
   const handle = normalizeHandle(raw);
   return isValidHandleFormat(handle) ? handle : undefined;
 }
+
+/**
+ * 作った URL の末尾に `handle=<handle>` を足す (作る画面が、確かめて一致したときだけ使う)。handle は正規化して形式を
+ * 見る。無い・形式が違う・URL が空のときは引数の文字列をそのまま返す (handle= を付けない)。区切りは URL に `?` が
+ * あれば `&`、無ければ `?` (今の buildTipUrl は常に `?token=` を持つので `&handle=`)。handle は [a-z0-9_] だけなので
+ * エンコードは要らない。
+ */
+export function withTipHandle(tipUrl: string, rawHandle: string | undefined): string {
+  if (!tipUrl || !rawHandle) return tipUrl;
+  const handle = normalizeHandle(rawHandle);
+  if (!isValidHandleFormat(handle)) return tipUrl;
+  return `${tipUrl}${tipUrl.includes('?') ? '&' : '?'}${TIP_HANDLE_PARAM}=${handle}`;
+}
+
+/** 作る画面の確かめ (GET /api/handle/{handle}/tip-card?to=) の応答。一致したときだけ名前とアバターを返す。 */
+export type TipHandleCardResponse =
+  | { ok: true; status: 'match'; name?: string; avatar?: string }
+  | { ok: true; status: 'mismatch' }
+  | { ok: true; status: 'not_found' }
+  | { ok: false; error: 'not_found' | 'invalid_handle' | 'invalid_to' | 'unavailable' };
+
+export function tipHandleCardPath(handle: string, to: string): string {
+  return `/api/handle/${encodeURIComponent(handle)}/tip-card?to=${encodeURIComponent(to)}`;
+}

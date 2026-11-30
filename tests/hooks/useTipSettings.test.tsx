@@ -18,6 +18,7 @@ describe('useTipSettings', () => {
       token: 'jpyc',
       chain: 'polygon',
       name: '',
+      handle: '',
       message: '',
       color: '#2563eb',
       theme: 'clean',
@@ -56,6 +57,7 @@ describe('useTipSettings', () => {
       token: 'usdc',
       chain: 'base',
       name: 'Alice',
+      handle: '',
       message: 'hi',
       color: '#ff00ff',
       theme: 'clean',
@@ -133,6 +135,7 @@ describe('useTipSettings', () => {
         token: 'usdc',
         chain: 'optimism',
         name: 'Bob',
+        handle: 'bob_01',
         message: 'thx',
         color: '#112233',
         presets,
@@ -153,6 +156,7 @@ describe('useTipSettings', () => {
         token: 'usdc',
         chain: 'optimism',
         name: 'Bob',
+        handle: 'bob_01',
         message: 'thx',
         color: '#112233',
         presets,
@@ -162,6 +166,19 @@ describe('useTipSettings', () => {
         crossChain: true,
       });
     });
+  });
+
+  it('handle (プロフのアバターの @handle): 文字列だけ読み、64 字で切る・無い/文字列でない → 空', async () => {
+    window.localStorage.setItem(KEY, JSON.stringify({ handle: `@Alice${'x'.repeat(100)}` }));
+    const { result, unmount } = renderHook(() => useTipSettings());
+    await waitFor(() => expect(result.current.hydrated).toBe(true));
+    expect(result.current.settings.handle).toBe(`@Alice${'x'.repeat(100)}`.slice(0, 64));
+    unmount();
+
+    window.localStorage.setItem(KEY, JSON.stringify({ handle: 123 }));
+    const second = renderHook(() => useTipSettings());
+    await waitFor(() => expect(second.result.current.hydrated).toBe(true));
+    expect(second.result.current.settings.handle).toBe('');
   });
 
   it('jpyc + 不正 chain → polygon に強制', async () => {
@@ -506,6 +523,7 @@ describe('useTipSettings', () => {
     await waitFor(() => expect(result.current.hydrated).toBe(true));
     expect(result.current.settings).toEqual({
       ...persisted,
+      handle: '',
       theme: 'clean',
       presetLabels: { jpyc: ['', ''], usdc: ['', '', ''] },
     });

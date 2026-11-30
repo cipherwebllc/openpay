@@ -17,6 +17,7 @@
 
 import { useEffect, useState } from 'react';
 import { ExternalImage } from '@/components/ExternalImage';
+import { isHttpsUrl } from '@/lib/typeGuards';
 import { SocialIconLinks } from '@/components/SocialIconLinks';
 import {
   extractHandleEmbed,
@@ -120,6 +121,10 @@ export function HandleProfileView({
   const tk = handleViewTheme(accent, themeName);
   const isClean = themeName === 'clean';
   const showAvatarImg = !!profile.avatar && !avatarFailed;
+  // https の URL は解いた形 (URL.href) で渡す: `https:cdn.example/a.png` (// なし) も保存の検証 (isHttpsUrl) を通るが、
+  // そのまま <img src> に渡すとページからの相対の path に解かれる (チップの欄の丸・構造化データと同じ規則)。
+  // ビルダーの見本の打ちかけ (https でない値) はそのまま渡す (今と同じ)。
+  const avatarSrc = profile.avatar && isHttpsUrl(profile.avatar) ? new URL(profile.avatar).href : profile.avatar;
   const socials = profile.socials ?? [];
   const links = profile.links ?? [];
   const NameHeading = nameAs;
@@ -151,7 +156,7 @@ export function HandleProfileView({
           // 任意の第三者 https 画像。referrerPolicy で hotlink トラッキングを抑制。
           // ページ最上部 (初回表示の画面内) なので lazy にしない (カバーと同じく SSR で preload)。
           <ExternalImage
-            src={profile.avatar}
+            src={avatarSrc}
             alt={config.name ? config.name : ''}
             referrerPolicy="no-referrer"
             loading={undefined}

@@ -20,11 +20,14 @@ export function PreviewSection({
   token,
   chain,
   activePresets,
+  avatarUrl,
 }: {
   params: TipParams | null;
   token: TokenSymbol;
   chain: ChainSlug;
   activePresets: string[];
+  /** @handle を確かめて一致したときのプロフのアバター (チップのページと同じく丸に出す)。key は変えない。 */
+  avatarUrl?: string;
 }) {
   const t = useTranslations('TipEmbedGenerator');
   return (
@@ -44,6 +47,7 @@ export function PreviewSection({
             key={`${token}:${chain}:${activePresets.join(',')}`}
             params={params}
             preview
+            avatarUrl={avatarUrl}
           />}
         </div>
       </div>

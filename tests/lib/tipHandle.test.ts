@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { RESERVED_HANDLES } from '@/lib/handle';
 import { buildTipPath, parseTipParams } from '@/lib/url';
-import { TIP_HANDLE_PARAM, parseTipHandleParam } from '@/lib/tipHandle';
+import { TIP_HANDLE_PARAM, parseTipHandleParam, tipHandleCardPath, withTipHandle } from '@/lib/tipHandle';
 
 const ADDR = '0x52d4901142e2B5680027da5EB47C86CB02a3cA81';
 const sp = (query: string) => new URLSearchParams(query);
@@ -52,5 +52,40 @@ describe('handle= はチップの URL の解釈に混ざらない (既存のリ�
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
     expect(buildTipPath(parsed.params)).not.toContain('handle');
+  });
+});
+
+describe('withTipHandle (作る画面が一致したときだけ付ける)', () => {
+  const url = 'https://open-pay.jp/ja/tip/0x52d4901142e2B5680027da5EB47C86CB02a3cA81?token=jpyc&chain=polygon';
+
+  it('正規化した handle を末尾に &handle= で足す (それ以外は一字も変えない)', () => {
+    expect(withTipHandle(url, '@Alice')).toBe(`${url}&handle=alice`);
+  });
+
+  it('? の無い URL には ?handle=', () => {
+    expect(withTipHandle('https://open-pay.jp/ja/tip/0xabc', 'alice')).toBe('https://open-pay.jp/ja/tip/0xabc?handle=alice');
+  });
+
+  it.each([undefined, '', 'al', 'a-b', 'a'.repeat(31)])('handle が %s → URL をそのまま返す', (handle) => {
+    expect(withTipHandle(url, handle)).toBe(url);
+  });
+
+  it('URL が空なら空のまま', () => {
+    expect(withTipHandle('', 'alice')).toBe('');
+  });
+
+  it('足す長さは最大 38 字 (QR の上限の判定はそのまま効く)', () => {
+    expect(withTipHandle(url, 'a'.repeat(30)).length - url.length).toBe(38);
+  });
+
+  it('parseTipHandleParam で読み戻せる', () => {
+    const withHandle = withTipHandle(url, 'Alice_01');
+    expect(parseTipHandleParam(new URL(withHandle).searchParams)).toBe('alice_01');
+  });
+});
+
+describe('tipHandleCardPath', () => {
+  it('handle と受取先をエンコードして作る', () => {
+    expect(tipHandleCardPath('alice', '0xAbC')).toBe('/api/handle/alice/tip-card?to=0xAbC');
   });
 });
