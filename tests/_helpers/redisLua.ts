@@ -45,7 +45,8 @@ type RedisReply =
   | boolean
   | { ok: string }
   | { err: string }
-  | (string | number)[];
+  // MGET は無い値の位置に nil (false) を返す。
+  | (string | number | boolean)[];
 
 // Lua → RESP 変換後に kvEval の呼び元が受け取る形。
 export type RedisLuaValue =
@@ -375,6 +376,31 @@ export function dispatchRedisCommand(
       if (args.length !== 1) throw new Error('wrong number of arguments');
       requireType('hash');
       return [...store.hashes.get(key) ?? []].flat();
+    case 'MGET':
+      // 文字列でない key・無い key は Redis と同じく nil (Lua では false)。
+      if (args.length < 1) throw new Error('wrong number of arguments');
+      return args.map((k) => store.strings.get(k) ?? false);
+    case 'HGET': {
+      // 無い key・無い field は Redis と同じく nil (Lua では false)。
+      if (args.length !== 2) throw new Error('wrong number of arguments');
+      requireType('hash');
+      const value = store.hashes.get(key)?.get(args[1]);
+      return value === undefined ? false : value;
+    }
+    case 'HDEL': {
+      // 消した field の数を返す。最後の field を消したら key ごと消える (Redis と同じ)。
+      if (args.length < 2) throw new Error('wrong number of arguments');
+      requireType('hash');
+      const hash = store.hashes.get(key);
+      if (!hash) return 0;
+      let removed = 0;
+      for (const field of args.slice(1)) {
+        if (hash.delete(field)) removed++;
+      }
+      // 期限も一緒に消す (Redis と同じく key ごと消える)。
+      if (hash.size === 0) store.delete(key);
+      return removed;
+    }
     case 'HINCRBY': {
       // 増分も既存値も 10 進整数だけ (Redis と同じく、小数や数でない値は意味を取り違えずに例外にする)。
       if (args.length !== 3) throw new Error('wrong number of arguments');
@@ -619,6 +645,8 @@ export async function closeRedisLuaEngine(): Promise<void> {
 // Redis の返り値を Upstash REST の result の形にする: nil (false) は null、status reply ({ok}) は文字列 ("OK" 等)。
 function restResult(reply: RedisReply): unknown {
   if (reply === false) return null;
+  // MGET の無い値の位置: Upstash の REST は配列の中の nil も null で返す。
+  if (Array.isArray(reply)) return reply.map((v) => (v === false ? null : v));
   if (typeof reply === 'object' && !Array.isArray(reply) && 'ok' in reply) return reply.ok;
   return reply;
 }

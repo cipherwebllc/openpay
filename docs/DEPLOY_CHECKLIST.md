@@ -3172,6 +3172,86 @@ console.log(response.status, await response.json());
   metadata API / marketplace で公開され得る。出品者単位の ban ではなく、別 ID での再出品も防がない。
   画像などの公開情報の削除や再出品への対処が必要な場合は、別途対応する。
 
+### 16.11 AI 向けのお店の検索の掲載を運営が外す (外部の監査 M-05・2026-11-30)
+
+AI 向けのお店の検索 (`/api/shops`・`/api/shops/find`・`/api/paid/jpyc-shops/search`) の掲載の枠 `shops:agent-index` は
+上限 500 件。無料の SIWE で handle を作れるので、枠を埋められると新しいお店が掲載できなくなる (`listing: 'index_full'`)。
+運営は枠を見て、選んだお店の掲載を外せる。**外しても、お店のページ (`/@handle`)・注文・チップは止まらない** (止まるのは
+検索への表示だけ)。設計は `plans/m05-shop-delist.md` (ローカル)。
+
+- **外すと**: 枠と検索用の summary から消し、印 (`shops:agent-delisted`: handle → 外したときの持ち主) と記録
+  (`shops:agent-delisted:meta`: いつ・誰が・理由・メモ) を付ける。summary は写し (`shops:agent-delisted:summary:{handle}`) を
+  取っておく (取り消しで、そのまま戻すため)。写しは、外されている間に店主が掲載をやめて保存したとき・handle を手放した
+  ときにも消える (プライバシーポリシー 3-2 の「解除時には summary を保持しない」を守る)。印は残る。同じお店を 2 回外すと
+  (2 回目は `marked`)、1 回目の写しが残る (戻すと 1 回目に外す前の状態に戻る)。印の持ち主が今の持ち主と同じ間は、
+  店主が保存し直しても枠に戻らない (保存そのものは成功し、応答に `listing: 'delisted'` が付く)。同じ持ち主が handle を消して同じ名前を取り直しても
+  戻らない。**別の名前・別のウォレットで作り直されたものは止まらない** (無料の SIWE なので、どの単位の印でも同じ)。
+  埋め直しが続くときは、入口の制限を別に決める。
+- **戻すと**: 印と記録を消す。**外したときから record が変わっていない** (店主が保存し直していない) お店は、外したときに
+  取っておいた検索用の summary の写しで、その場で枠の先頭に戻す (外す前と同じ状態・`relisted`)。満杯なら戻さず、印もそのまま
+  (`index_full`)。外した後に店主が保存し直した・掲載をやめた・handle が別の人に渡った・record が無い・写しが無い (枠に
+  居ないお店を初めて外した `marked` のとき・満杯で未掲載だったとき) ときは、印だけを消す (`unmarked`)。そのお店は、店主が
+  次に保存したときに今の形で検索に戻る (summary を作り直さない: 作り直すと店主の保存と違う形になりうるため)。handle が別の人に渡っていたら、今の持ち主のお店には触れない。
+- 運営の API (どれも SIWE の EOA の署名 + `ADMIN_WALLETS`・公開の flag は見ない・応答は `private, no-store`):
+  - `GET /api/admin/shops` → `{ ok, max, count, listed: [{ handle, name, itemCount, minPrice, maxPrice, updatedAt }],
+    delisted: [{ handle, owner, at, by, reason, note, currentlyListed }] }`。`count` は枠の list の長さそのまま。`name: null` は
+    summary が無い (検索には出ないが枠は使っている)。`currentlyListed: true` の印は、別の持ち主が取った handle の古い印。
+    掲載中の行に持ち主は出ない (handle の record を読まない: 大きい record で埋められても一覧が読めるように)。
+  - `POST /api/admin/shops/delist` `{ handles: [...] (1〜25 件), reason: 'flood' | 'content' | 'other', note?: 120 字まで }`
+    → `results: [{ handle, result: 'delisted' | 'marked' | 'slot_freed' | 'not_found' }]`。`marked` = 枠に居なかった・印だけ。
+    `slot_freed` = record が無い・壊れている (印は付けられない)・枠だけ空けた。
+  - `POST /api/admin/shops/relist` `{ handles: [...] (1〜25 件) }` → `results: [{ handle, result: 'relisted' | 'index_full' |
+    'unmarked' | 'not_marked' }]`。
+  - 1 回 25 件まで (外す・戻す処理は record を 1 件ずつ読むので、大きい record で埋められても 1 回の処理を重くしない)。500 件は
+    25 件ずつ 20 回 (回数制限 30 回 / 60 秒の内)。
+  - エラー: `401` は再サインイン・`403` は運営の wallet・EOA の署名・origin・`400` は本文 (`invalid_handles`・
+    `invalid_reason`・`invalid_note`)・`413`・`415`・`429` は `Retry-After: 60`・`503 storage_unavailable` は外れたか
+    分からない。**同じ内容をそのまま送り直さず、一覧を読み直して選び直す**: 外す (delist) なら、まだ掲載中に残っているものを
+    選び直す (その間に handle が別の人に渡っていると、別の人のお店を外しうるため)。戻す (relist) なら、外した掲載の欄に
+    残っている印を選び直す。
+- 画面ができるまでは、`/admin/store` と同じく、同じ origin にサインインしたブラウザの DevTools で実行する
+  (cookie・秘密鍵はコピーしない):
+
+```js
+// 一覧 (枠の使用数と掲載中・外した掲載)。console には持ち主のアドレスとメモを出さない (ブラウザの Sentry が console を
+// 拾いうるため)。持ち主やメモを見るときは list.delisted を console に出さず、変数のまま DevTools で開く。
+const list = await (await fetch('/api/admin/shops', { credentials: 'same-origin' })).json();
+console.log(list.count, '/', list.max, list.listed.slice(0, 20).map((s) => [s.handle, s.name]),
+  list.delisted.slice(0, 20).map((d) => [d.handle, d.reason, d.currentlyListed]));
+// 外す (25 件ずつ)
+const handles = ['spam1', 'spam2']; // 対象の handle に置換
+const res = await fetch('/api/admin/shops/delist', {
+  method: 'POST',
+  credentials: 'same-origin',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ handles, reason: 'flood', note: '11/30 の一斉の作成' }),
+});
+console.log(res.status, await res.json());
+```
+
+戻すときは、外す例と別に実行する (同じ欄に貼ると、外した直後に戻してしまう):
+
+```js
+// 戻す (25 件ずつ・外した掲載の欄の handle)
+const back = await fetch('/api/admin/shops/relist', {
+  method: 'POST',
+  credentials: 'same-origin',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ handles: ['spam1'] }),
+});
+console.log(back.status, await back.json());
+```
+
+- **deploy の後に Skew Protection Threshold をこの deploy に設定する。** 古いデプロイ (印を読まない syncagent) を呼べる間は、
+  外したお店の保存が枠に戻しうる (戻ったものは外し直せば消える)。
+
+- 記録: 運営のログの `admin.shops.delist`・`admin.shops.relist` (wallet・理由・メモの有無・件数・handle の並び・at。**持ち主の
+  アドレスとメモの本文は入れない** = メモに店主のアドレスなどを貼っても、ログと Sentry に残らない) と、KV の
+  `shops:agent-delisted:meta` (メモの本文はここにだけ残る)。検索の結果から消えるまで最大 60 秒 (共有の cache)。
+- 印は自動では消えない (TTL なし)。1 件 約 250 byte。数千件を超えたら、record の無い古い印をまとめて消す手段を考える。
+- 外されたお店の店主には、保存したときの応答 (`listing: 'delisted'`) のほかに通知の手段が無い (連絡先はウォレットだけ)。
+  理由は LINE で聞かれたら答える。
+
 ### Arc testnet smoke (公開文言・flag 点灯は user 承認後)
 
 - [ ] テスト環境を `NEXT_PUBLIC_NETWORK_ENV=testnet` + `NEXT_PUBLIC_ENABLE_USDC_ARC=1` で用意する (本番 flag は既定 OFF のまま)。

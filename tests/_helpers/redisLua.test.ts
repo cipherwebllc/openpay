@@ -12,6 +12,7 @@ import {
   dispatchRedisCommand,
   fakeUpstashFetch,
   runRedisLua,
+  runRedisPipeline,
   type FakeRedisStore,
 } from './redisLua';
 
@@ -644,5 +645,69 @@ describe('fakeUpstashFetch: 本物の lib/kv.ts が送る REST を fake store �
     const res = await post(['NOPE', 'k']);
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: expect.stringMatching(/^ERR /) });
+  });
+});
+
+describe('HGET / HDEL (運営の掲載の印が使う)', () => {
+  it('HGET: 無い key・無い field は false (直接呼ぶと false)・あれば値', () => {
+    expect(call('HGET', 'h', 'f')).toBe(false);
+    call('HSET', 'h', 'f', 'v', 'g', 'w');
+    expect(call('HGET', 'h', 'f')).toBe('v');
+    expect(call('HGET', 'h', 'g')).toBe('w');
+    expect(call('HGET', 'h', 'nope')).toBe(false);
+  });
+  it('HGET: Lua からは無い field も無い key も false (nil ではない): if v then が偽・b == false が真', async () => {
+    call('HSET', 'h', 'f', 'v');
+    const script = "local a=redis.call('HGET',KEYS[1],'f'); local b=redis.call('HGET',KEYS[1],'x'); " +
+      "local c=redis.call('HGET','nokey','f'); return {a, (b and 'T' or 'F'), (c and 'T' or 'F'), (b == false and 'Y' or 'N'), (c == false and 'Y' or 'N')}";
+    expect(await runRedisLua(script, ['h'], [], store)).toEqual(['v', 'F', 'F', 'Y', 'Y']);
+  });
+  it('HGET: 型違いは WRONGTYPE・引数の数が違えば例外で、値を変えない', () => {
+    call('SET', 'v', 'original');
+    expect(() => call('HGET', 'v', 'f')).toThrow('WRONGTYPE');
+    expect(() => call('HGET', 'h')).toThrow('wrong number of arguments');
+    expect(() => call('HGET', 'h', 'f', 'extra')).toThrow('wrong number of arguments');
+    expect(call('GET', 'v')).toBe('original');
+  });
+  it('HDEL: 消した field の数を返し、無い field は数えない', () => {
+    call('HSET', 'h', 'a', '1', 'b', '2', 'c', '3');
+    expect(call('HDEL', 'h', 'a', 'zzz')).toBe(1);
+    expect(call('HDEL', 'h', 'a')).toBe(0);
+    expect(call('HDEL', 'h', 'b', 'c')).toBe(2);
+  });
+  it('HDEL: 最後の field を消したら key ごと消える', () => {
+    call('HSET', 'h', 'a', '1', 'b', '2');
+    call('HDEL', 'h', 'a');
+    expect(call('EXISTS', 'h')).toBe(1);
+    call('HDEL', 'h', 'b');
+    expect(call('EXISTS', 'h')).toBe(0);
+    expect(store.hashes.has('h')).toBe(false);
+    expect(call('DBSIZE')).toBe(0);
+  });
+  it('HDEL: 最後の field を消したら期限も消える (EXPIRE を付けた hash を空にして作り直すと TTL が無い)', () => {
+    call('HSET', 'h', 'a', '1');
+    call('EXPIRE', 'h', '30');
+    expect(call('TTL', 'h')).toBe(30);
+    call('HDEL', 'h', 'a');
+    expect(call('TTL', 'h')).toBe(-2);
+    call('HSET', 'h', 'b', '2');
+    expect(call('TTL', 'h')).toBe(-1);
+  });
+  it('HDEL: 無い key は 0・型違いは WRONGTYPE・引数が足りなければ例外', () => {
+    expect(call('HDEL', 'missing', 'f')).toBe(0);
+    call('SET', 'v', 'original');
+    expect(() => call('HDEL', 'v', 'f')).toThrow('WRONGTYPE');
+    expect(() => call('HDEL', 'h')).toThrow('wrong number of arguments');
+    expect(call('GET', 'v')).toBe('original');
+  });
+  it('MGET: 文字列の値を順に返し、無い key と文字列でない key は false (nil)・引数が無ければ例外', () => {
+    call('SET', 'a', '1');
+    call('HSET', 'h', 'f', 'v');
+    expect(call('MGET', 'a', 'missing', 'h')).toEqual(['1', false, false]);
+    expect(() => call('MGET')).toThrow('wrong number of arguments');
+  });
+  it('MGET: REST では無い値の位置が null (Upstash と同じ・false にしない)', () => {
+    call('SET', 'a', '1');
+    expect(runRedisPipeline(store, [['MGET', 'a', 'missing']])).toEqual([{ result: ['1', null] }]);
   });
 });
