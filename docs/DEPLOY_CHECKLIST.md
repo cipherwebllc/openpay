@@ -2531,6 +2531,8 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
   持ち主の保存 (`POST /api/handle` の created・updated) と解放 (`DELETE` の released) でその handle の写しを捨てる
   (`revalidateTag`)。`/tip` は `/api/` でないので Cloudflare の `api-per-ip` は効かない (`/@handle` のページと同じ立場・
   形式の違う handle は KV を読まない)。
+  - 作る画面の確かめ `GET /api/handle/{handle}/tip-card?to=` も同じ写しを通る (同じ handle は KV 0)。KV の IP 制限は置かない
+    (判定 2 コマンドが守る読み 0〜1 コマンドより高い)。回数の制限は Cloudflare の `api-per-ip` (`/api/` は対象)。
   - 1 時間を過ぎた写しは、次の表示で**一度そのまま返して**裏で読み直す (`unstable_cache` の動き)。その読み直しで KV が
     失敗すると、Next が `revalidating cache with key` の error を表示のたびに出す (`warnThrottled` を通らない・表示は前の写し
     のままで落ちない)。Sentry でこれが続いたら KV の障害を疑う。

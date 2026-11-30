@@ -225,6 +225,8 @@ The theme rides the link (`theme=`; links without it render exactly as before), 
 
 The builder (`/create` → tip) previews the **real tip form in a phone frame** — what you see is what fans get.
 
+**Profile avatar on tip links** — enter your @handle in the builder and the tip link gets `handle=<your @handle>`; the tip page then shows that profile's avatar in the header circle. It is shown only when the profile's tip recipient equals the link's recipient address (the builder checks this and adds `handle=` only on a match); otherwise the page renders exactly as before. Display only — it never changes where or how much is sent. Links without `handle=` are unchanged, and native (POL/KAIA) tip links and the shared OG card do not use it. The display name is copied from the profile only when you press the button in the builder.
+
 (**USDC** gasless relies on EIP-7702, so USDC tips on **Avalanche C-Chain** are unavailable until ACP-209 activates — fans are guided to another chain; see the Avalanche note above. **JPYC** tips on Avalanche are unaffected: JPYC gasless uses the signature-based EIP-3009 relay, not 7702.)
 
 **Sharing & social preview** — the tip builder (`/create` → tip) outputs the link with one-tap copy, a **link QR** (for print / in-person; omitted automatically if the URL is too long for a scannable code), and a **“Share on X”** button, plus two embeds: the full **`<iframe>`** widget and a paste-anywhere **“Tip” button** snippet (note / Linktree / blog).

@@ -25,6 +25,9 @@ type TipSettings = {
   // jpyc は polygon / kaia から選択可。
   chain: ChainSlug;
   name: string;
+  // 「プロフのアバターを出す」の @handle (入力のまま・任意)。確かめて一致したときだけ URL に handle= を付ける
+  // (hooks/useTipHandleCard.ts)。単独の欄なので同期の組には入れない。
+  handle: string;
   message: string;
   color: string;
   // optional は旧 caller の完全オブジェクト更新との型互換用。hydrate 後は sanitize が
@@ -73,6 +76,7 @@ const DEFAULT_SETTINGS: TipSettings = {
   token: 'jpyc',
   chain: 'polygon',
   name: '',
+  handle: '',
   message: '',
   color: '#2563eb',
   theme: 'clean',
@@ -193,6 +197,9 @@ function sanitize(loaded: Partial<TipSettings>): TipSettings {
     chain,
     name:
       typeof loaded.name === 'string' ? loaded.name : DEFAULT_SETTINGS.name,
+    // 入力欄の上限は 31 字。壊れた保存値で長い文字列を持ち続けない。
+    handle:
+      typeof loaded.handle === 'string' ? loaded.handle.slice(0, 64) : DEFAULT_SETTINGS.handle,
     message:
       typeof loaded.message === 'string'
         ? loaded.message

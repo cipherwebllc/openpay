@@ -9,7 +9,10 @@ import { Field } from '@/components/Field';
 import { HandleThemePicker } from '@/components/HandleThemePicker';
 import { SectionCard } from '@/components/SectionCard';
 import type { TokenDeployment } from '@/lib/tokens';
+import { env } from '@/lib/env';
+import type { TipHandleCheck } from '@/hooks/useTipHandleCard';
 import { DevSettingsGroup } from './DevSettingsGroup';
+import { HandleAvatarField } from './HandleAvatarField';
 import { PresetsField } from './PresetsField';
 import {
   DEFAULT_PREVIEW_COLOR,
@@ -24,11 +27,20 @@ export function CustomizeSection({
   setSettings,
   colorValid,
   deployment,
+  handleCheck,
+  onRecheckHandle,
+  recheckingHandle,
+  profileNameToUse,
 }: {
   settings: TipSettings;
   setSettings: SetTipSettings;
   colorValid: boolean;
   deployment: TokenDeployment;
+  /** 「プロフのアバターを出す」の確かめ (親の useTipHandleCard)。flag OFF では欄を出さない。 */
+  handleCheck: TipHandleCheck;
+  onRecheckHandle: () => void;
+  recheckingHandle: boolean;
+  profileNameToUse?: string;
 }) {
   const t = useTranslations('TipEmbedGenerator');
   const tProfile = useTranslations('HandleProfile');
@@ -48,6 +60,20 @@ export function CustomizeSection({
             className={TIP_INPUT_CLASS}
           />
         </Field>
+
+        {env.enableHandles ? (
+          <HandleAvatarField
+            value={settings.handle}
+            onChange={(handle) => setSettings((s) => ({ ...s, handle }))}
+            check={handleCheck}
+            onRecheck={onRecheckHandle}
+            rechecking={recheckingHandle}
+            profileNameToUse={profileNameToUse}
+            onUseProfileName={() => {
+              if (profileNameToUse) setSettings((s) => ({ ...s, name: profileNameToUse }));
+            }}
+          />
+        ) : null}
 
         <Field label={t('messageLabel')} htmlFor="tip-message">
           <textarea
