@@ -136,6 +136,12 @@ describe('TipEmbedGenerator — プロフのアバターを出す (handle=)', ()
     await waitFor(() => expect(screen.getByText('@ghost のプロフが見つかりません。')).toBeInTheDocument());
     expect(shownUrl()).toBe(base);
     expect(screen.getByRole('button', { name: 'もう一度確かめる' })).toBeInTheDocument();
+    // 読み上げる状態は文だけ (ボタンを含めない)・確かめ直しのボタンは disabled にしない (フォーカスを外さない)
+    const status = document.getElementById('tip-handle-status')!;
+    expect(status).toHaveAttribute('role', 'status');
+    expect(status).toHaveTextContent('@ghost のプロフが見つかりません。');
+    expect(status.querySelector('button')).toBeNull();
+    expect(screen.getByRole('button', { name: 'もう一度確かめる' })).not.toBeDisabled();
 
     fireEvent.change(handleInput(), { target: { value: 'down' } });
     await waitFor(() =>

@@ -82,34 +82,40 @@ export function HandleAvatarField({
       <p id="tip-handle-hint" className="mt-1 text-xs leading-relaxed text-slate-500">
         {t('handleAvatarHint')}
       </p>
-      <div id="tip-handle-status" role="status" className="mt-1 space-y-1.5">
-        {status ? (
-          <p className={`text-xs leading-relaxed ${error ? 'text-red-600' : 'text-slate-600'}`}>{status}</p>
-        ) : null}
-        {canRecheck || profileNameToUse ? (
-          <div className="flex flex-wrap gap-2">
-            {canRecheck ? (
-              <button
-                type="button"
-                onClick={onRecheck}
-                disabled={rechecking}
-                className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:border-brand hover:text-brand-dark disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {rechecking ? t('handleAvatarChecking') : t('handleAvatarRecheck')}
-              </button>
-            ) : null}
-            {profileNameToUse ? (
-              <button
-                type="button"
-                onClick={onUseProfileName}
-                className="min-h-11 max-w-full break-words rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-left text-xs font-semibold text-slate-700 transition hover:border-brand hover:text-brand-dark"
-              >
-                {t('handleAvatarUseName', { name: profileNameToUse })}
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
+      {/* 読み上げる状態は文だけ (ボタンの名前を状態や入力の説明に混ぜない)。live region は空でも置いておく。 */}
+      <p
+        id="tip-handle-status"
+        role="status"
+        className={`mt-1 text-xs leading-relaxed empty:hidden ${error ? 'text-red-600' : 'text-slate-600'}`}
+      >
+        {status}
+      </p>
+      {canRecheck || profileNameToUse ? (
+        <div className="mt-1.5 flex flex-wrap gap-2">
+          {canRecheck ? (
+            // 確かめ直しの間も disabled にしない (キーボードで押した直後にフォーカスが外れないように)。押しても無視する。
+            <button
+              type="button"
+              onClick={() => {
+                if (!rechecking) onRecheck();
+              }}
+              aria-disabled={rechecking || undefined}
+              className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:border-brand hover:text-brand-dark aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+            >
+              {rechecking ? t('handleAvatarChecking') : t('handleAvatarRecheck')}
+            </button>
+          ) : null}
+          {profileNameToUse ? (
+            <button
+              type="button"
+              onClick={onUseProfileName}
+              className="min-h-11 max-w-full break-words rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-left text-xs font-semibold text-slate-700 transition hover:border-brand hover:text-brand-dark"
+            >
+              {t('handleAvatarUseName', { name: profileNameToUse })}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </Field>
   );
 }
