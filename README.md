@@ -48,7 +48,7 @@ For **tips** (`/tip`, `@handle` tip pages) the **tipper pays a flat gas-equivale
 
 There are **no OpenPay usage fees** on receiving a payment itself, on **standard** (with-gas) mode outside mobile orders — including the register's standard JPYC path since 2026-10-07
 (the customer pays their own gas, OpenPay does not touch it), or on the **USDC** paths outside mobile orders
-(gas is paid by the customer in USDC via the Pimlico / Circle paymaster, or directly on Arc; OpenPay collects 0).
+(on USDC gasless, gas is paid in USDC to the Pimlico / Circle paymaster and is either added for the customer or absorbed by the shop, as the shop chooses; in standard mode the customer pays their own gas, which on Arc is paid in USDC; OpenPay collects 0).
 The usage fee applies to JPYC gasless (recover) payments and tips, plus mobile orders described below.
 “The shop pays the gas” (register or a fixed-amount payment QR shown on screen, JPYC on Polygon, Kaia or Avalanche; flag-gated) carries no OpenPay usage fee —
 the shop’s device pays the gas and, by design, 1 wei is added to the customer’s payment and sent to OpenPay.
@@ -59,7 +59,7 @@ the shop’s device pays the gas and, by design, 1 wei is added to the customer�
   On a mobile order only this rate applies (it is not charged in addition to the gasless per-tx usage fee), and it applies on both the gasless relay and standard (with-gas) mode.
   A mobile order that an AI agent pays directly over x402 (`/api/agent-order/pay`) carries the x402 facilitator fee instead of this rate (added by the buyer; the shop receives the order amount in full).
   `/pay`, tips, and ordinary checkout links are unaffected.
-- **Digital goods store** *(live in production)* — selling digital items on `@handle` profiles carries **no seller fee**; the buyer pays the listed price plus the **x402 facilitator fee** (1% of price, min 1 JPYC) added on the buyer side.
+- **Digital goods store** *(live in production)* — selling digital items on `@handle` profiles carries **no seller fee**; when paying in JPYC, the buyer pays the listed price plus the **x402 facilitator fee** (1% of price, min 1 JPYC) added on the buyer side; for USDC (Base) purchases, which the seller can allow per product, the OpenPay fee is **0%**.
 
 This pricing is **not a percentage skim of arbitrary size**: it is a per-transaction service fee for the gas-sponsored JPYC relay, charged at the published rate above (a percentage with a minimum and no upper cap).
 OpenPay remains a non-custodial software / infrastructure provider rather than a payment intermediary under the Japanese Payment Services Act framework.

@@ -2035,14 +2035,16 @@ describe('QrGenerator', () => {
       ).toBeNull();
     });
 
-    it('Web3 用語の和らげ: gasless desc に「お客様はガス代なしで」が含まれる', async () => {
+    it('Web3 用語の和らげ: gasless desc は「お客様はガス代用のトークンを用意せずに」(顧客便益を先頭に)', async () => {
       const user = userEvent.setup();
       render(<QrGenerator />);
       await openAdvanced(user);
       const gaslessBtn = await screen.findByRole('button', {
         name: /ガス代不要/,
       });
-      expect(gaslessBtn.textContent).toMatch(/お客様はガス代なしで/);
+      // 2026-11-30: USDC でお客様の上乗せを選ぶとガス相当額を USDC で払うので「ガス代なし」から言い換えた (POL・ETH の名前は出さない)。
+      expect(gaslessBtn.textContent).toMatch(/お客様はガス代用のトークンを用意せずに支払えます。/);
+      expect(gaslessBtn.textContent).not.toMatch(/POL|ETH/);
       // 旧 Web3 ジャーゴンの先頭文 (「OpenPay がガスを肩代わり。」を単独で言い切る形) は消え、
       // 顧客便益を先頭に据えている。なお per-tx 利用料化に伴い、肩代わりの語は利用料開示の
       // 文脈内で出現する (full-stop で言い切る旧形ではない) ため、そこは許容する。
