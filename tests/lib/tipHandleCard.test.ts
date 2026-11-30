@@ -128,9 +128,12 @@ describe('readTipHandleCard (写し)', () => {
     expect(resolveHandle).toHaveBeenCalledTimes(1);
   });
 
-  it('大文字の HTTPS:// のアバター (保存の検証を通る) もそのまま写し、一致なら出す', async () => {
-    resolveHandle.mockResolvedValue(record({ avatar: 'HTTPS://example.com/a.png' }));
-    expect(await tipHandleAvatarFor('alice', TO)).toBe('HTTPS://example.com/a.png');
+  it.each([
+    ['大文字の HTTPS://', 'HTTPS://example.com/a.png', 'https://example.com/a.png'],
+    ['// の無い https:', 'https:cdn.example/a.png', 'https://cdn.example/a.png'],
+  ])('%s のアバター (保存の検証を通る) も解いた形で写し、一致なら出す', async (_label, avatar, expected) => {
+    resolveHandle.mockResolvedValue(record({ avatar }));
+    expect(await tipHandleAvatarFor('alice', TO)).toBe(expected);
   });
 
   it('プロフが無いこともためる (2 回目は KV を読まない)', async () => {

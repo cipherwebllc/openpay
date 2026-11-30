@@ -398,8 +398,9 @@ export default async function HandlePage({
   // 一致させる。sameAs は SNS アイコン行と同じ情報源 (profile.socials) のみで、一般リンクは
   // 含めない (エンティティ同定の誤爆防止)。escape は JsonLd (safeJsonLd) に委譲。
   // 同じ値をチップの欄 (ReceiveMethodPicker → TipForm のヘッダーの丸) にも渡す (上のプロフと同じ画像)。
-  // 大文字の HTTPS:// も https として扱う (保存の検証 isHttpsUrl と同じ規則)。
-  const avatarHttps = profile?.avatar && isHttpsUrl(profile.avatar) ? profile.avatar : undefined;
+  // 大文字の HTTPS:// も https として扱う (保存の検証 isHttpsUrl と同じ規則)。解いた形 (URL.href) で渡す:
+  // `https:cdn.example/a.png` (// なし) も検証を通るが、そのまま <img src> に渡すとページからの相対の path に解かれる。
+  const avatarHttps = profile?.avatar && isHttpsUrl(profile.avatar) ? new URL(profile.avatar).href : undefined;
   const profileJsonLd =
     !storefront && hasProfile
       ? {

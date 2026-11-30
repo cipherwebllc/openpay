@@ -52,9 +52,11 @@ async function loadTipHandleCard(handle: string): Promise<TipHandleCard> {
     found: true,
     to: record.config.to.toLowerCase(),
   };
-  // profile.avatar は読むとき (parseHandleRecord) に https (大文字の HTTPS:// も含む)・512 字以内だけが残る。
+  // profile.avatar は読むとき (parseHandleRecord の isHttpsUrl) に https (大文字の HTTPS:// も含む)・512 字以内だけが残る。
+  // 解いた形 (URL.href) で写す: `https:cdn.example/a.png` (// なし) も検証を通るが、そのまま <img src> に渡すと
+  // このページからの相対の path に解かれる。
   const avatar = record.profile?.avatar;
-  if (avatar) card.avatar = avatar;
+  if (avatar) card.avatar = new URL(avatar).href;
   const name = record.config.name?.trim();
   if (name) card.name = name;
   return card;
