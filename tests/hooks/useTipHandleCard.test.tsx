@@ -125,6 +125,62 @@ describe('useTipHandleCard', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('受取先を空にして元に戻すと、今回の応答までは checking (前の一致を使わない)', async () => {
+    const { result, rerender } = renderHook(({ to }) => useTipHandleCard('alice', to), {
+      initialProps: { to: A as Address | null },
+    });
+    await waitFor(() => expect(result.current.check.state).toBe('match'));
+    rerender({ to: null });
+    expect(result.current.check).toStrictEqual({ state: 'needReceiver' });
+    // 戻した後の応答は届かないままにする
+    fetchMock.mockImplementationOnce(() => new Promise<Response>(() => {}));
+    rerender({ to: A });
+    expect(result.current.check).toStrictEqual({ state: 'checking' });
+    expect(tipHandleMatchFor(result.current.check, 'alice', A)).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(result.current.check).toStrictEqual({ state: 'checking' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('設定の読み込みが終わった描画で入った handle は 500 ms 待たずに確かめる', async () => {
+    const { result, rerender } = renderHook(({ handle, hydrated }) => useTipHandleCard(handle, A, { hydrated }), {
+      initialProps: { handle: '', hydrated: false },
+    });
+    expect(result.current.check).toStrictEqual({ state: 'idle' });
+    rerender({ handle: 'alice', hydrated: true });
+    expect(result.current.check).toStrictEqual({ state: 'checking' });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1), { timeout: 200 });
+    await waitFor(() => expect(result.current.check.state).toBe('match'));
+    // 読み込みの後に打った値は 500 ms 待つ
+    rerender({ handle: 'bob', hydrated: true });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('画面に戻ったときの確かめ直しは 30 秒ごとに 1 回 (focus と visibilitychange が続いても 1 本)', async () => {
+    const { result } = renderHook(() => useTipHandleCard('alice', A));
+    await waitFor(() => expect(result.current.check.state).toBe('match'));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // 30 秒たたないうちは読まない
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const now = Date.now();
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(now + 31_000);
+    // ブラウザでは別々の task で届く
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    spy.mockRestore();
+  });
+
   it('flag OFF → idle で何も読まない', async () => {
     flags.enableHandles = false;
     const { result } = renderHook(() => useTipHandleCard('alice', A));

@@ -11,7 +11,7 @@
 import { NextResponse } from 'next/server';
 import { isAddress } from 'viem';
 import { env } from '@/lib/env';
-import { validateHandle } from '@/lib/handle';
+import { decodeHandleSegment, validateHandle } from '@/lib/handle';
 import { matchTipHandleCard } from '@/lib/tipHandleCard';
 import type { TipHandleCardResponse } from '@/lib/tipHandle';
 
@@ -28,7 +28,8 @@ export async function GET(
 ) {
   if (!env.enableHandles) return json({ ok: false, error: 'not_found' }, 404);
   const { handle: raw } = await params;
-  const validated = validateHandle(decodeURIComponent(raw), { allowReserved: true });
+  // decodeHandleSegment: 壊れた %xx は投げずにそのまま (形式の検査で 400 になる)。
+  const validated = validateHandle(decodeHandleSegment(raw), { allowReserved: true });
   if (!validated.ok) return json({ ok: false, error: 'invalid_handle' }, 400);
   const to = new URL(req.url).searchParams.get('to') ?? '';
   if (!isAddress(to, { strict: false })) return json({ ok: false, error: 'invalid_to' }, 400);

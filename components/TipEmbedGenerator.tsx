@@ -124,7 +124,7 @@ export function TipEmbedGenerator() {
 
   // 「プロフのアバターを出す」: 今の入力と今の受取先で確かめて一致したときだけ、URL に handle= を付け、プレビューの丸に
   // アバターを出す (確かめ待ちの間に、前の handle が URL に残らない)。
-  const handleCard = useTipHandleCard(settings.handle, effectiveReceiver);
+  const handleCard = useTipHandleCard(settings.handle, effectiveReceiver, { hydrated });
   const handleMatch = tipHandleMatchFor(handleCard.check, settings.handle, effectiveReceiver);
   const profileNameToUse =
     handleMatch?.name && handleMatch.name !== settings.name.trim() ? handleMatch.name : undefined;

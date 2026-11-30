@@ -178,6 +178,17 @@ describe('TipEmbedGenerator — プロフのアバターを出す (handle=)', ()
     expect(screen.queryByRole('button', { name: /プロフの名前/ })).toBeNull();
   });
 
+  it('保存から戻した handle は 500 ms 待たずに確かめ、URL に付く', async () => {
+    window.localStorage.setItem(
+      'openpay:tip-settings:v2',
+      JSON.stringify({ receiver: VALID, handle: 'alice' }),
+    );
+    render(<TipEmbedGenerator />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1), { timeout: 300 });
+    await waitFor(() => expect(shownUrl()).toMatch(/&handle=alice$/));
+    expect(handleInput()).toHaveValue('alice');
+  });
+
   it('flag OFF → 欄を出さず、確かめない', async () => {
     flags.enableHandles = false;
     await setupWithReceiver();

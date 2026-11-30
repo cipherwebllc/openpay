@@ -76,6 +76,16 @@ describe('GET /api/handle/{handle}/tip-card', () => {
     expect(card.matchTipHandleCard).not.toHaveBeenCalled();
   });
 
+  it.each(['%', 'al%ce', '%E0%A4%A'])('壊れた %% を含む handle %s → 投げずに 400 (照会しない)', async (raw) => {
+    const res = await GET(new Request(`http://x/api/handle/x/tip-card?to=${TO}`), {
+      params: Promise.resolve({ handle: raw }),
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toStrictEqual({ ok: false, error: 'invalid_handle' });
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(card.matchTipHandleCard).not.toHaveBeenCalled();
+  });
+
   it('予約語の handle も照会する (/@handle のページと同じ扱い)', async () => {
     card.matchTipHandleCard.mockResolvedValue({ status: 'not_found' });
     const res = await call('admin');
