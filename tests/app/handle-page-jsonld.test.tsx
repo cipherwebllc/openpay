@@ -471,7 +471,10 @@ describe('@handle ProfilePage JSON-LD', () => {
       { ...base, id: productId, title: 'Deep link product' },
     ];
 
+    state.pickerAvatars = [];
     const { container } = await renderHandlePage(record(), { product: productId });
+    // 商品ページの下のチップの欄にも、プロフのアバター (https) を渡す。
+    expect(state.pickerAvatars).toEqual(['https://example.com/avatar.png']);
     // サーバーの HTML の時点で、指定した商品が本文の先頭 (他の商品より前) にある。
     const focus = container.querySelector('[data-testid="product-focus"]');
     const others = container.querySelector('[data-testid="other-products"]');
