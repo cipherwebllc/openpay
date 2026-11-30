@@ -11,8 +11,14 @@ import type { HandleTipConfig } from '@/lib/handle';
 
 // TipForm は wagmi/relay 依存で重いのでスタブ化 (選択された method の token:chain を出すだけ)。
 vi.mock('@/components/TipForm', () => ({
-  TipForm: ({ params }: { params: { token: string; chain?: string } }) => (
-    <div data-testid="tipform">
+  TipForm: ({
+    params,
+    avatarUrl,
+  }: {
+    params: { token: string; chain?: string };
+    avatarUrl?: string;
+  }) => (
+    <div data-testid="tipform" data-avatar={avatarUrl}>
       {params.token}:{params.chain}
     </div>
   ),
@@ -749,6 +755,18 @@ describe('ReceiveMethodPicker', () => {
     expect(
       screen.getByRole('button', { name: 'JPYC · Kaia' }),
     ).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('プロフのアバターを開いた TipForm に渡す・無ければ渡さない', () => {
+    const avatar = 'https://example.com/a.png';
+    const { unmount } = renderWithIntl(<ReceiveMethodPicker config={multiConfig} avatar={avatar} />);
+    fireEvent.click(screen.getByRole('button', { name: 'JPYC · Kaia' }));
+    expect(screen.getByTestId('tipform')).toHaveAttribute('data-avatar', avatar);
+    unmount();
+
+    renderWithIntl(<ReceiveMethodPicker config={multiConfig} />);
+    fireEvent.click(screen.getByRole('button', { name: 'JPYC · Kaia' }));
+    expect(screen.getByTestId('tipform')).not.toHaveAttribute('data-avatar');
   });
 
   it('expands TipForm for a single-method handle on button click', () => {

@@ -396,6 +396,7 @@ export default async function HandlePage({
   // gate はページ描画と同じ計算済み値 (!storefront && hasProfile) — 可視内容と構造化データを
   // 一致させる。sameAs は SNS アイコン行と同じ情報源 (profile.socials) のみで、一般リンクは
   // 含めない (エンティティ同定の誤爆防止)。escape は JsonLd (safeJsonLd) に委譲。
+  // 同じ値をチップの欄 (ReceiveMethodPicker → TipForm のヘッダーの丸) にも渡す (上のプロフと同じ画像)。
   const avatarHttps =
     profile?.avatar && profile.avatar.startsWith('https://')
       ? profile.avatar
@@ -534,7 +535,7 @@ export default async function HandlePage({
                 />
               </div>
             )}
-            <ReceiveMethodPicker config={record.config} theme={theme} />
+            <ReceiveMethodPicker config={record.config} theme={theme} avatar={avatarHttps} />
           </div>
         </>
       ) : (
@@ -599,7 +600,7 @@ export default async function HandlePage({
                 : undefined
             }
           >
-            <ReceiveMethodPicker config={record.config} theme={theme} />
+            <ReceiveMethodPicker config={record.config} theme={theme} avatar={avatarHttps} />
           </div>
         </div>
       )}
