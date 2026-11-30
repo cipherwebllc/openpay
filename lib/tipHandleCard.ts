@@ -9,7 +9,8 @@ import 'server-only';
 //   KV の失敗はためない (例外で unstable_cache を抜け、次の表示でまた試す・storeListingCache と同じ型)。
 // - 持ち主がプロフを保存・解放したら (POST /api/handle の created・updated と DELETE の released)、
 //   invalidateTipHandleCard でその handle の写しを捨てる (次の表示で読み直す)。運営が Upstash で記録を直接直した・
-//   消したときは最大 1 時間ほど残る (手で消す手順は docs/DEPLOY_CHECKLIST.md §20.5)。
+//   消したときは、1 時間を過ぎた後の**最初の 1 回の表示まで**前の写しが出る (unstable_cache は期限切れの値をそのまま
+//   返して裏で読み直す・見られていない handle なら何日後でも)。消すときは docs/DEPLOY_CHECKLIST.md §20.5 の手順で。
 // - 写しの形を変えるときはキーの v1 を上げる (Data Cache はデプロイをまたいで残る)。
 // - 運営の掲載外し (AI エージェント検索・M-05) は見ない: 外しても /@handle のページはそのまま使える約束なので、
 //   チップのリンクのアバターも /@handle のページと同じく出す。
@@ -136,7 +137,7 @@ export async function tipHandleAvatarFor(handle: string, to: string): Promise<st
  *   waitUntil)。無効化が失敗すると、KV の保存は成功しているのに応答が途中で切れる。そこで after() に入れて、
  *   応答を閉じた後に呼ぶ (after の中の revalidateTag は Next が callback の後にまとめて実行する・
  *   next/dist/server/after/after-context.js の runCallbacks)。その失敗は Next が記録し、応答には届かない。
- * - 失敗しても 1 時間で直る。
+ * - 失敗したときは、1 時間を過ぎた後の最初の 1 回の表示まで前の写しが出て、その次から直る。
  */
 export function invalidateTipHandleCard(rawHandle: string): void {
   const handle = normalizeHandle(rawHandle);

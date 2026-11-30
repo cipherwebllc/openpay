@@ -2531,6 +2531,14 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
   持ち主の保存 (`POST /api/handle` の created・updated) と解放 (`DELETE` の released) でその handle の写しを捨てる
   (`revalidateTag`)。`/tip` は `/api/` でないので Cloudflare の `api-per-ip` は効かない (`/@handle` のページと同じ立場・
   形式の違う handle は KV を読まない)。
+  - 1 時間を過ぎた写しは、次の表示で**一度そのまま返して**裏で読み直す (`unstable_cache` の動き)。その読み直しで KV が
+    失敗すると、Next が `revalidating cache with key` の error を表示のたびに出す (`warnThrottled` を通らない・表示は前の写し
+    のままで落ちない)。Sentry でこれが続いたら KV の障害を疑う。
+  - **merge の後に本番で確かめること (2026-12-01 の PR)**: (1) アバターのあるプロフの handle で `…&handle=<handle>` → 丸に
+    アバター・受取先の違う address → 頭文字 (2) プロフのアバターを替えて保存 → 開き直すと替わる (`revalidateTag` が Vercel で
+    効くか) (3) 2 回目以降の表示で Upstash のコマンドが増えない (4) `handle=` の無い既存のリンクが今と同じ (5) Vercel の
+    Usage の Data Cache (ISR の Reads / Writes) を一度見る (月 $15 で本番が止まる設定のため)。期限切れの後に前の写しを
+    1 回返すかは、急がないときに確かめる。
   - **急に増えたとき**: (1) Upstash の stats で増えた日を見る → (2) Cloudflare で `/tip` のうち query に `handle=` を含むものを
     IP ごとに制限する rule を入れる (運営者が dashboard で) か、`lib/tipHandleCard.ts` の `tipHandleAvatarFor` を止めて再デプロイ
     (丸は頭文字に戻るだけで、チップは送れる)。`NEXT_PUBLIC_ENABLE_HANDLES` を消すのは @handle 全体が止まるので最後の手段。
@@ -3686,9 +3694,9 @@ route は `POST /api/relay/jpyc/move` (Polygon と Amoy だけ)。画面は /cre
 - ブラウザなどのキャッシュには残りうる (置くときの cacheControlMaxAge は 1 年)。
 - **チップのリンクの `handle=` のアバター** (`lib/tipHandleCard.ts`・§14.9c): 写しは handle ごとに 1 時間ためている。
   アップロードした画像なら Blob を消せば、表示側は読めない画像を隠して頭文字に戻る。外の URL の画像で、@handle の記録を
-  Upstash で直接直した・消したときは、運営者が `vercel cache dangerously-delete --tag tip-handle-card:<handle> --yes` を
-  実行する (`invalidate` は古い値を 1 回返してから読み直す)。しなければ最大 1 時間ほど、その handle を付けたチップのリンクに
-  前のアバターが残る。持ち主が自分で保存・解放したときは自動で捨てる。
+  Upstash で直接直した・消したときは、運営者が**必ず** `vercel cache dangerously-delete --tag tip-handle-card:<handle> --yes`
+  を実行する (`invalidate` は古い値を 1 回返してから読み直す)。しないと、1 時間を過ぎた後の最初の 1 回の表示まで (見られて
+  いない handle なら何日後でも) 前のアバターが出る。持ち主が自分で保存・解放したときは自動で捨てる。
   - 他人の受取先を自分のプロフのチップの受取先にすると、その人の `/tip/<address>?handle=<自分>` に自分の選んだアバターを
     出せる (サインインして保存した記録なので、記録を直す・消す + 上のコマンドで止める。`/@<自分>` のページでも同じことは
     今もできる)。
