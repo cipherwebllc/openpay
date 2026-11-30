@@ -2525,7 +2525,7 @@
     "by": "By {by}",
     "currentlyListed": "Also in the listed section (an old mark from before the handle passed to another owner, or a listing that came back through an old version). To remove it, remove it again from the listed section.",
     "relistSelected": "Restore {count} selected",
-    "confirmRelist": "Remove the mark from {count} shops. Shops whose search data from the removal is still kept and whose owner has not saved since return to the listing right away (if a new slot is needed and the slots are full, they are not restored and the mark stays). For other shops only the mark is removed, and they return to the search when the owner next saves with listing selected. If a handle has passed to another owner, the current owner's shop is not touched.",
+    "confirmRelist": "Remove the mark from {count} shops. Shops whose search data from the removal is still kept and whose owner has not saved since return to the listing right away (if a new slot is needed and the slots are full, they are not restored and the mark stays). For other shops only the mark is removed, and they return to the search when the owner next saves with listing selected, if a slot is free. If a handle has passed to another owner, the current owner's shop is not touched.",
     "confirmRelistButton": "Restore",
     "cancel": "Cancel",
     "andMore": "and {count} more",
