@@ -1,0 +1,448 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { renderWithIntl } from '../_helpers/i18n';
+
+const h = vi.hoisted(() => ({
+  account: { isConnected: true },
+  siwe: {
+    isSignedIn: true,
+    isSigningIn: false,
+    mismatch: false,
+    signIn: vi.fn(async () => undefined),
+    signInError: null as Error | null,
+    refreshSession: vi.fn(async () => undefined),
+  },
+}));
+
+vi.mock('wagmi', () => ({ useAccount: () => h.account }));
+vi.mock('@/hooks/useSiweSession', () => ({ useSiweSession: () => h.siwe }));
+
+import { ADMIN_SHOPS_BATCH, AdminShopsDelistView, DELIST_REASONS } from '@/components/AdminShopsDelistView';
+import { AGENT_SHOP_ADMIN_BATCH_MAX, AGENT_SHOP_DELIST_REASONS } from '@/lib/handleStore';
+
+const OWNER = '0x1111111111111111111111111111111111111111';
+const ADMIN = '0x2222222222222222222222222222222222222222';
+const NOTE = 'メモ 0x3333333333333333333333333333333333333333';
+
+type Listed = { handle: string; name: string | null; itemCount?: number; minPrice?: string; maxPrice?: string; updatedAt?: number };
+type Delisted = {
+  handle: string;
+  owner: string;
+  at: number | null;
+  by: string | null;
+  reason: string | null;
+  note: string | null;
+  currentlyListed: boolean;
+};
+
+const shop = (handle: string, name: string | null = `店 ${handle}`): Listed =>
+  name === null ? { handle, name } : { handle, name, itemCount: 2, minPrice: '9.5', maxPrice: '500', updatedAt: 1_795_000_000_000 };
+const mark = (handle: string, over: Partial<Delisted> = {}): Delisted => ({
+  handle,
+  owner: OWNER,
+  at: 1_795_000_000_000,
+  by: ADMIN,
+  reason: 'flood',
+  note: null,
+  currentlyListed: false,
+  ...over,
+});
+const snap = (listed: Listed[], delisted: Delisted[] = [], count = listed.length, max = 500) => ({
+  ok: true,
+  max,
+  count,
+  listed,
+  delisted,
+});
+
+type Call = { url: string; method: string; body: { handles: string[]; reason?: string; note?: string } | null };
+let calls: Call[];
+// GET の応答を順に返す (尽きたら最後のものを繰り返す)。
+let snapshots: Array<{ status: number; body: unknown }>;
+// POST の応答を順に返す。関数なら送った handle から作る。
+let posts: Array<{ status: number; body: unknown } | ((handles: string[]) => { status: number; body: unknown }) | 'throw'>;
+
+function json(status: number, body: unknown): Response {
+  if (body === 'unreadable') return new Response('{"ok":tr', { status });
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+const ok = (result: string) => (handles: string[]) => ({
+  status: 200,
+  body: { ok: true, results: handles.map((handle) => ({ handle, result })) },
+});
+
+beforeEach(() => {
+  h.account = { isConnected: true };
+  h.siwe = {
+    isSignedIn: true,
+    isSigningIn: false,
+    mismatch: false,
+    signIn: vi.fn(async () => undefined),
+    signInError: null,
+    refreshSession: vi.fn(async () => undefined),
+  };
+  calls = [];
+  snapshots = [];
+  posts = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Call['body']) : null;
+      calls.push({ url, method, body });
+      if (method === 'GET') {
+        const next = snapshots.length > 1 ? snapshots.shift()! : snapshots[0] ?? { status: 200, body: snap([]) };
+        return json(next.status, next.body);
+      }
+      const next = posts.shift() ?? ok(url.endsWith('/relist') ? 'relisted' : 'delisted');
+      if (next === 'throw') throw new TypeError('network');
+      const r = typeof next === 'function' ? next(body?.handles ?? []) : next;
+      return json(r.status, r.body);
+    }),
+  );
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const posted = () => calls.filter((c) => c.method === 'POST');
+
+async function openList() {
+  const user = userEvent.setup();
+  renderWithIntl(<AdminShopsDelistView />, { locale: 'ja' });
+  await user.click(screen.getByRole('button', { name: '一覧を読む' }));
+  return user;
+}
+
+describe('AdminShopsDelistView の約束', () => {
+  it('1 回に送る件数と理由の種類は API と同じ', () => {
+    expect(ADMIN_SHOPS_BATCH).toBe(AGENT_SHOP_ADMIN_BATCH_MAX);
+    expect([...DELIST_REASONS]).toEqual([...AGENT_SHOP_DELIST_REASONS]);
+  });
+});
+
+describe('AdminShopsDelistView', () => {
+  it('未接続 → 接続を促す', () => {
+    h.account = { isConnected: false };
+    renderWithIntl(<AdminShopsDelistView />, { locale: 'ja' });
+    expect(screen.getByText('ウォレットを接続してください。')).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+  });
+
+  it('未サインイン → サインインのボタン (一覧は読まない)', async () => {
+    h.siwe = { ...h.siwe, isSignedIn: false };
+    const user = userEvent.setup();
+    renderWithIntl(<AdminShopsDelistView />, { locale: 'ja' });
+    await user.click(screen.getByRole('button', { name: 'サインインして始める' }));
+    expect(h.siwe.signIn).toHaveBeenCalledWith('OpenPay の AI 向けの検索の掲載を管理するためにサインインします。');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('一覧: 枠の数・掲載中の行 (店名・品数・価格の幅・お店を開くリンク)・summary の無い行', async () => {
+    snapshots = [{ status: 200, body: snap([shop('cafe'), shop('ghost', null)], [], 2) }];
+    await openList();
+    expect(await screen.findByText('掲載の枠 2 / 500 件')).toBeInTheDocument();
+    expect(calls[0]).toMatchObject({ url: '/api/admin/shops', method: 'GET' });
+    expect(screen.getByText('掲載中（2 件）')).toBeInTheDocument();
+    expect(screen.getByText('店 cafe')).toBeInTheDocument();
+    expect(screen.getByText(/2 品・9.5〜500/)).toBeInTheDocument();
+    expect(screen.getByText('検索用のデータなし（枠だけを使っています）')).toBeInTheDocument();
+    const links = screen.getAllByRole('link', { name: 'お店を開く' });
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/ja/@cafe', '/ja/@ghost']);
+    expect(links[0]).toHaveAttribute('target', '_blank');
+    expect(screen.queryByText('枠が満杯です。新しいお店は検索に載りません。')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '読み直す' })).toBeEnabled();
+  });
+
+  it('満杯: 枠の数を赤で・満杯の案内', async () => {
+    snapshots = [{ status: 200, body: snap([shop('a')], [], 500) }];
+    await openList();
+    expect(await screen.findByText('掲載の枠 500 / 500 件')).toHaveClass('text-red-600');
+    expect(screen.getByText('枠が満杯です。新しいお店は検索に載りません。')).toBeInTheDocument();
+  });
+
+  it.each([
+    [403, 'このウォレットには運営の権限がありません。'],
+    [429, '回数の上限です。1 分待ってから読み直してください。'],
+    [503, '一覧を読めませんでした。少し待ってから読み直してください。'],
+  ])('一覧が %i → 案内を出し、一覧は出さない', async (status, text) => {
+    snapshots = [{ status, body: { ok: false } }];
+    await openList();
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(screen.queryByText(/掲載の枠/)).not.toBeInTheDocument();
+    expect(h.siwe.refreshSession).not.toHaveBeenCalled();
+  });
+
+  it('一覧が 401 → サインインの状態を読み直す', async () => {
+    snapshots = [{ status: 401, body: { ok: false, error: 'unauthenticated' } }];
+    await openList();
+    expect(await screen.findByText('サインインが切れました。サインインし直してください。')).toBeInTheDocument();
+    expect(h.siwe.refreshSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('形の合わない 200 は読めなかった扱い', async () => {
+    snapshots = [{ status: 200, body: { ok: true, listed: [] } }];
+    await openList();
+    expect(await screen.findByText('一覧を読めませんでした。少し待ってから読み直してください。')).toBeInTheDocument();
+  });
+
+  it('絞り込み → 表示中を選ぶ → 確かめてから外す (理由とメモを送る)・読み直して結果を出す', async () => {
+    snapshots = [
+      { status: 200, body: snap([shop('spam1'), shop('spam2'), shop('cafe')]) },
+      { status: 200, body: snap([shop('cafe')], [mark('spam1'), mark('spam2')], 1) },
+    ];
+    const user = await openList();
+    await screen.findByText('掲載中（3 件）');
+    await user.type(screen.getByLabelText('絞り込み（@名前か店名に含む文字）'), 'spam');
+    expect(screen.queryByText('@cafe')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '表示中の 2 件を選ぶ' }));
+    await user.selectOptions(screen.getByLabelText('理由'), 'content');
+    await user.type(screen.getByLabelText('メモ（任意・120 字まで）'), '  11/30 の一斉の作成  ');
+    await user.click(screen.getByRole('button', { name: '選んだ 2 件の掲載を外す' }));
+    // 押しただけでは送らない。
+    expect(posted()).toHaveLength(0);
+    expect(screen.getByText(/2 件を AI 向けの検索から外します。/)).toBeInTheDocument();
+    expect(screen.getByText('@spam1 @spam2')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '外す' }));
+
+    expect(await screen.findByText('外しました: 2 件')).toBeInTheDocument();
+    expect(posted()).toEqual([
+      {
+        url: '/api/admin/shops/delist',
+        method: 'POST',
+        body: { handles: ['spam1', 'spam2'], reason: 'content', note: '11/30 の一斉の作成' },
+      },
+    ]);
+    // 読み直した一覧が出る (外した 2 件は下の欄へ)。
+    expect(await screen.findByText('外した掲載（2 件）')).toBeInTheDocument();
+    expect(screen.getByText('掲載の枠 1 / 500 件')).toBeInTheDocument();
+    expect(calls.filter((c) => c.method === 'GET')).toHaveLength(2);
+  });
+
+  it('メモが空なら note を送らない', async () => {
+    snapshots = [{ status: 200, body: snap([shop('spam1')]) }];
+    const user = await openList();
+    await user.click(await screen.findByRole('checkbox', { name: /@spam1/ }));
+    await user.type(screen.getByLabelText('メモ（任意・120 字まで）'), '   ');
+    await user.click(screen.getByRole('button', { name: '選んだ 1 件の掲載を外す' }));
+    await user.click(screen.getByRole('button', { name: '外す' }));
+    await screen.findByText('外しました: 1 件');
+    expect(posted()[0].body).toEqual({ handles: ['spam1'], reason: 'flood' });
+  });
+
+  it('60 件 → 25・25・10 の 3 回に分けて順に送る・確かめには先頭 10 件と「ほか」', async () => {
+    const many = Array.from({ length: 60 }, (_, i) => shop(`s${String(i).padStart(2, '0')}`));
+    snapshots = [{ status: 200, body: snap(many) }, { status: 200, body: snap([], many.map((s) => mark(s.handle)), 0) }];
+    const user = await openList();
+    await screen.findByText('掲載中（60 件）');
+    await user.click(screen.getByRole('button', { name: '表示中の 60 件を選ぶ' }));
+    await user.click(screen.getByRole('button', { name: '選んだ 60 件の掲載を外す' }));
+    expect(screen.getByText(/ほか 50 件/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '外す' }));
+    expect(await screen.findByText('外しました: 60 件')).toBeInTheDocument();
+    expect(posted().map((c) => c.body!.handles.length)).toEqual([25, 25, 10]);
+    expect(posted().flatMap((c) => c.body!.handles)).toEqual(many.map((s) => s.handle));
+  });
+
+  it('途中の 429 で止める: 残りは送らず「送っていない」・読み直す・選択は一覧に残る行だけ', async () => {
+    const many = Array.from({ length: 60 }, (_, i) => shop(`s${String(i).padStart(2, '0')}`));
+    const left = many.slice(25);
+    snapshots = [{ status: 200, body: snap(many) }, { status: 200, body: snap(left, many.slice(0, 25).map((s) => mark(s.handle))) }];
+    posts = [ok('delisted'), { status: 429, body: { ok: false, error: 'rate_limited' } }];
+    const user = await openList();
+    await screen.findByText('掲載中（60 件）');
+    await user.click(screen.getByRole('button', { name: '表示中の 60 件を選ぶ' }));
+    await user.click(screen.getByRole('button', { name: '選んだ 60 件の掲載を外す' }));
+    await user.click(screen.getByRole('button', { name: '外す' }));
+    expect(await screen.findByText('回数の上限なので止めました。1 分待ってから、読み直した一覧で選び直してください。')).toBeInTheDocument();
+    expect(screen.getByText('外しました: 25 件')).toBeInTheDocument();
+    expect(screen.getByText('送っていません: 35 件')).toBeInTheDocument();
+    expect(posted()).toHaveLength(2);
+    // 読み直した一覧に残っている 35 件は選んだまま (外れた 25 件は選択から消える)。
+    expect(await screen.findByRole('button', { name: '選んだ 35 件の掲載を外す' })).toBeEnabled();
+  });
+
+  it.each([
+    ['503', { status: 503, body: { ok: false, error: 'storage_unavailable' } } as const],
+    ['読めない 200', { status: 200, body: 'unreadable' } as const],
+    ['数の合わない 200', { status: 200, body: { ok: true, results: [{ handle: 's00', result: 'delisted' }] } } as const],
+    ['知らない種類', { status: 200, body: { ok: true, results: [{ handle: 's00', result: 'gone' }, { handle: 's01', result: 'delisted' }] } } as const],
+    ['通信の切断', 'throw' as const],
+  ])('%s → その回は「確かめられず」・残りは送らない・送り直さない', async (_label, response) => {
+    const three = [shop('s00'), shop('s01')];
+    snapshots = [{ status: 200, body: snap(three) }];
+    posts = [response];
+    const user = await openList();
+    await user.click(await screen.findByRole('button', { name: '表示中の 2 件を選ぶ' }));
+    await user.click(screen.getByRole('button', { name: '選んだ 2 件の掲載を外す' }));
+    await user.click(screen.getByRole('button', { name: '外す' }));
+    expect(await screen.findByText('外れたか（戻ったか）確かめられませんでした: 2 件')).toBeInTheDocument();
+    expect(
+      screen.getByText('応答を確かめられなかったので止めました。同じ内容を送り直さず、読み直した一覧で選び直してください。'),
+    ).toBeInTheDocument();
+    expect(posted()).toHaveLength(1);
+  });
+
+  it('401 で止める: サインインの状態を読み直し、一覧は読み直さない', async () => {
+    snapshots = [{ status: 200, body: snap([shop('a')]) }];
+    posts = [{ status: 401, body: { ok: false, error: 'unauthenticated' } }];
+    const user = await openList();
+    await user.click(await screen.findByRole('checkbox', { name: /@a/ }));
+    await user.click(screen.getByRole('button', { name: '選んだ 1 件の掲載を外す' }));
+    await user.click(screen.getByRole('button', { name: '外す' }));
+    expect(
+      await screen.findByText('サインインが切れたので止めました。サインインし直し、一覧を読み直してから選び直してください。'),
+    ).toBeInTheDocument();
+    expect(h.siwe.refreshSession).toHaveBeenCalledTimes(1);
+    expect(calls.filter((c) => c.method === 'GET')).toHaveLength(1);
+  });
+
+  it('選び直すと確かめを閉じる・やめるで閉じる', async () => {
+    snapshots = [{ status: 200, body: snap([shop('a'), shop('b')]) }];
+    const user = await openList();
+    await user.click(await screen.findByRole('checkbox', { name: /@a/ }));
+    await user.click(screen.getByRole('button', { name: '選んだ 1 件の掲載を外す' }));
+    expect(screen.getByRole('button', { name: '外す' })).toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: /@b/ }));
+    expect(screen.queryByRole('button', { name: '外す' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '選んだ 2 件の掲載を外す' }));
+    await user.click(screen.getByRole('button', { name: 'やめる' }));
+    expect(screen.queryByRole('button', { name: '外す' })).not.toBeInTheDocument();
+    expect(posted()).toHaveLength(0);
+  });
+
+  it('外した掲載: 日時・理由・持ち主 (短く)・操作した人・メモ・今も掲載中の印', async () => {
+    snapshots = [
+      {
+        status: 200,
+        body: snap(
+          [shop('cafe')],
+          [mark('spam1', { note: NOTE }), mark('cafe', { currentlyListed: true, reason: null, by: null, at: null })],
+        ),
+      },
+    ];
+    await openList();
+    const item = (await screen.findByRole('checkbox', { name: /@spam1/ })).closest('li')!;
+    expect(within(item).getByText(/大量の作成（枠の埋め立て）/)).toBeInTheDocument();
+    expect(within(item).getByText(/持ち主 0x1111…1111/)).toBeInTheDocument();
+    expect(within(item).getByText(/操作 0x2222…2222/)).toBeInTheDocument();
+    expect(within(item).getByText(NOTE)).toBeInTheDocument();
+    // @cafe は掲載中の欄にもあるので、後ろ (外した掲載の欄) の方を見る。
+    const cafes = screen.getAllByRole('checkbox', { name: /@cafe/ });
+    expect(cafes).toHaveLength(2);
+    const old = cafes[1].closest('li')!;
+    expect(within(old).getByText(/理由の記録なし/)).toBeInTheDocument();
+    expect(within(old).getByText(/外した日時 —/)).toBeInTheDocument();
+    expect(within(old).getByText(/今も掲載中の欄にあります/)).toBeInTheDocument();
+  });
+
+  it('戻す: 結果の種類ごとの件数と、戻らなかったお店の handle', async () => {
+    snapshots = [
+      { status: 200, body: snap([], [mark('a'), mark('b'), mark('c'), mark('d')], 0) },
+      { status: 200, body: snap([shop('a')], [mark('b')], 1) },
+    ];
+    posts = [
+      () => ({
+        status: 200,
+        body: {
+          ok: true,
+          results: [
+            { handle: 'a', result: 'relisted' },
+            { handle: 'b', result: 'index_full' },
+            { handle: 'c', result: 'unmarked' },
+            { handle: 'd', result: 'not_marked' },
+          ],
+        },
+      }),
+    ];
+    const user = await openList();
+    for (const h of ['a', 'b', 'c', 'd']) await user.click(await screen.findByRole('checkbox', { name: new RegExp(`@${h}`) }));
+    await user.click(screen.getByRole('button', { name: '選んだ 4 件を戻す' }));
+    expect(screen.getByText(/4 件の印を外します。/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '戻す' }));
+    expect(await screen.findByText('掲載に戻しました: 1 件')).toBeInTheDocument();
+    expect(screen.getByText('枠が満杯のため戻せませんでした（印はそのまま）: 1 件')).toBeInTheDocument();
+    expect(screen.getByText('印を外しました（店主が次に掲載を選んで保存したときに戻ります）: 1 件')).toBeInTheDocument();
+    expect(screen.getByText('印がありませんでした: 1 件')).toBeInTheDocument();
+    expect(posted()).toEqual([{ url: '/api/admin/shops/relist', method: 'POST', body: { handles: ['a', 'b', 'c', 'd'] } }]);
+    // 戻らなかったお店だけ handle を並べる。
+    expect(screen.getByText('満杯で戻せず')).toBeInTheDocument();
+    expect(screen.getByText('店主の次の保存で戻る')).toBeInTheDocument();
+    // 読み直した一覧で、まだ印のある b だけが選ばれたまま。
+    expect(await screen.findByRole('button', { name: '選んだ 1 件を戻す' })).toBeEnabled();
+  });
+
+  it('送っている間は、読み直す・選ぶ・送るを押せない', async () => {
+    snapshots = [{ status: 200, body: snap([shop('a')]) }];
+    let release!: () => void;
+    posts = [
+      () => {
+        throw new Error('unused');
+      },
+    ];
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      calls.push({ url: String(input), method, body: null });
+      if (method === 'GET') return json(200, snap([shop('a')]));
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return json(200, { ok: true, results: [{ handle: 'a', result: 'delisted' }] });
+    });
+    const user = await openList();
+    await user.click(await screen.findByRole('checkbox', { name: /@a/ }));
+    await user.click(screen.getByRole('button', { name: '選んだ 1 件の掲載を外す' }));
+    await user.click(screen.getByRole('button', { name: '外す' }));
+    const status = await screen.findByRole('status');
+    expect(status).toHaveTextContent('1 件のうち 0 件を送りました…');
+    // 押したボタンのすぐ下に出す。
+    expect(screen.getByRole('button', { name: '選んだ 1 件の掲載を外す' }).nextElementSibling).toBe(status);
+    expect(screen.getByRole('button', { name: '読み直す' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: /@a/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '選んだ 1 件の掲載を外す' })).toBeDisabled();
+    release();
+    expect(await screen.findByText('外しました: 1 件')).toBeInTheDocument();
+  });
+
+  it('送り終えたら結果の欄までスクロールする (押すのは長い一覧の下なので)', async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      snapshots = [{ status: 200, body: snap([shop('a')]) }];
+      const user = await openList();
+      await user.click(await screen.findByRole('checkbox', { name: /@a/ }));
+      await user.click(screen.getByRole('button', { name: '選んだ 1 件の掲載を外す' }));
+      expect(scroll).not.toHaveBeenCalled();
+      await user.click(screen.getByRole('button', { name: '外す' }));
+      const panel = await screen.findByText('外した結果');
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+      expect(panel.closest('div.scroll-mt-20')).toBe(scroll.mock.contexts[0]);
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
+  it('console に持ち主のアドレスとメモを出さない', async () => {
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((m) => vi.spyOn(console, m));
+    snapshots = [
+      { status: 200, body: snap([shop('spam1')], [mark('old', { note: NOTE })]) },
+      { status: 200, body: snap([], [mark('old', { note: NOTE }), mark('spam1', { note: NOTE })], 0) },
+    ];
+    const user = await openList();
+    await user.click(await screen.findByRole('checkbox', { name: /@spam1/ }));
+    await user.type(screen.getByLabelText('メモ（任意・120 字まで）'), NOTE);
+    await user.click(screen.getByRole('button', { name: '選んだ 1 件の掲載を外す' }));
+    await user.click(screen.getByRole('button', { name: '外す' }));
+    await screen.findByText('外しました: 1 件');
+    await waitFor(() => expect(screen.getByText('外した掲載（2 件）')).toBeInTheDocument());
+    const logged = spies.flatMap((s) => s.mock.calls.map((args) => args.map(String).join(' '))).join('\n').toLowerCase();
+    expect(logged).not.toContain(OWNER.toLowerCase());
+    expect(logged).not.toContain('0x3333333333333333333333333333333333333333');
+    expect(logged).not.toContain('メモ');
+    spies.forEach((s) => s.mockRestore());
+  });
+});

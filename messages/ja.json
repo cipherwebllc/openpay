@@ -2476,6 +2476,91 @@
       "failed": "止められませんでした。もう一度押してください。"
     }
   },
+  "AdminShops": {
+    "title": "AI 向けの検索の掲載（運営）",
+    "intro": "AI 向けのお店の検索に載っているお店の一覧です。選んだお店の掲載を外せます。外しても、お店のページと注文は止まりません。外した掲載は、下の欄から戻せます（運営専用）。",
+    "connectRequired": "ウォレットを接続してください。",
+    "mismatch": "サインイン中のウォレットと接続中のウォレットが一致しません。接続を切り替えてください。",
+    "signInStatement": "OpenPay の AI 向けの検索の掲載を管理するためにサインインします。",
+    "signIn": "サインインして始める",
+    "signingIn": "サインイン中…",
+    "signInError": "サインインに失敗しました。もう一度お試しください。",
+    "load": "一覧を読む",
+    "reload": "読み直す",
+    "loading": "読み込み中…",
+    "loadError": {
+      "signIn": "サインインが切れました。サインインし直してください。",
+      "forbidden": "このウォレットには運営の権限がありません。",
+      "rateLimited": "回数の上限です。1 分待ってから読み直してください。",
+      "failed": "一覧を読めませんでした。少し待ってから読み直してください。"
+    },
+    "slots": "掲載の枠 {count} / {max} 件",
+    "full": "枠が満杯です。新しいお店は検索に載りません。",
+    "progress": "{total} 件のうち {done} 件を送りました…",
+    "listedTitle": "掲載中（{count} 件）",
+    "noListed": "掲載中のお店はありません。",
+    "filterLabel": "絞り込み（@名前か店名に含む文字）",
+    "selectShown": "表示中の {count} 件を選ぶ",
+    "clearSelection": "選択を外す",
+    "noSummary": "検索用のデータなし（枠だけを使っています）",
+    "menu": "{count} 品・{min}〜{max}",
+    "savedAt": "最後の保存 {date}",
+    "openShop": "お店を開く",
+    "reasonLabel": "理由",
+    "reason": {
+      "flood": "大量の作成（枠の埋め立て）",
+      "content": "内容の問題",
+      "other": "その他"
+    },
+    "reasonUnknown": "理由の記録なし",
+    "noteLabel": "メモ（任意・120 字まで）",
+    "noteHelp": "運営の記録にだけ残ります。お店の人には見えません。",
+    "delistSelected": "選んだ {count} 件の掲載を外す",
+    "confirmDelist": "{count} 件を AI 向けの検索から外します。お店のページと注文は止まりません。あとで戻せます（外した後に店主が保存し直したお店は、戻しても店主が次に保存するまで検索に出ません）。",
+    "confirmDelistButton": "外す",
+    "delistedTitle": "外した掲載（{count} 件）",
+    "noDelisted": "外した掲載はありません。",
+    "delistedAt": "外した日時 {date}",
+    "owner": "持ち主 {owner}",
+    "by": "操作 {by}",
+    "currentlyListed": "今も掲載中の欄にあります（handle が別の持ち主に渡った後の古い印か、古い版を経由して戻ったもの）。外すなら、掲載中の欄から外し直してください。",
+    "relistSelected": "選んだ {count} 件を戻す",
+    "confirmRelist": "{count} 件の印を外します。外したときから店主が保存し直していないお店は、その場で掲載に戻ります。それ以外のお店は、店主が次に掲載を選んで保存したときに戻ります。枠が満杯のときは戻せません。",
+    "confirmRelistButton": "戻す",
+    "cancel": "やめる",
+    "andMore": "ほか {count} 件",
+    "resultsTitle": {
+      "delist": "外した結果",
+      "relist": "戻した結果"
+    },
+    "outcome": {
+      "delisted": "外しました: {count} 件",
+      "marked": "印を付けました（枠にはありませんでした）: {count} 件",
+      "slot_freed": "枠を空けました（お店の記録が無いので印は付けていません）: {count} 件",
+      "not_found": "枠にも記録にもありませんでした: {count} 件",
+      "relisted": "掲載に戻しました: {count} 件",
+      "index_full": "枠が満杯のため戻せませんでした（印はそのまま）: {count} 件",
+      "unmarked": "印を外しました（店主が次に掲載を選んで保存したときに戻ります）: {count} 件",
+      "not_marked": "印がありませんでした: {count} 件",
+      "unknown": "外れたか（戻ったか）確かめられませんでした: {count} 件",
+      "notSent": "送っていません: {count} 件"
+    },
+    "outcomeShort": {
+      "not_found": "枠にも記録にもなし",
+      "index_full": "満杯で戻せず",
+      "unmarked": "店主の次の保存で戻る",
+      "not_marked": "印なし",
+      "unknown": "確かめられず",
+      "notSent": "送っていない"
+    },
+    "stop": {
+      "signIn": "サインインが切れたので止めました。サインインし直し、一覧を読み直してから選び直してください。",
+      "forbidden": "このウォレットには運営の権限がないので止めました。",
+      "rateLimited": "回数の上限なので止めました。1 分待ってから、読み直した一覧で選び直してください。",
+      "unknown": "応答を確かめられなかったので止めました。同じ内容を送り直さず、読み直した一覧で選び直してください。",
+      "failed": "送れなかったので止めました。読み直した一覧で選び直してください。"
+    }
+  },
   "FreeeSync": {
     "title": "freee 連携 (自動仕訳)",
     "signInRequired": "freee 連携にはウォレットでのログインが必要です（右上の「ログイン (署名)」）。",
