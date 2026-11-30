@@ -2540,7 +2540,7 @@
       "not_found": "Not in the slots or records: {count}",
       "relisted": "Restored to the listing: {count}",
       "index_full": "Not restored because the slots are full (mark kept): {count}",
-      "unmarked": "Mark removed only (not back in the search yet): {count}",
+      "unmarked": "Mark removed only: {count}",
       "not_marked": "No mark: {count}",
       "unknown": "Could not confirm the result: {count}",
       "notSent": "Not processed: {count}"

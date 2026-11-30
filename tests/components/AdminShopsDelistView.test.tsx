@@ -66,6 +66,8 @@ let posts: Array<{ status: number; body: unknown } | ((handles: string[]) => { s
 
 function json(status: number, body: unknown): Response {
   if (body === 'unreadable') return new Response('{"ok":tr', { status });
+  // 204 は本文を持てない (Response に本文を渡すと例外 = 通信の切断の道に入ってしまう)。
+  if (status === 204) return new Response(null, { status });
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
@@ -369,17 +371,31 @@ describe('AdminShopsDelistView', () => {
     expect(screen.getByRole('button', { name: '選んだ 1 件の掲載を外す' })).toBeEnabled();
   });
 
-  it('別のウォレットでサインインし直したら、前に読んだ一覧と結果を出さない・切り替えの前の応答も捨てる', async () => {
-    snapshots = [{ status: 200, body: snap([shop('a')], [mark('old', { note: NOTE })]) }];
+  it('別のウォレットでサインインし直したら、前に読んだ一覧・結果・入力を出さない・切り替えの前の応答も捨てる', async () => {
+    snapshots = [{ status: 200, body: snap([shop('a'), shop('b')], [mark('old', { note: NOTE })]) }];
     const user = userEvent.setup();
     const view = renderWithIntl(<AdminShopsDelistView />, { locale: 'ja' });
     await user.click(screen.getByRole('button', { name: '一覧を読む' }));
     expect(await screen.findByText(NOTE)).toBeInTheDocument();
+    // 送って結果を出し、理由とメモを入れて b を選んだまま、別のウォレットに替わる。
+    await user.click(screen.getByRole('checkbox', { name: /@a/ }));
+    await user.click(screen.getByRole('button', { name: '選んだ 1 件の掲載を外す' }));
+    await user.click(screen.getByRole('button', { name: '外す' }));
+    expect(await screen.findByText('外しました: 1 件')).toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: /@b/ }));
+    await user.selectOptions(screen.getByLabelText('理由'), 'content');
+    await user.type(screen.getByLabelText('メモ（任意・120 字まで）'), '前の運営のメモ');
     h.siwe = { ...h.siwe, sessionAddress: '0x4444444444444444444444444444444444444444' };
     view.rerender(<AdminShopsDelistView />);
     expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
     expect(screen.queryByText(/掲載の枠/)).not.toBeInTheDocument();
+    expect(screen.queryByText('外しました: 1 件')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '一覧を読む' })).toBeEnabled();
+    // 新しいウォレットで読むと、理由とメモと選択は初めの状態。
+    await user.click(screen.getByRole('button', { name: '一覧を読む' }));
+    expect(await screen.findByLabelText('理由')).toHaveValue('flood');
+    expect(screen.getByLabelText('メモ（任意・120 字まで）')).toHaveValue('');
+    expect(screen.getByRole('checkbox', { name: /@b/ })).not.toBeChecked();
 
     // 切り替えの前に出した読み込みの応答 (前のウォレットのセッションの 401) は、切り替えの後に届いても使わない
     // (新しいウォレットに「サインインが切れました」を出さず、サインインの状態も読み直さない)。
@@ -392,14 +408,15 @@ describe('AdminShopsDelistView', () => {
       });
       return json(401, { ok: false, error: 'unauthenticated' });
     });
-    await user.click(screen.getByRole('button', { name: '読み直す' }));
+    // 元のウォレットに戻ると、新しいウォレットで読んだ一覧は出ない (ボタンは「一覧を読む」)。
+    await user.click(screen.getByRole('button', { name: '一覧を読む' }));
     h.siwe = { ...h.siwe, sessionAddress: '0x4444444444444444444444444444444444444444' };
     view.rerender(<AdminShopsDelistView />);
     release();
-    await waitFor(() => expect(screen.getByRole('button', { name: '一覧を読む' })).toBeEnabled());
+    // 新しいウォレットで読んだ一覧に戻る (ボタンは「読み直す」)。前のウォレットの 401 は使わない。
+    await waitFor(() => expect(screen.getByRole('button', { name: '読み直す' })).toBeEnabled());
     expect(screen.queryByText('サインインが切れました。サインインし直してください。')).not.toBeInTheDocument();
     expect(h.siwe.refreshSession).not.toHaveBeenCalled();
-    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
   });
 
   it('401 で止める: サインインの状態を読み直し、一覧は読み直さない', async () => {
@@ -481,7 +498,7 @@ describe('AdminShopsDelistView', () => {
     await user.click(screen.getByRole('button', { name: '戻す' }));
     expect(await screen.findByText('掲載に戻しました: 1 件')).toBeInTheDocument();
     expect(screen.getByText('枠が満杯のため戻せませんでした（印はそのまま）: 1 件')).toBeInTheDocument();
-    expect(screen.getByText('印だけを外しました（今は検索に戻っていません）: 1 件')).toBeInTheDocument();
+    expect(screen.getByText('印だけを外しました: 1 件')).toBeInTheDocument();
     expect(screen.getByText('印がありませんでした: 1 件')).toBeInTheDocument();
     expect(posted()).toEqual([{ url: '/api/admin/shops/relist', method: 'POST', body: { handles: ['a', 'b', 'c', 'd'] } }]);
     // 戻らなかったお店だけ handle を並べる。

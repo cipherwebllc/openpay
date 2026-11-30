@@ -2540,7 +2540,7 @@
       "not_found": "枠にも記録にもありませんでした: {count} 件",
       "relisted": "掲載に戻しました: {count} 件",
       "index_full": "枠が満杯のため戻せませんでした（印はそのまま）: {count} 件",
-      "unmarked": "印だけを外しました（今は検索に戻っていません）: {count} 件",
+      "unmarked": "印だけを外しました: {count} 件",
       "not_marked": "印がありませんでした: {count} 件",
       "unknown": "外れたか（戻ったか）確かめられませんでした: {count} 件",
       "notSent": "処理していません: {count} 件"

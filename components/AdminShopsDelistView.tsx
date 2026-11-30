@@ -122,6 +122,21 @@ export function AdminShopsDelistView() {
   const [run, setRun] = useState<RunResult | null>(null);
   const runPanelRef = useRef<HTMLDivElement>(null);
 
+  // 別のウォレットでサインインし直したら、前のウォレットで入れた理由・メモ・絞り込み・選択・確かめ・読み込みの誤りを
+  // 消す (次の運営がそのまま送らない)。サインインが切れただけ (viewer が null) のときは消さない (同じウォレットで
+  // サインインし直して続けられる)。描画中に state を合わせる React の型 (前の viewer を state に持つ)。
+  const [inputsViewer, setInputsViewer] = useState(viewer);
+  if (viewer !== null && viewer !== inputsViewer) {
+    setInputsViewer(viewer);
+    setReason('flood');
+    setNote('');
+    setFilter('');
+    setSelectedListed(new Set());
+    setSelectedDelisted(new Set());
+    setConfirming(null);
+    setLoadError(null);
+  }
+
   // 送り終えたら結果の欄 (画面の上) まで送る: 「外す」「戻す」は長い一覧の下で押すので、そのままだと結果が見えない。
   // scrollIntoView?. は jsdom (テスト) に無いため (HandleProfileBuilder と同じ)。
   useEffect(() => {
