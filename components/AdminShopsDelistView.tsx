@@ -52,7 +52,8 @@ const DONE_OUTCOMES = new Set(['delisted', 'marked', 'slot_freed', 'relisted']);
 // 途中で止めた理由。unknown = 応答を読めなかった・503・通信の切断 (外れたか・戻ったか分からない)。
 type StopReason = 'signIn' | 'forbidden' | 'rateLimited' | 'unknown' | 'failed';
 type RowResult = { handle: string; result: string };
-type RunResult = { kind: Kind; rows: RowResult[]; stop: StopReason | null };
+// viewer = 送ったときのサインイン中のウォレット (小文字)。別のウォレットでサインインし直したら出さない。
+type RunResult = { viewer: string | null; kind: Kind; rows: RowResult[]; stop: StopReason | null };
 
 type LoadError = 'signIn' | 'forbidden' | 'rateLimited' | 'failed';
 
@@ -83,13 +84,14 @@ function readResults(kind: Kind, body: unknown, sent: string[]): RowResult[] | n
   return rows;
 }
 
+// 200 以外の応答で止める理由。401・403・429・400・413・415 は、API が外す・戻す操作の前に断る応答 (その回は処理して
+// いない)。それ以外 (503 storage_unavailable・そのほかの 5xx・200 以外の 2xx など) は、操作が行われたか分からない。
 function stopForStatus(status: number): StopReason {
   if (status === 401) return 'signIn';
   if (status === 403) return 'forbidden';
   if (status === 429) return 'rateLimited';
-  // 503 (storage_unavailable) は「外れたか分からない」応答 (DEPLOY_CHECKLIST §16.11)。
-  if (status === 503) return 'unknown';
-  return 'failed';
+  if (status === 400 || status === 413 || status === 415) return 'failed';
+  return 'unknown';
 }
 
 const shortAddress = (a: string) => (a.length > 12 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
@@ -98,9 +100,15 @@ export function AdminShopsDelistView() {
   const t = useTranslations('AdminShops');
   const locale = useLocale();
   const { isConnected } = useAccount();
-  const { isSignedIn, isSigningIn, mismatch, signIn, signInError, refreshSession } = useSiweSession();
+  const { isSignedIn, isSigningIn, mismatch, signIn, signInError, refreshSession, sessionAddress } = useSiweSession();
+  // 一覧と結果は、読んだ・送ったときのサインイン中のウォレットに紐づける。同じタブで別のウォレットにサインインし
+  // 直したら、前のウォレットで読んだ一覧 (持ち主・メモ) と結果を出さない。切り替えの前に出した要求の応答も捨てる
+  // (viewerRef と比べる)。
+  const viewer = isSignedIn && sessionAddress ? sessionAddress.toLowerCase() : null;
+  const viewerRef = useRef(viewer);
+  viewerRef.current = viewer;
 
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [loaded, setLoaded] = useState<{ viewer: string | null; data: Snapshot } | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<LoadError | null>(null);
   const [filter, setFilter] = useState('');
@@ -130,8 +138,10 @@ export function AdminShopsDelistView() {
     </div>
   );
 
+  const snapshot = loaded && loaded.viewer === viewer ? loaded.data : null;
   // 結果の欄は、サインインが切れて下のサインインの分岐に入っても出す (「サインインし直して」の案内を消さない)。
-  const runPanel = run ? (
+  // 別のウォレットでサインインし直したら出さない。
+  const runPanel = run && (viewer === null || run.viewer === viewer) ? (
     <div ref={runPanelRef} className="scroll-mt-20">
       <RunPanel run={run} t={t} />
     </div>
@@ -166,9 +176,13 @@ export function AdminShopsDelistView() {
     );
   }
 
-  // 一覧の読み込みは同時に 1 本だけ (読み込み中と送っている間は「読み直す」を押せず、送った後の読み直しは
-  // 送っている間 (running) の中で待つ)。なので古い応答が、後から画面を戻すことはない。
+  // 一覧の読み込みは同時に 1 本だけ (読み込み中と送っている間は、読み直す・選ぶ・送るを押せない。送った後の読み直しは
+  // 送っている間 (running) の中で待つ)。なので古い応答が、後から画面を戻すことはない。読み始めたら確かめを閉じ、読んだ
+  // 一覧に残っている行だけを選んだままにする (読み直しの前に選んだお店を、確かめ直さずに送らない)。
   async function load(): Promise<Snapshot | null> {
+    const who = viewer;
+    const sameViewer = loaded?.viewer === who;
+    setConfirming(null);
     setLoading(true);
     setLoadError(null);
     let next: Snapshot | null = null;
@@ -185,9 +199,15 @@ export function AdminShopsDelistView() {
     } catch {
       error = 'failed';
     }
-    setSnapshot(next);
-    setLoadError(error);
     setLoading(false);
+    // 読んでいる間に別のウォレットに替わったら、この応答は捨てる。
+    if (viewerRef.current !== who) return null;
+    setLoaded(next ? { viewer: who, data: next } : null);
+    setLoadError(error);
+    const keep = (prev: Set<string>, items: { handle: string }[] | undefined) =>
+      sameViewer && items ? new Set(items.map((s) => s.handle).filter((h) => prev.has(h))) : new Set<string>();
+    setSelectedListed((prev) => keep(prev, next?.listed));
+    setSelectedDelisted((prev) => keep(prev, next?.delisted));
     // サインインが切れたら、画面のサインインの状態を読み直して、サインインのボタンを出す。
     if (error === 'signIn') void refreshSession();
     return next;
@@ -215,6 +235,7 @@ export function AdminShopsDelistView() {
   async function send(kind: Kind) {
     const handles = kind === 'delist' ? delistTargets : relistTargets;
     if (handles.length === 0) return;
+    const who = viewer;
     setConfirming(null);
     setRunning(true);
     setRun(null);
@@ -252,26 +273,22 @@ export function AdminShopsDelistView() {
         setProgress({ kind, done: rows.length, total: handles.length });
         continue;
       }
-      // 止めた回: 応答が分からない回のお店は「分からない」、残りは「送っていない」。
-      // サインイン切れ・権限なし・上限・分からない・失敗は、残りを送っても同じ答えか、送り直すと取り違えうるので止める
-      // (503 の後は送り直さず、一覧を読み直して選び直してもらう: その間に handle が別の人に渡っていると、別の人の
+      // 止めた回: 操作が行われたか分からない回のお店は「確かめられず」、断られた回と残りは「処理していない」。
+      // サインイン切れ・権限なし・上限・分からない・断られたは、残りを送っても同じ答えか、送り直すと取り違えうるので
+      // 止める (503 の後は送り直さず、一覧を読み直して選び直してもらう: その間に handle が別の人に渡っていると、別の人の
       // お店を外しうるため)。
       const unknownChunk = stop === 'unknown' ? chunk : [];
       for (const handle of unknownChunk) rows.push({ handle, result: 'unknown' });
       for (const handle of handles.slice(i + unknownChunk.length)) rows.push({ handle, result: 'notSent' });
       break;
     }
-    setRun({ kind, rows, stop });
+    setRun({ viewer: who, kind, rows, stop });
     setProgress(null);
     if (stop === 'signIn') {
       void refreshSession();
     } else if (stop !== 'forbidden') {
-      // 読み直して、選択を一覧に残っている行だけに絞る (外れた・戻ったお店を選んだまま残さない)。
-      const next = await load();
-      const keep = (set: Set<string>, items: { handle: string }[]) =>
-        new Set(items.map((s) => s.handle).filter((h) => set.has(h)));
-      setSelectedListed((prev) => keep(prev, next?.listed ?? []));
-      setSelectedDelisted((prev) => keep(prev, next?.delisted ?? []));
+      // 読み直す (load が選択を一覧に残っている行だけに絞る = 外れた・戻ったお店を選んだまま残さない)。
+      await load();
     }
     setRunning(false);
   }
@@ -327,7 +344,7 @@ export function AdminShopsDelistView() {
                       setConfirming(null);
                       setSelectedListed(new Set([...selectedListed, ...shownListed.map((s) => s.handle)]));
                     }}
-                    disabled={running || shownListed.length === 0}
+                    disabled={busy || shownListed.length === 0}
                     className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 disabled:opacity-50"
                   >
                     {t('selectShown', { count: shownListed.length })}
@@ -338,7 +355,7 @@ export function AdminShopsDelistView() {
                       setConfirming(null);
                       setSelectedListed(new Set());
                     }}
-                    disabled={running || delistTargets.length === 0}
+                    disabled={busy || delistTargets.length === 0}
                     className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 disabled:opacity-50"
                   >
                     {t('clearSelection')}
@@ -353,7 +370,7 @@ export function AdminShopsDelistView() {
                           className="mt-1 h-5 w-5 shrink-0"
                           checked={selectedListed.has(s.handle)}
                           onChange={() => toggle(selectedListed, setSelectedListed, s.handle)}
-                          disabled={running}
+                          disabled={busy}
                         />
                         <span className="min-w-0 flex-1 text-sm">
                           <span className="block font-mono font-semibold text-slate-900 break-all">@{s.handle}</span>
@@ -385,7 +402,7 @@ export function AdminShopsDelistView() {
                     <select
                       value={reason}
                       onChange={(e) => setReason(e.target.value as Reason)}
-                      disabled={running}
+                      disabled={busy}
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                     >
                       {DELIST_REASONS.map((r) => (
@@ -402,7 +419,7 @@ export function AdminShopsDelistView() {
                       value={note}
                       maxLength={120}
                       onChange={(e) => setNote(e.target.value)}
-                      disabled={running}
+                      disabled={busy}
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                       autoComplete="off"
                       aria-describedby="admin-shops-note-help"
@@ -414,7 +431,7 @@ export function AdminShopsDelistView() {
                   <button
                     type="button"
                     onClick={() => setConfirming('delist')}
-                    disabled={running || delistTargets.length === 0}
+                    disabled={busy || delistTargets.length === 0}
                     className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
                   >
                     {t('delistSelected', { count: delistTargets.length })}
@@ -452,7 +469,7 @@ export function AdminShopsDelistView() {
                           className="mt-1 h-5 w-5 shrink-0"
                           checked={selectedDelisted.has(s.handle)}
                           onChange={() => toggle(selectedDelisted, setSelectedDelisted, s.handle)}
-                          disabled={running}
+                          disabled={busy}
                         />
                         <span className="min-w-0 flex-1 text-sm">
                           <span className="block font-mono font-semibold text-slate-900 break-all">@{s.handle}</span>
@@ -482,7 +499,7 @@ export function AdminShopsDelistView() {
                   <button
                     type="button"
                     onClick={() => setConfirming('relist')}
-                    disabled={running || relistTargets.length === 0}
+                    disabled={busy || relistTargets.length === 0}
                     className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
                   >
                     {t('relistSelected', { count: relistTargets.length })}

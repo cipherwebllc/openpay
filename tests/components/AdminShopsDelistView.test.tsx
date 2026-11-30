@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
     signIn: vi.fn(async () => undefined),
     signInError: null as Error | null,
     refreshSession: vi.fn(async () => undefined),
+    sessionAddress: '0x2222222222222222222222222222222222222222' as string | null,
   },
 }));
 
@@ -82,6 +83,7 @@ beforeEach(() => {
     signIn: vi.fn(async () => undefined),
     signInError: null,
     refreshSession: vi.fn(async () => undefined),
+    sessionAddress: ADMIN,
   };
   calls = [];
   snapshots = [];
@@ -260,7 +262,7 @@ describe('AdminShopsDelistView', () => {
     await user.click(screen.getByRole('button', { name: '外す' }));
     expect(await screen.findByText('回数の上限なので止めました。1 分待ってから、読み直した一覧で選び直してください。')).toBeInTheDocument();
     expect(screen.getByText('外しました: 25 件')).toBeInTheDocument();
-    expect(screen.getByText('送っていません: 35 件')).toBeInTheDocument();
+    expect(screen.getByText('処理していません: 35 件')).toBeInTheDocument();
     expect(posted()).toHaveLength(2);
     // 読み直した一覧に残っている 35 件は選んだまま (外れた 25 件は選択から消える)。
     expect(await screen.findByRole('button', { name: '選んだ 35 件の掲載を外す' })).toBeEnabled();
@@ -268,6 +270,8 @@ describe('AdminShopsDelistView', () => {
 
   it.each([
     ['503', { status: 503, body: { ok: false, error: 'storage_unavailable' } } as const],
+    ['504', { status: 504, body: 'unreadable' } as const],
+    ['本文の無い 204', { status: 204, body: null } as const],
     ['読めない 200', { status: 200, body: 'unreadable' } as const],
     ['数の合わない 200', { status: 200, body: { ok: true, results: [{ handle: 's00', result: 'delisted' }] } } as const],
     ['知らない種類', { status: 200, body: { ok: true, results: [{ handle: 's00', result: 'gone' }, { handle: 's01', result: 'delisted' }] } } as const],
@@ -285,6 +289,117 @@ describe('AdminShopsDelistView', () => {
       screen.getByText('応答を確かめられなかったので止めました。同じ内容を送り直さず、読み直した一覧で選び直してください。'),
     ).toBeInTheDocument();
     expect(posted()).toHaveLength(1);
+  });
+
+  it('26 件で 1 回目の応答の handle が合わない → 1 回目の 25 件は確かめられず・2 回目は送らず「処理していません」', async () => {
+    const many = Array.from({ length: 26 }, (_, i) => shop(`s${String(i).padStart(2, '0')}`));
+    snapshots = [{ status: 200, body: snap(many) }];
+    posts = [
+      (handles) => ({
+        status: 200,
+        body: { ok: true, results: handles.map((handle, i) => ({ handle: i === 3 ? 'other' : handle, result: 'delisted' })) },
+      }),
+    ];
+    const user = await openList();
+    await user.click(await screen.findByRole('button', { name: '表示中の 26 件を選ぶ' }));
+    await user.click(screen.getByRole('button', { name: '選んだ 26 件の掲載を外す' }));
+    await user.click(screen.getByRole('button', { name: '外す' }));
+    expect(await screen.findByText('外れたか（戻ったか）確かめられませんでした: 25 件')).toBeInTheDocument();
+    expect(screen.getByText('処理していません: 1 件')).toBeInTheDocument();
+    expect(posted()).toHaveLength(1);
+  });
+
+  it.each([400, 413, 415])('%i (操作の前に断る応答) → その回と残りは「処理していません」・止める', async (status) => {
+    snapshots = [{ status: 200, body: snap([shop('a'), shop('b')]) }];
+    posts = [{ status, body: { ok: false, error: 'invalid_note' } }];
+    const user = await openList();
+    await user.click(await screen.findByRole('button', { name: '表示中の 2 件を選ぶ' }));
+    await user.click(screen.getByRole('button', { name: '選んだ 2 件の掲載を外す' }));
+    await user.click(screen.getByRole('button', { name: '外す' }));
+    expect(await screen.findByText('処理していません: 2 件')).toBeInTheDocument();
+    expect(screen.getByText('断られたので止めました（送った内容の形など）。読み直した一覧で選び直してください。')).toBeInTheDocument();
+    expect(screen.queryByText(/確かめられませんでした/)).not.toBeInTheDocument();
+    expect(posted()).toHaveLength(1);
+  });
+
+  it('読み直すと確かめを閉じ、選択を読んだ一覧に残る行だけにする', async () => {
+    snapshots = [
+      { status: 200, body: snap([shop('a'), shop('b')]) },
+      { status: 200, body: snap([shop('b'), shop('c')]) },
+      { status: 200, body: snap([shop('a'), shop('b'), shop('c')]) },
+    ];
+    const user = await openList();
+    await user.click(await screen.findByRole('button', { name: '表示中の 2 件を選ぶ' }));
+    await user.click(screen.getByRole('button', { name: '選んだ 2 件の掲載を外す' }));
+    expect(screen.getByRole('button', { name: '外す' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '読み直す' }));
+    expect(await screen.findByRole('checkbox', { name: /@c/ })).not.toBeChecked();
+    expect(screen.queryByRole('button', { name: '外す' })).not.toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /@b/ })).toBeChecked();
+    expect(screen.getByRole('button', { name: '選んだ 1 件の掲載を外す' })).toBeEnabled();
+    // 一度消えた a が同じ handle でまた出ても、選ばれていない (選び直してもらう)。
+    await user.click(screen.getByRole('button', { name: '読み直す' }));
+    expect(await screen.findByRole('checkbox', { name: /@a/ })).not.toBeChecked();
+    expect(screen.getByRole('button', { name: '選んだ 1 件の掲載を外す' })).toBeEnabled();
+    expect(posted()).toHaveLength(0);
+  });
+
+  it('読み込み中は、選ぶ・送るを押せない (古い一覧から送らない)', async () => {
+    let release!: () => void;
+    let gets = 0;
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), method: init?.method ?? 'GET', body: null });
+      gets += 1;
+      if (gets === 2) {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      }
+      return json(200, snap([shop('a'), shop('b')]));
+    });
+    const user = await openList();
+    await user.click(await screen.findByRole('checkbox', { name: /@a/ }));
+    await user.click(screen.getByRole('button', { name: '読み直す' }));
+    expect(await screen.findByRole('button', { name: '読み込み中…' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: /@b/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '選んだ 1 件の掲載を外す' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '表示中の 2 件を選ぶ' })).toBeDisabled();
+    release();
+    expect(await screen.findByRole('button', { name: '読み直す' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '選んだ 1 件の掲載を外す' })).toBeEnabled();
+  });
+
+  it('別のウォレットでサインインし直したら、前に読んだ一覧と結果を出さない・切り替えの前の応答も捨てる', async () => {
+    snapshots = [{ status: 200, body: snap([shop('a')], [mark('old', { note: NOTE })]) }];
+    const user = userEvent.setup();
+    const view = renderWithIntl(<AdminShopsDelistView />, { locale: 'ja' });
+    await user.click(screen.getByRole('button', { name: '一覧を読む' }));
+    expect(await screen.findByText(NOTE)).toBeInTheDocument();
+    h.siwe = { ...h.siwe, sessionAddress: '0x4444444444444444444444444444444444444444' };
+    view.rerender(<AdminShopsDelistView />);
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+    expect(screen.queryByText(/掲載の枠/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '一覧を読む' })).toBeEnabled();
+
+    // 切り替えの前に出した読み込みの応答 (前のウォレットのセッションの 401) は、切り替えの後に届いても使わない
+    // (新しいウォレットに「サインインが切れました」を出さず、サインインの状態も読み直さない)。
+    h.siwe = { ...h.siwe, sessionAddress: ADMIN };
+    view.rerender(<AdminShopsDelistView />);
+    let release!: () => void;
+    vi.mocked(fetch).mockImplementation(async () => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return json(401, { ok: false, error: 'unauthenticated' });
+    });
+    await user.click(screen.getByRole('button', { name: '読み直す' }));
+    h.siwe = { ...h.siwe, sessionAddress: '0x4444444444444444444444444444444444444444' };
+    view.rerender(<AdminShopsDelistView />);
+    release();
+    await waitFor(() => expect(screen.getByRole('button', { name: '一覧を読む' })).toBeEnabled());
+    expect(screen.queryByText('サインインが切れました。サインインし直してください。')).not.toBeInTheDocument();
+    expect(h.siwe.refreshSession).not.toHaveBeenCalled();
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
   });
 
   it('401 で止める: サインインの状態を読み直し、一覧は読み直さない', async () => {
@@ -366,12 +481,12 @@ describe('AdminShopsDelistView', () => {
     await user.click(screen.getByRole('button', { name: '戻す' }));
     expect(await screen.findByText('掲載に戻しました: 1 件')).toBeInTheDocument();
     expect(screen.getByText('枠が満杯のため戻せませんでした（印はそのまま）: 1 件')).toBeInTheDocument();
-    expect(screen.getByText('印を外しました（店主が次に掲載を選んで保存したときに戻ります）: 1 件')).toBeInTheDocument();
+    expect(screen.getByText('印だけを外しました（今は検索に戻っていません）: 1 件')).toBeInTheDocument();
     expect(screen.getByText('印がありませんでした: 1 件')).toBeInTheDocument();
     expect(posted()).toEqual([{ url: '/api/admin/shops/relist', method: 'POST', body: { handles: ['a', 'b', 'c', 'd'] } }]);
     // 戻らなかったお店だけ handle を並べる。
     expect(screen.getByText('満杯で戻せず')).toBeInTheDocument();
-    expect(screen.getByText('店主の次の保存で戻る')).toBeInTheDocument();
+    expect(screen.getByText('印だけ外した')).toBeInTheDocument();
     // 読み直した一覧で、まだ印のある b だけが選ばれたまま。
     expect(await screen.findByRole('button', { name: '選んだ 1 件を戻す' })).toBeEnabled();
   });

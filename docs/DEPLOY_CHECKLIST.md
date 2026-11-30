@@ -3203,7 +3203,7 @@ AI 向けのお店の検索 (`/api/shops`・`/api/shops/find`・`/api/paid/jpyc-
 - 運営の API (どれも SIWE の EOA の署名 + `ADMIN_WALLETS`・公開の flag は見ない・応答は `private, no-store`):
   - `GET /api/admin/shops` → `{ ok, max, count, listed: [{ handle, name, itemCount, minPrice, maxPrice, updatedAt }],
     delisted: [{ handle, owner, at, by, reason, note, currentlyListed }] }`。`count` は枠の list の長さそのまま。`name: null` は
-    summary が無い (検索には出ないが枠は使っている)。`currentlyListed: true` の印は、別の持ち主が取った handle の古い印。
+    summary が無い (検索には出ないが枠は使っている)。`currentlyListed: true` の印は、別の持ち主が取った handle の古い印か、古い版 (Threshold の前) を経由して掲載に戻ったもの (外すなら掲載中の欄から外し直す)。
     掲載中の行に持ち主は出ない (handle の record を読まない: 大きい record で埋められても一覧が読めるように)。
   - `POST /api/admin/shops/delist` `{ handles: [...] (1〜25 件), reason: 'flood' | 'content' | 'other', note?: 120 字まで }`
     → `results: [{ handle, result: 'delisted' | 'marked' | 'slot_freed' | 'not_found' }]`。`marked` = 枠に居なかった・印だけ。
