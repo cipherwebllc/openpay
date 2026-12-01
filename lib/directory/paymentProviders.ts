@@ -142,7 +142,7 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     startedAt: null,
     plannedPeriod: '2027-01..2027-03',
     sourceUrl: OSAKA_SUBSIDY_URL,
-    verifiedAt: '2026-11-29',
+    verifiedAt: '2026-12-01',
   },
   {
     provider: 'Mina Wallet / Sumitomo Mitsui Card (Osaka Pref. subsidy)',
@@ -159,7 +159,7 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     startedAt: null,
     plannedPeriod: '2026-10..2027-02',
     sourceUrl: OSAKA_SUBSIDY_URL,
-    verifiedAt: '2026-11-29',
+    verifiedAt: '2026-12-01',
   },
   {
     provider: 'Mi&T (Osaka Pref. subsidy)',
@@ -182,7 +182,8 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     plannedPeriod: '2026-11..2027-03',
     sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000005.000187870.html',
     // 2026-11-23 (第 16 回): Mi&T 公式 X (11/23) の報告 (登録者 50 人超・中百舌鳥のお店) で、項目の値は変わらない。
-    verifiedAt: '2026-11-23',
+    // 2026-12-01 (第 18 回): 府のページ (11/30 更新) と PR TIMES の一覧で再確認。項目の値は変わらない。
+    verifiedAt: '2026-12-01',
   },
   {
     // 2026-09-04 の第 2 回週次更新で追跡開始 (発表は 2026-07-13・backfill)。
@@ -202,7 +203,8 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000185.000019526.html',
     // 2026-11-29 (第 17 回): Midnight Foundation・WEA JAPAN との MOU (11/27) の発表は、協業の対象の銘柄・開始時期・手数料を
     // 示していないので、項目の値は変わらない。
-    verifiedAt: '2026-11-29',
+    // 2026-12-01 (第 18 回): 公式サイトのお知らせ (11/02〜11/30 の 8 件) で再確認。項目の値は変わらない。
+    verifiedAt: '2026-12-01',
   },
   {
     // 2026-09-29 の第 6 回週次更新で追跡開始 (発表は 2026-01-28 の PR TIMES・backfill)。
@@ -319,5 +321,48 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     plannedPeriod: null,
     sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000081.000166086.html',
     verifiedAt: '2026-11-23',
+  },
+  {
+    // 2026-12-01 の第 18 回週次更新で追跡開始 (発表は 2026-11-30 の PR TIMES)。AI エージェントとの会話から x402 対応の有料 API を
+    // 1 回ごとに買うリモート MCP の α 版 (α 版なので stage は pilot)。assets と chains は本文の対応ネットワークの表 (Base の USDC・
+    // Solana の USDC と USDT・Polygon の JPYC と USDC と USDT)。integrations は、利用者が API の利用料を 1 回ごとに払う型なので api。
+    // JPYC の決済は 11/30 の開始 (英文の発表の "today launched") だが、α 版そのものの開始日は書いていないので startedAt は null。
+    // 決済は利用者と各提供元の間の取引で、同社は仕組みの提供だけ (本文) なので、精算通貨・手数料は null。対象地域の記載はない。
+    provider: 'AgentPay402 MCP (x402 Inc.)',
+    eventKeys: ['AgentPay402 MCP (x402 Inc.)'],
+    stage: 'pilot',
+    assets: ['JPYC', 'USDC', 'USDT'],
+    chains: ['base', 'solana', 'polygon'],
+    settlementCurrency: null,
+    merchantFee: null,
+    integrations: ['api'],
+    posIntegration: null,
+    region: null,
+    announcedAt: '2026-11-30',
+    startedAt: null,
+    plannedPeriod: null,
+    sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000008.000188987.html',
+    verifiedAt: '2026-12-01',
+  },
+  {
+    // 2026-12-01 の第 18 回週次更新で追跡開始 (発表は 2026-12-01 の PR TIMES)。クリプタクトの有料プランの支払いに、自社で開発した
+    // ステーブルコイン決済を導入 (本文は「導入しました」で試験とは書いていないので commercial・開始の日付は書いていないので
+    // startedAt は null)。クリプタクト自身が受け取る側で、USDC の 1% は利用者が払う為替手数料なので merchantFee は null。
+    // 受け取りは利用者のウォレットから同社への直接の送金で、円への精算の記載はない。対象地域の記載もない。
+    provider: 'Cryptact (pafin)',
+    eventKeys: ['Cryptact (pafin)'],
+    stage: 'commercial',
+    assets: ['USDC', 'JPYC'],
+    chains: ['polygon'],
+    settlementCurrency: null,
+    merchantFee: null,
+    integrations: ['ec'],
+    posIntegration: null,
+    region: null,
+    announcedAt: '2026-12-01',
+    startedAt: null,
+    plannedPeriod: null,
+    sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000104.000031324.html',
+    verifiedAt: '2026-12-01',
   },
 ];
