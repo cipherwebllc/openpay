@@ -57,8 +57,8 @@ export function merchantPay(token: TokenSymbol, chain: ChainSlug): MerchantPay {
   return `${token}_${chain}`;
 }
 
-// このブラウザで初めて QR を出した・初めて入金を知ったかの印。ブラウザの中だけに置き、送らない (送るのは
-// qr_first・paid_first というイベントの名前だけ)。lib/storage.ts の safeGet/safeSet は失敗をエラー監視へ送るので使わない
+// このブラウザで初めて QR を出した・初めて入金を知ったかの印。ブラウザの中だけに置き、印そのものは送らない (送るのは
+// qr_first・paid_first というイベントの名前と、QR を出した画面 (surface) だけ)。lib/storage.ts の safeGet/safeSet は失敗をエラー監視へ送るので使わない
 // (プライベートブラウズ等で QR を出すたびに警告が出る)。
 const FIRST_KEY = 'openpay:analytics-first:v1';
 

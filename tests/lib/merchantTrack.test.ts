@@ -172,6 +172,13 @@ describe('呼び出し側', () => {
     expect(src('components/RegisterMode.tsx')).toMatch(/useMerchantQrTracking\(\{\n\s+surface: 'register',/);
     expect(src('app/[locale]/create/page.tsx')).toContain("trackMerchant('create_tab', { tab: nextTab })");
   });
+
+  it('入金として渡すのは会計の印 (bill) と受取先の残高 (balance) だけ (お店の端末の送信の完了を混ぜない)', () => {
+    expect(src('components/QrGenerator.tsx')).toContain(
+      "paidSignal: billConfirmed !== null ? 'bill' : incomingStatus === 'received' ? 'balance' : null,",
+    );
+    expect(src('components/RegisterMode.tsx')).toContain("paidSignal: billConfirmed !== null ? 'bill' : null,");
+  });
 });
 
 describe('プライバシーポリシーの公表', () => {
@@ -180,13 +187,13 @@ describe('プライバシーポリシーの公表', () => {
       'ja',
       ja.Privacy,
       '機能の利用状況 (AI エージェントのページ (/agent) での操作の種類・選んだ項目・表示言語、作成画面のタブの選択、決済QR・レジで QR を表示したこと、入金を確認したことまたは受取先の残高の増加を検知したこと (QR を出した画面・受け取るトークンとチェーン・決済の方式・知った方法を含みます) と、それがこのブラウザで初めてかどうか。ウォレットアドレス・金額・取引ハッシュは含めません)',
-      'このブラウザで QR の表示と入金の確認 (受取先の残高の増加の検知を含みます) が初めてかどうかの印を保存します (印そのものは送信しません)',
+      'このブラウザで QR を表示したこと、入金を確認したことまたは受取先の残高の増加を検知したことがあるかどうかの印を保存します (印そのものは送信しません)',
     ],
     [
       'en',
       en.Privacy,
       'feature usage (on the AI agent page (/agent), the kind of action, the option chosen and the display language; the tab chosen on the create page; that a QR code was shown on the payment QR or register screen, and that a payment was confirmed or an increase in the recipient\'s balance was detected (including which screen, the token and chain, the payment method and how it was detected); and whether that was the first time in that browser. Wallet addresses, amounts and transaction hashes are not included)',
-      'a marker of whether a QR code has been shown, and a payment confirmed (including a detected increase in the recipient\'s balance), in that browser before (the marker itself is not transmitted)',
+      'a marker of whether a QR code has been shown, and whether a payment has been confirmed or an increase in the recipient\'s balance detected, in that browser before (the marker itself is not transmitted)',
     ],
   ])('%s: 3-3 の Vercel の行に機能の利用状況、1. に端末の印を書く', (_locale, privacy, usage, marker) => {
     const vercelLine = privacy.sectionExternal.body.split('\n').find((line) => line.includes('Vercel Inc. (Vercel Web Analytics'));
