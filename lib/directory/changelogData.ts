@@ -2196,18 +2196,20 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
     // x402 対応の有料 API を 1 回ごとに買う MCP サーバーの α 版で、JPYC on Polygon の決済を足した)。α 版なので現況行の stage は
     // pilot。対応ネットワークの表 (Base の USDC・Solana の USDC と USDT・Polygon の JPYC と USDC と USDT) は本文による。
     // 「決済を確認した API」の件数は同社の確認の数で、利用の件数ではない。
+    // 11/30 に起きたのは既存の α 版への JPYC on Polygon の追加なので、イベントは assets_change で JPYC と polygon だけを
+    // 載せる (対応の全体 = Base / Solana / Polygon と USDC・USDT は現況行が持つ・Codex レビュー)。
     date: '2026-11-30',
     collectedAt: '2026-12-01',
     scopes: ['stablecoin-payments'],
     provider: 'AgentPay402 MCP (x402 Inc.)',
     changeType: 'added',
-    changeCategory: 'pilot',
-    assets: ['JPYC', 'USDC', 'USDT'],
-    chains: ['base', 'solana', 'polygon'],
+    changeCategory: 'assets_change',
+    assets: ['JPYC'],
+    chains: ['polygon'],
     summary:
-      'x402 Inc. said it had started offering payments with JPYC on Polygon in the alpha version of AgentPay402 MCP, a remote MCP server for buying data from x402-enabled paid APIs one request at a time from a conversation with an AI agent such as Claude or Meta Muse. The agent posts an approval link, and the user checks the amount, the API and the recipient address and signs in Rabby or MetaMask. JPYC payments are signed with EIP-3009 (transferWithAuthorization), so users do not need POL for gas. The default JPYC limits are 15 JPYC per payment and 150 JPYC per 24 hours, counted separately from USDC and USDT, and can only be lowered. The release lists Base (USDC), Solana (USDC, USDT) and Polygon (JPYC, USDC, USDT) as supported networks and says the company has so far confirmed payments with 24 APIs from 19 companies, three of them with JPYC on Polygon. The company says it does not hold user funds or private keys.',
+      'x402 Inc. said it had started offering payments with JPYC on Polygon in the alpha version of AgentPay402 MCP, a remote MCP server for buying data from x402-enabled paid APIs one request at a time from a conversation with an AI agent such as Claude or Meta Muse. For a JPYC payment, the agent posts an approval link, and the user checks the amount in JPYC on Polygon, the API and the recipient address and signs in Rabby or MetaMask. JPYC payments are signed with EIP-3009 (transferWithAuthorization), so users do not need POL for gas. The default JPYC limits are 15 JPYC per payment and 150 JPYC per 24 hours, counted separately from USDC and USDT, and can only be lowered. The release lists Base (USDC), Solana (USDC, USDT) and Polygon (JPYC, USDC, USDT) as supported networks and says the company has so far confirmed payments with 24 APIs from 19 companies, three of them with JPYC on Polygon. The company says it does not hold user funds or private keys.',
     summaryJa:
-      'x402 株式会社が、Claude や Meta の Muse などの AI エージェントとの会話から x402 対応の有料 API のデータを 1 回ごとに買えるリモート MCP「AgentPay402 MCP」の α 版で、Polygon の JPYC による決済の提供を始めたと発表。AI エージェントが会話に承認リンクを示し、利用者が金額・API・決済先のアドレスを確かめて Rabby か MetaMask で署名する。JPYC の決済は EIP-3009 (transferWithAuthorization) の署名で行い、利用者がガス代 (POL) を用意する必要はない。JPYC の上限は USDC・USDT とは別に数え、既定値は 1 回 15 JPYC・24 時間で 150 JPYC で、下げることだけができる。対応ネットワークは Base (USDC)・Solana (USDC・USDT)・Polygon (JPYC・USDC・USDT) で、これまでに 19 社・24 の API で決済を確認し、うち 3 件が Polygon の JPYC としている。同社は利用者の資金や秘密鍵を預からないとしている。',
+      'x402 株式会社が、Claude や Meta の Muse などの AI エージェントとの会話から x402 対応の有料 API のデータを 1 回ごとに買えるリモート MCP「AgentPay402 MCP」の α 版で、Polygon の JPYC による決済の提供を始めたと発表。JPYC で払うときは、AI エージェントが会話に承認リンクを示し、利用者が金額 (Polygon の JPYC)・API・決済先のアドレスを確かめて Rabby か MetaMask で署名する。JPYC の決済は EIP-3009 (transferWithAuthorization) の署名で行い、利用者がガス代 (POL) を用意する必要はない。JPYC の上限は USDC・USDT とは別に数え、既定値は 1 回 15 JPYC・24 時間で 150 JPYC で、下げることだけができる。対応ネットワークは Base (USDC)・Solana (USDC・USDT)・Polygon (JPYC・USDC・USDT) で、これまでに 19 社・24 の API で決済を確認し、うち 3 件が Polygon の JPYC としている。同社は利用者の資金や秘密鍵を預からないとしている。',
     sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000008.000188987.html',
   },
   {
@@ -2251,9 +2253,9 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
     changeType: 'verified',
     assets: ['JPYC', 'USDC'],
     summary:
-      'Re-verified on the Osaka Prefecture page (updated 2026-11-30 only to add a notice for the Fintech Forum in OSAKA event on 2026-12-11, where awarded companies are to present their pilots; for the awarded projects other than Mi&T, details such as start timing are still to be published once decided) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified 2026-11-11): HashPort pilot schedule (an assumed one week or more between January and March 2027) unchanged.',
+      'Re-verified on the Osaka Prefecture page (last updated 2026-11-30; it now carries a notice dated 2026-11-30 for the Fintech Forum in OSAKA event on 2026-12-11, where awarded companies are to present their pilots; for the awarded projects other than Mi&T, details such as start timing are still to be published once decided) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified 2026-11-11): HashPort pilot schedule (an assumed one week or more between January and March 2027) unchanged.',
     summaryJa:
-      '大阪府公式ページ (2026-11-30 の更新は、採択事業者が実証内容を発表する 2026-12-11 のイベント「Fintech Forum in OSAKA」の告知を足しただけ。Mi&T 以外の採択事業は実証開始時期等の詳細が決まりしだい順次公表のまま) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新 2026-11-11) で再確認: HashPort の実証の予定 (2027 年 1〜3 月の間で 1 週間以上を想定) に変更なし。',
+      '大阪府公式ページ (更新日 2026-11-30。採択事業者が実証内容を発表する 2026-12-11 のイベント「Fintech Forum in OSAKA」の告知 (11/30 付) が載っている。Mi&T 以外の採択事業は実証開始時期等の詳細が決まりしだい順次公表のまま) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新 2026-11-11) で再確認: HashPort の実証の予定 (2027 年 1〜3 月の間で 1 週間以上を想定) に変更なし。',
     sourceUrl:
       'https://www.pref.osaka.lg.jp/o020060/kikaku/osaka-kokusaikinyu/senkuteki_hojokin.html',
   },
@@ -2265,9 +2267,9 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
     changeType: 'verified',
     assets: ['JPYC', 'USDC'],
     summary:
-      'Re-verified on the Osaka Prefecture page (updated 2026-11-30 only to add a notice for the Fintech Forum in OSAKA event on 2026-12-11, where awarded companies are to present their pilots; for the awarded projects other than Mi&T, details such as start timing are still to be published once decided) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified 2026-11-11): Mina Wallet / Sumitomo Mitsui Card pilot schedule (around October 2026 to February 2027, a few days to about a month) unchanged.',
+      'Re-verified on the Osaka Prefecture page (last updated 2026-11-30; it now carries a notice dated 2026-11-30 for the Fintech Forum in OSAKA event on 2026-12-11, where awarded companies are to present their pilots; for the awarded projects other than Mi&T, details such as start timing are still to be published once decided) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified 2026-11-11): Mina Wallet / Sumitomo Mitsui Card pilot schedule (around October 2026 to February 2027, a few days to about a month) unchanged.',
     summaryJa:
-      '大阪府公式ページ (2026-11-30 の更新は、採択事業者が実証内容を発表する 2026-12-11 のイベント「Fintech Forum in OSAKA」の告知を足しただけ。Mi&T 以外の採択事業は実証開始時期等の詳細が決まりしだい順次公表のまま) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新 2026-11-11) で再確認: マイナウォレット / 三井住友カードの実証の予定 (2026 年 10 月〜2027 年 2 月頃の間で数日〜1 か月程度) に変更なし。',
+      '大阪府公式ページ (更新日 2026-11-30。採択事業者が実証内容を発表する 2026-12-11 のイベント「Fintech Forum in OSAKA」の告知 (11/30 付) が載っている。Mi&T 以外の採択事業は実証開始時期等の詳細が決まりしだい順次公表のまま) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新 2026-11-11) で再確認: マイナウォレット / 三井住友カードの実証の予定 (2026 年 10 月〜2027 年 2 月頃の間で数日〜1 か月程度) に変更なし。',
     sourceUrl:
       'https://www.pref.osaka.lg.jp/o020060/kikaku/osaka-kokusaikinyu/senkuteki_hojokin.html',
   },
@@ -2281,16 +2283,17 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
     changeType: 'verified',
     assets: ['JPYC'],
     summary:
-      'Re-verified on the Osaka Prefecture page (updated 2026-11-30 only to add a notice for the Fintech Forum in OSAKA event on 2026-12-11, where awarded companies are to present their pilots; for the awarded projects other than Mi&T, details such as start timing are still to be published once decided) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified 2026-11-11): Mi&T pilot schedule (from 2026-11-16 to mid-March 2027 as listed in the section on started pilots, about five shops) unchanged; no new Mi&T release on PR TIMES after 2026-11-11.',
+      'Re-verified on the Osaka Prefecture page (last updated 2026-11-30; it now carries a notice dated 2026-11-30 for the Fintech Forum in OSAKA event on 2026-12-11, where awarded companies are to present their pilots; for the awarded projects other than Mi&T, details such as start timing are still to be published once decided) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified 2026-11-11): Mi&T pilot schedule (from 2026-11-16 to mid-March 2027 as listed in the section on started pilots, about five shops) unchanged; no new Mi&T release after 2026-11-11 on its PR TIMES list (https://prtimes.jp/main/html/searchrlp/company_id/187870).',
     summaryJa:
-      '大阪府公式ページ (2026-11-30 の更新は、採択事業者が実証内容を発表する 2026-12-11 のイベント「Fintech Forum in OSAKA」の告知を足しただけ。Mi&T 以外の採択事業は実証開始時期等の詳細が決まりしだい順次公表のまま) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新 2026-11-11) で再確認: Mi&T の実証の予定 (実証開始の公表の欄で 2026-11-16〜2027 年 3 月中旬を予定・5 店舗程度) に変更なし。Mi&T の PR TIMES の発表は 2026-11-11 のあと新しいものはない。',
+      '大阪府公式ページ (更新日 2026-11-30。採択事業者が実証内容を発表する 2026-12-11 のイベント「Fintech Forum in OSAKA」の告知 (11/30 付) が載っている。Mi&T 以外の採択事業は実証開始時期等の詳細が決まりしだい順次公表のまま) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新 2026-11-11) で再確認: Mi&T の実証の予定 (実証開始の公表の欄で 2026-11-16〜2027 年 3 月中旬を予定・5 店舗程度) に変更なし。Mi&T の PR TIMES の一覧 (https://prtimes.jp/main/html/searchrlp/company_id/187870) に 2026-11-11 のあとの新しい発表はない。',
     sourceUrl:
       'https://www.pref.osaka.lg.jp/o020060/kikaku/osaka-kokusaikinyu/senkuteki_hojokin.html',
   },
   {
-    // ニュース一覧はブラウザで描画して読み、トップページのお知らせ (最新 8 件) と同じ見出しであることを確かめた。前回から増えた
-    // 2 件 (11/26 ユーシーカードとの JPQR Global の取次業務契約・11/30 子会社 SPE の Lumi Master の LINE ミニアプリ展開) の
-    // 本文はステーブルコインに触れない。11/27 の Midnight Foundation・WEA JAPAN との MOU はこの一覧に載っていない。
+    // ニュース一覧はブラウザで描画して読み、トップページのお知らせ (最新 8 件) と同じ見出しであることを確かめた。直近の 2 件
+    // (11/26 ユーシーカードとの JPQR Global の取次業務契約・11/30 発表の子会社 SPE による Lumi Master の LINE ミニアプリ版
+    // (11/27 提供開始)) は本文も読み、ステーブルコインに触れない。11/27 の Midnight Foundation・WEA JAPAN との MOU はこの一覧に
+    // 載っていない。
     date: '2026-12-01',
     collectedAt: '2026-12-01',
     scopes: ['stablecoin-payments'],
@@ -2298,9 +2301,9 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
     changeType: 'verified',
     assets: ['JPYC', 'USDT'],
     summary:
-      'Re-verified on the news section of the NetStars website: none of the eight news headlines dated 2026-11-02 through 2026-11-30 reports a change to the launch date, fees or supported chains of Stablecoin Pay. The two items added since the previous check, an agency agreement for JPQR Global with UC Card on 2026-11-26 and the rollout of Lumi Master as a LINE mini app by the subsidiary SPE on 2026-11-30, are not about stablecoins, and the 2026-11-27 MOU with Midnight Foundation and WEA JAPAN does not appear in the list.',
+      'Re-verified on the news section of the NetStars website: none of the eight news headlines dated 2026-11-02 through 2026-11-30 reports a change to the launch date, fees or supported chains of Stablecoin Pay. The texts of the two most recent items, an agency agreement for JPQR Global with UC Card announced on 2026-11-26 and the rollout of Lumi Master as a LINE mini app by the subsidiary SPE announced on 2026-11-30, are not about stablecoins, and the 2026-11-27 MOU with Midnight Foundation and WEA JAPAN does not appear in the list.',
     summaryJa:
-      'ネットスターズ公式サイトのお知らせで再確認: 2026-11-02〜11-30 の 8 件の見出しに、Stablecoin Pay の稼働日・手数料・対応チェーンの変更を伝えるものはない。前回の確認から増えた 2 件 (11/26 のユーシーカードとの JPQR Global の取次業務契約・11/30 の子会社 SPE による Lumi Master の LINE ミニアプリ向けの展開) はステーブルコインの話ではなく、11/27 の Midnight Foundation・WEA JAPAN との MOU はこの一覧に載っていない。',
+      'ネットスターズ公式サイトのお知らせで再確認: 2026-11-02〜11-30 の 8 件の見出しに、Stablecoin Pay の稼働日・手数料・対応チェーンの変更を伝えるものはない。本文も読んだ直近の 2 件 (11/26 発表のユーシーカードとの JPQR Global の取次業務契約・11/30 発表の子会社 SPE による Lumi Master の LINE ミニアプリ向けの展開) はステーブルコインの話ではなく、11/27 の Midnight Foundation・WEA JAPAN との MOU はこの一覧に載っていない。',
     sourceUrl: 'https://www.netstars.co.jp/',
   },
 ];
