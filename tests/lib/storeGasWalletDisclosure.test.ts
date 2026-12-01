@@ -134,13 +134,12 @@ describe('「お店がガス代を肩代わりして送る」の開示 (DISCLOSE
     expect(en.Privacy.section4.body).toContain(`within ${MIN} minutes`);
   });
 
-  it('LP (レジ・決済QR の料金カード) は 0 円と 1 wei の行き先を書く (大きな 0% は出さない)', () => {
-    // 2026-12-02 user 承認: FAQ「本当にガス代は不要ですか?」は店舗向けに短くし、お店の端末の方式 (0 円・1 wei) の細かい説明は
-    // 料金のカード・料金のページ (lib/pricing.ts の行)・規約・特商法に任せる。FAQ は料金のページへ案内する (下の it)。
-    for (const body of [ja.Landing.supportFeeRegisterBody, ja.Landing.supportFeePayBody]) {
+  it('LP (レジ・決済QR の料金カード・FAQ) は 0 円と 1 wei の行き先を書く (大きな 0% は出さない)', () => {
+    // FAQ はトップの唯一の 1 wei の開示 (料金のカードはガイドに出る)。2026-12-02 に短くしたときも残す (user 承認)。
+    for (const body of [ja.Landing.supportFeeRegisterBody, ja.Landing.supportFeePayBody, ja.Landing.faqA1]) {
       for (const w of ['0 円', WEI, 'OpenPay へ', `JPYC・${CH_JA} のみ`]) expect(body).toContain(w);
     }
-    for (const body of [en.Landing.supportFeeRegisterBody, en.Landing.supportFeePayBody]) {
+    for (const body of [en.Landing.supportFeeRegisterBody, en.Landing.supportFeePayBody, en.Landing.faqA1]) {
       for (const w of [' 0 ', WEI, 'sent to OpenPay', `JPYC on ${CH_EN} only`]) expect(body).toContain(w);
     }
     // 決済QR のカードには「レジ」を含めない (決済QR の話に限る)・印刷/保存/URL のコピー/金額なしは対象外
@@ -149,9 +148,9 @@ describe('「お店がガス代を肩代わりして送る」の開示 (DISCLOSE
     expect(en.Landing.supportFeePayBody).toContain(EN_EXCLUDED);
   });
 
-  it('FAQ は利用料 0 円の方式を料金のページへ案内する (1 wei の説明は料金のカードと料金のページにある)', () => {
-    expect(ja.Landing.faqA1).toContain('利用料 0 円の方式など、詳しくは<pricing>料金ページ</pricing>へ');
-    expect(en.Landing.faqA1).toContain('See the <pricing>pricing page</pricing> for the 0-fee options');
+  it('FAQ の 1% は OpenPay がガス代を肩代わりする方式に限って書く (お店の端末の方式は 0 円・規約第 2 条 (6)(c))', () => {
+    expect(ja.Landing.faqA1).toContain('OpenPay がガス代を肩代わりする方式だとお店の負担で決済額の 1%');
+    expect(en.Landing.faqA1).toContain('when OpenPay covers the gas, the store pays 1%');
   });
 
   it('画面 (決済モードの注記・お客様の支払い画面) も 1 wei の行き先を書く', () => {
