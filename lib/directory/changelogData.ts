@@ -2192,17 +2192,36 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
   },
   // ── 第 18 回週次更新 (収集 2026-12-01・収集窓 2026-11-28〜12-01) ──
   {
-    // x402 株式会社の PR TIMES (2026-11-30 09:01)。決済スコープだけに載せ、新しい社と現況行を足す (AI エージェントとの会話から
-    // x402 対応の有料 API を 1 回ごとに買う MCP サーバーの α 版で、JPYC on Polygon の決済を足した)。α 版なので現況行の stage は
-    // pilot。対応ネットワークの表 (Base の USDC・Solana の USDC と USDT・Polygon の JPYC と USDC と USDT) は本文による。
-    // 「決済を確認した API」の件数は同社の確認の数で、利用の件数ではない。
-    // 11/30 に起きたのは既存の α 版への JPYC on Polygon の追加なので、イベントは assets_change で JPYC と polygon だけを
-    // 載せる (対応の全体 = Base / Solana / Polygon と USDC・USDT は現況行が持つ・Codex レビュー)。
-    date: '2026-11-30',
+    // x402 株式会社の PR TIMES (2026-11-27 19:01・英文 "today launched the alpha version")。決済スコープだけに載せる
+    // (AgentPay402 MCP の最初の発表。11/30 の JPYC の追加を記録するときに、Fable の最終監査で見つかった backfill)。
+    // 支払いは USDC だけ・Solana と Base。確認した API の件数は同社の確認の数で、利用の件数ではない。
+    date: '2026-11-27',
     collectedAt: '2026-12-01',
     scopes: ['stablecoin-payments'],
     provider: 'AgentPay402 MCP (x402 Inc.)',
     changeType: 'added',
+    changeCategory: 'pilot',
+    assets: ['USDC'],
+    chains: ['solana', 'base'],
+    summary:
+      'x402 Inc. launched the alpha version of AgentPay402 MCP on Solana/Base, a remote MCP server for buying data from x402-enabled paid APIs one request at a time from a conversation with Claude. Payments are made in USDC only: the user opens an approval link and signs in their own wallet (Phantom, Rabby or MetaMask), the USDC is sent on chain directly from the user wallet to each API provider, and users do not need SOL or ETH for fees. The default limits are USD 0.10 per payment and USD 1.00 per 24 hours and can only be lowered. Before launch the company confirmed payments to 21 APIs from 17 providers on Solana and Base. The company says it does not hold user funds or private keys and does not sign on behalf of users.',
+    summaryJa:
+      'x402 株式会社が、Claude の会話から x402 対応の有料 API のデータを 1 回ごとに買えるリモート MCP「AgentPay402 MCP on Solana/Base」の α 版を公開。支払いは USDC だけで、利用者が承認リンクを開いて自分のウォレット (Phantom・Rabby・MetaMask) で署名し、USDC は利用者のウォレットから各 API の提供元へチェーン上で直接送られる。手数料用の SOL や ETH は要らない。上限は既定で 1 回 0.10 ドル・24 時間で 1.00 ドルで、下げることだけができる。公開にあたり Solana と Base で 17 社・21 の API への支払いを確認したとしている。同社は利用者の資金と秘密鍵を預からず、利用者に代わって署名もしないとしている。',
+    sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000007.000188987.html',
+  },
+  {
+    // x402 株式会社の PR TIMES (2026-11-30 09:01)。決済スコープだけに載せ、新しい社と現況行を足す (AI エージェントとの会話から
+    // x402 対応の有料 API を 1 回ごとに買う MCP サーバーの α 版で、JPYC on Polygon の決済を足した)。α 版なので現況行の stage は
+    // pilot。対応ネットワークの表 (Base の USDC・Solana の USDC と USDT・Polygon の JPYC と USDC と USDT) は本文による。
+    // 「決済を確認した API」の件数は同社の確認の数で、利用の件数ではない。
+    // 11/30 に起きたのは 11/27 に公開した α 版への JPYC on Polygon の追加なので、イベントは updated / assets_change で
+    // JPYC と polygon だけを載せる (対応の全体 = Base / Solana / Polygon と USDC・USDT は現況行が持つ・Codex レビュー)。
+    // 11/30 の発表は前の対応の一覧を変更前の値として書いていないので diffs は付けない (DG SPS の Arc 対応と同じ扱い)。
+    date: '2026-11-30',
+    collectedAt: '2026-12-01',
+    scopes: ['stablecoin-payments'],
+    provider: 'AgentPay402 MCP (x402 Inc.)',
+    changeType: 'updated',
     changeCategory: 'assets_change',
     assets: ['JPYC'],
     chains: ['polygon'],
@@ -2226,7 +2245,7 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
     assets: ['USDC', 'JPYC'],
     chains: ['polygon'],
     summary:
-      'pafin, which runs the crypto tax calculation service Cryptact, said it had developed in house and introduced stablecoin payments for new purchases and upgrades of Cryptact paid plans, accepting USDC and JPYC on Polygon. Users sign with a browser extension wallet such as MetaMask and do not pay network fees; the company says payments are processed through the x402 facilitator provided by Coinbase and are sent directly from the user wallet to the company. When paying in USDC, 1% of the price is added as a currency conversion fee. The company had used BitPay for crypto payments until BitPay ended its services for Japan in December 2025.',
+      'pafin, which runs Cryptact, an automatic crypto profit and loss calculation service, said it had developed in house and introduced stablecoin payments for new purchases and upgrades of Cryptact paid plans, accepting USDC and JPYC on Polygon. Users sign with a browser extension wallet such as MetaMask and do not pay network fees; the company says payments are processed through the x402 facilitator provided by Coinbase and are sent directly from the user wallet to the company. When paying in USDC, 1% of the price is added as a currency conversion fee. The company had used BitPay for crypto payments until BitPay ended its services for Japan in December 2025.',
     summaryJa:
       '暗号資産の損益計算サービス「クリプタクト」を運営する pafin が、クリプタクトの有料プランの新規購入とアップグレードの支払いに、自社で開発したステーブルコイン決済を導入したと発表。対応は Polygon の USDC と JPYC。MetaMask などのブラウザ拡張ウォレットで署名して支払い、利用者はガス代を負担しない。決済処理には Coinbase が提供する x402 のファシリテーターを使い、利用者のウォレットから同社へ直接送金される。USDC で支払う場合は、料金の 1% が為替手数料として上乗せされる。これまで使っていた BitPay が 2025 年 12 月に日本向けサービスを終了したことを受けたもの。',
     sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000104.000031324.html',

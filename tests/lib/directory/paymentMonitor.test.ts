@@ -141,10 +141,10 @@ describe('createPaymentMonitorEnvelope', () => {
     // + 第 16 回 (11/24 記録) の 5 件 (11/19 日本直販の EC の試験導入・11/23 Mi&T の登録者の報告・verified 3 件 (大阪府 2 社・
     //   NetStars)) = 66 件
     // + 第 17 回 (11/29 記録) の 3 件 (11/27 NetStars × Midnight Foundation・WEA JAPAN の MOU・verified 2 件 (大阪府 2 社)) = 69 件
-    // + 第 18 回 (12/01 記録) の 6 件 (11/30 AgentPay402 MCP の追加・12/01 クリプタクトの追加・verified 4 件 (大阪府 3 社・
-    //   NetStars)) = 75 件
+    // + 第 18 回 (12/01 記録) の 7 件 (11/27 AgentPay402 MCP の α 版の公開 (追加)・11/30 その JPYC on Polygon の追加・
+    //   12/01 クリプタクトの追加・verified 4 件 (大阪府 3 社・NetStars)) = 76 件
     // (以前の backfill 3 件 = TIS/DG 実証/JCB は collectedAt が無く date < 8/10 なので含まない)
-    expect(delta.changes).toHaveLength(75);
+    expect(delta.changes).toHaveLength(76);
     expect(delta.changes[0].date).toBe('2026-08-10');
     // 並びは実効日順なので、date が cursor より古い backfill が混ざる (collectedAt は必ず cursor 以降)。
     expect(delta.changes.every((c) => (c.collectedAt ?? c.date) >= '2026-08-10')).toBe(true);
@@ -557,12 +557,12 @@ describe('createPaymentMonitorEnvelope.providers (事業者の現況行)', () =>
     // + 第 15 回 (11/18 記録) の 5 件 (DG SPS の Arc 対応・Mi&T の Matane の開始の発表・verified 3 件) = 60 イベント
     // + 第 16 回 (11/24 記録) の 5 件 (日本直販の追加・Mi&T の登録者の報告・verified 3 件) = 65 イベント
     // + 第 17 回 (11/29 記録) の 3 件 (NetStars × Midnight Foundation・WEA JAPAN の MOU・verified 2 件) = 68 イベント
-    // + 第 18 回 (12/01 記録) の 6 件 (AgentPay402 MCP とクリプタクトの追加・verified 4 件) = 74 イベント。
+    // + 第 18 回 (12/01 記録) の 7 件 (AgentPay402 MCP の追加と JPYC の追加・クリプタクトの追加・verified 4 件) = 75 イベント。
     // 現況行は大阪 3 社 + NetStars + 第 6 回の 3 社 (HashPort Wallet for Biz・MisePay・ローソン)
     // + 第 7 回の αU wallet + 第 12 回の TISI / CARDNET + 第 15 回の DG SPS (8/10 の開始は 8/26 より前なので、11/10 の
     // Arc 対応で初めて入る) + 第 16 回の日本直販 + 第 18 回の AgentPay402 MCP・クリプタクト の 13 社分 (第 8〜11 回・
     // 第 13〜14 回・第 17 回のイベントは既存の社なので増えない)
-    expect(delta.changes).toHaveLength(74);
+    expect(delta.changes).toHaveLength(75);
     // 日本直販・AgentPay402 MCP・クリプタクトは対象地域を書いていないので region は null (sort では文字列 'null' として末尾に並ぶ)。
     expect(delta.providers.map((p) => p.region).sort()).toEqual(['Japan', 'Japan', 'Japan', 'Japan', 'Japan', 'Japan', 'Japan', 'Osaka', 'Osaka', 'Osaka', null, null, null]);
     // 第 2 回週次更新: 現況が変わった社は changelog の diffs と行の値が一致する (同一 PR の掟)。

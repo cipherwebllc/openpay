@@ -323,10 +323,12 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     verifiedAt: '2026-11-23',
   },
   {
-    // 2026-12-01 の第 18 回週次更新で追跡開始 (発表は 2026-11-30 の PR TIMES)。AI エージェントとの会話から x402 対応の有料 API を
-    // 1 回ごとに買うリモート MCP の α 版 (α 版なので stage は pilot)。assets と chains は本文の対応ネットワークの表 (Base の USDC・
-    // Solana の USDC と USDT・Polygon の JPYC と USDC と USDT)。integrations は、利用者が API の利用料を 1 回ごとに払う型なので api。
-    // JPYC の決済は 11/30 の開始 (英文の発表の "today launched") だが、α 版そのものの開始日は書いていないので startedAt は null。
+    // 2026-12-01 の第 18 回週次更新で追跡開始。AI エージェントとの会話から x402 対応の有料 API を 1 回ごとに買うリモート MCP の
+    // α 版 (α 版なので stage は pilot)。α 版は 2026-11-27 の PR TIMES (https://prtimes.jp/main/html/rd/p/000000007.000188987.html・
+    // 英文 "today launched the alpha version"・USDC だけ・Solana と Base) で公開・開始したので announcedAt と startedAt は 11/27。
+    // 出典は JPYC on Polygon を足した 11/30 の発表 (DG SPS の行と同じく、出典を後の発表にしても発表日と開始日は最初のまま)。
+    // assets と chains は 11/30 の本文の対応ネットワークの表 (Base の USDC・Solana の USDC と USDT・Polygon の JPYC と USDC と USDT)。
+    // integrations は、利用者が API の利用料を 1 回ごとに払う型なので api。
     // 決済は利用者と各提供元の間の取引で、同社は仕組みの提供だけ (本文) なので、精算通貨・手数料は null。対象地域の記載はない。
     provider: 'AgentPay402 MCP (x402 Inc.)',
     eventKeys: ['AgentPay402 MCP (x402 Inc.)'],
@@ -338,8 +340,8 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     integrations: ['api'],
     posIntegration: null,
     region: null,
-    announcedAt: '2026-11-30',
-    startedAt: null,
+    announcedAt: '2026-11-27',
+    startedAt: '2026-11-27',
     plannedPeriod: null,
     sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000008.000188987.html',
     verifiedAt: '2026-12-01',
