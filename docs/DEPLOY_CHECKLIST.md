@@ -854,8 +854,12 @@ lint-staged@16.4.0 → picomatch@4.0.4、vite@7.3.7・vitest@5.0.3 → picomatch
   braceExpandMax (波かっこの展開の上限) が掛からず、細工した `ignore` のパターンで展開が膨らむ DoS (glob >=13.0.5 <=14.0.5)。
   攻撃者が `ignore` のパターンを渡せることが条件
 
-**修正版の有無** (2026-12-01 確認): 修正は 14.0.6 以降 (npm の `v14-legacy` は 14.0.7・`latest` は 15.0.0)。13 系の最新 13.0.7 も影響範囲の内。
-@sentry/bundler-plugins は 10 系の最新 10.78.0 まで glob ^13.0.6 で、^14.0.3 に移ったのは 11 系 (@sentry/nextjs 11 は major の更新)
+**修正版の有無** (2026-12-01 確認): 修正は 14.0.6 以降 (npm の `v14-legacy` は 14.0.7・`latest` は 15.0.0)。13 系の最新 13.0.7 も影響範囲の内
+(13.0.7 で直るのは §7.16 の GHSA-3g3m だけ)。@sentry/bundler-plugins は 10 系の最新 10.78.0 と 11.10.0 まで glob ^13.0.6 で、^14.0.3 に
+移ったのは 11.11.0 から (@sentry/nextjs 11 は major の更新)。
+
+**override を見送る理由**: Sentry の配下だけ glob@14.0.6 に固定すればこの advisory は消えるが、Sentry 10 の宣言範囲 (^13.0.6) を越え、
+glob の依存も minimatch 10 → 11・path-scurry 2 → 3 に変わる。外部入力が届かない今、ソースマップの処理に検証していない組み合わせを入れない
 
 **Propagation chain** (§7.16 の GHSA-3g3m と同じ):
 ```
@@ -864,13 +868,15 @@ lint-staged@16.4.0 → picomatch@4.0.4、vite@7.3.7・vitest@5.0.3 → picomatch
 
 **Reachability for OpenPay**: ビルド時のみ —
 - app/api・lib・hooks・components・packages・scripts に glob の import はゼロ (2026-12-01 grep)
-- 動くのは next build で Sentry の bundler plugin がソースマップを集めるときだけ。`ignore` のパターンは Sentry の既定値で、
+- glob に `ignore` を渡すのは、next build で Sentry の bundler plugin がアップロードするソースマップを集めるときだけ
+  (消すファイルを数えるときは `ignore` を渡さない)。`ignore` のパターンはビルドの出力先と Sentry の固定のパターンから作られ、
   OpenPay の next.config.mjs は `sourcemaps.ignore` を持たない。照合するのは OpenPay 自身のビルド成果物のパス
 - 最悪の場合は手元か CI の build が遅くなる・止まる (job の timeout で落ちる)。本番のサーバーと利用者の端末には届かず、資金と秘密の値にも届かない
   → @sentry/nextjs の更新を待つ accepted risk (2026-12-01・PR の merge で user が承認)
 
 **Reassess triggers**:
-- @sentry/bundler-plugins が glob>=14.0.6 へ移った版を出す (@sentry/nextjs 11 系への移行を含む) → 更新して allowlist を見直す
+- 10 系で glob>=14.0.6 を取れる版が出る、または @sentry/nextjs 11.11.0 以降 (bundler-plugins が glob ^14.0.3) へ移る → lockfile を更新し、
+  `npm audit` で qxr8 が消えたら allowlist から外す
 - サーバーの処理で glob を使う変更、next.config に `sourcemaps.ignore` を足す変更 (**その PR で即再評価**)
 
 ### 7.7 CI gate: allowlist 方式 (`scripts/audit-gate.mjs`)
