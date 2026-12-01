@@ -40,6 +40,21 @@ export type NewsItem = {
 // 表示順を強制しないが、可読性のため宣言時点でも新しい順に並べる。
 export const NEWS_ITEMS: readonly NewsItem[] = [
   {
+    // 2026-12-02 user 承認の文案 (「お知らせも OK」・施行日 12/2 のプライバシーポリシーの改定・計測に送る URL と店舗側の計測)。
+    id: 'privacy-analytics-2026-12-02',
+    date: '2026-12-02',
+    category: 'notice',
+    title: {
+      ja: 'アクセス解析について、プライバシーポリシーを改定しました',
+      en: 'We have updated our Privacy Policy on analytics',
+    },
+    body: {
+      ja: 'Vercel のアクセス解析に送るページの URL から、クエリと「#」以降 (支払いのリンクの受け取り先や金額など) を除くようにしました。あわせて、作成画面で QR を表示したことや入金を確認したことなどを、ウォレットアドレス・金額・取引ハッシュを含めずに、機能の利用状況として計測するようにしました。これらと AI エージェントのページでの操作の計測を、プライバシーポリシー 1 と 3-3 に書きました。',
+      en: 'We now remove the query and the part after "#" (such as the recipient and amount of a payment link) from the page URL sent to Vercel’s analytics. We also now measure feature usage, such as showing a QR code or confirming a payment on the create page, without including wallet addresses, amounts or transaction hashes. We described these, together with the measurement of actions on the AI agent page, in Sections 1 and 3-3 of our Privacy Policy.',
+    },
+    link: { href: '/privacy', labelJa: 'プライバシーポリシーを見る', labelEn: 'See the Privacy Policy' },
+  },
+  {
     // 2026-12-01 user 承認の文案 (チップのリンクの handle= で、プロフのアバターを丸に出す)。
     id: 'tip-profile-avatar-2026-12-01',
     date: '2026-12-01',
