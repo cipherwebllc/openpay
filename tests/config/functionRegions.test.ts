@@ -9,6 +9,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 const root = process.cwd();
@@ -30,10 +31,9 @@ const depsCache = new Map<string, string[]>();
 function deps(file: string): string[] {
   const cached = depsCache.get(file);
   if (cached) return cached;
-  const src = readFileSync(file, 'utf8');
-  const specs = [...src.matchAll(/(?:import|export)\s[^'"]*?from\s*['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)/g)].map(
-    (m) => m[1] ?? m[2],
-  );
+  // TypeScript の前処理で import を取り出す (from・export from・副作用だけの import・文字列の import()・require() を拾う。
+  // import type も数える = つながりを多めに見る側に倒す)。
+  const specs = ts.preProcessFile(readFileSync(file, 'utf8'), true, true).importedFiles.map((f) => f.fileName);
   const out = specs.map((s) => resolveSpec(s, file)).filter((p): p is string => p !== null);
   depsCache.set(file, out);
   return out;
@@ -98,9 +98,32 @@ describe('関数を動かす場所 (vercel.json の regions と functions)', () 
     expect(config.regions).toEqual(['hnd1']);
   });
 
-  it('functions で地域を変えるのは iad1 だけ (ほかの地域・ほかの項目を混ぜない)', () => {
+  it('functions で変える地域は iad1 だけ (maxDuration などは足してよい)', () => {
     for (const [glob, v] of Object.entries(config.functions ?? {})) {
-      expect(v, glob).toEqual({ regions: ['iad1'] });
+      expect(v.regions, glob).toEqual(['iad1']);
+    }
+  });
+
+  it('functions の glob は route だけに当たり、どれも 1 つ以上の route に当たる (page・layout は既定のまま)', () => {
+    const rels = routeFiles().map((f) => relative(root, f));
+    for (const glob of iad1Globs) {
+      expect(glob, glob).toMatch(/\/route\.ts$/);
+      // 使う記号は * と ** だけ (Vercel の glob では [id] が文字の集まりになり、ここの変換と食い違うため)。
+      expect(glob, glob).not.toMatch(/[[\]{}?!()+@]/);
+      expect(rels.some((rel) => globToRegExp(glob).test(rel)), glob).toBe(true);
+    }
+  });
+
+  // 外部の出品の URL を確かめる場所をそろえる: 出品の登録・編集 (app/api/facilitator/resources) が確かめた URL を、
+  // 再確認の cron (app/api/cron/reverify) が別の地域から確かめると、出品先が地域で答えを変える場合に、登録は通るのに
+  // 再確認で失敗が続き、公開中の出品が非表示になる (Codex のレビュー・2026-12-02)。
+  it('外部の出品の URL の登録と再確認は同じ地域 (iad1)', () => {
+    for (const rel of [
+      'app/api/facilitator/resources/route.ts',
+      'app/api/facilitator/resources/[id]/route.ts',
+      'app/api/cron/reverify/route.ts',
+    ]) {
+      expect(pinnedToIad1(rel), rel).toBe(true);
     }
   });
 
@@ -113,11 +136,12 @@ describe('関数を動かす場所 (vercel.json の regions と functions)', () 
     expect(reaching.filter((rel) => !pinnedToIad1(rel)), 'x402 を呼ぶ route を vercel.json の functions (iad1) に入れる').toEqual([]);
   });
 
-  it('iad1 に置くのは x402 につながる route だけ (ほかは既定の東京で動かす)', () => {
+  it('iad1 に置くのは x402 につながる route と、外部の出品の再確認の cron だけ (ほかは既定の東京で動かす)', () => {
     const extra = routeFiles()
       .map((f) => relative(root, f))
       .filter(pinnedToIad1)
-      .filter((rel) => !reachesFacilitator(join(root, rel)));
+      .filter((rel) => !reachesFacilitator(join(root, rel)))
+      .filter((rel) => rel !== 'app/api/cron/reverify/route.ts');
     expect(extra).toEqual([]);
   });
 
@@ -126,6 +150,13 @@ describe('関数を動かす場所 (vercel.json の regions と functions)', () 
       .filter((f) => /export const preferredRegion/.test(readFileSync(f, 'utf8')))
       .map((f) => relative(root, f));
     expect(using).toEqual([]);
+  });
+
+  it('import の取り出し (副作用だけの import・require・文字列の import() も拾う)', () => {
+    const names = ts
+      .preProcessFile("import './a';\nconst b = require('./b');\nawait import('./c');\nexport { d } from './d';\n", true, true)
+      .importedFiles.map((f) => f.fileName);
+    expect(names.sort()).toEqual(['./a', './b', './c', './d']);
   });
 
   it('glob の変換 (** は 0 個以上のディレクトリ)', () => {
