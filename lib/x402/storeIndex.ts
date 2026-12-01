@@ -74,6 +74,18 @@ end
 return {#ids, out}
 `;
 
+// 一覧の KV の失敗の理由を残す。残すのは reason と status だけ: kv の detail は fetch の例外や KV の応答の文をそのまま
+// 持ち、接続先の URL や token を含みうる・文字列とも限らない。巡回の数だけ Sentry の event にしないよう warnThrottled。
+// 何の波及を断つための防御か (掟 13): 警告の出力 (console / Sentry) の例外で、一覧の読み取りの返り値 (null) を例外に
+// 変えない (キャッシュが無いときの /store と /api/store/listings を 503 でなく 500 にしない)。
+function noteListFailed(fields: { page: number; reason: string; status?: number }): void {
+  try {
+    warnThrottled('store.index.list_failed', fields);
+  } catch {
+    // 上の理由で握る (返り値は呼出側が null で扱う)。
+  }
+}
+
 /**
  * 公開候補の id を新着 (updatedAt) 順で返す。下書き・運営除外・呼出側の追加条件を
  * 落としてから件数を制限する。最大 10 ページまでを走査する。
@@ -94,24 +106,19 @@ export async function listStoreIndexIds(
     );
     // 失敗の理由を残す: /store の一覧は共有キャッシュの裏側の更新で読まれ、失敗しても古い一覧が出たまま、Next の
     // 理由の無い console.error にしか残らない (lib/x402/storeListingCache.ts)。KV の理由 (timeout・429 等) が無いと
-    // 再試行を足すか走査の往復を減らすかを決められない。巡回の数だけ Sentry の event にしないよう warnThrottled。
+    // 再試行を足すか走査の往復を減らすかを決められない。
     if (!res.ok) {
-      warnThrottled('store.index.list_failed', {
-        page,
-        reason: res.reason,
-        ...(res.status !== undefined ? { status: res.status } : {}),
-        ...(res.detail ? { detail: res.detail.slice(0, 120) } : {}),
-      });
+      noteListFailed({ page, reason: res.reason, ...(res.status !== undefined ? { status: res.status } : {}) });
       return null;
     }
     if (!Array.isArray(res.value)) {
-      warnThrottled('store.index.list_failed', { page, reason: 'bad_shape' });
+      noteListFailed({ page, reason: 'bad_shape' });
       return null;
     }
     const [scanned, candidates] = res.value;
     // 壊れた KV ページを正常な空一覧や際限のないページ走査へ波及させない。
     if (!Number.isInteger(scanned) || scanned < 0 || scanned > STORE_INDEX_PAGE_SIZE || !Array.isArray(candidates)) {
-      warnThrottled('store.index.list_failed', { page, reason: 'bad_shape' });
+      noteListFailed({ page, reason: 'bad_shape' });
       return null;
     }
     const products = await getHostedProductsByIds(candidates.filter(isHostedIndexId));

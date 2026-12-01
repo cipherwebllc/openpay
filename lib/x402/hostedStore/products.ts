@@ -191,6 +191,16 @@ export async function listAvailableHostedForOwner(
   return out;
 }
 
+// 何の波及を断つための防御か (掟 13): 警告の出力 (console / Sentry) の例外で、商品の読み取りの返り値 ('storage') を
+// 例外に変えない (一覧の表示と掲載直前の再検証を 500 にしない)。
+function noteMgetFailed(fields: { count: number; reason: string; status?: number }): void {
+  try {
+    warnThrottled('store.products.mget_failed', fields);
+  } catch {
+    // 上の理由で握る (返り値は呼出側が 'storage' で扱う)。
+  }
+}
+
 /**
  * Store 一覧 (P3) 用: index が返した id 列から公開可能な商品を引く。
  * **index はヒント・ここが権威**: parse 成功 + id 一致 + saleActive + contentAvailable
@@ -203,19 +213,14 @@ export async function getHostedProductsByIds(
   const validIds = ids.filter(isHostedId);
   if (validIds.length === 0) return [];
   const values = await kvMget(validIds.map(hostedProductKey));
-  // 失敗の理由を残す (理由は lib/x402/storeIndex.ts の listStoreIndexIds と同じ: 一覧の裏側の更新の失敗は理由の無い
-  // console.error にしか残らない・巡回の数だけ Sentry の event にしないよう warnThrottled)。
+  // 失敗の理由を残す (理由と残す項目は lib/x402/storeIndex.ts の noteListFailed と同じ: 一覧の裏側の更新の失敗は理由の
+  // 無い console.error にしか残らない・detail は URL や token を含みうるので残さない)。
   if (!values.ok) {
-    warnThrottled('store.products.mget_failed', {
-      count: validIds.length,
-      reason: values.reason,
-      ...(values.status !== undefined ? { status: values.status } : {}),
-      ...(values.detail ? { detail: values.detail.slice(0, 120) } : {}),
-    });
+    noteMgetFailed({ count: validIds.length, reason: values.reason, ...(values.status !== undefined ? { status: values.status } : {}) });
     return 'storage';
   }
   if (!Array.isArray(values.value) || values.value.length !== validIds.length) {
-    warnThrottled('store.products.mget_failed', { count: validIds.length, reason: 'bad_shape' });
+    noteMgetFailed({ count: validIds.length, reason: 'bad_shape' });
     return 'storage';
   }
   const out: HostedProduct[] = [];

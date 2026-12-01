@@ -95,21 +95,32 @@ describe('storeIndex', () => {
     }
   });
 
-  it('listStoreIndexIds: KV の失敗の理由 (reason・status・detail は 120 字まで) を warnThrottled で残す', async () => {
+  it('listStoreIndexIds: KV の失敗の理由 (reason・status) を warnThrottled で残し、detail は残さない', async () => {
     const m = await mod();
-    kvMocks.evalImpl = async () => ({ ok: false, reason: 'http_error', status: 429, detail: 'x'.repeat(300) });
+    // detail は fetch の例外や KV の応答の文そのもの (接続先や token を含みうる・文字列とも限らない)。
+    kvMocks.evalImpl = async () => ({ ok: false, reason: 'http_error', status: 429, detail: 'Bearer secret-token' });
     expect(await m.listStoreIndexIds()).toBeNull();
-    expect(warnThrottled).toHaveBeenCalledWith('store.index.list_failed', {
-      page: 0,
-      reason: 'http_error',
-      status: 429,
-      detail: 'x'.repeat(120),
-    });
+    expect(warnThrottled).toHaveBeenCalledWith('store.index.list_failed', { page: 0, reason: 'http_error', status: 429 });
     warnThrottled.mockClear();
-    kvMocks.evalImpl = async () => ({ ok: false, reason: 'timeout' });
+    kvMocks.evalImpl = async () => ({ ok: false, reason: 'http_error', detail: { message: 'unavailable' } });
     expect(await m.listStoreIndexIds()).toBeNull();
-    // status と detail が無い失敗は、その項目を入れない。
-    expect(warnThrottled).toHaveBeenCalledWith('store.index.list_failed', { page: 0, reason: 'timeout' });
+    // status が無い失敗は、その項目を入れない。
+    expect(warnThrottled).toHaveBeenCalledWith('store.index.list_failed', { page: 0, reason: 'http_error' });
+  });
+
+  it('listStoreIndexIds: 警告の出力が投げても null を返す (一覧の読み取りを例外に変えない)', async () => {
+    const m = await mod();
+    warnThrottled.mockImplementation(() => {
+      throw new Error('sentry down');
+    });
+    try {
+      kvMocks.evalImpl = async () => ({ ok: false, reason: 'timeout' });
+      await expect(m.listStoreIndexIds()).resolves.toBeNull();
+      kvMocks.evalImpl = async () => ({ ok: true, value: null });
+      await expect(m.listStoreIndexIds()).resolves.toBeNull();
+    } finally {
+      warnThrottled.mockReset();
+    }
   });
 
   it('listStoreIndexIds: 2 ページ目の失敗はそのページの番号を残す', async () => {
@@ -123,11 +134,7 @@ describe('storeIndex', () => {
     };
     expect(await m.listStoreIndexIds()).toBeNull();
     expect(warnThrottled).toHaveBeenCalledTimes(1);
-    expect(warnThrottled).toHaveBeenCalledWith('store.index.list_failed', {
-      page: 1,
-      reason: 'network_error',
-      detail: 'fetch failed',
-    });
+    expect(warnThrottled).toHaveBeenCalledWith('store.index.list_failed', { page: 1, reason: 'network_error' });
   });
 
   it('listStoreIndexIds: 正常な走査では警告を出さない', async () => {
