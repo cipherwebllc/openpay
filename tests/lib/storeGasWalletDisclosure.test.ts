@@ -148,9 +148,14 @@ describe('「お店がガス代を肩代わりして送る」の開示 (DISCLOSE
     expect(en.Landing.supportFeePayBody).toContain(EN_EXCLUDED);
   });
 
-  it('FAQ の 1% は OpenPay がガス代を肩代わりする方式に限って書く (お店の端末の方式は 0 円・規約第 2 条 (6)(c))', () => {
-    expect(ja.Landing.faqA1).toContain('OpenPay がガス代を肩代わりする方式だとお店の負担で決済額の 1%');
-    expect(en.Landing.faqA1).toContain('when OpenPay covers the gas, the store pays 1%');
+  it('FAQ の 1% は OpenPay がガス代を肩代わりする決済QR・レジ・注文リンクに限って書く (お店の端末の方式は 0 円・事前注文は別の料率)', () => {
+    expect(ja.Landing.faqA1).toContain('OpenPay がガス代を肩代わりする決済QR・レジ・注文リンクだと、お店の負担で決済額の 1%');
+    expect(en.Landing.faqA1).toContain('when OpenPay covers the gas (payment QR, register and order links), the store pays 1%');
+  });
+
+  it('FAQ の USDC の負担者の選択はガスレスに限って書く (Arc などの通常決済はお客様がガス代を払う)', () => {
+    expect(ja.Landing.faqA1).toContain('USDC のガスレスはガス代を USDC で払う方式で、お客様の上乗せかお店の負担かはお店が選べます');
+    expect(en.Landing.faqA1).toContain('With USDC gasless, the gas is paid in USDC, and the shop chooses');
   });
 
   it('画面 (決済モードの注記・お客様の支払い画面) も 1 wei の行き先を書く', () => {
