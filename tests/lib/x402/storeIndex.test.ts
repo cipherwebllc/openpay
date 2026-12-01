@@ -20,6 +20,8 @@ vi.mock('@/lib/kv', () => ({
 vi.mock('@/lib/x402/hostedStore', () => ({
   getHostedProductsByIds: async (ids: string[]) => ids.map((id) => ({ id })),
 }));
+const warnThrottled = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/warnThrottle', () => ({ warnThrottled }));
 
 const ID = `h_${'a'.repeat(32)}`;
 
@@ -31,6 +33,7 @@ beforeEach(() => {
   vi.resetModules();
   kvMocks.evalCalls.length = 0;
   kvMocks.evalImpl = async () => ({ ok: true, value: 1 });
+  warnThrottled.mockClear();
 });
 
 describe('storeIndex', () => {
@@ -84,6 +87,54 @@ describe('storeIndex', () => {
       expect(await m.listStoreIndexIds()).toBeNull();
     }
     expect(kvMocks.evalCalls).toHaveLength(6);
+    // 壊れた形も理由つきで残す (KV の失敗と区別できる)。
+    expect(warnThrottled).toHaveBeenCalledTimes(6);
+    for (const [event, fields] of warnThrottled.mock.calls) {
+      expect(event).toBe('store.index.list_failed');
+      expect(fields).toEqual({ page: 0, reason: 'bad_shape' });
+    }
+  });
+
+  it('listStoreIndexIds: KV の失敗の理由 (reason・status・detail は 120 字まで) を warnThrottled で残す', async () => {
+    const m = await mod();
+    kvMocks.evalImpl = async () => ({ ok: false, reason: 'http_error', status: 429, detail: 'x'.repeat(300) });
+    expect(await m.listStoreIndexIds()).toBeNull();
+    expect(warnThrottled).toHaveBeenCalledWith('store.index.list_failed', {
+      page: 0,
+      reason: 'http_error',
+      status: 429,
+      detail: 'x'.repeat(120),
+    });
+    warnThrottled.mockClear();
+    kvMocks.evalImpl = async () => ({ ok: false, reason: 'timeout' });
+    expect(await m.listStoreIndexIds()).toBeNull();
+    // status と detail が無い失敗は、その項目を入れない。
+    expect(warnThrottled).toHaveBeenCalledWith('store.index.list_failed', { page: 0, reason: 'timeout' });
+  });
+
+  it('listStoreIndexIds: 2 ページ目の失敗はそのページの番号を残す', async () => {
+    const m = await mod();
+    let calls = 0;
+    kvMocks.evalImpl = async () => {
+      calls += 1;
+      return calls === 1
+        ? { ok: true, value: [200, [`h_${'b'.repeat(32)}`]] }
+        : { ok: false, reason: 'network_error', detail: 'fetch failed' };
+    };
+    expect(await m.listStoreIndexIds()).toBeNull();
+    expect(warnThrottled).toHaveBeenCalledTimes(1);
+    expect(warnThrottled).toHaveBeenCalledWith('store.index.list_failed', {
+      page: 1,
+      reason: 'network_error',
+      detail: 'fetch failed',
+    });
+  });
+
+  it('listStoreIndexIds: 正常な走査では警告を出さない', async () => {
+    const m = await mod();
+    kvMocks.evalImpl = async () => ({ ok: true, value: [1, [ID]] });
+    expect(await m.listStoreIndexIds()).toEqual([ID]);
+    expect(warnThrottled).not.toHaveBeenCalled();
   });
 
   it('listStoreIndexIds: ページ間の更新で再登場した id は枠を二重に消費しない', async () => {

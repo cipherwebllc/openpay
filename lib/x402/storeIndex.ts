@@ -16,6 +16,7 @@ import 'server-only';
 
 import { kvEval } from '@/lib/kv';
 import { logger } from '@/lib/logger';
+import { warnThrottled } from '@/lib/warnThrottle';
 import { getHostedProductsByIds, type HostedProduct } from '@/lib/x402/hostedStore';
 
 // 書込の id 検査はローカルに保つ。読出の公開可否は hostedStore の権威検証に委ねる。
@@ -91,10 +92,28 @@ export async function listStoreIndexIds(
       [STORE_INDEX_KEY, STORE_BLOCKLIST_KEY],
       [String(STORE_INDEX_PAGE_SIZE), String(page * STORE_INDEX_PAGE_SIZE)],
     );
-    if (!res.ok || !Array.isArray(res.value)) return null;
+    // 失敗の理由を残す: /store の一覧は共有キャッシュの裏側の更新で読まれ、失敗しても古い一覧が出たまま、Next の
+    // 理由の無い console.error にしか残らない (lib/x402/storeListingCache.ts)。KV の理由 (timeout・429 等) が無いと
+    // 再試行を足すか走査の往復を減らすかを決められない。巡回の数だけ Sentry の event にしないよう warnThrottled。
+    if (!res.ok) {
+      warnThrottled('store.index.list_failed', {
+        page,
+        reason: res.reason,
+        ...(res.status !== undefined ? { status: res.status } : {}),
+        ...(res.detail ? { detail: res.detail.slice(0, 120) } : {}),
+      });
+      return null;
+    }
+    if (!Array.isArray(res.value)) {
+      warnThrottled('store.index.list_failed', { page, reason: 'bad_shape' });
+      return null;
+    }
     const [scanned, candidates] = res.value;
     // 壊れた KV ページを正常な空一覧や際限のないページ走査へ波及させない。
-    if (!Number.isInteger(scanned) || scanned < 0 || scanned > STORE_INDEX_PAGE_SIZE || !Array.isArray(candidates)) return null;
+    if (!Number.isInteger(scanned) || scanned < 0 || scanned > STORE_INDEX_PAGE_SIZE || !Array.isArray(candidates)) {
+      warnThrottled('store.index.list_failed', { page, reason: 'bad_shape' });
+      return null;
+    }
     const products = await getHostedProductsByIds(candidates.filter(isHostedIndexId));
     if (products === 'storage') return null;
     const included = includeProduct ? await Promise.all(products.map(includeProduct)) : null;

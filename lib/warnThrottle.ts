@@ -16,7 +16,11 @@ export type ThrottledWarnEvent =
   | 'x402.dualrail.accepts_failed'
   // チップのリンクの handle= の照会 (lib/tipHandleCard.ts)。/tip のページは回数の制限が無く、KV の障害の間は表示の数だけ出る。
   | 'tip.handle_card.unavailable'
-  | 'tip.handle_card.invalidate_failed';
+  | 'tip.handle_card.invalidate_failed'
+  // /store の掲載一覧の KV の読み取り (lib/x402/storeIndex.ts・lib/x402/hostedStore/products.ts)。一覧の更新は 60 秒ごとの
+  // 共有キャッシュの裏側で走るが、/store と /api/store/listings は巡回も受け、KV の障害の間は表示の数だけ出る。
+  | 'store.index.list_failed'
+  | 'store.products.mget_failed';
 
 export const WARN_THROTTLE_INTERVAL_MS = 60_000;
 

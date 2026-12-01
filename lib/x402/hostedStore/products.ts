@@ -9,6 +9,7 @@ import { isAddress } from 'viem';
 import { licenseSellerAllowed, licenseVisible } from '@/lib/license/config';
 import { createLicenseProduct } from '@/lib/license/product';
 import { kvEval, kvGet, kvLrange, kvMget } from '@/lib/kv';
+import { warnThrottled } from '@/lib/warnThrottle';
 import {
   MAX_HOSTED_PER_OWNER,
   hostedContentKey,
@@ -202,11 +203,19 @@ export async function getHostedProductsByIds(
   const validIds = ids.filter(isHostedId);
   if (validIds.length === 0) return [];
   const values = await kvMget(validIds.map(hostedProductKey));
-  if (
-    !values.ok ||
-    !Array.isArray(values.value) ||
-    values.value.length !== validIds.length
-  ) {
+  // 失敗の理由を残す (理由は lib/x402/storeIndex.ts の listStoreIndexIds と同じ: 一覧の裏側の更新の失敗は理由の無い
+  // console.error にしか残らない・巡回の数だけ Sentry の event にしないよう warnThrottled)。
+  if (!values.ok) {
+    warnThrottled('store.products.mget_failed', {
+      count: validIds.length,
+      reason: values.reason,
+      ...(values.status !== undefined ? { status: values.status } : {}),
+      ...(values.detail ? { detail: values.detail.slice(0, 120) } : {}),
+    });
+    return 'storage';
+  }
+  if (!Array.isArray(values.value) || values.value.length !== validIds.length) {
+    warnThrottled('store.products.mget_failed', { count: validIds.length, reason: 'bad_shape' });
     return 'storage';
   }
   const out: HostedProduct[] = [];
