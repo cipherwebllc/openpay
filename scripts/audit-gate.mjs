@@ -138,24 +138,12 @@ const ALLOWED_ADVISORIES = {
       'GHSA-qr28-fpjm-wq7f にタブのフリーズを超える exploit 経路 (RCE 等) の報告',
     ],
   },
-  'GHSA-3g3m-2fjr-6pw4': {
-    pkg: 'glob',
-    summary: 'glob: AbortSignal cancellation bypass allows post-timeout filesystem traversal (>=9.0.0 <=14.0.1)',
-    chain: '@sentry/nextjs → @sentry/bundler-plugins → glob@13.0.6',
-    reason:
-      '到達性はビルド時のみ: app/api・lib・hooks・components・packages・scripts に glob の import はゼロで、動くのは Sentry の bundler plugin が next build でソースマップを集めるときだけ。入力は OpenPay 自身のビルド成果物で、外部入力は届かない。修正版 14.0.2 は @sentry/bundler-plugins の依存範囲の外で、@sentry/nextjs の更新を待つ。',
-    docRef: 'docs/DEPLOY_CHECKLIST.md §7.16',
-    reviewTriggers: [
-      '@sentry/bundler-plugins が glob>=14.0.2 へ移った版を出す → 更新して allowlist 削除',
-      'サーバーの処理で glob を使う変更 (その PR で即再評価)',
-    ],
-  },
   'GHSA-qxr8-q827-836c': {
     pkg: 'glob',
     summary: 'glob: ignore patterns lack the braceExpandMax limit applied to pattern (>=13.0.5 <=14.0.5)',
-    chain: '@sentry/nextjs → @sentry/bundler-plugins → glob@13.0.6',
+    chain: '@sentry/nextjs → @sentry/bundler-plugins → glob@13.0.7',
     reason:
-      '到達性はビルド時のみ (§7.16 の GHSA-3g3m と同じ経路): app/api・lib・hooks・components・packages・scripts に glob の import はゼロで、glob に ignore を渡すのは Sentry の bundler plugin が next build でアップロードするソースマップを集めるときだけ。ignore のパターンは Sentry の既定値と OpenPay の設定 (next.config.mjs は sourcemaps.ignore を持たない) で、外部入力は届かない。修正版 14.0.6 以降は @sentry/bundler-plugins の依存範囲 (10 系の最新 10.78.0 と 11.10.0 まで ^13.0.6) の外。override は minimatch 10→11・path-scurry 2→3 も変え、Sentry 10 の宣言範囲を越えるので見送り、@sentry/nextjs の更新を待つ。',
+      '到達性はビルド時のみ: app/api・lib・hooks・components・packages・scripts に glob の import はゼロで、glob に ignore を渡すのは Sentry の bundler plugin が next build でアップロードするソースマップを集めるときだけ。ignore のパターンは Sentry の既定値と OpenPay の設定 (next.config.mjs は sourcemaps.ignore を持たない) で、外部入力は届かない。修正版 14.0.6 以降は 13 系に無く (13 系の最新 13.0.7 も影響範囲の内)、@sentry/bundler-plugins の依存範囲 (10 系の最新 10.78.0 と 11.10.0 まで ^13.0.6) の外。override は minimatch 10→11・path-scurry 2→3 も変え、Sentry 10 の宣言範囲を越えるので見送り、@sentry/nextjs の更新を待つ。',
     docRef: 'docs/DEPLOY_CHECKLIST.md §7.19',
     reviewTriggers: [
       '10 系で glob>=14.0.6 を取れる版が出る、または @sentry/nextjs 11.11.0 以降 (bundler-plugins が glob ^14.0.3) へ移る → lockfile を更新し、audit で qxr8 が消えたら allowlist 削除',
@@ -232,21 +220,6 @@ const ALLOWED_ADVISORIES = {
       'zod 3 を使う依存が zod>=4.6.6 へ移った版を出す → 更新して allowlist を見直す',
       'app/api やサーバーの処理で外部入力の検証に zod を使う変更 (即再評価)',
       'zod 3.x の通常の parse で同種のメモリ枯渇が起きる具体的な報告',
-    ],
-  },
-  'GHSA-fc5q-39xc-vjpf': {
-    pkg: 'picomatch',
-    summary:
-      'picomatch: ReDoS through single-branch repeated extglobs such as +(*) / +(*a) (<=4.0.7・修正版なし・CVE-2026-112366)',
-    chain:
-      '@sentry/nextjs → @rollup/plugin-commonjs@28.0.1・@rollup/pluginutils@5.3.0 → picomatch@4.0.4 / next-intl@4.11.0 → @parcel/watcher@2.5.6 → picomatch@4.0.4 / wagmi → @wagmi/connectors → … → @walletconnect/keyvaluestorage@1.1.1 → unstorage@1.17.5 → anymatch@3.1.3 → picomatch@2.3.2 (devDependencies: tailwindcss → chokidar・micromatch・tinyglobby / lint-staged / vite・vitest → picomatch)',
-    reason:
-      '到達性は開発とビルドの道具だけで、パターンは OpenPay と依存の固定値 (2026-11-18 確認): 起きるのは +(*) のような 1 つだけの枝を繰り返す extglob をパターンとして picomatch が処理し、細工した文字列と照合したときだけ。app/api・lib・hooks・components・packages・scripts に picomatch / micromatch / anymatch / tinyglobby / chokidar / @parcel/watcher / unstorage の import はゼロで、本番の flag の next build の出力 (.next/server・.next/static・source map) にも picomatch・anymatch と extglob の処理は入っていない。Next 本体が同梱する picomatch (audit の対象外) を使う /_next/image の照合も、OpenPay の next.config は images のパターンを持たないので呼ばれない。@rollup/plugin-commonjs は Sentry の webpack loader が build 時に使うだけ、@parcel/watcher は next-intl の extract (experimental・開発時の監視) だけで OpenPay は使っていない、unstorage が anymatch を読むのは drivers/fs だけで WalletConnect の keyvaluestorage は idb-keyval (ブラウザ)・fs-lite (Node) の driver を使う。dev 依存のパターン (tailwind の content・vitest の include・lint-staged) は OpenPay 自身の設定で extglob を含まない。最悪でも手元か CI の build・テストが止まるだけで、本番と利用者には届かない。修正版が無く (npm の最新 4.0.7 が影響範囲の内)、npm audit の fixAvailable は @sentry/nextjs 8.38.0 (10 系からの戻し) / wagmi 3.7.11 (3 系への移行) の semver major で使えない → picomatch の修正版を待つ accepted risk (この追加は PR の merge で user が承認)。',
-    docRef: 'docs/DEPLOY_CHECKLIST.md §7.18',
-    reviewTriggers: [
-      'picomatch の修正版 (4.0.8 以降・2.x の修正版) が出る → 依存の範囲の内なら lockfile を更新し、検出されなくなったら allowlist 削除',
-      '上流 (@sentry/nextjs・next-intl・unstorage・tailwindcss・vite・vitest) が修正版を取る版を出す、または wagmi 3 系へ移る → 更新して allowlist を見直す',
-      'サーバーやブラウザの処理で外部入力の glob パターンを picomatch / micromatch / anymatch に渡す変更、next-intl の extract の導入、next.config に images.remotePatterns / localPatterns を足す変更 (その PR で即再評価)',
     ],
   },
 };

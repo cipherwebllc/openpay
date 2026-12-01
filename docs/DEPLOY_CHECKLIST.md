@@ -730,7 +730,12 @@ porto@0.2.35 → zod 4 (範囲 ^4.1.5) は 4.3.6 → 4.6.7 へ lockfile 更新�
 [GHSA-4qv8-2p9j-2685](https://github.com/advisories/GHSA-4qv8-2p9j-2685) (EventSource のメモリ)。出品者の URL を取りに行く `fetchSsrfSafe` (lib/x402/moderation.ts) は npm の undici を使うので、この更新で直る。
 Node 本体の fetch (同梱の undici) は Node の更新を待つ (§ 本番の Node の確認は post-deploy-verify)。
 
-### 7.16 MODERATE: `glob` (GHSA-3g3m-2fjr-6pw4)・`minimatch` (GHSA-g3hv-75wg-m249)・同時に follow-redirects を更新 (2026-10-31)
+### 7.16 MODERATE: `glob` (GHSA-3g3m-2fjr-6pw4)・`minimatch` (GHSA-g3hv-75wg-m249)・同時に follow-redirects を更新 (2026-10-31・glob は 2026-12-01 に解消)
+
+**2026-12-01 glob (GHSA-3g3m) は解消**: advisory が 2026-11-30 に更新され、13 系では 13.0.7 が patched になった (影響範囲は >=9.0.0 <13.0.7 と 14.0.0〜14.0.1)。
+lockfile の glob を 13.0.6 → 13.0.7 に上げた (@sentry/bundler-plugins の範囲 ^13.0.6 の内・依存と install script は 13.0.6 と同じ・コードの差分は
+AbortSignal で止めたときに走査を続けず `return` する修正だけ・lockfile の integrity と tarball の sha512 が一致) = `npm audit` で no longer detected。
+`scripts/audit-gate.mjs` の allowlist から GHSA-3g3m を削除済。minimatch (GHSA-g3hv) の受け入れは続く。以下の glob の記述は歴史的記録。
 
 **Root advisory**:
 - [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4): AbortSignal で止めたあとも glob がファイルをたどり続ける (glob >=9.0.0 <=14.0.1・修正は 14.0.2)
@@ -796,7 +801,10 @@ eslint・eslint-plugin-*・@eslint/* → minimatch@3.1.5
 - npm は `@lhci/cli@0.16.1` (0.x の major) で大半が消えるとしている → Lighthouse の job が通ることを確かめる別の PR で `tools/lighthouse` を上げる (上げたら、この一覧を採り直す)
 - `.lighthouserc.json` に外のサイトの URL を足す・Lighthouse の job に秘密の値を足す変更 (**その PR で即再評価**)
 
-### 7.18 HIGH: `picomatch` (GHSA-fc5q-39xc-vjpf)・修正版なし (2026-11-18)
+### 7.18 ✅ RESOLVED: `picomatch` (GHSA-fc5q-39xc-vjpf)・advisory の取り下げ
+
+**2026-12-01 解消**: GitHub が advisory を 2026-11-18 (15:38 UTC) に取り下げた (withdrawn)。picomatch の版は変えていないが、
+`npm audit` で no longer detected (audit-gate が stale と表示していた)。`scripts/audit-gate.mjs` の allowlist からも削除済。以下は歴史的記録。
 
 **Root advisory**:
 - [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf) (CVE-2026-112366): `+(*)` や `+(*a)` のような「枝が 1 つだけの繰り返しの extglob」を
@@ -861,9 +869,9 @@ lint-staged@16.4.0 → picomatch@4.0.4、vite@7.3.7・vitest@5.0.3 → picomatch
 **override を見送る理由**: Sentry の配下だけ glob@14.0.6 に固定すればこの advisory は消えるが、Sentry 10 の宣言範囲 (^13.0.6) を越え、
 glob の依存も minimatch 10 → 11・path-scurry 2 → 3 に変わる。外部入力が届かない今、ソースマップの処理に検証していない組み合わせを入れない
 
-**Propagation chain** (§7.16 の GHSA-3g3m と同じ):
+**Propagation chain** (§7.16 の GHSA-3g3m と同じ。2026-12-01 に glob を 13.0.7 へ上げたあとも、この advisory は残る):
 ```
-@sentry/nextjs@10.76.2 → @sentry/bundler-plugins@10.76.2 → glob@13.0.6
+@sentry/nextjs@10.76.2 → @sentry/bundler-plugins@10.76.2 → glob@13.0.7
 ```
 
 **Reachability for OpenPay**: ビルド時のみ —
@@ -907,13 +915,13 @@ allowlist 追加 / 削除は本 §7 の update と必ず同期させること (=
 | GHSA-528h-pc64-c93x | stream-json | MODERATE | §7.13 |
 | GHSA-hqr4-qq8f-hg3x | stream-json | MODERATE | §7.13 |
 | GHSA-mjw6-4jj6-33hc | stream-json | MODERATE | §7.13 |
-| GHSA-3g3m-2fjr-6pw4 | glob | MODERATE | §7.16 |
+| GHSA-mrhx-c7xc-m3w5 | zod | HIGH | §7.15 |
 | GHSA-qxr8-q827-836c | glob | MODERATE | §7.19 |
 | GHSA-g3hv-75wg-m249 | minimatch | MODERATE | §7.16 |
-| GHSA-fc5q-39xc-vjpf | picomatch | HIGH | §7.18 |
 
 (§7.1 js-cookie / §7.4 ws〔GHSA-58qx〕/ §7.5 ws〔GHSA-96hv〕/ §7.6 otel core〔GHSA-8988〕/
-§7.8 sharp〔GHSA-f88m〕は upstream fix 済で allowlist から削除済 = 上表は現行の実体。)
+§7.8 sharp〔GHSA-f88m〕/ §7.16 glob〔GHSA-3g3m・2026-12-01〕は upstream fix 済、§7.18 picomatch〔GHSA-fc5q・2026-12-01〕は
+advisory の取り下げで、allowlist から削除済 = 上表は現行の実体。§7.15 zod〔GHSA-mrhx〕は allowlist にあったが上表から漏れていたので 2026-12-01 に足した。)
 
 (2026-05-22 から moderate も gate 対象に昇格、warning-only count threshold は廃止)
 
