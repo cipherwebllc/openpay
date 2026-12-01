@@ -2,13 +2,12 @@ import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { NextIntlClientProvider, hasLocale } from 'next-intl';
 import { setRequestLocale, getTranslations } from 'next-intl/server';
-import { Analytics } from '@vercel/analytics/next';
-import { SpeedInsights } from '@vercel/speed-insights/next';
 import { LOCALES } from '@/i18n';
 import { clientMessagesFor } from '@/i18n/clientMessages';
 import { SHARED_CLIENT_NAMESPACES } from '@/i18n/clientNamespaces';
 import { AlphaNotice } from '@/components/AlphaNotice';
 import { SiteFooter } from '@/components/SiteFooter';
+import { VercelInsights } from '@/components/VercelInsights';
 import { Providers } from '../providers';
 import '../globals.css';
 
@@ -77,8 +76,7 @@ export default async function LocaleLayout({
           <Providers>{children}</Providers>
           <SiteFooter />
         </NextIntlClientProvider>
-        <Analytics />
-        <SpeedInsights />
+        <VercelInsights />
       </body>
     </html>
   );
