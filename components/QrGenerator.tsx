@@ -815,8 +815,6 @@ export function QrGenerator() {
     pay: merchantPay(settings.token, settings.chain),
     rail: storeQrShown ? 'store' : isStandard ? 'standard' : 'gasless',
     paidSignal: billConfirmed !== null ? 'bill' : incomingStatus === 'received' ? 'balance' : null,
-    // お店の端末の送信で入金を確認した会計 (再読み込み前の会計の復元 = previous は数えない)。
-    storeSaleId: sdState.phase === 'received' && !sdState.previous ? sdState.mark.handoffId : null,
   });
   // QR を薄くする: この QR の受け渡しが署名を待っている (受付時間が十分残る) とき以外 (署名を受け取った後・受付時間の
   // 終わり・出し直しの途中 = 次のお客様に読ませない)。

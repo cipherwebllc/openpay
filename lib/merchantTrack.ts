@@ -17,8 +17,12 @@ export type MerchantSurface = 'qr' | 'register';
 export type MerchantPay = `${TokenSymbol}_${ChainSlug}`;
 /** QR の決済の方式: ガスレス・通常決済・お店がガス代を肩代わりして送る。 */
 export type MerchantRail = 'gasless' | 'standard' | 'store';
-/** 入金をどう確かめたか: 会計の印 (bill)・受取先の残高の変化 (balance)・お店の端末の送信の完了 (store)。 */
-export type MerchantPaidSignal = 'bill' | 'balance' | 'store';
+/**
+ * 入金をどう知ったか: 会計の印で入金を確認した (bill)・受取先の残高が期待額ほど増えたのを検知した (balance。別の入金でも
+ * 起きうるので「確認」ではなく「検知」)。お店がガス代を肩代わりして送る会計の入金は数えない (端末の状態は作成画面全体の
+ * もので、会計を始めた画面・通貨と結びつけて数えられないため。お店負担の QR を出したことは qr_shown の rail で数える)。
+ */
+export type MerchantPaidSignal = 'bill' | 'balance';
 
 type MerchantEvents = {
   create_tab: { tab: CreateTab };
@@ -28,10 +32,22 @@ type MerchantEvents = {
   paid_first: { surface: MerchantSurface };
 };
 
+// イベントごとに送ってよい名前。呼び出し側が余分な項目 (自由入力など) を持つ object を渡しても、ここに無い名前は送らない
+// (型は余分な名前を持つ変数を通してしまう)。
+const ALLOWED_KEYS: { [K in keyof MerchantEvents]: readonly (keyof MerchantEvents[K])[] } = {
+  create_tab: ['tab'],
+  qr_shown: ['surface', 'pay', 'rail'],
+  qr_first: ['surface'],
+  paid_seen: ['surface', 'signal', 'pay'],
+  paid_first: ['surface'],
+};
+
 export function trackMerchant<K extends keyof MerchantEvents>(name: K, data: MerchantEvents[K]): void {
   try {
     // 掟 13: 計測の失敗を QR の表示・タブの切り替えへ波及させない隔離。
-    track(name, data);
+    const sent: Record<string, string> = {};
+    for (const key of ALLOWED_KEYS[name]) sent[key as string] = String(data[key]);
+    track(name, sent);
   } catch {
     // 付帯処理の失敗で本来の操作を止めない。
   }
@@ -41,13 +57,15 @@ export function merchantPay(token: TokenSymbol, chain: ChainSlug): MerchantPay {
   return `${token}_${chain}`;
 }
 
-// この端末で初めて QR を出した・初めて入金を確かめたかの印。端末の中だけに置き、送らない (送るのは
+// このブラウザで初めて QR を出した・初めて入金を知ったかの印。ブラウザの中だけに置き、送らない (送るのは
 // qr_first・paid_first というイベントの名前だけ)。lib/storage.ts の safeGet/safeSet は失敗をエラー監視へ送るので使わない
 // (プライベートブラウズ等で QR を出すたびに警告が出る)。
 const FIRST_KEY = 'openpay:analytics-first:v1';
 
 /**
- * この端末で初めてなら印を残して true。印を読めない・書けないときは false (毎回「初めて」と数えないため)。
+ * このブラウザで初めてなら印を残して true。印を読めない・書けないときは false (毎回「初めて」と数えないため)。
+ * 限界: 同じブラウザの 2 つのタブがほぼ同時に読み書きすると、両方が初めてと数える・片方の印が消えることがある
+ * (統計の目安なので鍵は掛けない)。別のブラウザ・サイトのデータを消した後は、また初めてになる。
  */
 export function markFirst(kind: 'qr' | 'paid'): boolean {
   try {

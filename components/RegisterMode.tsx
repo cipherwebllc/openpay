@@ -643,15 +643,13 @@ function RegisterModeContent({
   });
   const sdState = device.state;
   // 店舗側の計測: QR の画面が出た・出ている QR で入金を確かめた (読むだけで表示と決済を変えない・hooks/useMerchantQrTracking.ts)。
-  // レジには受取先の残高の見張りが無いので、入金の確かめは会計の印とお店の端末の送信の完了だけ。
+  // レジには受取先の残高の見張りが無いので、入金は会計の印で確認したときだけ。
   useMerchantQrTracking({
     surface: 'register',
     visible: qrModalOpen && !!checkoutUrl,
     pay: merchantPay(settings.token, settings.chain),
     rail: storeQrActive ? 'store' : settings.payMode,
     paidSignal: billConfirmed !== null ? 'bill' : null,
-    // お店の端末の送信で入金を確認した会計 (再読み込み前の会計の復元 = previous は数えない)。
-    storeSaleId: sdState.phase === 'received' && !sdState.previous ? sdState.mark.handoffId : null,
   });
   // お店の端末で送る状態の表示 (使える / 使えない理由 / 送っている・結果待ち)。
   const sdStatusShown = storeDeviceForSale || sdSaleBlocked !== null || (sdState.phase !== 'idle' && !qrModalOpen);

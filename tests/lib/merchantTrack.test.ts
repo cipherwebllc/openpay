@@ -1,5 +1,5 @@
 // 店舗側の利用状況の計測 (lib/merchantTrack.ts・hooks/useMerchantQrTracking.ts)。
-// 送る名前と値・1 回の表示につき 1 回・端末で初めての印・失敗を画面へ波及させないこと・公表文 (3-3) を固定する。
+// 送る名前と値・1 回の表示につき 1 回・このブラウザで初めての印・失敗を画面へ波及させないこと・公表文 (3-3) を固定する。
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -33,7 +33,6 @@ const base: HookProps = {
   pay: 'jpyc_polygon',
   rail: 'gasless',
   paidSignal: null,
-  storeSaleId: null,
 };
 const names = () => h.track.mock.calls.map(([name]) => name);
 
@@ -52,6 +51,18 @@ describe('trackMerchant', () => {
     expect(() => trackMerchant('create_tab', { tab: 'register' })).not.toThrow();
   });
 
+  it('イベントごとに決めた名前だけを送る (余分な項目を持つ object を渡しても送らない)', async () => {
+    const { trackMerchant } = await load();
+    const withExtra = { tab: 'qr' as const, memo: '自由入力', address: '0x1111111111111111111111111111111111111111' };
+    trackMerchant('create_tab', withExtra);
+    const shown = { surface: 'qr' as const, pay: 'jpyc_polygon' as const, rail: 'gasless' as const, amount: '1200' };
+    trackMerchant('qr_shown', shown);
+    expect(h.track.mock.calls).toEqual([
+      ['create_tab', { tab: 'qr' }],
+      ['qr_shown', { surface: 'qr', pay: 'jpyc_polygon', rail: 'gasless' }],
+    ]);
+  });
+
   it('merchantPay はトークンとチェーンを _ でつなぐ', async () => {
     const { merchantPay } = await load();
     expect(merchantPay('jpyc', 'polygon')).toBe('jpyc_polygon');
@@ -60,7 +71,7 @@ describe('trackMerchant', () => {
 });
 
 describe('markFirst', () => {
-  it('種類ごとに、その端末で最初の 1 回だけ true', async () => {
+  it('種類ごとに、このブラウザで最初の 1 回だけ true', async () => {
     const { markFirst } = await load();
     expect(markFirst('qr')).toBe(true);
     expect(markFirst('qr')).toBe(false);
@@ -92,7 +103,7 @@ describe('markFirst', () => {
 });
 
 describe('useMerchantQrTracking', () => {
-  it('QR の画面が出た瞬間に qr_shown を 1 回、端末で初めてなら qr_first', async () => {
+  it('QR の画面が出た瞬間に qr_shown を 1 回、このブラウザで初めてなら qr_first', async () => {
     const { useMerchantQrTracking } = await load();
     const { rerender } = renderHook((props: HookProps) => useMerchantQrTracking(props), { initialProps: base });
     expect(h.track).not.toHaveBeenCalled();
@@ -117,7 +128,7 @@ describe('useMerchantQrTracking', () => {
     expect(names()).toEqual(['qr_shown', 'qr_first', 'paid_seen', 'paid_first']);
   });
 
-  it('出ている QR で入金を確かめたら、その表示につき paid_seen を 1 回 (閉じている間は送らない)', async () => {
+  it('出ている QR で入金を確認・検知したら、その表示につき paid_seen を 1 回 (閉じている間は送らない)', async () => {
     const { useMerchantQrTracking } = await load();
     const { rerender } = renderHook((props: HookProps) => useMerchantQrTracking(props), { initialProps: base });
     rerender({ ...base, visible: false, paidSignal: 'balance' });
@@ -135,23 +146,13 @@ describe('useMerchantQrTracking', () => {
     expect(names().slice(4)).toEqual(['qr_shown', 'paid_seen']);
   });
 
-  it('お店の端末の送信での入金の確認は会計ごとに 1 回 (閉じていても・描き直しても二度数えない)', async () => {
+  it('お店がガス代を肩代わりして送る QR は qr_shown の rail で数え、その入金は数えない (paidSignal を持たない)', async () => {
     const { useMerchantQrTracking } = await load();
-    const first = renderHook((props: HookProps) => useMerchantQrTracking(props), {
-      initialProps: { ...base, surface: 'register', rail: 'store', storeSaleId: 'handoff-1' },
-    });
+    renderHook(() => useMerchantQrTracking({ ...base, surface: 'register', rail: 'store', visible: true }));
     expect(h.track.mock.calls).toEqual([
-      ['paid_seen', { surface: 'register', signal: 'store', pay: 'jpyc_polygon' }],
-      ['paid_first', { surface: 'register' }],
+      ['qr_shown', { surface: 'register', pay: 'jpyc_polygon', rail: 'store' }],
+      ['qr_first', { surface: 'register' }],
     ]);
-    first.rerender({ ...base, surface: 'register', storeSaleId: 'handoff-1' });
-    first.unmount();
-    // タブを切り替えて描き直しても、同じ会計は数えない。
-    renderHook(() => useMerchantQrTracking({ ...base, surface: 'qr', storeSaleId: 'handoff-1' }));
-    expect(names()).toEqual(['paid_seen', 'paid_first']);
-    const next = renderHook((props: HookProps) => useMerchantQrTracking(props), { initialProps: base });
-    next.rerender({ ...base, storeSaleId: 'handoff-2' });
-    expect(names()).toEqual(['paid_seen', 'paid_first', 'paid_seen']);
   });
 
   it('送るのが失敗しても描画を止めない', async () => {
@@ -159,7 +160,7 @@ describe('useMerchantQrTracking', () => {
     h.track.mockImplementation(() => {
       throw new Error('blocked');
     });
-    expect(() => renderHook(() => useMerchantQrTracking({ ...base, visible: true, paidSignal: 'bill', storeSaleId: 'x' }))).not.toThrow();
+    expect(() => renderHook(() => useMerchantQrTracking({ ...base, visible: true, paidSignal: 'bill' }))).not.toThrow();
   });
 });
 
@@ -178,14 +179,14 @@ describe('プライバシーポリシーの公表', () => {
     [
       'ja',
       ja.Privacy,
-      '機能の利用状況 (AI エージェントのページ (/agent) での操作の種類と選んだ項目、作成画面のタブの選択、QR を表示したことと入金を確かめたこと (受け取るトークンとチェーン・決済の方式・確かめ方を含みます) と、それがその端末で初めてかどうか。ウォレットアドレス・金額・取引ハッシュは含めません)',
-      'その端末で QR の表示と入金の確認が初めてかどうかの印を保存します (印そのものは送信しません)',
+      '機能の利用状況 (AI エージェントのページ (/agent) での操作の種類・選んだ項目・表示言語、作成画面のタブの選択、決済QR・レジで QR を表示したこと、入金を確認したことまたは受取先の残高の増加を検知したこと (QR を出した画面・受け取るトークンとチェーン・決済の方式・知った方法を含みます) と、それがこのブラウザで初めてかどうか。ウォレットアドレス・金額・取引ハッシュは含めません)',
+      'このブラウザで QR の表示と入金の確認 (受取先の残高の増加の検知を含みます) が初めてかどうかの印を保存します (印そのものは送信しません)',
     ],
     [
       'en',
       en.Privacy,
-      'feature usage (the kind of action and the option chosen on the AI agent page (/agent), the tab chosen on the create page, that a QR code was shown and that a payment was confirmed (including the token and chain, the payment method and how it was confirmed), and whether that was the first time on that device; wallet addresses, amounts and transaction hashes are not included)',
-      'a marker of whether a QR code has been shown and a payment confirmed on that device before (the marker itself is not transmitted)',
+      'feature usage (on the AI agent page (/agent), the kind of action, the option chosen and the display language; the tab chosen on the create page; that a QR code was shown on the payment QR or register screen, and that a payment was confirmed or an increase in the recipient\'s balance was detected (including which screen, the token and chain, the payment method and how it was detected); and whether that was the first time in that browser. Wallet addresses, amounts and transaction hashes are not included)',
+      'a marker of whether a QR code has been shown, and a payment confirmed (including a detected increase in the recipient\'s balance), in that browser before (the marker itself is not transmitted)',
     ],
   ])('%s: 3-3 の Vercel の行に機能の利用状況、1. に端末の印を書く', (_locale, privacy, usage, marker) => {
     const vercelLine = privacy.sectionExternal.body.split('\n').find((line) => line.includes('Vercel Inc. (Vercel Web Analytics'));
