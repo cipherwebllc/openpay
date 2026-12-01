@@ -370,6 +370,11 @@ export function QrAmountSection({
           tone="neutral"
           groupDigits
         />
+        {/* お店の画面だけ (RecoverFeeNotice はお客様の支払い画面と共有なので、0 円にする道はここで添える)。
+            手数料の開示が出るとき (JPYC のガスレス = 回収・金額指定) に限る。 */}
+        {recoverBillAmount !== null && (
+          <p className="mt-2 text-xs leading-relaxed text-slate-600">{t('gaslessFeeHint')}</p>
+        )}
       </div>
     </section>
   );

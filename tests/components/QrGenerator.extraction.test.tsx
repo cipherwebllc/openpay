@@ -439,9 +439,9 @@ const DOM_BASELINE: Record<string, string> = {
   'standard/modal-eip681':
     'shape=2/4/3/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=b16b41bd7789 accounting=884b0b638d67 left2=f0506b8ca563 preview=4b4a106c5654 modal=74caf4504fed bar=75d49299c4ea full=a5a6037e34b6',
   'recover/closed':
-    'shape=2/3/2/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=6441a1cb78e4 accounting=8656ad2b7e72 preview=2cc76e1c1637 bar=26fa70486c48 full=379f05b97d04',
+    'shape=2/3/2/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=e4f449a150c9 accounting=8656ad2b7e72 preview=2cc76e1c1637 bar=26fa70486c48 full=c0a4e792c6d8',
   'recover/advanced':
-    'shape=2/4/2/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=6441a1cb78e4 accounting=8656ad2b7e72 preview=2cc76e1c1637 sheet=8371a07dec1e bar=26fa70486c48 full=e1bdb470c007',
+    'shape=2/4/2/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=e4f449a150c9 accounting=8656ad2b7e72 preview=2cc76e1c1637 sheet=8371a07dec1e bar=26fa70486c48 full=f6f6ba7540b9',
   'free/closed':
     'shape=2/3/2/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=9aad4167f65b accounting=b3e4e84c744e preview=2cc76e1c1637 bar=26fa70486c48 full=775a47c9b69a',
   'free/advanced':
