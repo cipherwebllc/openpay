@@ -17,6 +17,18 @@
       "schedule": "20 * * * *"
     }
   ],
+  "regions": ["hnd1"],
+  "functions": {
+    "app/api/paid/hello/route.ts": { "regions": ["iad1"] },
+    "app/api/paid/hosted/**/route.ts": { "regions": ["iad1"] },
+    "app/api/paid/usdc/**/route.ts": { "regions": ["iad1"] },
+    "app/api/x402/relay/**/route.ts": { "regions": ["iad1"] },
+    "app/api/facilitator/resources/**/route.ts": { "regions": ["iad1"] },
+    "app/api/jpyc/activity/preview/route.ts": { "regions": ["iad1"] },
+    "app/api/openapi.json/route.ts": { "regions": ["iad1"] },
+    "app/openapi.json/route.ts": { "regions": ["iad1"] },
+    "app/api/cron/reverify/route.ts": { "regions": ["iad1"] }
+  },
   "ignoreCommand": "if [ \"$VERCEL_ENV\" = \"production\" ]; then exit 1; else exit 0; fi",
   "routes": [
     {
