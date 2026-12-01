@@ -64,6 +64,8 @@ export type FakeRedisStore = {
   readonly zsets: Map<string, Map<string, number>>;
   /** set (SADD/SISMEMBER/SMEMBERS)。 */
   readonly sets: Map<string, Set<string>>;
+  /** 走らせた Redis コマンドの名前 (大文字・順番どおり)。Upstash は Lua の中の redis.call も 1 件ずつ数えるので、コマンド数の確認に使う。 */
+  readonly commandLog: string[];
   /** hash field -> value。 */
   readonly hashes: Map<string, Map<string, string>>;
   setPttl(key: string, ttlMs: number): void;
@@ -113,6 +115,7 @@ export function createFakeRedisStore(nowMs = 0): FakeRedisStore {
     zsets,
     sets,
     hashes,
+    commandLog: [],
     setPttl: (key: string, ttlMs: number) => {
       store.purgeExpired();
       if (exists(key)) expiry.set(key, clock + ttlMs);
@@ -223,6 +226,7 @@ export function dispatchRedisCommand(
 ): RedisReply {
   store.purgeExpired();
   const cmd = command.toUpperCase();
+  store.commandLog.push(cmd);
   const args = rawArgs.map(argToString);
   const key = args[0];
 

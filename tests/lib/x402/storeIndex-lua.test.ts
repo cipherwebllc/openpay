@@ -71,6 +71,31 @@ describe('store public window: actual index Lua and product reader', () => {
     expect(await listStoreIndexIds()).toEqual([id(1)]);
   });
 
+  it('1 ページの走査は ZREVRANGE と SMEMBERS の 2 コマンドだけ (id ごとに SISMEMBER を呼ばない・Upstash は Lua の中も数える)', async () => {
+    for (let n = 1; n <= 73; n++) seed(n, n);
+    h.store!.sets.set(STORE_BLOCKLIST_KEY, new Set([id(5), id(40)]));
+    h.store!.commandLog.length = 0;
+    const ids = await listStoreIndexIds();
+    expect(h.store!.commandLog).toEqual(['ZREVRANGE', 'SMEMBERS']);
+    expect(ids).toHaveLength(71);
+    expect(ids).not.toContain(id(5));
+    expect(ids).not.toContain(id(40));
+    // 新着順 (score の大きい順) のまま。
+    expect(ids!.slice(0, 3)).toEqual([id(73), id(72), id(71)]);
+  });
+
+  it('索引が空なら除外の set を読まない (ZREVRANGE だけ)', async () => {
+    h.store!.sets.set(STORE_BLOCKLIST_KEY, new Set([id(1)]));
+    h.store!.commandLog.length = 0;
+    expect(await listStoreIndexIds()).toEqual([]);
+    expect(h.store!.commandLog).toEqual(['ZREVRANGE']);
+  });
+
+  it('除外の set が無くても (key が無い) 全部を残す', async () => {
+    for (let n = 1; n <= 3; n++) seed(n, n);
+    expect(await listStoreIndexIds()).toEqual([id(3), id(2), id(1)]);
+  });
+
   it('pages past an entire blocklisted window', async () => {
     seed(1, 1);
     const blocked = new Set<string>();
