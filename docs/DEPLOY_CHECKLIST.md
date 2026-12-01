@@ -889,6 +889,68 @@ glob の依存も minimatch 10 → 11・path-scurry 2 → 3 に変わる。外�
   `npm audit` で qxr8 が消えたら allowlist から外す
 - サーバーの処理で glob を使う変更、next.config に `sourcemaps.ignore` を足す変更 (**その PR で即再評価**)
 
+### 7.20 ✅ RESOLVED: `ws` (GHSA-37g9-w4hg-h9qr)・override で修正版へ (2026-12-02)
+
+**Root advisory**: [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)
+— "ws: Memory exhaustion DoS via unbounded automatic pong responses" (ws >=7.0.0 <7.5.14・>=8.0.0 <8.23.0)。
+相手が ping を送り続けると、ws が自動で返す pong が溜まってメモリを使い切る
+
+**入っていた版**: 7.5.13 (@walletconnect/jsonrpc-ws-connection・jayson)・8.21.0 (viem が exact pin・packages/x402-mcp も同じ)・
+8.21.1 (@reown/appkit・@walletconnect/utils・engine.io-client・rpc-websockets・@ethersproject/providers・@solana ほか)。
+viem の最新 2.58.8 も ws 8.21.0 の exact pin のままで、上流の更新では消えない
+
+**対応**: `package.json` の overrides を `ws@>=7.0.0 <7.5.14` → `7.5.14`・`ws@>=8.0.0 <8.23.0` → `8.23.0` にした
+(§7.4 の `ws@>=8.0.0 <8.20.1` → `^8.21.0` を置き換え)。packages/x402-mcp にも同じ 8 系の override を足した (npm に公開する
+パッケージの overrides は使う側には効かない = この lockfile と audit のため)。Lighthouse CI の道具の lockfile (`tools/lighthouse`・
+§7.17。本体の override は届かない) にも同じ 2 つの override を足した (lighthouse の `ws ^7.0.0` → 7.5.14・puppeteer-core の
+`ws ^8.18.0` → 8.23.0)。修正版は exact で指定する: 8.23.1 は公開から 5 日 (2026-11-27) で、公開から日が浅い版を入れない
+(8.23.0 と 7.5.14 は 2026-11-12 公開)。7.5.14 は各依存の宣言範囲の内。8.23.0 は viem の exact pin (8.21.0) と engine.io-client の
+`~8.21.0` を越える (だから override が要る) が、8 系の minor の更新で、使っている API に壊れる変更は見当たらない
+(8.23.0 は `maxPendingAutoPongs` のオプションを足した)
+
+**Reachability for OpenPay** (更新前): 本番のアプリでサーバーが ws を使う経路は無い (app/api・lib・packages の src・scripts に ws の
+import と viem の webSocket transport はゼロ・2026-12-02 grep)。ブラウザでは isows が組み込みの WebSocket を使い、ws は読まれない。
+到達性は低いが、修正版を取れるので受け入れずに上げた
+
+**npm の override では置き換わらない同梱の ws** (この advisory の範囲の内だが、本番の経路の外): Next.js 15.5.29 が同梱する ws 8.2.3
+(`next dev` のホットリロードのサーバーだけで使う・`next start` と Vercel の本番では動かない)、Playwright 1.59.1 が同梱する ws 8.17.1
+(e2e の中だけ)。どちらも手元か CI の開発用で、npm の依存の木に出ないので `npm audit` にも出ない。Next / Playwright の更新で入れ替わる
+
+**Reassess triggers**:
+- viem などが ws>=8.23.0 を指定する版を出す → overrides を外せるか確かめる (外しても `npm audit` に出ないこと・`tools/lighthouse` も)
+- ws の次の advisory → 同じく範囲の内の修正版があれば override を上げる
+
+### 7.21 MODERATE: `minimatch` (GHSA-c859-jr93-m5j4)・修正版は依存の範囲の外 (2026-12-02)
+
+**Root advisory**: [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4)
+— "minimatch: minimatch.escape() output matches more or less than the literal input" (>=7.4.0 <=11.0.7)。
+`escape()` で「文字どおりに一致させる」つもりで作ったパターンが、ほかのパスにも一致する (または一致しない)。
+`escape()` に外部の文字列を渡し、その結果で許可や除外を決めていることが条件
+
+**修正版の有無** (2026-12-02 確認): 修正は 11.0.8 以降 (npm の `latest` は 11.0.10)。10 系に修正版は無い。
+glob 13 系 (Sentry 10 の bundler plugin が使う) と @typescript-eslint/typescript-estree は minimatch ^10.2.2 で、11 系は範囲の外。
+glob が minimatch ^11 に移ったのは 14 系から (§7.19 と同じく Sentry 10 の宣言範囲 ^13.0.6 の外)
+
+**Propagation chain** (§7.16 の GHSA-g3hv と同じ):
+```
+@sentry/nextjs@10.76.2 → @sentry/bundler-plugins → glob@13.0.7 → minimatch@10.2.6
+(devDependencies: @typescript-eslint/typescript-estree → minimatch@10.2.5・eslint 配下の minimatch@3.1.5 は範囲の外)
+```
+
+**Reachability for OpenPay**: 開発とビルド時のみ —
+- app/api・lib・hooks・components・packages の src・scripts に minimatch と glob の import はゼロ (2026-12-02 grep)
+- @sentry/bundler-plugins は glob と minimatch の `escape()` を呼ばない (2026-12-02 grep)。動くのは next build のソースマップの収集と eslint の中で、
+  パターンは OpenPay 自身の設定と各道具の固定値。外部の文字列が `escape()` に届く経路が無い
+- 最悪の場合でも、ビルドのソースマップの収集や lint の対象のファイルの選び方がずれるだけで、本番のサーバーと利用者の端末、資金と秘密の値には届かない
+  → @sentry/nextjs と @typescript-eslint の更新を待つ accepted risk (2026-12-02・PR の merge で user が承認)
+
+**Reassess triggers**:
+- 本番の gate (`npm audit --omit=dev`) に出るのは Sentry の経路だけ。@sentry/bundler-plugins が glob 14 以降 (minimatch ^11) を取れる →
+  更新して、`npm audit --omit=dev` から消えたら allowlist から外す (§7.16 の GHSA-g3hv・§7.19 の glob と同じ時期に外れる見込み)
+- dev 側 (@typescript-eslint/typescript-estree) は gate の外 (§7.11)。8.73.0 以降は minimatch ^11.0.1 なので、@typescript-eslint を
+  同じ major の中で上げれば修正版 (11.0.8 以降) を取れる (lint の道具の更新として別に行う)
+- サーバーの処理で minimatch / glob を使う変更、外部の文字列を `escape()` に渡す変更 (**その PR で即再評価**)
+
 ### 7.7 CI gate: allowlist 方式 (`scripts/audit-gate.mjs`)
 
 `.github/workflows/ci.yml` の audit step は `node scripts/audit-gate.mjs` を呼ぶ。
@@ -920,10 +982,11 @@ allowlist 追加 / 削除は本 §7 の update と必ず同期させること (=
 | GHSA-mrhx-c7xc-m3w5 | zod | HIGH | §7.15 |
 | GHSA-qxr8-q827-836c | glob | MODERATE | §7.19 |
 | GHSA-g3hv-75wg-m249 | minimatch | MODERATE | §7.16 |
+| GHSA-c859-jr93-m5j4 | minimatch | MODERATE | §7.21 |
 
 (§7.1 js-cookie / §7.4 ws〔GHSA-58qx〕/ §7.5 ws〔GHSA-96hv〕/ §7.6 otel core〔GHSA-8988〕/
 §7.8 sharp〔GHSA-f88m〕/ §7.16 glob〔GHSA-3g3m・2026-12-01〕は upstream fix 済、§7.18 picomatch〔GHSA-fc5q・2026-12-01〕は
-advisory の取り下げで、allowlist から削除済 = 上表は現行の実体。§7.15 zod〔GHSA-mrhx〕は allowlist にあったが上表から漏れていたので 2026-12-01 に足した。)
+advisory の取り下げで、allowlist から削除済 = 上表は現行の実体。§7.20 ws〔GHSA-37g9・2026-12-02〕は allowlist に入れずに override で修正版へ上げた。§7.15 zod〔GHSA-mrhx〕は allowlist にあったが上表から漏れていたので 2026-12-01 に足した。)
 
 (2026-05-22 から moderate も gate 対象に昇格、warning-only count threshold は廃止)
 
