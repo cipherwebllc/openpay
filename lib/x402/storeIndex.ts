@@ -62,13 +62,24 @@ export async function touchStoreIndex(id: string, updatedAtMs: number): Promise<
   }
 }
 
+// 運営の除外は SMEMBERS で 1 回だけ読み、Lua の中で落とす。Upstash は Lua の中の redis.call も 1 件ずつ数えるので、
+// id ごとに SISMEMBER を呼ぶと 1 ページで id の数だけコマンドが増える (2026-12-02 実測: 掲載の索引 73 件 = 一覧の
+// キャッシュの更新 1 回で SISMEMBER 73・1 日 約 2,200 コマンド)。除外の set は運営が手で SADD する少数で、まとめて読んでも
+// 応答は小さい。id が無いページでは読まない。結果 (走査した数と、除外を落とした id の並び) は前と同じ。
 const LIST_INDEX = `
 local offset = tonumber(ARGV[2])
 local ids = redis.call('ZREVRANGE', KEYS[1], offset, offset + tonumber(ARGV[1]) - 1)
 local out = {}
-for i = 1, #ids do
-  if redis.call('SISMEMBER', KEYS[2], ids[i]) == 0 then
-    out[#out + 1] = ids[i]
+if #ids > 0 then
+  local blocked = {}
+  local members = redis.call('SMEMBERS', KEYS[2])
+  for i = 1, #members do
+    blocked[members[i]] = true
+  end
+  for i = 1, #ids do
+    if not blocked[ids[i]] then
+      out[#out + 1] = ids[i]
+    end
   end
 end
 return {#ids, out}

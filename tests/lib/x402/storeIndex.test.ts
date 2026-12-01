@@ -59,7 +59,7 @@ describe('storeIndex', () => {
     await expect(m.touchStoreIndex(ID, 2)).resolves.toBeUndefined();
   });
 
-  it('listStoreIndexIds: ZREVRANGE + ブロックリスト SISMEMBER を Lua 内で適用し、不正 id を落とす', async () => {
+  it('listStoreIndexIds: ZREVRANGE + ブロックリスト (SMEMBERS を 1 回) を Lua 内で適用し、不正 id を落とす', async () => {
     const m = await mod();
     kvMocks.evalImpl = async () => ({
       ok: true,
@@ -69,7 +69,9 @@ describe('storeIndex', () => {
     expect(ids).toEqual([ID, `h_${'b'.repeat(32)}`]);
     const call = kvMocks.evalCalls[0];
     expect(call.script).toContain('ZREVRANGE');
-    expect(call.script).toContain('SISMEMBER');
+    // 除外は SMEMBERS 1 回で読む (id ごとの SISMEMBER はコマンド数が id の数だけ増える・2026-12-02)。
+    expect(call.script).toContain('SMEMBERS');
+    expect(call.script).not.toContain('SISMEMBER');
     expect(call.keys).toEqual([m.STORE_INDEX_KEY, m.STORE_BLOCKLIST_KEY]);
     expect(call.args).toEqual(['200', '0']);
   });
