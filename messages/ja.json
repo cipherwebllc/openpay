@@ -77,7 +77,7 @@
     "featuresGaslessTitle": "ガス代なしでも払える",
     "featuresGaslessBody": "JPYC / USDC の残高だけで支払い。条件は<pricing>料金ページ</pricing>へ。",
     "featuresMultichainTitle": "マルチチェーン対応",
-    "featuresMultichainBody": "JPYC は 4、USDC は 7 チェーン。別チェーンの USDC からも支払えます（Arc はガスレス非対応）。",
+    "featuresMultichainBody": "JPYC は 4、USDC は 7 チェーン。別チェーンの USDC からも支払えます（Arc はガス代も USDC で払うため、別のトークンは不要）。",
     "featuresNoncustodyTitle": "ノンカストディ設計",
     "featuresNoncustodyBody": "売上は OpenPay を経由せず直接ウォレットへ。引き出し承認も不要。",
     "howItWorksTitle": "使い方",

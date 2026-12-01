@@ -77,7 +77,7 @@
     "featuresGaslessTitle": "Pay without gas",
     "featuresGaslessBody": "Pay with JPYC / USDC alone. See <pricing>Pricing</pricing> for conditions.",
     "featuresMultichainTitle": "Multi-chain",
-    "featuresMultichainBody": "JPYC on 4 chains, USDC on 7. Pay from USDC on other chains too (Arc has no gasless mode).",
+    "featuresMultichainBody": "JPYC on 4 chains, USDC on 7. Pay from USDC on other chains too (on Arc, gas is also paid in USDC, so no other token is needed).",
     "featuresNoncustodyTitle": "Non-custodial by design",
     "featuresNoncustodyBody": "Sales bypass OpenPay and go to your wallet. No withdrawal approval.",
     "howItWorksTitle": "How it works",
