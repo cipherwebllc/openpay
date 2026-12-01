@@ -208,7 +208,11 @@ export const LEGAL_ENTITY = {
   //   共有キャッシュ s-maxage=30 + stale-while-revalidate=60 に合わせる)。保管期間 4. に 3-2 を指す 1 文。承認の後、コードに合わせて 2 文を直した
   //   (3-2「同じ @handle について直近に外したときのもの」= 外し直すと記録を上書きする・4.「3-2 のとおり保持する記録」= 運営の操作のサーバーログは
   //   4. の 90 日) — この 2 文は 2026-11-30 に user が再承認 (「2 か所 OK」)。第 9 項のとおり掲示した時点で効力を生じるので、merge と本番反映は 12/1 に。
-  privacyEffectiveDate: '2026-12-01',
+  // 2026-12-02 改定案 (Privacy のみ・Terms は据置): 3-3 の Vercel (Web Analytics・Speed Insights) の行に「URL のクエリと「#」以降を除きます」。
+  //   どちらの script もページの URL をクエリと # 以降ごと送っていた (/pay・/checkout のクエリの受け取り先・金額・メモ・商品名、/agent の #proof=)。
+  //   送る前に落とす beforeSend (lib/analyticsUrl.ts・components/VercelInsights.tsx) と同じ PR。第 9 項のとおり掲示した時点で効力を生じるので、
+  //   施行日は掲示 (merge・本番反映) の日で確定する (仮置き = 12/2。掲示が後の日になったら定数とテストを直す)。
+  privacyEffectiveDate: '2026-12-02',
   // 2026-10-07 改定: レジの通常決済の利用料の廃止 (Terms と同日)。
   // 2026-10-08 改定: 「お店がガス代を肩代わりして送る」の新設 (Terms と同日)。
   // 2026-10-11 改定: JPYC のチップのガス相当額の行き先・AI エージェントが x402 で支払うモバイル注文の利用料 (Terms と同日)。

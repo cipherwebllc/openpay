@@ -55,7 +55,7 @@ const CSP_RULES: readonly Rule[] = [
 
 // CSP の本文に無い送信先の名前 (同一オリジン経由の解析と、env で決まる送信先)。
 const EXTRA_NAMES: readonly string[] = [
-  'Vercel Web Analytics', // app/[locale]/layout.tsx の <Analytics />
+  'Vercel Web Analytics', // components/VercelInsights.tsx の <Analytics /> (app/[locale]/layout.tsx が置く)
   'Speed Insights', // 同 <SpeedInsights />
   'Functional Software, Inc.', // NEXT_PUBLIC_SENTRY_DSN (Sentry)
 ];

@@ -171,7 +171,12 @@ const nextConfig = {
         headers: [
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           // Element-level no-referrer overrides this default; no attributes change.
-          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          // strict-origin (2026-12-02): same-origin requests also carry only the origin. /pay and /checkout put the
+          // recipient, amount, memo and item name in the query, and the default (strict-origin-when-cross-origin) sent
+          // that full URL as the Referer of same-origin requests (e.g. Vercel Analytics /_vercel/insights). Cross-origin
+          // requests are unchanged (origin only). Set per site, not per page: a client-side navigation keeps the policy
+          // of the first document. No server code reads Referer (lib/telemetryRedaction.ts only scrubs it).
+          { key: 'Referrer-Policy', value: 'strict-origin' },
           // /scan → hooks/useQrScanner.ts needs camera access from our own origin.
           { key: 'Permissions-Policy', value: 'camera=(self), microphone=(), geolocation=(), display-capture=()' },
           // HSTS is owned by Vercel (default max-age=63072000), possibly overridden
