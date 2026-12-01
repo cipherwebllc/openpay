@@ -37,6 +37,7 @@ const ALLOWED_ADVISORIES = {
   // 解決済 advisory (upstream fix で no longer detected):
   // - GHSA-qjx8-664m-686j (js-cookie) — @segment/analytics-next が js-cookie>=3.0.6 採用 (2026-05 頃)
   // - GHSA-58qx-3vcg-4xpx (ws) — viem が ws>=8.20.1 に bump
+  // - GHSA-37g9-w4hg-h9qr (ws) — package.json の overrides で 7.5.14 / 8.23.0 へ (2026-12-02・§7.20)
 // - GHSA-8988-4f7v-96qf (@opentelemetry/core) — @sentry/nextjs 10.53.2+ が otel core>=2.8.0 を採用 (2026-07-22 npm update で解消)
   // 過去の受容理由は git log scripts/audit-gate.mjs で参照可。
   'GHSA-qx2v-qp2m-jg93': {
@@ -161,6 +162,19 @@ const ALLOWED_ADVISORIES = {
     reviewTriggers: [
       '@typescript-eslint・@sentry/bundler-plugins が minimatch>=11.0.1 へ移った版を出す → 更新して allowlist 削除',
       'サーバーの処理で外部入力のパターンを minimatch に渡す変更 (その PR で即再評価)',
+    ],
+  },
+  'GHSA-c859-jr93-m5j4': {
+    pkg: 'minimatch',
+    summary: 'minimatch: minimatch.escape() output matches more or less than the literal input (>=7.4.0 <=11.0.7)',
+    chain:
+      '@sentry/nextjs → @sentry/bundler-plugins → glob@13.0.7 → minimatch@10.2.6 (devDependencies: @typescript-eslint/typescript-estree → minimatch@10.2.5)',
+    reason:
+      '到達性は開発とビルド時のみ: app/api・lib・hooks・components・packages の src・scripts に minimatch と glob の import はゼロで、@sentry/bundler-plugins は escape() を呼ばない (2026-12-02 grep)。動くのは next build のソースマップの収集と eslint の中で、パターンは OpenPay 自身の設定と各道具の固定値 = 外部の文字列が escape() に届かない。修正版 11.0.8 以降は glob 13 系と @typescript-eslint の範囲 (^10.2.2) の外で、glob が minimatch ^11 に移るのは Sentry 10 の範囲の外の 14 系から (§7.19 と同じ)。',
+    docRef: 'docs/DEPLOY_CHECKLIST.md §7.21',
+    reviewTriggers: [
+      '@sentry/bundler-plugins (glob 14 以降) と @typescript-eslint が minimatch>=11.0.8 を取れる → 更新して allowlist 削除',
+      'サーバーの処理で minimatch / glob を使う変更・外部の文字列を escape() に渡す変更 (その PR で即再評価)',
     ],
   },
   'GHSA-528h-pc64-c93x': {
