@@ -91,9 +91,11 @@ describe('VercelInsights', () => {
     for (const dir of ['app', 'components', 'lib', 'hooks']) walk(join(root, dir));
     // 取り出しが壊れて 0 件で素通りしないように。
     expect(files.length).toBeGreaterThan(100);
-    const importers = files
-      .filter((file) => /from '@vercel\/(analytics\/(next|react)|speed-insights(\/(next|react))?)'/.test(readFileSync(file, 'utf8')))
-      .map((file) => relative(root, file));
+    // 部品 (Analytics・SpeedInsights) の import と、beforeSend を自前で渡せる初期化 (inject・injectSpeedInsights) の import。
+    // track (lib/agentTrack.ts・lib/merchantTrack.ts) は送る URL を変えないので対象にしない。
+    const initializer =
+      /from '@vercel\/(analytics\/(next|react)|speed-insights(\/(next|react))?)'|import\s*\{[^}]*\b(inject|injectSpeedInsights)\b[^}]*\}\s*from '@vercel\//;
+    const importers = files.filter((file) => initializer.test(readFileSync(file, 'utf8'))).map((file) => relative(root, file));
     expect(importers).toEqual(['components/VercelInsights.tsx']);
   });
 });

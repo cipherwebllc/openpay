@@ -105,7 +105,8 @@ describe('next.config.mjs headers() — baseline and enforced CSP (C17)', () => 
   it('sets nosniff and the default referrer policy', async () => {
     const headers = await baselineHeaders();
     expect(headers.get('X-Content-Type-Options')).toBe('nosniff');
-    expect(headers.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
+    // 同じサイト宛ての Referer にもクエリ (/pay の受け取り先・金額など) を載せない (2026-12-02)。
+    expect(headers.get('Referrer-Policy')).toBe('strict-origin');
   });
 
   it('preserves no-referrer on sensitive delivery routes after all matching header rules', async () => {
@@ -114,7 +115,7 @@ describe('next.config.mjs headers() — baseline and enforced CSP (C17)', () => 
     }
     for (const path of ['/', '/ja/pay', '/en/tip/0xabc', '/api/store/delivery-other', '/_next/static/chunk.js']) {
       const headers = await headersForPath(path);
-      expect(headers.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
+      expect(headers.get('Referrer-Policy')).toBe('strict-origin');
       expect(headers.get('X-Content-Type-Options')).toBe('nosniff');
       expect(headers.has('Content-Security-Policy-Report-Only')).toBe(false);
       expect(headers.get('Content-Security-Policy')).toMatch(

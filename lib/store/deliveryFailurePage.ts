@@ -255,7 +255,7 @@ function renderPage(locale: Locale, copy: PageCopy, back: { href: string; label:
     `<meta http-equiv="Content-Security-Policy" content="${escapeHtml(DELIVERY_FAILURE_PAGE_CSP)}">\n` +
     // 戻るリンクを押したときに、この route の URL (購入者のリンクは intentSalt を含むことがある) を Referer に載せない。
     // 出品者の route は next.config.mjs の no-referrer の rule (/api/store/delivery/ だけ) の外で、応答の header は
-    // 全体の既定 (strict-origin-when-cross-origin) で届く (`next start` の実測) ので、ページの側で止める。
+    // 全体の既定 (strict-origin・2026-12-01 までは strict-origin-when-cross-origin) で届く (`next start` の実測) ので、ページの側で止める。
     '<meta name="referrer" content="no-referrer">\n' +
     '<meta name="robots" content="noindex">\n' +
     '<meta name="viewport" content="width=device-width, initial-scale=1">\n' +

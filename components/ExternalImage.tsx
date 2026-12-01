@@ -6,7 +6,7 @@
 // (undefined = その属性を出さない)。onError は必須 (壊れ画像 icon を出さない方針を型で強制)。
 // 呼び出し側の方針 (B-R7・D8 で一律化):
 //   - referrerPolicy="no-referrer": 全呼び出し。第三者の画像ホストへ OpenPay の origin も Referer として
-//     渡さない (サイト全体の Referrer-Policy は strict-origin-when-cross-origin = origin だけは送る)。
+//     渡さない (サイト全体の Referrer-Policy は strict-origin = origin だけは送る)。
 //   - decoding="async": 全呼び出し。第三者画像の decode で描画を待たせない。
 //   - loading="lazy": 初回表示で画面外になり得るもの (一覧・grid・編集画面の入力欄横・リンク行)。
 //     ページ最上部のヒーロー (プロフ/店舗のカバー・アバター)・購入パネル最上部の大画像・常時見える
