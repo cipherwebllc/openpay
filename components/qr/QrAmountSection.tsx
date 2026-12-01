@@ -16,6 +16,7 @@ import { flushSync } from 'react-dom';
 import { useTranslations } from 'next-intl';
 import { RecoverFeeNotice } from '../RecoverFeeNotice';
 import { buildRecoverFeeDisplay } from '@/lib/recoverFeeDisplay';
+import { ORDER_LINK_GASLESS_MAX_JPYC } from '@/lib/orderLink';
 import { QuickAmountEditor } from './QuickAmountEditor';
 import { ConvertPanel } from './ConvertPanel';
 import { DiscountField } from '../DiscountField';
@@ -97,9 +98,15 @@ export function QrAmountSection({
 }) {
   const t = useTranslations('QrGenerator');
   // 手数料の開示 (RecoverFeeNotice) と同じ計算で、ガスレスで受け付けられる額かを見る (0 円にする道の 1 行に使う)。
+  // 受け付けられる = 手数料より大きく (tooSmall でない)、relay の 1 回の上限 (既定 5 万 JPYC の固定コピー・
+  // lib/orderLink.ts。お客様が払う額 = 請求額) 以下。超える額では relay が断るので「ガス代なしで払えます」が偽になる。
   const recoverFee =
     recoverBillAmount !== null ? buildRecoverFeeDisplay(recoverBillAmount, deployment.chainId, recoverGasMode) : null;
-  const showGaslessFeeHint = recoverFee !== null && !recoverFee.tooSmall;
+  const showGaslessFeeHint =
+    recoverFee !== null &&
+    !recoverFee.tooSmall &&
+    recoverBillAmount !== null &&
+    recoverBillAmount <= ORDER_LINK_GASLESS_MAX_JPYC * 10n ** BigInt(deployment.decimals);
   const amountInputRef = useRef<HTMLInputElement>(null);
   // 開いたら金額欄に focus を置く (すぐ金額を打てるように)。HTML の autofocus 属性は使わない: server の HTML に
   // 出ると focus を移すのはブラウザで、WebKit は描画が遅いと後から移し、そのとき別の要素にある focus (設定ボタンや

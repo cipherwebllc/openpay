@@ -196,6 +196,21 @@ describe('QrGenerator recover fee disclosure', () => {
     expect(screen.getByText(/お客様はガス代なしで払えます。利用料を 0 円にするなら/)).toBeInTheDocument();
   });
 
+  it('relay の 1 回の上限ちょうど (5 万 JPYC) では出し、超える額では出さない (relay が断る)', async () => {
+    vi.mocked(jpycForwarderFor).mockReturnValue(MOCK_FORWARDER);
+    vi.mocked(recoverFeeBps).mockReturnValue(100);
+    vi.mocked(recoverFeeValue).mockReturnValue(500n * 10n ** 18n);
+    const user = userEvent.setup();
+    render(<QrGenerator />);
+    await openStep2(user);
+    await user.type(screen.getByPlaceholderText(/0x/i), VALID_RECEIVER);
+    await fillAmount(user, '50000');
+    expect(screen.getByText(/お客様はガス代なしで払えます/)).toBeInTheDocument();
+    await fillAmount(user, '50001');
+    expect(screen.getByText(/決済手数料:/)).toBeInTheDocument();
+    expect(screen.queryByText(/お客様はガス代なしで払えます/)).toBeNull();
+  });
+
   it('手数料以下の額 (受け付けられない) では 1 行を出さない (「ガス代なしで払えます」が偽になる)', async () => {
     vi.mocked(jpycForwarderFor).mockReturnValue(MOCK_FORWARDER);
     vi.mocked(recoverFeeBps).mockReturnValue(100);

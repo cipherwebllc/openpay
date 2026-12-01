@@ -45,6 +45,7 @@ export const ORDER_LINK_STORE_NAME_MAX = CHECKOUT_STORE_NAME_MAX;
 // RELAY_MAX_JPYC はサーバーだけの値でこの画面は読まないので、env で上限を下げてもこの値は追随しない
 // (下げる運用は想定しない・下げるならこの値も同時に直す・docs/ENV.md)。超えるリンクは /checkout で開けても relay が断る。
 // 「売上をほかのウォレットへ移す」の画面 (lib/salesMoveForm.ts) も、1 回の上限 (移す額 + 利用料) にこの定数を使う。
+// 決済QR の会計のカード (components/qr/QrAmountSection.tsx) も、手数料の下の「0 円にする道」の 1 行を出すか (受け付けられる額か) にこの定数を使う。
 export const ORDER_LINK_GASLESS_MAX_JPYC = 50_000n;
 // 通常決済の上限。手入力の桁の間違いを止めるための値で、Store の出品上限に揃えた。
 export const ORDER_LINK_STANDARD_MAX_JPYC = 1_000_000n;
