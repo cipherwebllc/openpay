@@ -55,13 +55,10 @@ function Section({ recoverBillAmount }: { recoverBillAmount: bigint | null }) {
   );
 }
 
+// 出る場合 (受け付けられる額) と、手数料以下の額で出ない場合は、実際の金額の入力から手数料の開示と一緒に
+// tests/components/QrGenerator.recover.test.tsx で確かめる (ここでは forwarder を設定しないので開示そのものが出ない)。
 describe('QrAmountSection: ガスレスの手数料の下の 1 行', () => {
-  it('JPYC のガスレスの手数料が出るとき、0 円にする道を添える', () => {
-    render(<Section recoverBillAmount={100n * 10n ** 18n} />, { wrapper: Providers });
-    expect(screen.getByText(ja.QrGenerator.gaslessFeeHint)).toBeInTheDocument();
-  });
-
-  it('ガスレスの手数料が無いとき (通常決済・USDC・お店負担・金額なし) は出さない', () => {
+  it('手数料の開示が無いとき (通常決済・USDC・金額なしなど = 回収の額が null) は出さない', () => {
     render(<Section recoverBillAmount={null} />, { wrapper: Providers });
     expect(screen.queryByText(ja.QrGenerator.gaslessFeeHint)).toBeNull();
   });

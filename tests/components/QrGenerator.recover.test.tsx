@@ -181,6 +181,33 @@ describe('QrGenerator recover fee disclosure', () => {
     expect(screen.getByText(/手数料は店舗負担/)).toBeInTheDocument();
     expect(screen.queryByText(/手数料はお客様負担/)).toBeNull();
   });
+
+  // 0 円にする道の 1 行 (2026-12-02 user 承認の文言)。手数料の開示が出て、その額をガスレスで受け付けられるときだけ。
+  it('ガスレスで受け付けられる額では、手数料の開示の下に 0 円にする道の 1 行を出す', async () => {
+    vi.mocked(jpycForwarderFor).mockReturnValue(MOCK_FORWARDER);
+    vi.mocked(recoverFeeBps).mockReturnValue(100);
+    vi.mocked(recoverFeeValue).mockReturnValue(10n * 10n ** 18n);
+    const user = userEvent.setup();
+    render(<QrGenerator />);
+    await openStep2(user);
+    await user.type(screen.getByPlaceholderText(/0x/i), VALID_RECEIVER);
+    await fillAmount(user, '1000');
+    expect(screen.getByText(/決済手数料:\s*10 JPYC（決済額の1%/)).toBeInTheDocument();
+    expect(screen.getByText(/お客様はガス代なしで払えます。利用料を 0 円にするなら/)).toBeInTheDocument();
+  });
+
+  it('手数料以下の額 (受け付けられない) では 1 行を出さない (「ガス代なしで払えます」が偽になる)', async () => {
+    vi.mocked(jpycForwarderFor).mockReturnValue(MOCK_FORWARDER);
+    vi.mocked(recoverFeeBps).mockReturnValue(100);
+    vi.mocked(recoverFeeValue).mockReturnValue(2n * 10n ** 18n); // 最低 2 JPYC = 請求額ちょうど
+    const user = userEvent.setup();
+    render(<QrGenerator />);
+    await openStep2(user);
+    await user.type(screen.getByPlaceholderText(/0x/i), VALID_RECEIVER);
+    await fillAmount(user, '2');
+    expect(screen.getByText(/この金額では受け付けられません|受け付けられません/)).toBeInTheDocument();
+    expect(screen.queryByText(/お客様はガス代なしで払えます/)).toBeNull();
+  });
 });
 
 // 確定モデル (2026-06-13): JPYC recover は per-QR の負担者トグルを撤去し merchant 固定。
