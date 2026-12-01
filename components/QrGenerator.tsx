@@ -23,6 +23,8 @@ import { ReceiverInlineSection } from './qr-generator/ReceiverInlineSection';
 import { ShopSettings } from './qr-generator/ShopSettings';
 import { ShopSummaryHeader } from './qr-generator/ShopSummaryHeader';
 import { rememberTokenPrefs, useQrSettings } from '@/hooks/useQrSettings';
+import { useMerchantQrTracking } from '@/hooks/useMerchantQrTracking';
+import { merchantPay } from '@/lib/merchantTrack';
 import { useResolveAddress } from '@/hooks/useResolveAddress';
 import { isLikelyName } from '@/lib/nameDetection';
 import { useDiscountInput } from '@/hooks/useDiscountInput';
@@ -806,6 +808,14 @@ export function QrGenerator() {
   // 回収でない QR (USDC 等) では何も出さない。
   const normalQrFeeShown = storeRequested && forceNormalQr && recoverBillAmount !== null;
   const sdState = device.state;
+  // 店舗側の計測: QR の画面が出た・出ている QR で入金を確かめた (読むだけで表示と決済を変えない・hooks/useMerchantQrTracking.ts)。
+  useMerchantQrTracking({
+    surface: 'qr',
+    visible: qrModalOpen && qrShowable,
+    pay: merchantPay(settings.token, settings.chain),
+    rail: storeQrShown ? 'store' : isStandard ? 'standard' : 'gasless',
+    paidSignal: billConfirmed !== null ? 'bill' : incomingStatus === 'received' ? 'balance' : null,
+  });
   // QR を薄くする: この QR の受け渡しが署名を待っている (受付時間が十分残る) とき以外 (署名を受け取った後・受付時間の
   // 終わり・出し直しの途中 = 次のお客様に読ませない)。
   const storeQrDimmed =

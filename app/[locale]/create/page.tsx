@@ -21,6 +21,7 @@ import type { Locale } from '@/i18n';
 import { getExchangeLink } from '@/lib/links';
 import { TOKEN_SYMBOLS, type TokenSymbol } from '@/lib/tokens';
 import { resolveCreateTab, type CreateTab as Tab } from '@/lib/createTab';
+import { trackMerchant } from '@/lib/merchantTrack';
 
 // タブ本体の遅延ロード (First Load JS 削減)。既定タブ 'qr' の QrGenerator だけは
 // 初回ペイントそのものなので静的 import のまま残す。他パネルは SSR 時点では
@@ -108,6 +109,8 @@ function CreatePageBody() {
     if (!storeDeviceBusy) setTabLocked(false);
   }, [storeDeviceBusy]);
   const showTab = (nextTab: Tab) => {
+    // 店舗側の計測: どのタブを使い始めたか (利用者が切り替えたときだけ・lib/merchantTrack.ts)。
+    if (nextTab !== tab) trackMerchant('create_tab', { tab: nextTab });
     setTabLocked(false);
     setTab(nextTab);
     if (nextTab !== 'profile') setPublishedHandle(null);
