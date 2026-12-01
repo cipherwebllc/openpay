@@ -4,6 +4,9 @@
 // アドレス (to)・金額 (amount)・メモ (memo)・商品名 (pname) などが、/agent の # 以降には一回限りの署名 (#proof=) が入るので、
 // 送る前にここで落とす (公表はプライバシーポリシー 3-3 の Vercel の行)。集計はパス (requestPath) と route で行うので、
 // クエリを落としても数は変わらない (utm_* もこのサイトでは使っていない)。
+// リファラ (document.referrer) は beforeSend を通らないが、Analytics の script が送るのは location.host を含まない
+// (= 別のサイトの) リファラだけで、/pay などクエリ付きの同じサイトのページから来たときは送らない。別のサイトから来たときは
+// next.config.mjs の Referrer-Policy (strict-origin-when-cross-origin) で、相手のサイトが渡すのはふつう origin だけ。
 
 /** URL からクエリと # 以降を落とした文字列。URL として読めないときは null (その event を送らない)。 */
 export function stripAnalyticsUrl(raw: string): string | null {
