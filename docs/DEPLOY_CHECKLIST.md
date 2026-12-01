@@ -847,6 +847,32 @@ lint-staged@16.4.0 → picomatch@4.0.4、vite@7.3.7・vitest@5.0.3 → picomatch
 - サーバーやブラウザの処理で外部入力の glob パターンを picomatch / micromatch / anymatch に渡す変更、next-intl の extract の導入、
   next.config に `images.remotePatterns` / `localPatterns` を足す変更 (extglob を書かない・**その PR で即再評価**)
 
+### 7.19 MODERATE: `glob` (GHSA-qxr8-q827-836c)・修正版は依存の範囲の外 (2026-12-01)
+
+**Root advisory**:
+- [GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c): glob の `ignore` のパターンに、`pattern` には掛かる
+  braceExpandMax (波かっこの展開の上限) が掛からず、細工した `ignore` のパターンで展開が膨らむ DoS (glob >=13.0.5 <=14.0.5)。
+  攻撃者が `ignore` のパターンを渡せることが条件
+
+**修正版の有無** (2026-12-01 確認): 修正は 14.0.6 以降 (npm の `v14-legacy` は 14.0.7・`latest` は 15.0.0)。13 系の最新 13.0.7 も影響範囲の内。
+@sentry/bundler-plugins は 10 系の最新 10.78.0 まで glob ^13.0.6 で、^14.0.3 に移ったのは 11 系 (@sentry/nextjs 11 は major の更新)
+
+**Propagation chain** (§7.16 の GHSA-3g3m と同じ):
+```
+@sentry/nextjs@10.76.2 → @sentry/bundler-plugins@10.76.2 → glob@13.0.6
+```
+
+**Reachability for OpenPay**: ビルド時のみ —
+- app/api・lib・hooks・components・packages・scripts に glob の import はゼロ (2026-12-01 grep)
+- 動くのは next build で Sentry の bundler plugin がソースマップを集めるときだけ。`ignore` のパターンは Sentry の既定値で、
+  OpenPay の next.config.mjs は `sourcemaps.ignore` を持たない。照合するのは OpenPay 自身のビルド成果物のパス
+- 最悪の場合は手元か CI の build が遅くなる・止まる (job の timeout で落ちる)。本番のサーバーと利用者の端末には届かず、資金と秘密の値にも届かない
+  → @sentry/nextjs の更新を待つ accepted risk (2026-12-01・PR の merge で user が承認)
+
+**Reassess triggers**:
+- @sentry/bundler-plugins が glob>=14.0.6 へ移った版を出す (@sentry/nextjs 11 系への移行を含む) → 更新して allowlist を見直す
+- サーバーの処理で glob を使う変更、next.config に `sourcemaps.ignore` を足す変更 (**その PR で即再評価**)
+
 ### 7.7 CI gate: allowlist 方式 (`scripts/audit-gate.mjs`)
 
 `.github/workflows/ci.yml` の audit step は `node scripts/audit-gate.mjs` を呼ぶ。
@@ -876,6 +902,7 @@ allowlist 追加 / 削除は本 §7 の update と必ず同期させること (=
 | GHSA-hqr4-qq8f-hg3x | stream-json | MODERATE | §7.13 |
 | GHSA-mjw6-4jj6-33hc | stream-json | MODERATE | §7.13 |
 | GHSA-3g3m-2fjr-6pw4 | glob | MODERATE | §7.16 |
+| GHSA-qxr8-q827-836c | glob | MODERATE | §7.19 |
 | GHSA-g3hv-75wg-m249 | minimatch | MODERATE | §7.16 |
 | GHSA-fc5q-39xc-vjpf | picomatch | HIGH | §7.18 |
 

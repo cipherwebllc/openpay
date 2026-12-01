@@ -150,6 +150,18 @@ const ALLOWED_ADVISORIES = {
       'サーバーの処理で glob を使う変更 (その PR で即再評価)',
     ],
   },
+  'GHSA-qxr8-q827-836c': {
+    pkg: 'glob',
+    summary: 'glob: ignore patterns lack the braceExpandMax limit applied to pattern (>=13.0.5 <=14.0.5)',
+    chain: '@sentry/nextjs → @sentry/bundler-plugins → glob@13.0.6',
+    reason:
+      '到達性はビルド時のみ (§7.16 の GHSA-3g3m と同じ経路): app/api・lib・hooks・components・packages・scripts に glob の import はゼロで、動くのは Sentry の bundler plugin が next build でソースマップを集めるときだけ。ignore のパターンは Sentry の既定値と OpenPay の設定 (next.config.mjs は sourcemaps.ignore を持たない) で、外部入力は届かない。修正版 14.0.6 以降は @sentry/bundler-plugins の依存範囲 (10.x の最新 10.78.0 まで ^13.0.6) の外で、@sentry/nextjs の更新を待つ。',
+    docRef: 'docs/DEPLOY_CHECKLIST.md §7.19',
+    reviewTriggers: [
+      '@sentry/bundler-plugins が glob>=14.0.6 へ移った版を出す (11 系は ^14.0.3) → 更新して allowlist 削除',
+      'サーバーの処理で glob を使う変更・next.config に sourcemaps.ignore を足す変更 (その PR で即再評価)',
+    ],
+  },
   'GHSA-g3hv-75wg-m249': {
     pkg: 'minimatch',
     summary: 'minimatch: potential denial of service via globparts amplification (<11.0.1)',
