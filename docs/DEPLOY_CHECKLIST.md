@@ -734,17 +734,19 @@ Node 本体の fetch (同梱の undici) は Node の更新を待つ (§ 本番�
 
 **2026-12-01 glob (GHSA-3g3m) は解消**: advisory が 2026-11-30 に更新され、13 系では 13.0.7 が patched になった (影響範囲は >=9.0.0 <13.0.7 と 14.0.0〜14.0.1)。
 lockfile の glob を 13.0.6 → 13.0.7 に上げた (@sentry/bundler-plugins の範囲 ^13.0.6 の内・依存と install script は 13.0.6 と同じ・コードの差分は
-AbortSignal で止めたときに走査を続けず `return` する修正だけ・lockfile の integrity と tarball の sha512 が一致) = `npm audit` で no longer detected。
+AbortSignal で止めたあとも走査が続く問題の修正だけ (走査の 4 か所を `return cb()` に・`onResume()` の早期 `return` を外す)・lockfile の integrity と tarball の sha512 が一致) = `npm audit` で no longer detected。
 `scripts/audit-gate.mjs` の allowlist から GHSA-3g3m を削除済。minimatch (GHSA-g3hv) の受け入れは続く。以下の glob の記述は歴史的記録。
+minimatch の影響範囲は >=7.0.0 <11.0.1 で、eslint 配下の minimatch@3.1.5 は範囲の外 (2026-12-01 に advisory と `npm audit` で確認)。
+残るのは Sentry → glob 配下の 10.2.6 (本番依存・gate の対象) と、@typescript-eslint/typescript-estree 配下の 10.2.5 (dev)。
 
 **Root advisory**:
 - [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4): AbortSignal で止めたあとも glob がファイルをたどり続ける (glob >=9.0.0 <=14.0.1・修正は 14.0.2)
-- [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249): 細工したパターンで minimatch の処理が膨らむ DoS (minimatch <11.0.1・修正は 11.0.1)
+- [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249): 細工したパターンで minimatch の処理が膨らむ DoS (minimatch >=7.0.0 <11.0.1・修正は 11.0.1)
 
 **Propagation chain**:
 ```
 @sentry/nextjs → @sentry/bundler-plugins → glob@13.0.6 → minimatch@10.2.6
-eslint・eslint-plugin-*・@eslint/* → minimatch@3.1.5
+eslint・eslint-plugin-*・@eslint/* → minimatch@3.1.5 (2026-12-01 訂正: GHSA-g3hv の範囲の外)
 @typescript-eslint/typescript-estree → minimatch@10.2.5
 ```
 

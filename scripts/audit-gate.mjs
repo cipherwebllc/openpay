@@ -152,14 +152,14 @@ const ALLOWED_ADVISORIES = {
   },
   'GHSA-g3hv-75wg-m249': {
     pkg: 'minimatch',
-    summary: 'minimatch: potential denial of service via globparts amplification (<11.0.1)',
+    summary: 'minimatch: potential denial of service via globparts amplification (>=7.0.0 <11.0.1)',
     chain:
-      'eslint・eslint-plugin-*・@eslint/* → minimatch@3.1.5 / @typescript-eslint/typescript-estree → minimatch@10.2.5 / @sentry/bundler-plugins → glob → minimatch@10.2.6',
+      '@sentry/nextjs → @sentry/bundler-plugins → glob → minimatch@10.2.6 (devDependencies: @typescript-eslint/typescript-estree → minimatch@10.2.5・eslint 配下の minimatch@3.1.5 は範囲の外)',
     reason:
       '到達性は開発とビルド時のみ: app/api・lib・hooks・components・packages・scripts に minimatch の import はゼロ。動くのは eslint と Sentry の bundler plugin の中で、パターンは OpenPay 自身の設定だけ。攻撃者のパターンが届く経路が無い。修正版 11.0.1 は各依存の範囲の外で、override すると eslint 周りの API が変わる。',
     docRef: 'docs/DEPLOY_CHECKLIST.md §7.16',
     reviewTriggers: [
-      'eslint・@typescript-eslint・@sentry/bundler-plugins が minimatch>=11.0.1 へ移った版を出す → 更新して allowlist 削除',
+      '@typescript-eslint・@sentry/bundler-plugins が minimatch>=11.0.1 へ移った版を出す → 更新して allowlist 削除',
       'サーバーの処理で外部入力のパターンを minimatch に渡す変更 (その PR で即再評価)',
     ],
   },
