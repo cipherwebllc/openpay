@@ -322,7 +322,7 @@ test.describe('landing / (LP)', () => {
     await expect(q1).toBeVisible();
     // closed 状態では answer は hidden。faqA1 の本文 (回答) に固有の一節で照合する
     // (質問文ではなく回答 body であることを担保)。
-    const a1Body = page.getByText(/JPYC または USDC の残高だけで支払いを完結/);
+    const a1Body = page.getByText(/JPYC か USDC の残高だけで支払いを完結/);
     await expect(a1Body).toBeHidden();
     // 展開
     await q1.click();

@@ -105,7 +105,11 @@ const BUDGETS_KB = {
   // 2026-09-03 Phase 6 (F2) で /create のタブを next/dynamic 化 → 546 → 387 kB。予算も追従。
   // 2026-10-10 F2: 実測 364 + 5。
   // 2026-11-11 F-10: 実測 348 + 5 (前は 369)。
-  '/[locale]/create': 353,
+  // 2026-12-02 353 → 354 (user 裁定)。決済QR の手数料の下に「0 円にする道」の 1 行を足した (components/qr/QrAmountSection.tsx の
+  //   表示の判定 = buildRecoverFeeDisplay の tooSmall と relay の上限 lib/gaslessRelayLimit.ts の比較・QrGenerator.gaslessFeeHint の文)。
+  //   main の CI の表で 353 ちょうどだったので 354 に繰り上がった。上限の定数は lib/orderLink.ts から依存の無いモジュールに移して、
+  //   注文リンクの生成を初回の JS に巻き込まない形にしてある (orderLink から読むと 357 だった)。
+  '/[locale]/create': 354,
   // 2026-09-09 npm audit fix のベンダー増分 (/pay のコメント参照): [handle] 482 / checkout 448 kB。
   // 2026-10-10 F2: 実測 [handle] 459 / checkout 431 に各 +5。
   // 2026-11-11 F-10: 実測 [handle] 442 / checkout 427 に各 +5 (前は 464 / 436)。

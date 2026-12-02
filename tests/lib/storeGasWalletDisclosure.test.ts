@@ -135,6 +135,7 @@ describe('「お店がガス代を肩代わりして送る」の開示 (DISCLOSE
   });
 
   it('LP (レジ・決済QR の料金カード・FAQ) は 0 円と 1 wei の行き先を書く (大きな 0% は出さない)', () => {
+    // FAQ はトップの唯一の 1 wei の開示 (料金のカードはガイドに出る)。2026-12-02 に短くしたときも残す (user 承認)。
     for (const body of [ja.Landing.supportFeeRegisterBody, ja.Landing.supportFeePayBody, ja.Landing.faqA1]) {
       for (const w of ['0 円', WEI, 'OpenPay へ', `JPYC・${CH_JA} のみ`]) expect(body).toContain(w);
     }
@@ -145,6 +146,16 @@ describe('「お店がガス代を肩代わりして送る」の開示 (DISCLOSE
     expect(ja.Landing.supportFeePayBody).not.toContain('レジ');
     expect(ja.Landing.supportFeePayBody).toContain(JA_EXCLUDED);
     expect(en.Landing.supportFeePayBody).toContain(EN_EXCLUDED);
+  });
+
+  it('FAQ の 1% は OpenPay がガス代を肩代わりする決済QR・レジ・注文リンクに限って書く (お店の端末の方式は 0 円・事前注文は別の料率)', () => {
+    expect(ja.Landing.faqA1).toContain('OpenPay がガス代を肩代わりする決済QR・レジ・注文リンクだと、お店の負担で決済額の 1%');
+    expect(en.Landing.faqA1).toContain('when OpenPay covers the gas (payment QR, register and order links), the store pays 1%');
+  });
+
+  it('FAQ の USDC の負担者の選択はガスレスに限って書く (Arc などの通常決済はお客様がガス代を払う)', () => {
+    expect(ja.Landing.faqA1).toContain('USDC のガスレスはガス代を USDC で払う方式で、お客様の上乗せかお店の負担かはお店が選べます');
+    expect(en.Landing.faqA1).toContain('With USDC gasless, the gas is paid in USDC, and the shop chooses');
   });
 
   it('画面 (決済モードの注記・お客様の支払い画面) も 1 wei の行き先を書く', () => {

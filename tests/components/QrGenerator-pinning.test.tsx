@@ -1745,19 +1745,19 @@ describe('QrGenerator の pin (生成物の完全一致は採り直さない・D
           ],
         },
         "recoverAmount": {
-          "all": "714b6f960aceb68483711cedadc8695416f825d61408e2dc32849af5d6323ca1",
+          "all": "aa4b9c6fbe9f79a5a8112938fc9acbc11845b1f49c76bc8352fca5da7c6a4570",
           "parts": [
             "div 77d610789dd9 ",
-            "div 29111e2fdc17 店名未設定0x8335…2913",
+            "div 5adbebc8ca65 店名未設定0x8335…2913",
             "aside 2cc76e1c1637 請求金額500 JPYCQRコー",
             "div 26fa70486c48 請求金額500 JPYCQRコー",
           ],
         },
         "recoverModal": {
-          "all": "4d64f24d29b4d6f96e54283d11c074273ff71d3aabb947071ed0b18f6e1c3c14",
+          "all": "85231e508a56466a5172d92ef7ec9189df646c613a1bb326277033e41ae1baa7",
           "parts": [
             "div 77d610789dd9 ",
-            "div 610ad47151c9 店名未設定0x8335…2913",
+            "div 4dfc18565b78 店名未設定0x8335…2913",
             "aside 2cc76e1c1637 請求金額500 JPYCQRコー",
             "div bf9cc527d1b8 決済用 QR コード閉じるOpe",
             "div 26fa70486c48 請求金額500 JPYCQRコー",
@@ -2143,10 +2143,10 @@ describe('QrGenerator の pin (生成物の完全一致は採り直さない・D
           ],
         },
         "storeNormalQr": {
-          "all": "198519523434c9b49c7f63e45fdf9fff1ef7dac72550bc9d59af2eb7ee2a0ce5",
+          "all": "e428237e1aa86d15a0e5deec78a3da91f79b1d3e1ee40d9f3a61afbe8515dec4",
           "parts": [
             "div 77d610789dd9 ",
-            "div 264feb600a37 店名未設定0x8335…2913",
+            "div b0fb6e77903d 店名未設定0x8335…2913",
             "aside 16d1e218b2b8 通常の QR を出す通常の QR",
             "div c8a3001926ec 決済用 QR コード閉じるOpe",
             "div 3cf4eb536ffb 請求金額800 JPYCQRコー",
