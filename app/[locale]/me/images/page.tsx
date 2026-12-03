@@ -32,7 +32,7 @@ export default async function MeImagesPage({
   const { locale } = await params;
   setRequestLocale(locale);
   return (
-    <AppShell>
+    <AppShell pageHasH1>
       <ImageLibrary />
     </AppShell>
   );

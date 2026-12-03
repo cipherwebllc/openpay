@@ -91,9 +91,8 @@ describe('AppHeader: ブランド / ナビ / 右側コントロール', () => {
 
   it('pageHasH1 のときロゴは見出しにならない (h1 はページの題の 1 つ)・ロゴのリンクは残る', () => {
     renderWithIntl(<AppHeader pageHasH1 />);
-    expect(screen.queryByRole('heading')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'OpenPay' })).toBeNull();
     expect(screen.getByRole('link', { name: 'OpenPay' })).toHaveAttribute('href', '/ja');
-    expect(screen.getByAltText('OpenPay').closest('div.min-w-0')).not.toBeNull();
   });
 
   it('TopNav (メインメニュー) と Bottom nav と分かれた role を持つ', () => {

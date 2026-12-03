@@ -522,18 +522,18 @@ test.describe('landing / (LP)', () => {
   test('ja: 文節の区切りを入れても、ヒーローの見出しと本文の文字は元の文のまま・en には区切りを入れない', async ({ page }) => {
     await page.goto('/ja');
     const hero = await page.evaluate(() => {
-      const h2 = [...document.querySelectorAll('main h2')].find((el) => el.textContent?.startsWith('お店の'));
-      const body = h2?.nextElementSibling;
+      const h1 = [...document.querySelectorAll('main h1')].find((el) => el.textContent?.startsWith('お店の'));
+      const body = h1?.nextElementSibling;
       const read = (el: Element | null | undefined) =>
         el ? { text: el.textContent, inner: (el as HTMLElement).innerText, wbr: el.querySelectorAll('.phrased > wbr').length } : null;
       const selection = getSelection()!;
-      if (h2) selection.selectAllChildren(h2);
+      if (h1) selection.selectAllChildren(h1);
       const selected = selection.toString();
       selection.removeAllRanges();
-      return { h2: read(h2), body: read(body), selected, phrased: document.querySelectorAll('main .phrased').length };
+      return { h1: read(h1), body: read(body), selected, phrased: document.querySelectorAll('main .phrased').length };
     });
     // 見出し: 区切りが入っていて (<wbr> 2 つ)、文字 (textContent・innerText・選んでコピーする文字) は元の文と同じ。
-    expect(hero.h2).toEqual({ text: 'お店のJPYC決済を、利用料0円から。', inner: 'お店のJPYC決済を、利用料0円から。', wbr: 2 });
+    expect(hero.h1).toEqual({ text: 'お店のJPYC決済を、利用料0円から。', inner: 'お店のJPYC決済を、利用料0円から。', wbr: 2 });
     expect(hero.selected).toBe('お店のJPYC決済を、利用料0円から。');
     const bodyText = 'お客様がガス代を払う通常決済なら、利用料は0円（モバイル注文を除く）。売上はその場で、あなたのウォレットへ届きます。';
     expect(hero.body).toEqual({ text: bodyText, inner: bodyText, wbr: 12 });
@@ -550,7 +550,7 @@ test.describe('landing / (LP)', () => {
     await page.goto('/ja');
     // 区切り (<wbr>) の入った見出しの文字。
     const phrasedHeadings = await page.evaluate(() =>
-      [...document.querySelectorAll('main h2, main h3')].filter((el) => el.querySelector('.phrased > wbr')).map((el) => el.textContent ?? ''),
+      [...document.querySelectorAll('main h1, main h2, main h3')].filter((el) => el.querySelector('.phrased > wbr')).map((el) => el.textContent ?? ''),
     );
     expect(phrasedHeadings.length).toBeGreaterThan(10);
     expect(phrasedHeadings).toEqual(

@@ -71,7 +71,7 @@ export default async function MePage({
   ] as const;
 
   return (
-    <AppShell>
+    <AppShell pageHasH1>
       <div className="mx-auto max-w-xl">
         <header className="flex items-center gap-3">
           <span className="grid h-11 w-11 place-items-center rounded-full bg-brand/10">
