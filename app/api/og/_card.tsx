@@ -34,6 +34,20 @@ export const OG_FONTS = [
 const iconBuf = readFileSync(join(process.cwd(), 'public/icon-512.png'));
 const ICON_DATA_URL = `data:image/png;base64,${iconBuf.toString('base64')}`;
 
+// 見出し列の幅 = 1200 - 外側の余白 52×2 - 白パネルの余白 64×2 - アバター 220 - 間 56。
+export const OG_TEXT_COLUMN_WIDTH = 692;
+
+/**
+ * 見出しの字の大きさ。68px で 1 行に収まるなら 68、収まらなければ 56 (2 行で全角 約 24 字)。
+ * 長い名前・商品名を 68px のまま折り返すと、cover 付きのプロフ (白パネルが低い) や bio・ピルと重なったときに
+ * パネルの上下へはみ出すため。幅は目安 (全角 = 1em・それ以外 = 0.62em) で、はみ出しは lineClamp と wordBreak が防ぐ。
+ */
+export function ogHeadingFontSize(heading: string): number {
+  let em = 0;
+  for (const ch of heading) em += (ch.codePointAt(0) ?? 0) >= 0x2e80 ? 1 : 0.62;
+  return em * 68 <= OG_TEXT_COLUMN_WIDTH ? 68 : 56;
+}
+
 /**
  * 共有カードの JSX。avatarDataUrl があればアバター円、無ければアクセント円 + initial。
  * route 側は new ImageResponse(ogCardElement(model, avatar), { width: OG_WIDTH, ... }) する。
@@ -126,12 +140,14 @@ export function ogCardElement(
           }}
         >
           {/* 行数の上限 (lineClamp・超えた分は …)。幅に収めると長い文字列は縦に伸びるので、
-              見出し 3 行・名前と @ の行 2 行・bio 2 行で白パネルの高さに収める。Satori の lineClamp は display: block のときだけ効く。 */}
+              見出し 2 行・名前と @ の行 2 行・bio 1 行で白パネルの高さに収める。Satori の lineClamp は display: block のときだけ効く。
+              wordBreak: 空白の無い長い英数字 (商品名・handle) も列の幅で折る (無いと 1 語が右へはみ出す)。 */}
           <div
             style={{
               display: 'block',
-              lineClamp: 3,
-              fontSize: 68,
+              lineClamp: 2,
+              wordBreak: 'break-word',
+              fontSize: ogHeadingFontSize(m.heading),
               fontWeight: 700,
               color: theme?.headingColor ?? '#0f172a',
               lineHeight: 1.1,
@@ -144,6 +160,7 @@ export function ogCardElement(
               style={{
                 display: 'block',
                 lineClamp: 2,
+                wordBreak: 'break-word',
                 fontSize: 34,
                 fontWeight: 700,
                 color: m.accent,
@@ -156,7 +173,8 @@ export function ogCardElement(
             <div
               style={{
                 display: 'block',
-                lineClamp: 2,
+                lineClamp: 1,
+                wordBreak: 'break-word',
                 fontSize: 28,
                 fontWeight: 700,
                 color: theme?.secondaryTextColor ?? '#475569',
@@ -165,12 +183,14 @@ export function ogCardElement(
               {m.bio}
             </div>
           )}
-          <div style={{ display: 'flex', gap: 14, marginTop: 10 }}>
+          {/* ピルが列の幅に並びきらないときは次の行へ (縮めると文字がピルの外に出る)。 */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, marginTop: 10 }}>
             {m.chips.map((chip) => (
               <div
                 key={chip}
                 style={{
                   display: 'flex',
+                  flexShrink: 0,
                   fontSize: 26,
                   fontWeight: 700,
                   color: theme?.chipTextColor ?? m.accent,

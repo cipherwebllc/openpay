@@ -94,10 +94,11 @@ vi.mock('@/components/ReceiveMethodPicker', () => ({
   },
 }));
 
+// 描いたかどうかを DOM の印で見る (state だけだと、ボタン自体が消えても undefined のまま通ってしまう)。
 vi.mock('@/components/HandleShareButton', () => ({
   HandleShareButton: ({ product }: { product?: { id: string; title: string } }) => {
     state.shareProduct = product;
-    return null;
+    return <span data-testid="share-button" data-product={product?.id ?? ''} />;
   },
 }));
 
@@ -344,6 +345,8 @@ describe('@handle ProfilePage JSON-LD', () => {
       mobileOrder: true,
     });
     expect(jsonLdScripts(storefront.container)).toHaveLength(0);
+    // 店舗ページは「共有」を出さない (上部は OpenPay への戻り)。
+    expect(storefront.container.querySelector('[data-testid="share-button"]')).toBeNull();
 
     const emptyProfile = await renderHandlePage(
       record({ profile: {} }),
@@ -352,6 +355,8 @@ describe('@handle ProfilePage JSON-LD', () => {
 
     const profile = await renderHandlePage(record());
     expect(jsonLdScripts(profile.container)).toHaveLength(1);
+    // プロフのページは「共有」を出し、プロフを共有する (商品は渡さない)。
+    expect(profile.container.querySelector('[data-testid="share-button"]')?.getAttribute('data-product')).toBe('');
   });
 
   it.each([
@@ -491,6 +496,7 @@ describe('@handle ProfilePage JSON-LD', () => {
     expect(focus!.compareDocumentPosition(others!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // 上部の「共有」はプロフではなくこの商品を共有する (X のカードを商品のカードにする)。
     expect(state.shareProduct).toEqual({ id: productId, title: 'Deep link product' });
+    expect(container.querySelector('[data-testid="share-button"]')?.getAttribute('data-product')).toBe(productId);
     // 商品ページではプロフの商品カード一覧 (購入モーダル付き) を出さない。
     expect(container.querySelector('[data-testid="creator-storefront"]')).toBeNull();
     // 出品者の私的な配布先は商品ページの client props にも出ない。
@@ -503,8 +509,9 @@ describe('@handle ProfilePage JSON-LD', () => {
     });
     expect(state.renderedFocusProduct).toBeUndefined();
     expect(miss.container.querySelector('[data-testid="creator-storefront"]')).not.toBeNull();
-    // 商品ページでないときの「共有」は従来どおりプロフ。
+    // 商品ページでないときの「共有」は従来どおりプロフ (ボタンは出る・商品は渡さない)。
     expect(state.shareProduct).toBeUndefined();
+    expect(miss.container.querySelector('[data-testid="share-button"]')?.getAttribute('data-product')).toBe('');
   });
 
   it('商品が 2 つ以上のプロフは PC で広げて 2 列 (grid)・0〜1 つは従来の細い 1 列のまま', async () => {
