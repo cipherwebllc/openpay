@@ -95,21 +95,25 @@ function panelBox(blank: Image) {
 
 // 文字ありと文字なしで画素が違う範囲 (アバターの円・下段のブランドは同じなので出ない)。
 function inkBox(full: Image, blank: Image) {
+  let count = 0;
   let top = Infinity;
   let bottom = -Infinity;
+  let left = Infinity;
   let right = -Infinity;
   for (let y = 0; y < full.height; y++) {
     for (let x = 0; x < full.width; x++) {
       const [r1, g1, b1] = rgb(full, x, y);
       const [r2, g2, b2] = rgb(blank, x, y);
       if (Math.abs(r1 - r2) + Math.abs(g1 - g2) + Math.abs(b1 - b2) > 30) {
+        count++;
         top = Math.min(top, y);
         bottom = Math.max(bottom, y);
+        left = Math.min(left, x);
         right = Math.max(right, x);
       }
     }
   }
-  return { top, bottom, right };
+  return { count, top, bottom, left, right };
 }
 
 function blanked(m: OgCardModel): OgCardModel {
@@ -148,6 +152,14 @@ const cases: Array<[string, OgCardModel, string | null]> = [
     buildStorefrontOgModel({ handle: HANDLE30, shopName: NAME20, tagline: BIO48, locale: 'ja' }),
     null,
   ],
+  // 68px で 1 行と見る欧文の名前 (目安の幅の境目)。外れても 68px は 1 行までなので下へはみ出さない。
+  ...['Handmade Goods Co', 'Wonderful Moments', 'Illustration Club', 'Mmmmmmmmmm', '1234567890123'].map(
+    (name): [string, OgCardModel, string | null] => [
+      `cover 付きのプロフ (英語・名前「${name}」・handle 30 字・bio 48 字・ピル 2 つ)`,
+      buildHandleOgModel({ handle: HANDLE30, name, bio: BIO48, tokenLabels: ['JPYC', 'USDC'], gaslessTokens: ['JPYC', 'USDC'], standardTokens: ['USDC'], locale: 'en' }),
+      COVER,
+    ],
+  ),
   [
     'チップ (名前の上限いっぱい)',
     tipModelToCard(buildTipOgModel(new URLSearchParams({ to: '0x52d4901142e2B5680027da5EB47C86CB02a3cA81', token: 'jpyc', name: NAME20 }))),
@@ -160,7 +172,10 @@ describe('OG カードの文字は白パネルの中に収まる (実描画)', (
     const [full, blank] = await Promise.all([render(model, cover), render(blanked(model), cover)]);
     const panel = panelBox(blank);
     const ink = inkBox(full, blank);
+    // 文字とピルが描かれていること (空の差分は境界の比較を素通りする)。
+    expect(ink.count).toBeGreaterThan(1000);
     // パネルの角の丸み・アンチエイリアスの分の余白を見て、内側に少し余裕があることを求める。
+    expect(ink.left).toBeGreaterThanOrEqual(panel.left + 4);
     expect(ink.top).toBeGreaterThanOrEqual(panel.top + 4);
     expect(ink.bottom).toBeLessThanOrEqual(panel.bottom - 4);
     expect(ink.right).toBeLessThanOrEqual(panel.right - 4);

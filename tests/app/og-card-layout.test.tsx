@@ -51,6 +51,7 @@ describe('ogHeadingFontSize', () => {
     expect(ogHeadingFontSize('BIは理想か配分構造か | Basic Income: Id…')).toBe(56);
     // 欧文は字ごとの幅で見る (細い字の多い名前は 68 のまま・幅の広い字は 56)。結合した絵文字は 1 字。
     expect(ogHeadingFontSize('Illustration Club')).toBe(68);
+    expect(ogHeadingFontSize('Handmade Goods Co')).toBe(56);
     expect(ogHeadingFontSize('WWW Music Museum')).toBe(56);
     expect(ogHeadingFontSize('👩‍💻👩‍💻👩‍💻👩‍💻')).toBe(68);
   });
@@ -77,6 +78,9 @@ describe.each([
     });
     const noBio = ogCardElement({ ...model, bio: undefined }, null, cover);
     expect(byText(noBio, model.handleLine!)).toMatchObject({ lineClamp: 2 });
+    // 68px の見出しは 1 行まで (2 行に折り返すと cover 付きで下へはみ出すため)。
+    const short = ogCardElement({ ...model, heading: 'Ann' }, null, cover);
+    expect(byText(short, 'Ann')).toMatchObject({ fontSize: 68, lineClamp: 1 });
     expect(byText(root, model.bio!)).toMatchObject({
       display: 'block',
       lineClamp: 1,
