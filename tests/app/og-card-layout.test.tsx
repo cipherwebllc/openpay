@@ -49,6 +49,10 @@ describe('ogHeadingFontSize', () => {
     expect(ogHeadingFontSize('あ'.repeat(11))).toBe(56);
     expect(ogHeadingFontSize('UltraWideMonitorCalibrationKit')).toBe(56);
     expect(ogHeadingFontSize('BIは理想か配分構造か | Basic Income: Id…')).toBe(56);
+    // 欧文は字ごとの幅で見る (細い字の多い名前は 68 のまま・幅の広い字は 56)。結合した絵文字は 1 字。
+    expect(ogHeadingFontSize('Illustration Club')).toBe(68);
+    expect(ogHeadingFontSize('WWW Music Museum')).toBe(56);
+    expect(ogHeadingFontSize('👩‍💻👩‍💻👩‍💻👩‍💻')).toBe(68);
   });
 });
 
@@ -65,11 +69,14 @@ describe.each([
       wordBreak: 'break-word',
       fontSize: 56,
     });
+    // bio のあるカードの名前と @ の行は 1 行。bio の無いカード (商品) は「出品者名 · @handle」を 2 行まで。
     expect(byText(root, model.handleLine!)).toMatchObject({
       display: 'block',
-      lineClamp: 2,
+      lineClamp: 1,
       wordBreak: 'break-word',
     });
+    const noBio = ogCardElement({ ...model, bio: undefined }, null, cover);
+    expect(byText(noBio, model.handleLine!)).toMatchObject({ lineClamp: 2 });
     expect(byText(root, model.bio!)).toMatchObject({
       display: 'block',
       lineClamp: 1,
@@ -85,7 +92,7 @@ describe.each([
     expect(column?.props.style).toMatchObject({ flex: 1, minWidth: 0 });
 
     const chip = walk(root).find((el) => el.props.children === model.chips[1]);
-    expect(chip?.props.style).toMatchObject({ flexShrink: 0 });
+    expect(chip?.props.style).toMatchObject({ flexShrink: 0, maxWidth: '100%' });
     const row = walk(root).find((el) =>
       Array.isArray(el.props.children)
         && (el.props.children as ReactNode[]).some((child) => isValidElement(child) && (child as Styled).props.children === model.chips[0]));
