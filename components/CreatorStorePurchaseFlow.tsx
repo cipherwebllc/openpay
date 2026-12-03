@@ -29,6 +29,7 @@ import { useStoreAlreadyPurchased } from '@/hooks/useStoreAlreadyPurchased';
 import { useStoreCacheScope } from '@/hooks/useStoreCacheScope';
 import { buildHostedPurchaseSignPreview } from '@/lib/x402/hostedPurchaseWire';
 import type { StoreUsageTerms } from '@/lib/store/usageTerms';
+import { storeProductShareText } from '@/lib/storeProductLink';
 
 export type CreatorStorePurchaseFlowProps = {
   open: boolean;
@@ -752,7 +753,7 @@ function ProductShareRow({
 }) {
   const [copied, setCopied] = useState(false);
   const url = productShareUrl(productId);
-  const shareText = `${productTitle} | OpenPay`;
+  const shareText = storeProductShareText(productTitle);
   const canNativeShare =
     typeof navigator !== 'undefined' && typeof navigator.share === 'function';
   if (!url) return null;

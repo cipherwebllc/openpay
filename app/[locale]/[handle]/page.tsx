@@ -492,6 +492,8 @@ export default async function HandlePage({
             handle={normalized}
             name={record.config.name}
             dark={darkFooter}
+            // 商品ページでは商品を共有する (X のカードを商品のカードにする)。
+            {...(focusProduct ? { product: { id: focusProduct.id, title: focusProduct.title } } : {})}
           />
         )}
         <LocaleSwitcher />

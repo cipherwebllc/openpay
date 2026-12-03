@@ -1130,6 +1130,7 @@
     "shareOnX": "X でシェア",
     "moreShare": "その他の共有…",
     "shareQrTitle": "@{handle} の QR コード",
+    "shareQrTitleProduct": "商品の QR コード",
     "qrClose": "閉じる",
     "shareTextNamed": "「{name} (@{handle})」をシェア",
     "shareTextGeneric": "@{handle} をシェア",

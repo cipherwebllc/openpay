@@ -5,25 +5,35 @@ import { Copy, QrCode, Share2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { LinkQrModal } from '@/components/LinkQrModal';
 import { useOrigin } from '@/hooks/useOrigin';
+import { storeProductPath, storeProductShareText } from '@/lib/storeProductLink';
 
+/**
+ * product: 商品ページ (?product=) で渡す。渡すと共有するのはプロフではなくその商品の URL と文になる
+ * (X のカードがプロフのカードではなく商品のカードになる・商品の URL は generateMetadata が商品の meta を返す)。
+ */
 export function HandleShareButton({
   handle,
   name,
   dark = false,
+  product,
 }: {
   handle: string;
   name?: string;
   dark?: boolean;
+  product?: { id: string; title: string };
 }) {
   const t = useTranslations('HandleProfile');
   const origin = useOrigin();
   const [open, setOpen] = useState(false);
   const [showQr, setShowQr] = useState(false);
   const [copied, setCopied] = useState(false);
-  const shareUrl = origin ? `${origin}/@${handle}` : '';
-  const shareText = name
-    ? t('shareTextNamed', { name, handle })
-    : t('shareTextGeneric', { handle });
+  const sharePath = product ? storeProductPath(handle, product.id) : `/@${handle}`;
+  const shareUrl = origin ? `${origin}${sharePath}` : '';
+  const shareText = product
+    ? storeProductShareText(product.title)
+    : name
+      ? t('shareTextNamed', { name, handle })
+      : t('shareTextGeneric', { handle });
   const xShareUrl = shareUrl
     ? `https://twitter.com/intent/tweet?text=${encodeURIComponent(shareText)}&url=${encodeURIComponent(shareUrl)}`
     : '';
@@ -120,7 +130,7 @@ export function HandleShareButton({
       <LinkQrModal
         open={showQr}
         value={shareUrl}
-        title={t('shareQrTitle', { handle })}
+        title={product ? t('shareQrTitleProduct') : t('shareQrTitle', { handle })}
         closeLabel={t('qrClose')}
         onClose={() => setShowQr(false)}
       />
