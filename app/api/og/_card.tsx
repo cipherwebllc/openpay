@@ -50,7 +50,7 @@ function graphemeEm(g: string): number {
 }
 
 function latinEm(g: string): number {
-  if (g === 'M' || g === 'W') return 0.95;
+  if (g === 'M' || g === 'W' || '@&%#'.includes(g)) return 0.95;
   if (g === 'm' || g === 'w') return 0.85;
   if ('Iijl|.,:;!\''.includes(g)) return 0.3;
   if (g >= 'A' && g <= 'Z') return 0.68;
@@ -165,6 +165,7 @@ export function ogCardElement(
         >
           {/* 行数の上限 (lineClamp・超えた分は …)。幅に収めると長い文字列は縦に伸びるので、
               見出し 68px は 1 行・56px は 2 行、名前と @ の行 2 行 (bio があるカードは 1 行)、bio 1 行で白パネルの高さに収める。Satori の lineClamp は display: block のときだけ効く。
+              既知の限界: 打ち切る位置が絵文字の直後だと Satori は … を描かない (白パネルには収まる)。
               wordBreak: 空白の無い長い英数字 (商品名・handle) も列の幅で折る (無いと 1 語が右へはみ出す)。 */}
           <div
             style={{

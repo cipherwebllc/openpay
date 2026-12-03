@@ -153,7 +153,7 @@ const cases: Array<[string, OgCardModel, string | null]> = [
     null,
   ],
   // 68px で 1 行と見る欧文の名前 (目安の幅の境目)。外れても 68px は 1 行までなので下へはみ出さない。
-  ...['Handmade Goods Co', 'Wonderful Moments', 'Illustration Club', 'Mmmmmmmmmm', '1234567890123'].map(
+  ...['Handmade Goods Co', 'Wonderful Moments', 'Illustration Club', 'Mmmmmmmmmm', '1234567890123', '古道具&雑貨@京都本店'].map(
     (name): [string, OgCardModel, string | null] => [
       `cover 付きのプロフ (英語・名前「${name}」・handle 30 字・bio 48 字・ピル 2 つ)`,
       buildHandleOgModel({ handle: HANDLE30, name, bio: BIO48, tokenLabels: ['JPYC', 'USDC'], gaslessTokens: ['JPYC', 'USDC'], standardTokens: ['USDC'], locale: 'en' }),

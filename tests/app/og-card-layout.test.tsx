@@ -52,6 +52,8 @@ describe('ogHeadingFontSize', () => {
     // 欧文は字ごとの幅で見る (細い字の多い名前は 68 のまま・幅の広い字は 56)。結合した絵文字は 1 字。
     expect(ogHeadingFontSize('Illustration Club')).toBe(68);
     expect(ogHeadingFontSize('Handmade Goods Co')).toBe(56);
+    // 幅の広い記号 (@ & % #) を含む名前も 56 (68 と見て 1 行で … にならないように)。
+    expect(ogHeadingFontSize('古道具&雑貨@京都本店')).toBe(56);
     expect(ogHeadingFontSize('WWW Music Museum')).toBe(56);
     expect(ogHeadingFontSize('👩‍💻👩‍💻👩‍💻👩‍💻')).toBe(68);
   });
