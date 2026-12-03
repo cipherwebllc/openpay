@@ -1130,6 +1130,7 @@
     "shareOnX": "Share on X",
     "moreShare": "More sharing…",
     "shareQrTitle": "@{handle} QR code",
+    "shareQrTitleProduct": "Product QR code",
     "qrClose": "Close",
     "shareTextNamed": "Share {name} (@{handle})",
     "shareTextGeneric": "Share @{handle}",

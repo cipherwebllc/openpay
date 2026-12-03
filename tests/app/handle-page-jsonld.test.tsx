@@ -16,6 +16,8 @@ const state = vi.hoisted(() => ({
   renderedOtherProducts: [] as Array<{ id: string }>,
   record: null as unknown,
   pickerAvatars: [] as Array<string | undefined>,
+  // 上部の「共有」に渡した商品 (商品ページだけ商品を共有する)。
+  shareProduct: undefined as { id: string; title: string } | undefined,
 }));
 const listAvailableHostedForOwner = vi.hoisted(() => vi.fn());
 
@@ -93,7 +95,10 @@ vi.mock('@/components/ReceiveMethodPicker', () => ({
 }));
 
 vi.mock('@/components/HandleShareButton', () => ({
-  HandleShareButton: () => null,
+  HandleShareButton: ({ product }: { product?: { id: string; title: string } }) => {
+    state.shareProduct = product;
+    return null;
+  },
 }));
 
 vi.mock('@/components/MobileOrderView', () => ({
@@ -194,6 +199,7 @@ async function renderHandlePage(
   state.enableMobileOrder = options.mobileOrder ?? false;
   state.renderedFocusProduct = undefined;
   state.renderedOtherProducts = [];
+  state.shareProduct = undefined;
   const handle = options.handle ?? `jsonld${handleSequence++}`;
   const ui = await HandlePage({
     params: Promise.resolve({ locale: 'ja', handle: `%40${handle}` }),
@@ -483,6 +489,8 @@ describe('@handle ProfilePage JSON-LD', () => {
     expect(focus?.textContent).toBe(productId);
     expect(others?.textContent).toBe(otherId);
     expect(focus!.compareDocumentPosition(others!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // 上部の「共有」はプロフではなくこの商品を共有する (X のカードを商品のカードにする)。
+    expect(state.shareProduct).toEqual({ id: productId, title: 'Deep link product' });
     // 商品ページではプロフの商品カード一覧 (購入モーダル付き) を出さない。
     expect(container.querySelector('[data-testid="creator-storefront"]')).toBeNull();
     // 出品者の私的な配布先は商品ページの client props にも出ない。
@@ -495,6 +503,8 @@ describe('@handle ProfilePage JSON-LD', () => {
     });
     expect(state.renderedFocusProduct).toBeUndefined();
     expect(miss.container.querySelector('[data-testid="creator-storefront"]')).not.toBeNull();
+    // 商品ページでないときの「共有」は従来どおりプロフ。
+    expect(state.shareProduct).toBeUndefined();
   });
 
   it('商品が 2 つ以上のプロフは PC で広げて 2 列 (grid)・0〜1 つは従来の細い 1 列のまま', async () => {

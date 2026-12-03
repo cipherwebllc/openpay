@@ -114,18 +114,23 @@ export function ogCardElement(
           </div>
         )}
 
-        {/* 見出し列 */}
+        {/* 見出し列。flex: 1 で白パネルの残りの幅に収める (無いと列が文字の幅まで広がり、長い名前・商品名・bio が
+            パネルの右端で切れる = 折り返しはパネルより広い幅で起きていた)。 */}
         <div
           style={{
             display: 'flex',
             flexDirection: 'column',
             gap: 14,
+            flex: 1,
             minWidth: 0,
           }}
         >
+          {/* 行数の上限 (lineClamp・超えた分は …)。幅に収めると長い文字列は縦に伸びるので、
+              見出し 3 行・名前と @ の行 2 行・bio 2 行で白パネルの高さに収める。Satori の lineClamp は display: block のときだけ効く。 */}
           <div
             style={{
-              display: 'flex',
+              display: 'block',
+              lineClamp: 3,
               fontSize: 68,
               fontWeight: 700,
               color: theme?.headingColor ?? '#0f172a',
@@ -137,7 +142,8 @@ export function ogCardElement(
           {m.handleLine && (
             <div
               style={{
-                display: 'flex',
+                display: 'block',
+                lineClamp: 2,
                 fontSize: 34,
                 fontWeight: 700,
                 color: m.accent,
@@ -149,7 +155,8 @@ export function ogCardElement(
           {m.bio && (
             <div
               style={{
-                display: 'flex',
+                display: 'block',
+                lineClamp: 2,
                 fontSize: 28,
                 fontWeight: 700,
                 color: theme?.secondaryTextColor ?? '#475569',

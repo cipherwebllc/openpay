@@ -68,6 +68,48 @@ describe('HandleShareButton', () => {
     expect(screen.getByText('https://open-pay.test/@alice')).toBeInTheDocument();
   });
 
+  it('商品ページ (product) では商品の URL と商品名の文を共有する (X のカードが商品のカードになる)', async () => {
+    const user = userEvent.setup();
+    // userEvent.setup() が clipboard を差し替えるので、その後で戻す (上のコピーのテストと同じ)。
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    const product = { id: 'h_abc', title: 'BI の本 | Basic Income' };
+    renderWithIntl(<HandleShareButton handle="alice" name="Alice" product={product} />);
+
+    await user.click(screen.getByRole('button', { name: '共有' }));
+    const href = screen.getByRole('link', { name: 'X でシェア' }).getAttribute('href') ?? '';
+    expect(href).toContain(encodeURIComponent('BI の本 | Basic Income | OpenPay'));
+    expect(href).toContain(encodeURIComponent('https://open-pay.test/@alice?product=h_abc'));
+    expect(href).not.toContain(encodeURIComponent('Alice (@alice)'));
+
+    await user.click(screen.getByRole('button', { name: 'URL をコピー' }));
+    expect(writeText).toHaveBeenCalledWith('https://open-pay.test/@alice?product=h_abc');
+
+    await user.click(screen.getByRole('button', { name: 'QR を表示' }));
+    expect(screen.getByRole('dialog', { name: '商品の QR コード' })).toBeInTheDocument();
+    expect(screen.getByText('https://open-pay.test/@alice?product=h_abc')).toBeInTheDocument();
+  });
+
+  it('商品ページのその他の共有も商品の URL と文', async () => {
+    const user = userEvent.setup();
+    const share = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'share', { configurable: true, value: share });
+    renderWithIntl(<HandleShareButton handle="alice" product={{ id: 'h_abc', title: 'Kit' }} />, { locale: 'en' });
+
+    await user.click(screen.getByRole('button', { name: 'Share' }));
+    await user.click(screen.getByRole('button', { name: /More/ }));
+
+    await waitFor(() =>
+      expect(share).toHaveBeenCalledWith({
+        title: 'Kit | OpenPay',
+        text: 'Kit | OpenPay',
+        url: 'https://open-pay.test/@alice?product=h_abc',
+      }),
+    );
+  });
+
   it('navigator.share 非対応ではその他の共有を出さない', async () => {
     const user = userEvent.setup();
     renderWithIntl(<HandleShareButton handle="alice" />);
