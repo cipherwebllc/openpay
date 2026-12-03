@@ -33,7 +33,7 @@ export default async function GuideHubPage({
   const nav = guideNavFor(locale);
 
   return (
-    <AppShell wide>
+    <AppShell wide pageHasH1>
       <article className="mx-auto max-w-4xl [line-break:strict]">
         <Link
           href={`/${locale}`}

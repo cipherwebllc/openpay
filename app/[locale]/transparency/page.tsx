@@ -43,7 +43,7 @@ export default async function TransparencyPage({
   const content = transparencyContentFor(locale);
 
   return (
-    <AppShell>
+    <AppShell pageHasH1>
       <article className="mx-auto max-w-4xl">
         <Link
           href={`/${locale}`}

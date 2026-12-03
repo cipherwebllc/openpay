@@ -17,7 +17,7 @@ export default async function StandardLicenseTermsPage({ params }: { params: Pro
   setRequestLocale(locale);
   const c = licenseTermsTemplateContentFor(locale);
   return (
-    <AppShell>
+    <AppShell pageHasH1>
       <article className="mx-auto max-w-3xl text-slate-800">
         <h1 className="text-2xl font-bold leading-tight text-slate-900 sm:text-3xl">{c.title}</h1>
         <p className="mt-4 text-sm leading-relaxed text-slate-600">{c.languageNote}</p>

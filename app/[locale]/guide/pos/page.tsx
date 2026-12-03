@@ -46,7 +46,7 @@ export default async function GuidePosPage({
   const c = guideContentFor(locale);
 
   return (
-    <AppShell wide>
+    <AppShell wide pageHasH1>
       <GuideFrame locale={locale} current="pos">
       <article className="mx-auto max-w-3xl">
 

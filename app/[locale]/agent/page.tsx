@@ -27,7 +27,7 @@ export default async function AgentPage({ params }: { params: Promise<{ locale: 
   setRequestLocale(locale);
   const c = agentPageContentFor(locale);
   return (
-    <AppShell>
+    <AppShell pageHasH1>
       <article className="min-w-0">
         {/* 先頭 3 節の順番と PC の段組みは Wallet の有無で変わる (初回: 接続が先頭の 1 列 / 再訪: 残高が主列のダッシュボード)。 */}
         <AgentPageSections

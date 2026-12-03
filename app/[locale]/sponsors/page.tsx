@@ -47,7 +47,7 @@ export default async function SponsorsPage({
   const [sponsorPlan, bannerPlan] = c.plans;
 
   return (
-    <AppShell>
+    <AppShell pageHasH1>
       {/* 日本語は文節で折り、最後の行が 1〜2 字だけにならないようにする (Chromium 系・word-break と text-wrap は子に継ぐ)。
           文節で折る CSS が無い iPhone の Safari は、見出しと短い行だけ phrased の区切りで折る。 */}
       <article className="mx-auto max-w-4xl [word-break:auto-phrase] supports-[word-break:auto-phrase]:text-pretty">

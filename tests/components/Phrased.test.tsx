@@ -237,12 +237,12 @@ describe('トップの ja: 区切りを当てる範囲', () => {
 
   it('ヒーロー: 見出しと本文の文字は元の文のまま。見出しは名前でも見つかる (<wbr> は名前に入らない)', async () => {
     const hero = render(await LandingHero()).container;
-    const h2 = within(hero).getByRole('heading', { level: 2, name: L.heroLeadline });
-    expect(h2.textContent).toBe(L.heroLeadline);
-    expect(h2.querySelectorAll('wbr')).toHaveLength(2);
+    const h1 = within(hero).getByRole('heading', { level: 1, name: L.heroLeadline });
+    expect(h1.textContent).toBe(L.heroLeadline);
+    expect(h1.querySelectorAll('wbr')).toHaveLength(2);
     // 見出しの直接の子は、区切りの span 1 つだけ。
-    expect([...h2.childNodes].map((node) => node.nodeName)).toEqual(['SPAN']);
-    const body = h2.nextElementSibling!;
+    expect([...h1.childNodes].map((node) => node.nodeName)).toEqual(['SPAN']);
+    const body = h1.nextElementSibling!;
     expect(body.tagName).toBe('P');
     expect(body.textContent).toBe(L.heroBody);
     expect(body.querySelectorAll('wbr')).toHaveLength(phrasesJa(L.heroBody).length - 1);
@@ -252,7 +252,7 @@ describe('トップの ja: 区切りを当てる範囲', () => {
     const sections = await renderSections();
     let checked = 0;
     for (const container of Object.values(sections)) {
-      for (const heading of container.querySelectorAll('h2, h3')) {
+      for (const heading of container.querySelectorAll('h1, h2, h3')) {
         if (!heading.querySelector('.phrased')) continue;
         expect(within(container).getAllByRole('heading', { name: heading.textContent ?? '' })).toContain(heading);
         checked++;
@@ -270,6 +270,6 @@ describe('トップの en: DOM は今までと同じ (区切りを入れない)'
       expect({ name, phrased: container.querySelectorAll('.phrased').length, wbr: container.querySelectorAll('wbr').length }).toEqual({ name, phrased: 0, wbr: 0 });
     }
     // en を描いている (この検査が空振りしない)。
-    expect(sections.LandingHero.querySelector('h2')!.textContent).toBe(en.Landing.heroLeadline);
+    expect(sections.LandingHero.querySelector('h1')!.textContent).toBe(en.Landing.heroLeadline);
   });
 });

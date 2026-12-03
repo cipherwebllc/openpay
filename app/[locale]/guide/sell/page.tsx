@@ -45,7 +45,7 @@ export default async function GuideSellPage({
   const c = sellGuideContentFor(locale);
 
   return (
-    <AppShell wide>
+    <AppShell wide pageHasH1>
       <GuideFrame locale={locale} current="sell">
       <article className="mx-auto max-w-3xl">
 

@@ -63,7 +63,7 @@ export default async function GuideShopPage({
 
 
   return (
-    <AppShell wide>
+    <AppShell wide pageHasH1>
       <GuideFrame locale={locale} current="shop">
       <article className="mx-auto max-w-3xl">
 

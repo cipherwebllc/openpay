@@ -48,7 +48,7 @@ export default async function CreatorStoreSellerDisclosurePage({
   }).format(new Date(disclosure.updatedAt));
 
   return (
-    <AppShell>
+    <AppShell pageHasH1>
       <article className="mx-auto w-full max-w-2xl">
         <Link
           href={`/${locale}`}

@@ -406,7 +406,7 @@ describe('ヒーロー (開いたときの再訪で小さくする・P5a)', () =
     return {
       root,
       pill: within(root).getByText(ja.Landing.tagline),
-      h2: within(root).getByRole('heading', { level: 2, name: ja.Landing.heroLeadline }),
+      heading: within(root).getByRole('heading', { level: 1, name: ja.Landing.heroLeadline }),
       // 本文は文節の区切りの span に包まれる。class は、本文を置いた p が持つ。
       body: textHolder(within(root).getByText(ja.Landing.heroBody)),
       cta: within(root).getByRole('link', { name: ja.Landing.heroCta }),
@@ -415,26 +415,26 @@ describe('ヒーロー (開いたときの再訪で小さくする・P5a)', () =
   }
 
   it('開いたときの再訪だけで、タグラインのピルと主ボタンを隠す。見出し・本文 (利用料の開示)・お店以外の方の入口は隠さない', async () => {
-    const { root, pill, h2, body, cta, nav } = await renderHero();
+    const { root, pill, heading, body, cta, nav } = await renderHero();
     expect(hiddenBy(pill, root, OPEN)).toBe(true);
     expect(hiddenBy(cta, root, OPEN)).toBe(true);
-    for (const el of [h2, body, nav, ...within(nav).getAllByRole('link')]) expect(hiddenBy(el, root, OPEN)).toBe(false);
+    for (const el of [heading, body, nav, ...within(nav).getAllByRole('link')]) expect(hiddenBy(el, root, OPEN)).toBe(false);
     // このページでつないだとき (data-returning だけ yes) は、ピルも主ボタンも隠さない (縮めるのは開いたときの判定だけ)。
-    for (const el of [pill, cta, h2, body, nav]) expect(hiddenBy(el, root, '[[data-returning=yes]+section_&]')).toBe(false);
+    for (const el of [pill, cta, heading, body, nav]) expect(hiddenBy(el, root, '[[data-returning=yes]+section_&]')).toBe(false);
     // 主ボタンの class は変えない (隠すのは外側の行)。
     expect(tokens(cta).filter((token) => token.includes('data-returning'))).toEqual([]);
   });
 
   it('開いたときの再訪の見出しは、節の見出し (md) と同じ大きさ。PC は見出し・本文・入口の行を中央に寄せる', async () => {
-    const { h2, body, nav } = await renderHero();
+    const { heading, body, nav } = await renderHero();
     // LANDING_SECTION_TITLE.md の各指定に、開いたときの属性を足したもの (sm: などの幅の指定は外側に置く)。
     const expected = LANDING_SECTION_TITLE.md.split(/\s+/).map((token) => {
       const m = token.match(/^((?:sm|md|lg|xl):)?(.+)$/)!;
       return `${m[1] ?? ''}${OPEN}:${m[2]}`;
     });
-    expect(tokens(h2).filter((token) => token.includes('data-returning') && token.includes(':text-'))).toEqual(expected);
+    expect(tokens(heading).filter((token) => token.includes('data-returning') && token.includes(':text-'))).toEqual(expected);
     // 中央寄せ: 文字の行 (見出しと本文の外側の塊)・本文の左右の余白・入口の行。
-    expect(tokens(h2.parentElement!)).toContain(`lg:${OPEN}:text-center`);
+    expect(tokens(heading.parentElement!)).toContain(`lg:${OPEN}:text-center`);
     expect(tokens(body)).toContain(`lg:${OPEN}:mx-auto`);
     expect(tokens(nav.querySelector('ul')!)).toContain(`lg:${OPEN}:justify-center`);
   });

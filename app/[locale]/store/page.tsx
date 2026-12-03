@@ -92,7 +92,7 @@ export default async function StorePage({
 
   return (
     // 幅はガイドと同じ (xl 以上で max-w-7xl)。スマホは従来どおり。
-    <AppShell wide>
+    <AppShell wide pageHasH1>
       {itemListJsonLd && <JsonLd value={itemListJsonLd} />}
       <header>
         <div className="flex items-start justify-between gap-4">

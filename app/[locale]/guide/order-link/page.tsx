@@ -108,7 +108,7 @@ export default async function GuideOrderLinkPage({
   const shipStep = c.steps.find((step) => step.id === ORDER_LINK_GUIDE_SHIP_STEP_ID);
 
   return (
-    <AppShell wide>
+    <AppShell wide pageHasH1>
       <GuideFrame locale={locale} current="order-link">
         <article className="mx-auto max-w-3xl">
           <header>

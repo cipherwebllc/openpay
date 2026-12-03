@@ -16,7 +16,7 @@ export default async function DirectoryLicenseTermsPage({ params }: { params: Pr
   setRequestLocale(locale);
   const c = directoryLicenseContentFor(locale);
   return (
-    <AppShell>
+    <AppShell pageHasH1>
       <article className="mx-auto max-w-3xl text-slate-800">
         <h1 className="text-2xl font-bold leading-tight text-slate-900 sm:text-3xl">{c.title}</h1>
         <ol className="mt-8 list-decimal space-y-6 pl-6 marker:font-semibold">

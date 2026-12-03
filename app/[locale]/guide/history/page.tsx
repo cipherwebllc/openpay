@@ -40,7 +40,7 @@ export default async function GuideHistoryPage({
   const historyHref = `/${locale}/history`;
 
   return (
-    <AppShell wide>
+    <AppShell wide pageHasH1>
       <GuideFrame locale={locale} current="history">
         <article className="mx-auto max-w-3xl">
           <header>
