@@ -33,7 +33,7 @@ export default async function NewsPage({
   const t = await getTranslations('News');
 
   return (
-    <AppShell>
+    <AppShell pageHasH1>
       <header className="mb-8">
         <h1 className="text-2xl font-bold text-slate-900 sm:text-3xl">
           {t('pageTitle')}

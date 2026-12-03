@@ -15,11 +15,11 @@ test.describe('middleware: next-intl locale prefix / redirect', () => {
     expect(response?.status()).toBeLessThan(400);
   });
 
-  test('/ja は 200 + OpenPay heading が描画', async ({ page }) => {
+  test('/ja は 200 + ページの題 (h1) が描画', async ({ page }) => {
     const response = await page.goto('/ja');
     expect(response?.status()).toBe(200);
     await expect(
-      page.getByRole('heading', { name: 'OpenPay' }).first(),
+      page.getByRole('heading', { level: 1, name: 'お店のJPYC決済を、利用料0円から。' }),
     ).toBeVisible();
   });
 

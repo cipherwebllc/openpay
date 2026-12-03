@@ -54,6 +54,8 @@ test.describe('ガイドの目次と /guide ハブ', () => {
   test('/ja/guide: 見出しと、main の中にガイドへのリンク (5 グループのパネルに 14 本・重複なし)', async ({ page }) => {
     await page.goto('/ja/guide');
     await expect(page.getByRole('heading', { level: 1, name: 'OpenPay でできること' })).toBeVisible();
+    // h1 はページの題の 1 つだけ (ヘッダーのロゴは見出しにしない・AppShell pageHasH1)。
+    await expect(page.locator('h1')).toHaveCount(1);
     // 「はじめての方へ」はお店向けのパネルの番号 (1・2) で示し、別の箱で二重に並べない。
     await expect(page.getByRole('main').locator('a[href^="/ja/guide/"]')).toHaveCount(14);
   });

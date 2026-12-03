@@ -87,7 +87,7 @@ export default async function DirectoryPage({
   };
 
   return (
-    <AppShell>
+    <AppShell pageHasH1>
       <Web3DirectoryView
         locale={locale as Locale}
         entries={publishedDirectoryEntries(DIRECTORY_ENTRIES)}

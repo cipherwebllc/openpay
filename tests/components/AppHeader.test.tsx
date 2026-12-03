@@ -82,11 +82,18 @@ describe('AppHeader: ブランド / ナビ / 右側コントロール', () => {
     expect(link).toHaveAttribute('href', '/ja');
   });
 
-  it('h1 として heading role が "OpenPay" で取れる (a11y: 単一 h1 / page)', () => {
+  it('既定 (ページが自分の h1 を持たない) は h1 として heading role が "OpenPay" で取れる', () => {
     renderWithIntl(<AppHeader />);
     expect(
       screen.getByRole('heading', { level: 1, name: 'OpenPay' }),
     ).toBeInTheDocument();
+  });
+
+  it('pageHasH1 のときロゴは見出しにならない (h1 はページの題の 1 つ)・ロゴのリンクは残る', () => {
+    renderWithIntl(<AppHeader pageHasH1 />);
+    expect(screen.queryByRole('heading')).toBeNull();
+    expect(screen.getByRole('link', { name: 'OpenPay' })).toHaveAttribute('href', '/ja');
+    expect(screen.getByAltText('OpenPay').closest('div.min-w-0')).not.toBeNull();
   });
 
   it('TopNav (メインメニュー) と Bottom nav と分かれた role を持つ', () => {

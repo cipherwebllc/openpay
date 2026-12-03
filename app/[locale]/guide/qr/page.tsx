@@ -56,7 +56,7 @@ export default async function GuideQrPage({
 
 
   return (
-    <AppShell wide>
+    <AppShell wide pageHasH1>
       <GuideFrame locale={locale} current="qr">
       <article className="mx-auto max-w-3xl">
 

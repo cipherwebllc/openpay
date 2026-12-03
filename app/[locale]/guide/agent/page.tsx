@@ -55,7 +55,7 @@ export default async function GuideAgentPage({
   const c = agentGuideContentFor(locale);
 
   return (
-    <AppShell wide>
+    <AppShell wide pageHasH1>
       <GuideFrame locale={locale} current="agent">
       <article className="mx-auto max-w-3xl">
         <header>

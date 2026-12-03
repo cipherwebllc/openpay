@@ -52,7 +52,7 @@ export default async function HomePage({
 
   return (
     <RouteMessages route="">
-      <AppShell>
+      <AppShell pageHasH1>
         {/* SEO/AIEO: SoftwareApplication + FAQPage の JSON-LD (表示 UI なし) */}
         <StructuredData />
         {/* 再訪の接続者だけに、ヒーローより前に「あなたの OpenPay」(道具への近道 + 今日の売上・plans/lp-polish-2026-09.md P4a)。

@@ -86,7 +86,7 @@ export default async function GuideWalletPage({
   const nav = guideNavFor(locale);
 
   return (
-    <AppShell wide>
+    <AppShell wide pageHasH1>
       <GuideFrame locale={locale} current="wallet">
       <article className="mx-auto max-w-3xl">
 

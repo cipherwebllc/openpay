@@ -33,7 +33,7 @@ export default async function ExplorePage({
   const t = await getTranslations('Explore');
 
   return (
-    <AppShell>
+    <AppShell pageHasH1>
       <header className="mb-8">
         <div className="flex items-center gap-3">
           <span

@@ -46,7 +46,7 @@ export default async function GuideMobileOrderPage({
   const wallet = walletGuideContentFor(locale);
 
   return (
-    <AppShell wide>
+    <AppShell wide pageHasH1>
       <GuideFrame locale={locale} current="mobile-order">
       <article className="mx-auto max-w-3xl">
 

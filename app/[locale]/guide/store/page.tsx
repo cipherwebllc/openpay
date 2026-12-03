@@ -53,7 +53,7 @@ export default async function GuideStorePage({
   const tLanding = await getTranslations({ locale, namespace: 'Landing' });
 
   return (
-    <AppShell wide>
+    <AppShell wide pageHasH1>
       <GuideFrame locale={locale} current="store">
       <article className="mx-auto max-w-3xl">
 

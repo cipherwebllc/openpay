@@ -51,7 +51,7 @@ export default async function StoreKitPage({
   };
 
   return (
-    <AppShell>
+    <AppShell pageHasH1>
       <style>
         {'@media print {@page { size: A4 portrait; margin: 0; } html, body { background: white; }}'}
       </style>

@@ -25,13 +25,14 @@ test.describe('landing / (LP)', () => {
   }) => {
     await page.goto('/ja');
 
-    // AppHeader: logo は alt='OpenPay' の h1
-    await expect(page.getByRole('heading', { name: 'OpenPay' }).first()).toBeVisible();
+    // AppHeader: logo は alt='OpenPay' のリンク (トップはページの題が h1 なので、ロゴは見出しにしない)
+    await expect(page.locator('header').getByRole('link', { name: 'OpenPay', exact: true })).toBeVisible();
 
-    // Hero leadline (h2) — お店向け。「0円〜」の条件 (通常決済) は副文に同じ文で書く。
+    // Hero leadline (h1・ページに 1 つ) — お店向け。「0円〜」の条件 (通常決済) は副文に同じ文で書く。
     await expect(
-      page.getByRole('heading', { name: 'お店のJPYC決済を、利用料0円から。' }),
+      page.getByRole('heading', { level: 1, name: 'お店のJPYC決済を、利用料0円から。' }),
     ).toBeVisible();
+    await expect(page.locator('h1')).toHaveCount(1);
     await expect(page.getByText('お客様がガス代を払う通常決済なら、利用料は0円（モバイル注文を除く）。', { exact: false })).toBeVisible();
     await expect(
       page.getByRole('heading', { name: '売上を待たない。' }),

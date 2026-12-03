@@ -50,9 +50,10 @@ export async function LandingHero() {
             <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-brand" />
             {t('tagline')}
           </p>
-          <h2 className="mt-5 text-[2.25rem] font-bold leading-[1.1] tracking-[-0.02em] text-slate-900 [word-break:auto-phrase] text-balance sm:text-5xl lg:text-[3rem] [[data-returning-open=yes]+section_&]:text-[1.75rem] sm:[[data-returning-open=yes]+section_&]:text-4xl">
+          {/* トップの h1 (ページの題)。ヘッダーのロゴは h1 にしない (app/[locale]/page.tsx の AppShell pageHasH1)。 */}
+          <h1 className="mt-5 text-[2.25rem] font-bold leading-[1.1] tracking-[-0.02em] text-slate-900 [word-break:auto-phrase] text-balance sm:text-5xl lg:text-[3rem] [[data-returning-open=yes]+section_&]:text-[1.75rem] sm:[[data-returning-open=yes]+section_&]:text-4xl">
             {phrased(t('heroLeadline'), locale)}
-          </h2>
+          </h1>
           <p className="mx-auto mt-5 max-w-xl text-balance text-[15px] leading-relaxed text-slate-600 [word-break:auto-phrase] sm:text-base lg:mx-0 lg:[[data-returning-open=yes]+section_&]:mx-auto">
             {phrased(t('heroBody'), locale)}
           </p>
