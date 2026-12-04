@@ -70,6 +70,14 @@ const EXPECTED = [
   // registry.ts CAS_DEACTIVATE_WITH_LEDGER (印つきの削除は台帳を書かない)
   "if o.url~=ARGV[5] then return -4 end; if o.hidden==true and o.pendingFirstVerification~=true then " +
     "redis.call('SET',KEYS[3],ARGV[3],'EX',ARGV[4]) end; ",
+  // registry.ts CAS_DEACTIVATE_BODY (削除は discovery index と公開待ちの LIST の両方から id を消す・監査 R2-H-01 の b)。
+  // 落ちると、削除済みの id が公開待ちの LIST に残り、再検証の公開待ちの枠を使い続ける。
+  "redis.call('LREM',KEYS[2],0,ARGV[2]); redis.call('LREM',KEYS[5],0,ARGV[2]); return 2 end; ",
+  "redis.call('LREM',KEYS[2],0,ARGV[2]); redis.call('LREM',KEYS[5],0,ARGV[2]); return 1",
+  // reverify.ts REVERIFY_PROMOTE_PENDING (公開待ちの LIST の掲載を、初めて公開した回に index の先頭へ移す)。落ちると、
+  // 公開待ちの LIST にしか無い掲載が、公開されても一覧 (index) に入らない。
+  "if before and not hidden then if redis.call('LREM',KEYS[4],0,ARGV[8])>0 then " +
+    "redis.call('LREM',KEYS[5],0,ARGV[8]); redis.call('LPUSH',KEYS[5],ARGV[8]) end; end; ",
   // reverify.ts REVERIFY_MATCHED_PAY_TO_GUARD (E-3: 照合に使った受取先が probe の間に編集されたら結果を捨てる)。
   // 落ちると、payTo だけの PATCH の前に始まった probe の ok が、確かめていない新しい受取先のまま掲載を公開する。
   "if ARGV[9]~='' and o.payTo~=ARGV[9] then return -5 end; ",
@@ -106,6 +114,14 @@ const COMPOSED = [
     name: '再検証の CAS が URL の直後に照合した受取先を確かめる',
     after: 'if o.active~=true then return 0 end; if o.url~=ARGV[1] then return -3 end; ',
     expected: "if ARGV[9]~='' and o.payTo~=ARGV[9] then return -5 end; ",
+  },
+  {
+    // reverify.ts CAS_EXTERNAL_REVERIFY: LIST の移動は、record の保存と claim の確定の直後 (その前に失敗しても LIST だけが動かない)。
+    name: '再検証の CAS が claim の確定の後で公開待ちの LIST から index へ移す',
+    after: "if before and not hidden then redis.call('SET',KEYS[3],ARGV[8]) end; ",
+    expected:
+      "if before and not hidden then if redis.call('LREM',KEYS[4],0,ARGV[8])>0 then " +
+      "redis.call('LREM',KEYS[5],0,ARGV[8]); redis.call('LPUSH',KEYS[5],ARGV[8]) end; end; ",
   },
 ];
 // 文が連結された壊れ方 (数字の直後に空白なしで if/local/return が続く)。

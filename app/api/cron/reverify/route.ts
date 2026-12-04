@@ -20,6 +20,7 @@ import {
   applyFirstPartyReverify,
   isViolationVerdict,
   listExternalReverifyIds,
+  listPendingReverifyIds,
   mapWithConcurrency,
   readExternalReverifyTarget,
   readFirstPartyVerification,
@@ -29,6 +30,8 @@ import {
   releaseReverifyLock,
   REVERIFY_CONCURRENCY,
   REVERIFY_STORAGE_ERROR_QUARANTINE,
+  REVERIFY_BATCH_LIMIT,
+  selectPendingReverifyBatch,
   selectReverifyBatch,
   sendReverifyAlert,
   utcDateId,
@@ -376,22 +379,31 @@ export async function GET(req: Request): Promise<NextResponse> {
   }
 
   try {
-    const [cursor, externalIds] = await Promise.all([
+    const [cursor, externalIds, pendingIds] = await Promise.all([
       readReverifyCursor(),
       listExternalReverifyIds(),
+      listPendingReverifyIds(),
     ]);
-    if (cursor === null || externalIds === null) {
+    if (cursor === null || externalIds === null || pendingIds === null) {
       return NextResponse.json({ error: 'storage_unavailable' }, { status: 503 });
     }
 
+    // 公開待ちの LIST (一度も公開されていない掲載) は別の枠で選ぶ (監査 R2-H-01 の b)。選んだ分だけ公開中の枠を減らし、
+    // 合計は REVERIFY_BATCH_LIMIT のまま。公開待ちが無ければ、公開中の選び方と cursor は今までと同じ。
+    const pendingTargets = selectPendingReverifyBatch(
+      pendingIds,
+      externalIds,
+      Math.floor(now.getTime() / 3_600_000),
+    );
     const selected = selectReverifyBatch(
       externalIds,
       FIRST_PARTY_RESOURCES.map((resource) => resource.path),
       cursor,
+      REVERIFY_BATCH_LIMIT - pendingTargets.length,
     );
     const checkedAt = now.toISOString();
     const outcomes = await mapWithConcurrency(
-      selected.targets,
+      [...selected.targets, ...pendingTargets.map((id) => ({ kind: 'external' as const, id }))],
       REVERIFY_CONCURRENCY,
       (target) => processTarget(target, checkedAt, runId),
     );
@@ -404,8 +416,14 @@ export async function GET(req: Request): Promise<NextResponse> {
             saved: true,
           }
         : await runDirectoryVerification(checkedAt);
+    // 公開中の枠 (index と公式) と公開待ちの枠で storage エラーを分ける。公開中の巡回 (cursor.offset・連続失敗の数・
+    // quarantine) を決めるのは公開中の枠と directory だけ: 公開待ちの record 1 件の失敗が、公開中の掲載の巡回を止めない。
+    // 応答の 503・warn・lastOkAt は今までどおり全部の対象で決める (公開待ちの失敗も監視に出す)。
+    const publicStorageError =
+      outcomes.slice(0, selected.targets.length).some((outcome) => outcome.storageError) ||
+      !directoryResult.saved;
     const storageError =
-      outcomes.some((outcome) => outcome.storageError) || !directoryResult.saved;
+      publicStorageError || outcomes.some((outcome) => outcome.storageError);
     const directoryPart =
       directoryResult.saved && directoryResult.summary.ran
         ? { directoryDate: today }
@@ -416,11 +434,11 @@ export async function GET(req: Request): Promise<NextResponse> {
     // 同じ offset で永続的に失敗する record が 1 件あると cursor が永久に凍結し、その先の
     // record が二度と再検証されなくなる (B12)。3 回連続で同じ offset が失敗したら warn を出して
     // その batch を quarantine し、cursor を進めて巡回を再開する。
-    const storageErrorStreak = storageError
+    const storageErrorStreak = publicStorageError
       ? (cursor.storageErrorStreak ?? 0) + 1
       : 0;
     const quarantined =
-      storageError && storageErrorStreak >= REVERIFY_STORAGE_ERROR_QUARANTINE;
+      publicStorageError && storageErrorStreak >= REVERIFY_STORAGE_ERROR_QUARANTINE;
     if (quarantined) {
       logger.warn('x402.reverify.cursor_quarantined', {
         runId,
@@ -439,7 +457,7 @@ export async function GET(req: Request): Promise<NextResponse> {
         ? { lastOkAt: cursor.lastOkAt }
         : {};
     const nextCursor =
-      storageError && !quarantined
+      publicStorageError && !quarantined
         ? { offset: cursor.offset, ...directoryPart, storageErrorStreak, ...lastOkPart }
         : { offset: selected.nextOffset, ...directoryPart, ...lastOkPart };
     const cursorSaved = await writeReverifyCursor(nextCursor);

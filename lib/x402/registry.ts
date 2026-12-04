@@ -28,6 +28,12 @@ import { isPrivateHost } from './moderation';
 import { normalizeResourceUrl, resourceUrlClaimKey, URL_CLAIM_GUARD } from './resourceUrlClaim.mjs';
 
 export const RESOURCES_INDEX = 'x402:resources:index';
+// 一度も公開されたことがない掲載の id の LIST (監査 R2-H-01 の b)。公開の一覧 (listActiveResources) はこれを読まない。
+// 再検証 (lib/x402/reverify.ts) は index と別の枠で読み、最初に公開した回に index へ移す。
+// ⚠️ この版はまだここへ書かない (CAS_CREATE は今までどおり index へ入れる)。読む・移す・削除で消す側だけを先に配り、
+// 書く側は次の変更で切り替える: 書く側を先に (か同時に) 配ると、切り替えの間に動いている古い再検証と古い削除が、
+// ここにしか無い id を見ない (docs/DEPLOY_CHECKLIST.md の「公開待ちの LIST」)。
+export const RESOURCES_PENDING = 'x402:resources:pending';
 export const SETTLEMENTS_INDEX = 'x402:settlements:index';
 export const MAX_RESOURCES_PER_MERCHANT = 100;
 const LIST_FETCH_CAP = 500; // 列挙の安全上限 (index の暴走防止)。
@@ -563,13 +569,15 @@ export const CAS_UPDATE =
 
 // owner 一致時のみ soft-delete (active:false) する CAS。既に無効なら 2 (冪等)。
 // discovery index は active 一覧用なので LREM で掃除する。merchant index は登録総数 cap 用に残す。
+// 公開待ちの LIST (KEYS[5]・RESOURCES_PENDING) からも同じく消す (初回の削除でも、削除済みへの再 DELETE でも)。残すと、
+// 削除済みの id が再検証の公開待ちの枠を使い続ける。
 // KEYS[4]=claim、ARGV[5]=読取時 URL。戻り: 1=無効化 / 2=既に無効 / -1=未存在
 // / -2=malformed / -4=URL 競合 / 0=owner 不一致。
 export const CAS_DEACTIVATE_BODY =
   "if KEYS[4]~='' and redis.call('GET',KEYS[4])==ARGV[2] then redis.call('DEL',KEYS[4]) end; " +
-  "if o.active==false then redis.call('LREM',KEYS[2],0,ARGV[2]); return 2 end; " +
+  "if o.active==false then redis.call('LREM',KEYS[2],0,ARGV[2]); redis.call('LREM',KEYS[5],0,ARGV[2]); return 2 end; " +
   "o.active=false; redis.call('SET',KEYS[1],cjson.encode(o)); " +
-  "redis.call('LREM',KEYS[2],0,ARGV[2]); return 1";
+  "redis.call('LREM',KEYS[2],0,ARGV[2]); redis.call('LREM',KEYS[5],0,ARGV[2]); return 1";
 
 // N-5: hidden 済の掲載を削除するときだけ URL 台帳 (KEYS[3]) に印を残す。owner が
 // 「DELETE → 同一 URL で再登録」で hidden を消せないようにする (createResource が継承する)。
@@ -679,7 +687,7 @@ export async function deactivateResource(
   if (!previous.ok) return previous;
   const cas = await kvEval<number>(
     CAS_DEACTIVATE_WITH_LEDGER,
-    [resourceKey(id), RESOURCES_INDEX, hiddenUrlLedgerKey(previous.url), previous.key ?? ''],
+    [resourceKey(id), RESOURCES_INDEX, hiddenUrlLedgerKey(previous.url), previous.key ?? '', RESOURCES_PENDING],
     [
       getAddress(owner),
       id,

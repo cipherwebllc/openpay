@@ -2415,6 +2415,18 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
 - 負荷: `/api/discovery` は §11.6 load-test mix に含む (`x402-discovery` シナリオ)。discovery は edge キャッシュ
   (`Cache-Control: s-maxage=10, stale-while-revalidate=30`) + `resolveIds` 有界並列 (同時 25) のため、
   カタログ増でも 1 リクエスト当たりの KV ファンアウトは有界。
+- **公開待ちの LIST (`x402:resources:pending`・2026-12 の監査 R2-H-01 の b)**。一度も公開されていない掲載の id を、公開の
+  一覧が読む `x402:resources:index` と別の LIST に置くための仕組み。**2 回に分けて配る**:
+  1. **読む・移す・消す側 (この版)**: 毎時の再検証が両方の LIST を読む (公開待ちは 1 回に 5 件まで・その分だけ公開中の枠
+     25 を減らす・公開待ちが 0 件なら今までと同じ)。公開待ちの LIST の掲載を初めて公開した回に、同じ CAS の中で index の
+     先頭へ移す。削除は両方の LIST から消す。**登録はまだ index へ入れる** ので、この版だけでは LIST は空のまま。
+  2. **書く側 (次の変更)**: 公開待ちで作る登録を `x402:resources:pending` へ入れる。
+  - **順を守る理由**: 書く側を先に (か同時に) 配ると、切り替えの間に動いている古い再検証は公開待ちの LIST を読まず、古い
+    削除はそこから消さない = そこにしか無い掲載が公開されず、削除済みの id が残る。
+  - **切り戻し**: 2 を戻すときは 1 の版へ戻す (1 より前へは戻さない)。LIST に残った掲載は 1 の版の再検証が公開し、削除も
+    できる。LIST の中身をスクリプトで index へ移さない (公開の一覧の窓を埋め直すことになる)。
+  - 公開待ちの 1 件の storage エラーは応答の 503 と warn `x402.reverify.storage_error` に出るが、公開中の巡回
+    (`reverify:cursor` の `offset`・`storageErrorStreak`) は止めない。
 - **再検証で掲載の見え方が変わった回 (warn `x402.reverify.visibility_changed`・2026-11-09)**。毎時の再検証
   (`/api/cron/reverify`) で、掲載が公開から hidden になった回・hidden から公開に戻った回・公開待ちが最初の確認を通って公開に
   進んだ回に、対象ごとに warn を 1 件出す (外部の掲載と first-party の両方)。本番の logger は warn 以上しか出さず、集計
