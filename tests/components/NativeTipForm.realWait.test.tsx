@@ -41,7 +41,7 @@ const NEW_HASH: `0x${string}` = `0x${'c'.repeat(64)}`;
 const HASH2: `0x${string}` = `0x${'d'.repeat(64)}`;
 const NEW_HASH2: `0x${string}` = `0x${'e'.repeat(64)}`;
 const BLOCK_HASH = `0x${'b'.repeat(64)}`;
-const REPLACED = 'この送金は、ウォレットで取り消されたか、別の取引に置き換えられました。送り直す前に、置き換えた取引の宛先と額を確かめてください。';
+const REPLACED = 'この送金は、取り消されたか、別の取引に置き換えられました。送り直す前に、置き換えた取引の宛先と額を確かめてください。';
 
 type Tx = { hash: string; from: string; to: string | null; nonce: number; value: bigint; blockNumber: number | null };
 const rpc = {
