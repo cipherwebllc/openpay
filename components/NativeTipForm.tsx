@@ -106,7 +106,7 @@ export function NativeTipForm({ params }: { params: NativeTipParams }) {
   >({});
   // 置き換えが分かった hash (待ちの再試行を止める判定用。state は待ちの中から読めないので ref にも写す)。
   const replacedSentRef = useRef(new Set<Hash>());
-  // ウォレットへ依頼した額 (置き換え先の照合用。入力は送った後も変えられるので ref に写す)。
+  // ウォレットへ依頼した額 (置き換え先の照合用。送った時点の額を ref に写す)。
   const sentValueRef = useRef<bigint | null>(null);
   const receipt = useWaitForTransactionReceipt({
     hash: txHash,
