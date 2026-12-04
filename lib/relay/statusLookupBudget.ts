@@ -10,6 +10,30 @@
 //
 // お店の端末の受け渡しの結論の照会 (/api/register/handoff/resolve・lib/storeHandoffDeps.ts の resolveDeps) も署名が
 // 要らないので、同じ関門を通す。予算と重複の鍵はここと共有する (経路を足してもチェーンごとの上限は増えない)。
+//
+// 署名つきの照会 (relay status の署名つきの形・facilitator の status) も同じ関門を通すが、予算と重複の鍵は scope
+// 'signed' で分ける (2026-12 の監査 R2-H-05)。署名つきでも、自分の署名を cancelAuthorization で使用済みにすれば
+// (ガス 1 回)、同じ本文の送り直しで毎回この探索を起こせる = IP の数だけ RPC を使わせられる。鍵を分ける理由:
+// 署名なしの照会は公開の from/nonce だけで予算と重複の鍵を取れるので、鍵を共有すると、それを先に取られたときに
+// 署名つきの正規の復旧 (これまで予算の外だった) まで止まる。分けておけば、署名つきの予算を使い切るには
+// オンチェーンで使用済みにした自分の署名が要り、署名なしの照会からは止められない。
+//
+// 署名つきの照会のうち、中継がその署名を送った記録 (冪等の記録の tx hash・30 分) が残っているものは、さらに別の
+// 予算と重複の鍵 (scope 'relayed') を使う。ここまで来る正規の照会は「記録の hash の receipt が照会の支払いと
+// 合わない」(置き換え・先回りの後の復旧・receipt の一時的な読み取りの失敗) で、x402 の内部の復旧
+// (agent-order・/api/paid の pending の再照会) はほぼこの形。'signed' の予算は使用済みにした署名 (ガス 1 回・
+// ずっと使える) で使い切れるので、分けておけば、その使い切りがこの復旧へ波及しない。
+// 'relayed' も使い切れる: 中継に 1 回送らせ、その記録の tx と合わない形で使用済みにすればよい (素の transfer の
+// 形は記録の鍵が (chain, from, nonce) までなので、同じ nonce で宛先か額の違う署名を作れば先回りも要らない)。
+// 'signed' との違いは続ける手間だけ: 記録は 30 分で消えるので作り直しが要り、作るたびに中継の送信の検査・
+// 払い元ごとの回数の制限・日次の予算を通る。
+//
+// チェーンごとの探索の開始の上限は、3 つの scope それぞれ 5 回 = 合わせて 15 回 (1 分の窓ごと) になる。
+// 同じ署名の重複の抑止 (30 秒) も scope ごとなので、同じ署名を 30 秒の内側に 'signed' と 'relayed' で 1 回ずつ
+// 探しうる (記録が消える境目・relay と facilitator で読む記録が違うとき)。
+//
+// 関門を引くのは、finder の最初の広い検索 (直近 10,000 ブロック) が投げたとき (lib/relay/relayProvider.ts)。
+// エラーの種類は見ないので、範囲の制限のほか、RPC の一時的な失敗でも引く。
 
 import { randomUUID } from 'node:crypto';
 import type { Address, Hex } from 'viem';
@@ -19,11 +43,11 @@ import { isKvConfigured, kvEval, kvIncr, kvSet } from '@/lib/kv';
 import { RELEASE_PAYMENT_CLAIM_IF_OWNED as RELEASE_IF_OWNED } from '@/lib/paymentClaim';
 
 /**
- * チェーンごとに、固定の 1 分の窓で始めてよい小分けの探索の回数。KV が正常なとき、1 分の窓ごとに探索の開始は 5 回まで、
+ * チェーンと scope ごとに、固定の 1 分の窓で始めてよい小分けの探索の回数。KV が正常なとき、1 分の窓ごとに探索の開始は 5 回まで、
  * 各探索の helper の呼び出しは最大 60 回 (分の境目では短い間に 10 回始まりうる・最初の広い検索とその他の読み取り・
- * transport の再試行は別・KV が無い/失敗/遅いときは共有の上限も保証しない)。正規の利用は「使われたのに中継の記録
- * (KV の tx hash) が無い・RPC が範囲を制限する」ときだけで、1 件の復旧は下の重複の抑止で 1 分に 2 回まで
- * (client は 3/9/21/45/90 秒に照会する)。
+ * transport の再試行は別・KV が無い/失敗/遅いときは共有の上限も保証しない)。正規の利用は「使われたのに、中継の記録
+ * (KV の tx hash) も控えも無いか、その receipt が照会の支払いと合わず、最初の広い検索も失敗した」ときだけで、
+ * 1 件の復旧は下の重複の抑止で、同じ scope の中では 1 分に 2 回まで (client は 3/9/21/45/90 秒に照会する)。
  */
 export const NONCE_LOOKUP_NARROW_SEARCH_PER_MINUTE = 5;
 /** 同じ (chain, from, nonce) の探索の間隔 (秒)。client の照会の間隔 (3〜45 秒) で同じ探索を繰り返さない。 */
@@ -36,11 +60,25 @@ export const NONCE_LOOKUP_NARROW_SEARCH_DEDUP_SEC = 30;
 export const NONCE_LOOKUP_NARROW_SEARCH_CLAIM_TIMEOUT_MS = 1_200;
 const BUDGET_WINDOW_SEC = 60;
 
-export const narrowSearchBudgetKey = (chainId: number, nowMs: number = Date.now()) =>
-  `relay:status:narrow:budget:${chainId}:${Math.floor(nowMs / (BUDGET_WINDOW_SEC * 1000))}`;
+/**
+ * 'unsigned' = 署名なしの照会 (既定・鍵の形は今までと同じ)。'signed' = 署名を確かめた後の照会。'relayed' = 署名を
+ * 確かめた後の照会のうち、中継がその署名を送った記録が残っているもの。scope ごとに予算と重複の鍵を分ける (冒頭)。
+ */
+export type NarrowSearchScope = 'unsigned' | 'signed' | 'relayed';
+const scopePrefix = (scope: NarrowSearchScope) => (scope === 'unsigned' ? '' : `${scope}:`);
 
-export const narrowSearchOnceKey = (chainId: number, from: Address, nonce: Hex) =>
-  `relay:status:narrow:once:${chainId}:${from.toLowerCase()}:${nonce.toLowerCase()}`;
+export const narrowSearchBudgetKey = (
+  chainId: number,
+  nowMs: number = Date.now(),
+  scope: NarrowSearchScope = 'unsigned',
+) => `relay:status:narrow:${scopePrefix(scope)}budget:${chainId}:${Math.floor(nowMs / (BUDGET_WINDOW_SEC * 1000))}`;
+
+export const narrowSearchOnceKey = (
+  chainId: number,
+  from: Address,
+  nonce: Hex,
+  scope: NarrowSearchScope = 'unsigned',
+) => `relay:status:narrow:${scopePrefix(scope)}once:${chainId}:${from.toLowerCase()}:${nonce.toLowerCase()}`;
 
 /**
  * 予算で断った要求が、自分の重複の鍵の解放 (compare-and-delete) を待つ上限 (ミリ秒)。結果 (断る) は解放の前に決まって
@@ -63,6 +101,7 @@ export async function claimNonceLookupNarrowSearch(
   chainId: number,
   from: Address,
   nonce: Hex,
+  scope: NarrowSearchScope = 'unsigned',
 ): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   // KV の遅れを status 本体 (client の fetch の期限・route の maxDuration) へ波及させないための上限。時間切れは許す。
@@ -72,7 +111,7 @@ export async function claimNonceLookupNarrowSearch(
   });
   let decision: Decision;
   try {
-    decision = await Promise.race([decide(chainId, from, nonce), timeout]);
+    decision = await Promise.race([decide(chainId, from, nonce, scope), timeout]);
   } finally {
     clearTimeout(timer);
   }
@@ -82,17 +121,24 @@ export async function claimNonceLookupNarrowSearch(
   return decision.allow;
 }
 
-async function decide(chainId: number, from: Address, nonce: Hex): Promise<Decision> {
+async function decide(
+  chainId: number,
+  from: Address,
+  nonce: Hex,
+  scope: NarrowSearchScope,
+): Promise<Decision> {
   try {
     if (!isKvConfigured()) return { allow: true };
     // 先に重複を見る (同じ nonce の繰り返しで共有の予算を減らさない)。値は要求ごとの token で、予算で断ったときに
     // 自分の鍵だけを消すのに使う。保存の失敗は fail-open で次へ進む。
-    const key = narrowSearchOnceKey(chainId, from, nonce);
+    const key = narrowSearchOnceKey(chainId, from, nonce, scope);
     const token = randomUUID();
     const once = await kvSet(key, token, { nx: true, ttlSec: NONCE_LOOKUP_NARROW_SEARCH_DEDUP_SEC });
     if (once.ok && once.value === null) return { allow: false };
     // 期限 (窓 2 つ分) は INCR と同じ往復の EXPIRE NX で付ける (relayGuards.checkReadRateLimit と同じ型)。
-    const budget = await kvIncr(narrowSearchBudgetKey(chainId), { initialTtlSec: BUDGET_WINDOW_SEC * 2 });
+    const budget = await kvIncr(narrowSearchBudgetKey(chainId, Date.now(), scope), {
+      initialTtlSec: BUDGET_WINDOW_SEC * 2,
+    });
     if (!budget.ok) return { allow: true };
     if (budget.value <= NONCE_LOOKUP_NARROW_SEARCH_PER_MINUTE) return { allow: true };
     // 予算で断った (探索しない) 要求の重複の鍵は残さない: 残すと次の窓で予算が空いても 30 秒止まり、他人の nonce を

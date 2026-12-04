@@ -37,6 +37,13 @@ const h = vi.hoisted(() => ({
   signer: '0x1111111111111111111111111111111111111111' as Address,
   // 中継が残した 7 日の控え (lib/relay/relayTxHint.ts)。既定は無し (既存のテストは控えの無い経路)。
   hint: null as Hex | null,
+  // 小分けの探索の関門 (lib/relay/statusLookupBudget.ts) の答え。既定は許す (既存のテストは予算の内側)。
+  claimAllowed: true,
+  claim: vi.fn(),
+}));
+
+vi.mock('@/lib/relay/statusLookupBudget', () => ({
+  claimNonceLookupNarrowSearch: h.claim,
 }));
 
 vi.mock('viem', async (importOriginal) => ({
@@ -73,8 +80,20 @@ vi.mock('@/lib/relay/relayProvider', () => ({
     return h.used;
   }),
   findAuthorizationUsedTransactionHash: vi.fn(
-    async (_chainId: number, _token: Address, _from: Address, _nonce: Hex, window?: unknown) => {
-      if (h.rangeLimited && !window) throw new Error('eth_getLogs: block range too large');
+    async (
+      _chainId: number,
+      _token: Address,
+      _from: Address,
+      _nonce: Hex,
+      window?: { allowNarrowSearch?: () => Promise<boolean> },
+    ) => {
+      if (h.rangeLimited) {
+        // 本物と同じ順: 窓が無ければ throw・関門があって断られたら throw・それ以外は狭い範囲で探す
+        if (!window) throw new Error('eth_getLogs: block range too large');
+        if (window.allowNarrowSearch && !(await window.allowNarrowSearch())) {
+          throw new Error('eth_getLogs: block range too large');
+        }
+      }
       return h.logHash;
     },
   ),
@@ -279,6 +298,8 @@ beforeEach(() => {
   h.forwarder = null;
   h.signer = FROM;
   h.hint = null;
+  h.claimAllowed = true;
+  h.claim.mockReset().mockImplementation(async () => h.claimAllowed);
 });
 
 describe('POST /api/relay/jpyc/status', () => {
@@ -306,13 +327,15 @@ describe('POST /api/relay/jpyc/status', () => {
       state: 'settled',
       txHash: LOG_HASH,
     });
-    // tx 探しには署名の有効期限と中継の有効窓の上限 (20 分) を渡す (RPC の範囲制限で拒まれたときに範囲を絞れる)
+    // tx 探しには署名の有効期限と中継の有効窓の上限 (20 分) を渡す (RPC の範囲制限で拒まれたときに範囲を絞れる)。
+    // allowNarrowSearch は署名つきの照会の小分けの探索を始める前の関門 (署名つきの予算・lib/relay/statusLookupBudget.ts・
+    // 本物の動きは tests/app/api/relay-jpyc-status-narrow-search.test.ts の (d))。
     expect(findAuthorizationUsedTransactionHash).toHaveBeenCalledWith(
       80002,
       expect.any(String),
       FROM,
       expect.any(String),
-      { validAfter: 0n, validBefore: 9999999999n, maxWindowSec: 1230 },
+      { validAfter: 0n, validBefore: 9999999999n, maxWindowSec: 1230, allowNarrowSearch: expect.any(Function) },
     );
   });
 
@@ -774,6 +797,77 @@ describe('relay status の成功 on-chain 証拠 (A1)', () => {
     const res = await POST(req(lookup === 'nonce' ? nonceIntent(FORWARDER_NONCE) : forwarderIntent));
     expect(await res.json()).toEqual({ ok: true, state: 'settled', txHash: HASH });
     expect(h.getReceipt).toHaveBeenCalledWith({ hash: HASH });
+  });
+
+  // 2026-12 の監査 R2-H-05: 署名つきの照会 (素の transfer・forwarder の settlement の 2 つの形) も、小分けの探索の前に
+  // 関門を通す。本物の finder と予算での動きは tests/app/api/relay-jpyc-status-narrow-search.test.ts の (d)。
+  describe('署名つきの照会の小分けの探索の関門', () => {
+    // 既定は「中継が送った記録が無い」照会 (外側の describe は hash を置く)
+    const rangeLimitedUsed = () => {
+      h.used = true;
+      h.idem = { state: 'missing' };
+      h.logHash = LOG_HASH;
+      h.rangeLimited = true;
+    };
+
+    it('素の transfer の形: 署名の nonce で signed の予算を引き、断られたら indeterminate', async () => {
+      rangeLimitedUsed();
+      h.claimAllowed = false;
+      const res = await POST(req());
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, state: 'indeterminate' });
+      expect(h.claim.mock.calls).toEqual([[80002, FROM, NONCE, 'signed']]);
+    });
+
+    it('forwarder の settlement の形: forwarder の nonce で signed の予算を引き、断られたら indeterminate', async () => {
+      h.forwarder = FORWARDER;
+      rangeLimitedUsed();
+      h.receipt.logs = [settledEvent()];
+      h.claimAllowed = false;
+      const res = await POST(req(forwarderIntent));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, state: 'indeterminate' });
+      expect(h.claim.mock.calls).toEqual([[80002, FROM, FORWARDER_NONCE, 'signed']]);
+    });
+
+    it('forwarder の settlement の形: 関門が許せば探して settled', async () => {
+      h.forwarder = FORWARDER;
+      rangeLimitedUsed();
+      h.receipt.logs = [settledEvent()];
+      const res = await POST(req(forwarderIntent));
+      expect(await res.json()).toEqual({ ok: true, state: 'settled', txHash: LOG_HASH });
+      expect(h.claim.mock.calls).toEqual([[80002, FROM, FORWARDER_NONCE, 'signed']]);
+    });
+
+    it('中継が送った記録 (hash) があり、その receipt が合わないときは relayed の予算を引く', async () => {
+      rangeLimitedUsed();
+      h.idem = { state: 'hash', txHash: HASH };
+      h.receipts.set(HASH, { status: 'reverted', logs: [] });
+      const res = await POST(req());
+      expect(await res.json()).toEqual({ ok: true, state: 'settled', txHash: LOG_HASH });
+      expect(h.claim.mock.calls).toEqual([[80002, FROM, NONCE, 'relayed']]);
+    });
+
+    it.each([
+      ['素の transfer', null, () => req()],
+      ['forwarder の settlement', FORWARDER, () => req(forwarderIntent)],
+    ] as const)('%s の形: 署名が合わなければ 400 signature_mismatch で、探しも関門も引かない', async (_name, forwarder, build) => {
+      h.forwarder = forwarder;
+      rangeLimitedUsed();
+      h.signer = '0x9999999999999999999999999999999999999999';
+      const res = await POST(build());
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ ok: false, error: 'signature_mismatch' });
+      expect(findAuthorizationUsedTransactionHash).not.toHaveBeenCalled();
+      expect(h.claim).not.toHaveBeenCalled();
+    });
+
+    it('広い検索が通れば関門を引かない', async () => {
+      h.idem = { state: 'missing' };
+      h.logHash = LOG_HASH;
+      expect(await (await POST(req())).json()).toEqual({ ok: true, state: 'settled', txHash: LOG_HASH });
+      expect(h.claim).not.toHaveBeenCalled();
+    });
   });
 
   it('forwarder は AuthorizationUsed log から再解決した receipt も照合する', async () => {

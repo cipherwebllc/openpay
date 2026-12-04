@@ -289,7 +289,8 @@ export async function readAuthorizationExpiry(
 // Alchemy 10 ブロック) で拒まれたときだけ、署名が使われうる時刻のブロックに絞って小分けに探す
 // (lib/relay/authorizationUsedLookup.ts)。渡さない呼び出し・1 回で検索できる RPC は従来どおり。
 // window.allowNarrowSearch を渡すと、小分けの探索を始める前にだけ呼び、false なら窓が無いときと同じく失敗を上げる
-// (署名なしの照会の RPC 費用をチェーン単位の予算で抑える・lib/relay/statusLookupBudget.ts・第 9 回レビュー A-3)。
+// (照会の RPC 費用をチェーンと scope ごとの予算で抑える・lib/relay/statusLookupBudget.ts・第 9 回レビュー A-3・
+// 署名つきの照会は 2026-12 の監査 R2-H-05)。
 export async function findAuthorizationUsedTransactionHash(
   chainId: number,
   token: Address,

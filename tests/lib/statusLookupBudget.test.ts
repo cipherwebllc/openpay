@@ -1,4 +1,5 @@
-// lib/relay/statusLookupBudget.ts: 署名なしの relay status の照会が小分けの探索を始めてよいか (第 9 回レビュー A-3)。
+// lib/relay/statusLookupBudget.ts: 支払い状況の照会が小分けの探索を始めてよいか (第 9 回レビュー A-3・署名つきの照会の
+// scope は 2026-12 の監査 R2-H-05)。
 // 鍵 (チェーン単位の 1 分の窓・(chain, from, nonce) の重複の抑止)、上限の境目、予算で断ったときに自分の重複の鍵だけを
 // 消すこと、KV の障害・遅れで探索を止めない (fail-open・判定全体の待ちの上限) を固定する。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -85,6 +86,44 @@ describe('claimNonceLookupNarrowSearch', () => {
     const [a, b] = h.kvSet.mock.calls.map((c) => c[1] as string);
     expect(a).not.toBe(b);
     expect(h.kvEval.mock.calls.map((c) => c[2])).toEqual([[a], [b]]);
+  });
+
+  it("署名つきの照会 (scope 'signed') は予算も重複の鍵も別 (署名なしの照会の鍵に触れない)", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-05T00:00:59Z'));
+    expect(await claimNonceLookupNarrowSearch(137, FROM, NONCE, 'signed')).toBe(true);
+    const minute = Math.floor(Date.parse('2026-12-05T00:00:59Z') / 60_000);
+    const signedOnce = `relay:status:narrow:signed:once:137:${FROM.toLowerCase()}:${NONCE.toLowerCase()}`;
+    const signedBudget = `relay:status:narrow:signed:budget:137:${minute}`;
+    expect(narrowSearchOnceKey(137, FROM, NONCE, 'signed')).toBe(signedOnce);
+    expect(narrowSearchBudgetKey(137, Date.now(), 'signed')).toBe(signedBudget);
+    expect(signedOnce).not.toBe(ONCE_KEY);
+    expect(h.kvSet.mock.calls.map((c) => c[0])).toEqual([signedOnce]);
+    expect(h.kvIncr.mock.calls.map((c) => c[0])).toEqual([signedBudget]);
+  });
+
+  it("署名つきの照会も、予算で断ったら自分の重複の鍵 (signed) だけを消す", async () => {
+    h.kvIncr.mockResolvedValue(OVER);
+    expect(await claimNonceLookupNarrowSearch(137, FROM, NONCE, 'signed')).toBe(false);
+    const token = h.kvSet.mock.calls[0][1] as string;
+    expect(h.kvEval).toHaveBeenCalledWith(
+      RELEASE_PAYMENT_CLAIM_IF_OWNED,
+      [narrowSearchOnceKey(137, FROM, NONCE, 'signed')],
+      [token],
+    );
+  });
+
+  it("中継の記録がある照会 (scope 'relayed') も、予算と重複の鍵が別", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-05T00:00:59Z'));
+    expect(await claimNonceLookupNarrowSearch(137, FROM, NONCE, 'relayed')).toBe(true);
+    const minute = Math.floor(Date.parse('2026-12-05T00:00:59Z') / 60_000);
+    const once = `relay:status:narrow:relayed:once:137:${FROM.toLowerCase()}:${NONCE.toLowerCase()}`;
+    const budget = `relay:status:narrow:relayed:budget:137:${minute}`;
+    expect(narrowSearchOnceKey(137, FROM, NONCE, 'relayed')).toBe(once);
+    expect(narrowSearchBudgetKey(137, Date.now(), 'relayed')).toBe(budget);
+    expect(h.kvSet.mock.calls.map((c) => c[0])).toEqual([once]);
+    expect(h.kvIncr.mock.calls.map((c) => c[0])).toEqual([budget]);
   });
 
   it('同じ nonce を直近に探していれば断り、共有の予算も重複の鍵の解放も触らない', async () => {

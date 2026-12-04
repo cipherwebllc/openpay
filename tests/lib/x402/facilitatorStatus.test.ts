@@ -35,6 +35,9 @@ const h = vi.hoisted(() => ({
   receiptThrows: false,
 }));
 
+vi.mock('@/lib/relay/statusLookupBudget', () => ({
+  claimNonceLookupNarrowSearch: vi.fn(async () => false),
+}));
 vi.mock('@/lib/x402/facilitatorSettle', () => ({
   parseFacilitatorRequest: vi.fn(() => h.parsed),
 }));
@@ -83,6 +86,7 @@ import {
   readAuthorizationUsed,
 } from '@/lib/relay/relayProvider';
 import { readIdempotency } from '@/lib/relay/relayGuards';
+import { claimNonceLookupNarrowSearch } from '@/lib/relay/statusLookupBudget';
 import { resolveFacilitatorPaymentStatus } from '@/lib/x402/facilitatorStatus';
 
 const PAYER = getAddress('0x1111111111111111111111111111111111111111');
@@ -381,10 +385,79 @@ describe('resolveFacilitatorPaymentStatus', () => {
     });
     expect(findAuthorizationUsedTransactionHash).toHaveBeenCalledOnce();
     // 署名の有効期限と facilitator の有効窓の上限 (20 分) を渡す (RPC の範囲制限で拒まれたときに範囲を絞れる)
-    expect(vi.mocked(findAuthorizationUsedTransactionHash).mock.calls[0][4]).toEqual({
+    const window = vi.mocked(findAuthorizationUsedTransactionHash).mock.calls[0][4];
+    expect(window).toEqual({
       validAfter: 0n,
       validBefore: 9999999999n,
       maxWindowSec: 1230,
+      allowNarrowSearch: expect.any(Function),
+    });
+    // 関門を引くのは finder が広い検索を拒まれたときだけ (ここでは呼ばれていない)
+    expect(claimNonceLookupNarrowSearch).not.toHaveBeenCalled();
+  });
+
+  // 2026-12 の監査 R2-H-05: 広い検索を RPC に拒まれた finder は、小分けの探索の前に関門を引く。本物の finder と同じ順
+  // (関門が断ったら元のエラーを投げる) を mock で再現し、resolver の応答まで確かめる。
+  describe('小分けの探索の関門', () => {
+    const rangeLimitedFinder = () =>
+      vi.mocked(findAuthorizationUsedTransactionHash).mockImplementationOnce(
+        async (_chainId, _token, _from, _nonce, window) => {
+          if (!window?.allowNarrowSearch || !(await window.allowNarrowSearch())) {
+            throw new Error('eth_getLogs is limited to a 100 block range');
+          }
+          return LOG_HASH;
+        },
+      );
+    // 期待する nonce は finder の引数からでなく、支払いの中身から独立に作る
+    const expectedNonce = () => buildForwarderNonce(params, 80002, FORWARDER);
+
+    it("送った記録が無い照会は 'signed' の予算を forwarder の nonce で引き、断られたら indeterminate", async () => {
+      h.used = true;
+      rangeLimitedFinder();
+      expect(await resolveFacilitatorPaymentStatus({})).toMatchObject({ ok: true, state: 'indeterminate' });
+      expect(vi.mocked(claimNonceLookupNarrowSearch).mock.calls).toEqual([[80002, PAYER, expectedNonce(), 'signed']]);
+    });
+
+    it('関門が許せば探して settled', async () => {
+      h.used = true;
+      vi.mocked(claimNonceLookupNarrowSearch).mockResolvedValueOnce(true);
+      rangeLimitedFinder();
+      expect(await resolveFacilitatorPaymentStatus({})).toMatchObject({
+        ok: true,
+        state: 'settled',
+        txHash: LOG_HASH,
+      });
+    });
+
+    it("送った記録 (hash) の receipt が合わない照会は 'relayed' の予算を引く", async () => {
+      h.idem = { state: 'hash', txHash: HASH };
+      h.used = true;
+      h.receiptOverrides.set(HASH, { status: 'reverted', logs: [] });
+      rangeLimitedFinder();
+      expect(await resolveFacilitatorPaymentStatus({})).toMatchObject({ ok: true, state: 'indeterminate' });
+      expect(vi.mocked(claimNonceLookupNarrowSearch).mock.calls).toEqual([[80002, PAYER, expectedNonce(), 'relayed']]);
+    });
+
+    it("'relayed' の関門が許せば、ログから探した tx を照合して settled", async () => {
+      h.idem = { state: 'hash', txHash: HASH };
+      h.used = true;
+      h.receiptOverrides.set(HASH, { status: 'reverted', logs: [] });
+      vi.mocked(claimNonceLookupNarrowSearch).mockResolvedValueOnce(true);
+      rangeLimitedFinder();
+      expect(await resolveFacilitatorPaymentStatus({})).toMatchObject({
+        ok: true,
+        state: 'settled',
+        txHash: LOG_HASH,
+      });
+      expect(vi.mocked(claimNonceLookupNarrowSearch).mock.calls).toEqual([[80002, PAYER, expectedNonce(), 'relayed']]);
+    });
+
+    it('署名が payer に合わなければ、探しも関門も引かない', async () => {
+      h.used = true;
+      h.signer = MERCHANT;
+      expect(await resolveFacilitatorPaymentStatus({})).toMatchObject({ ok: false, error: 'signature_mismatch' });
+      expect(findAuthorizationUsedTransactionHash).not.toHaveBeenCalled();
+      expect(claimNonceLookupNarrowSearch).not.toHaveBeenCalled();
     });
   });
 
