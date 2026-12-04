@@ -9,6 +9,7 @@
 export type NewsIndexEntry = { id: string; date: string };
 
 export const NEWS_INDEX: readonly NewsIndexEntry[] = [
+  { id: 'store-seller-identity-on-request-2026-12-04', date: '2026-12-04' },
   { id: 'privacy-analytics-2026-12-02', date: '2026-12-02' },
   { id: 'tip-profile-avatar-2026-12-01', date: '2026-12-01' },
   { id: 'privacy-agent-listing-2026-12-01', date: '2026-12-01' },
