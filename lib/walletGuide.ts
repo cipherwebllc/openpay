@@ -32,9 +32,23 @@
 //   - 通常決済と USDC は試していないので、使えるとも使えないとも書かない (2026-11-06 user「確実じゃなければわざわざ言わなくて
 //     よくない？」)。@upbond/sdk の README は data 付きの tx (ERC-20 の送金) を未対応とするが、それは SDK をサイトに埋め込む場合の
 //     話で、WalletConnect でつないだ UPBOND Wallet が受けるかは確かめていない。
+//   - **2026-12-04 更新**: UPBOND Wallet から「売上をほかのウォレットへ移す」で Saify へ移せた (user 実機・本番 Polygon・
+//     104 JPYC → 送り先に 102・利用料 2・チェーン上の記録で確認) → 11/07 に外した受け取り用の節の移動の案内 (storeMoveNote) を
+//     #1044 の文のまま戻す (user 承認「推奨どおり」)。カードの支払いの一文は、支払いをまだ試していないので戻さない (少額で 1 回
+//     払えたら戻す)。
+// Saify (スマホのアプリのウォレット・2026-12-04 user 実機・本番 Polygon・チェーン上の記録で確認):
+//   - ホーム画面に追加した OpenPay から WalletConnect で Saify をつなぎ、ガス代不要の支払いで払えた (払うときに HashPort Wallet の
+//     アプリが開くことがあった = WalletConnect の承認の依頼が別のウォレットのアプリに渡る、10/01・11/06 と同じ癖)。Saify のアプリの
+//     中のブラウザで open-pay.jp を開いて WalletConnect でつなぐと、その癖がなくスムーズだった → カードにはこちらのつなぎ方を書く。
+//   - Saify のアプリの QR 読み取りでも、お店の QR (OpenPay の支払いの URL) を読み取って払えた (2026-12-04 user 実機・本番 Polygon・
+//     ガス代不要の支払い・チェーン上の記録で確認) → 読み取り方の注意 (scanNote) の「開ける」側に MetaMask と並べて書く。
+//   - アドレスはスマートアカウントではない普通のウォレット (コードなし) なので、ガス代不要の支払いの署名が通る。通常支払いと USDC は
+//     試していない (POL を持っていない) ので、使えるとも使えないとも書かない。
+//   - アプリに JPYC EX は組み込まれていない (発行・償還はアプリの中でできない) → JPYC は JPYC EX やほかのウォレットから送って入れる
+//     (user の文)。JPYC EX が組み込まれたおすすめ (HashPort Wallet・マイナウォレット) の後ろ、受け取り用に向く UPBOND Wallet の前に置く。
 // ⚠️ 料率・チェーン名・「無料」/free は書かない (tests/lib/walletGuide.test.ts が検査する)。例外は storeNote のガス代の例の
-// 「Polygon」と、マイナウォレットのカードの「Polygon で確かめました」だけ (どちらも確かめた事実で、OpenPay の対応チェーンの
-// 一覧ではない・同じ test が範囲を縛る)。
+// 「Polygon」と、マイナウォレットのカードの「Polygon で確かめました」と、Saify のカードの「Polygon の JPYC のガス代不要の支払い」
+// だけ (どれも確かめた事実で、OpenPay の対応チェーンの一覧ではない・同じ test が範囲を縛る)。
 
 import type { Metadata } from 'next';
 import { guidePageMetadata } from '@/lib/guideMetadata';
@@ -71,7 +85,7 @@ export type WalletGuideContent = {
   readonly walletLead: string;
   /** id は描画側のアイコンの対応にだけ使う (MetaMask は同梱の公式 SVG・ほかは一般のアイコン。公式ロゴの素材は未入手)。 */
   readonly wallets: readonly {
-    readonly id: 'metamask' | 'myna' | 'hashport' | 'upbond';
+    readonly id: 'metamask' | 'myna' | 'hashport' | 'saify' | 'upbond';
     readonly name: string;
     readonly body: string;
     /** 使い方の補足 (つなぎ方・払うときの癖)。本文が長くなるので段落を分けて出す (今は UPBOND Wallet だけ)。 */
@@ -96,6 +110,14 @@ export type WalletGuideContent = {
   readonly storeBody: string;
   /** 受け取るチェーン・売上の移し方の注意 (リンクの前に読んでもらう)。 */
   readonly storeNote: string;
+  /**
+   * ガス代が無いときの「売上をほかのウォレットへ移す」(/create) への案内とリンク。描画側が flag (NEXT_PUBLIC_ENABLE_SALES_MOVE)
+   * の ON のときだけ出す (flag を外したら見えない機能へのリンクにしない)。2026-11-07 に UPBOND Wallet で署名が通らず外し、
+   * 2026-12-04 に UPBOND Wallet から移せた (user 実機) ので戻した。文は #1044 のまま (UPBOND の名前は出さない)。
+   * 料率・金額は書かない (このページの決まり・利用料の額は /create の画面と料金ページに出る)。
+   */
+  readonly storeMoveNote: string;
+  readonly storeMoveLink: WalletGuideLink;
   readonly storeLink: { readonly href: string; readonly label: string };
 };
 
@@ -131,6 +153,11 @@ const JA: WalletGuideContent = {
       body: 'マイナンバーカードを使うウォレットです。JPYC EX の本人確認にもマイナンバーカードを使うので、はじめての方に向いています。アプリの中で JPYC の発行・償還ができます。OpenPay には WalletConnect でつなぎます。ガス代不要の支払い (ガスレス決済) と、お店がガス代を負担する支払いには使えません。支払い画面で通常支払いに切り替えると払えます (Polygon で確かめました)。',
     },
     {
+      id: 'saify',
+      name: 'Saify',
+      body: 'スマホのアプリのウォレットです。Saify のアプリの中のブラウザで支払い画面を開き、WalletConnect で Saify を選んでつなぐとスムーズです。OpenPay では、Polygon の JPYC のガス代不要の支払いで使えることを確かめています。アプリの中で JPYC の発行・償還はできないので、JPYC は JPYC EX やほかのウォレットから送って入れます。',
+    },
+    {
       id: 'upbond',
       name: 'UPBOND Wallet',
       body: 'アプリを入れずにブラウザで使えるウォレットです。LINE・Google のアカウントやパスキーでログインできます。お店の受け取り用に向いています (このページの「お店の受け取り用」)。',
@@ -155,7 +182,7 @@ const JA: WalletGuideContent = {
     },
   ],
   scanNote:
-    'お店の QR は、ウォレットのアプリの QR 読み取りでは開けないことがあります。MetaMask は開けますが、マイナウォレットと HashPort Wallet は開けません (HashPort Wallet の「支払い」で読み取ると「このQRコードでは支払えません」と出ます)。スマホのカメラか「スキャンして支払う」で読み取ってください。',
+    'お店の QR は、ウォレットのアプリの QR 読み取りでは開けないことがあります。MetaMask と Saify は開けますが、マイナウォレットと HashPort Wallet は開けません (HashPort Wallet の「支払い」で読み取ると「このQRコードでは支払えません」と出ます)。スマホのカメラか「スキャンして支払う」で読み取ってください。',
 
   wcTitle: 'WalletConnect でつなぐ',
   wcSteps: [
@@ -167,7 +194,7 @@ const JA: WalletGuideContent = {
     {
       n: 2,
       title: '英語の名前でウォレットを探す',
-      body: 'スマホでは「All Wallets」の一覧が出ます。検索欄に英語で「Myna」または「HashPort」と入れて、ウォレットを選びます (カタカナでは見つかりません)。ウォレットのアプリが開きます。',
+      body: 'スマホでは「All Wallets」の一覧が出ます。検索欄に英語で「Myna」「HashPort」「Saify」などと入れて、ウォレットを選びます (カタカナでは見つかりません)。ウォレットのアプリが開きます。',
     },
     {
       n: 3,
@@ -187,6 +214,9 @@ const JA: WalletGuideContent = {
     'お店の受け取り用には、アプリを入れずにブラウザで使える UPBOND Wallet が手軽です。LINE・Google のアカウントやパスキーでログインでき、JPYC EX とつないで JPYC の発行・償還もできます。',
   storeNote:
     '売上がたまったら、マイナウォレットなどへ移してください (UPBOND Wallet から送るときは、ガス代 (Polygon なら POL) が要ります)。',
+  storeMoveNote:
+    'ガス代が無いときは、「受け取る」ページの「受け取った通貨を換金」にある「売上をほかのウォレットへ移す」でも、ご自分の別のウォレットへ移せます (利用料がかかります)。',
+  storeMoveLink: { path: '/create', label: '「受け取る」ページを開く' },
   storeLink: { href: UPBOND_WALLET_URL, label: 'UPBOND Wallet を開く' },
 };
 
@@ -222,6 +252,11 @@ const EN: WalletGuideContent = {
       body: 'A wallet that uses the My Number Card (Japan’s individual number card). JPYC EX also uses the My Number Card for identity verification, so it suits first-time users. Issue and redeem JPYC inside the app. Connect it to OpenPay with WalletConnect. It cannot be used for payments with no gas fee (gasless payments) or for payments where the shop pays the gas. Switch to standard payment on the payment screen and you can pay (we checked this on Polygon).',
     },
     {
+      id: 'saify',
+      name: 'Saify',
+      body: 'A wallet app for your phone. Open the payment screen in the browser inside the Saify app, then choose Saify in WalletConnect to connect; this is the smoothest way. At OpenPay we have confirmed that it works for JPYC payments with no gas fee on Polygon. You cannot issue or redeem JPYC inside the app, so send JPYC to it from JPYC EX or another wallet.',
+    },
+    {
       id: 'upbond',
       name: 'UPBOND Wallet',
       body: 'A wallet that runs in your browser with no app to install. You can sign in with a LINE or Google account or a passkey. It suits receiving payments at your shop (see “For receiving payments at your shop” on this page).',
@@ -246,7 +281,7 @@ const EN: WalletGuideContent = {
     },
   ],
   scanNote:
-    'The QR scanner inside a wallet app may not open the shop’s QR. MetaMask can, but MynaWallet and HashPort Wallet cannot (scanning it with “支払い” (Pay) in HashPort Wallet shows a message that the QR cannot be used for payment). Scan with your phone camera or with “Scan to pay” instead.',
+    'The QR scanner inside a wallet app may not open the shop’s QR. MetaMask and Saify can, but MynaWallet and HashPort Wallet cannot (scanning it with “支払い” (Pay) in HashPort Wallet shows a message that the QR cannot be used for payment). Scan with your phone camera or with “Scan to pay” instead.',
 
   wcTitle: 'Connecting with WalletConnect',
   wcSteps: [
@@ -258,7 +293,7 @@ const EN: WalletGuideContent = {
     {
       n: 2,
       title: 'Search for the wallet by its English name',
-      body: 'On a phone, an “All Wallets” list appears. Type “Myna” or “HashPort” in the search box and pick your wallet. The wallet app opens.',
+      body: 'On a phone, an “All Wallets” list appears. Type “Myna”, “HashPort”, “Saify” or similar in the search box and pick your wallet. The wallet app opens.',
     },
     {
       n: 3,
@@ -278,6 +313,9 @@ const EN: WalletGuideContent = {
     'For receiving payments at your shop, UPBOND Wallet is an easy option: it runs in your browser with no app to install. You can sign in with a LINE or Google account or a passkey, and connect it to JPYC EX to issue and redeem JPYC.',
   storeNote:
     'Once sales build up, move them to a wallet such as MynaWallet (sending from UPBOND Wallet requires gas, such as POL on Polygon).',
+  storeMoveNote:
+    'If you have no gas, you can also move them to another wallet of your own with “Move sales to another wallet” under “Off-ramp received tokens” on the Receive page (a fee applies).',
+  storeMoveLink: { path: '/create', label: 'Open the Receive page' },
   storeLink: { href: UPBOND_WALLET_URL, label: 'Open UPBOND Wallet' },
 };
 

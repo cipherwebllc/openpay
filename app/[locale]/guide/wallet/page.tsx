@@ -11,7 +11,7 @@
 
 import type { ReactNode } from 'react';
 import type { Metadata } from 'next';
-import { Camera, Globe, IdCard, ScanLine, Wallet } from 'lucide-react';
+import { Camera, Globe, IdCard, ScanLine, Smartphone, Wallet } from 'lucide-react';
 import { setRequestLocale } from 'next-intl/server';
 import { AppShell } from '@/components/AppShell';
 import { GuideFrame } from '@/components/guide/GuideFrame';
@@ -24,6 +24,7 @@ import { walletGuideContentFor, walletGuideMetadata } from '@/lib/walletGuide';
 import { payGuideContentFor } from '@/lib/payGuide';
 import { GuideCta } from '@/components/guide/GuideEnd';
 import { GuideMoreLink } from '@/components/guide/GuideLink';
+import { env } from '@/lib/env';
 
 export async function generateMetadata({
   params,
@@ -36,8 +37,8 @@ export async function generateMetadata({
 }
 
 // カードの左のマーク (飾りなので読み上げない・名前は隣の可視の文字)。MetaMask は接続ボタンと同じ同梱の公式 SVG
-// (public/wallets/MetaMask.svg)。マイナウォレット・HashPort Wallet・UPBOND Wallet は公式ロゴの素材を入手していないので、一般のアイコン
-// (マイナンバーカード = IdCard・財布 = Wallet・ブラウザで使う = Globe) で代える。公式ロゴの素材を使ってよいと確かめられたら差し替える。
+// (public/wallets/MetaMask.svg)。マイナウォレット・HashPort Wallet・Saify・UPBOND Wallet は公式ロゴの素材を入手していないので、一般のアイコン
+// (マイナンバーカード = IdCard・財布 = Wallet・スマホのアプリ = Smartphone・ブラウザで使う = Globe) で代える。公式ロゴの素材を使ってよいと確かめられたら差し替える。
 const ICON_TILE = 'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-50 ring-1 ring-slate-200/70';
 const ICON_CLASS = 'h-5 w-5 text-slate-600';
 const CARD_ICONS: Record<string, ReactNode> = {
@@ -47,6 +48,7 @@ const CARD_ICONS: Record<string, ReactNode> = {
   ),
   myna: <IdCard aria-hidden className={ICON_CLASS} />,
   hashport: <Wallet aria-hidden className={ICON_CLASS} />,
+  saify: <Smartphone aria-hidden className={ICON_CLASS} />,
   upbond: <Globe aria-hidden className={ICON_CLASS} />,
   camera: <Camera aria-hidden className={ICON_CLASS} />,
   scan: <ScanLine aria-hidden className={ICON_CLASS} />,
@@ -113,11 +115,22 @@ export default async function GuideWalletPage({
 
         {/* お店の受け取り用 (UPBOND Wallet)。/create の受取先の欄が空のときの「ウォレットをお持ちでない方へ」から #store-wallet で
             飛んでくる。注意 (受け取るチェーン・売上の移し方) を読んでから開けるよう、外のリンクは最後に置く。
-            「売上をほかのウォレットへ移す」(/create) への案内は 2026-11-07 に外した: この欄は UPBOND Wallet の節で、UPBOND からも
-            移せるように読めるが、UPBOND (とマイナウォレット) では署名が通らなかった (DEPLOY_CHECKLIST §18.6)。通ったら戻す。 */}
+            ガス代が無いときの「売上をほかのウォレットへ移す」(/create) への案内は flag が ON のときだけ (flag を外したら、見えない
+            機能へのリンクを残さない・NEXT_PUBLIC_ なので build 時に決まり、flag を変えたら再デプロイで追従する)。2026-11-07 に UPBOND
+            Wallet で署名が通らず外し、2026-12-04 に UPBOND Wallet から移せた (user 実機) ので戻した (DEPLOY_CHECKLIST §18.6)。 */}
         <Section title={c.storeTitle} id="store-wallet">
           <p className="mt-3 text-sm leading-relaxed text-slate-700">{c.storeBody}</p>
-          <GuideCallout kind="warn">{c.storeNote}</GuideCallout>
+          <GuideCallout kind="warn">
+            <p>{c.storeNote}</p>
+            {env.enableSalesMove && (
+              <>
+                <p className="mt-2">{c.storeMoveNote}</p>
+                <p className="mt-1">
+                  <GuideMoreLink href={`/${locale}${c.storeMoveLink.path}`}>{c.storeMoveLink.label}</GuideMoreLink>
+                </p>
+              </>
+            )}
+          </GuideCallout>
           <p className="mt-4">
             <GuideMoreLink href={c.storeLink.href} external>
               {c.storeLink.label}
