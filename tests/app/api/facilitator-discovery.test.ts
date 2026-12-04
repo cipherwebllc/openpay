@@ -31,7 +31,7 @@ const store = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/kv', () => ({
   isKvConfigured: () => true,
-  kvGet: async (k: string) => store.failGet || store.failGetTimes-- > 0
+  kvGet: async (k: string) => store.failGet || (store.failGetTimes > 0 && store.failGetTimes-- > 0)
     ? { ok: false as const, reason: 'kv_error' }
     : { ok: true as const, value: store.kv.get(k) ?? null },
   kvSet: async (k: string, v: string) => {
@@ -1885,11 +1885,39 @@ describe('URL の書き方 (url_not_canonical)', () => {
     const id = await seedOne(resources);
     const before = kvSnapshot();
     mockProbeGateDetailed.mockClear();
+    mockFreelyAccessible.mockClear();
     store.failGetTimes = 1; // route の getResource だけ失敗 → existing=null (probe しない)・updateResource の読取は成功
     const res = await idRoute.PATCH(patchReq({ ...validBody, url: 'https://API.example.jp/paid/other' }), ctx(id));
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: 'url_not_canonical', canonical: 'https://api.example.jp/paid/other' });
+    expect(store.failGetTimes).toBe(0); // 事前の読取が実際に失敗した (route の検査ではなく updateResource の検査で止まった)
     expect(mockProbeGateDetailed).not.toHaveBeenCalled();
+    expect(mockFreelyAccessible).not.toHaveBeenCalled();
+    expect(kvSnapshot()).toBe(before);
+  });
+
+  // 書き方の 400 は、編集できる自分の掲載にだけ返す。削除済み (404) と他人の掲載 (403) の応答は今までどおり。
+  it('編集: 削除済みの掲載は、別の書き方の URL でも今までどおり 404', async () => {
+    const { resources, idRoute } = await load();
+    mockRequireSession.mockResolvedValue({ ok: true, address: OWNER });
+    const id = await seedOne(resources);
+    expect((await idRoute.DELETE(new Request('http://x/resources/id', { method: 'DELETE' }), ctx(id))).status).toBe(200);
+    const res = await idRoute.PATCH(patchReq({ ...validBody, url: 'https://API.example.jp/paid/other' }), ctx(id));
+    expect(res.status).toBe(404);
+  });
+
+  it.each([0, 1])('編集: 他人の掲載は、別の書き方の URL でも今までどおり 403 (事前の読取の失敗 %s 回)', async (failures) => {
+    const { resources, idRoute } = await load();
+    mockRequireSession.mockResolvedValue({ ok: true, address: OWNER });
+    const id = await seedOne(resources);
+    const before = kvSnapshot();
+    mockRequireSession.mockResolvedValue({ ok: true, address: STRANGER });
+    store.failGetTimes = failures;
+    const res = await idRoute.PATCH(
+      patchReq({ ...validBody, url: 'https://API.example.jp/paid/other', payTo: STRANGER }), ctx(id),
+    );
+    expect(res.status).toBe(403);
+    expect(store.failGetTimes).toBe(0);
     expect(kvSnapshot()).toBe(before);
   });
 

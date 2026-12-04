@@ -695,6 +695,17 @@ describe('lib/x402/registry updateResource (owner 編集)', () => {
     expect(await updateResource('nope', OWNER, input({ url: 'https://A.JP/x' }))).toEqual({ ok: false, reason: 'not_found' });
   });
 
+  it('他人の掲載と削除済みの掲載は、別の書き方の URL でも今までどおり forbidden / not_found (保存しない)', async () => {
+    const before = await getResource('id1');
+    expect(await updateResource('id1', STRANGER, input({ merchant: STRANGER, payTo: STRANGER, url: 'https://A.JP/z' })))
+      .toEqual({ ok: false, reason: 'forbidden' });
+    expect(await getResource('id1')).toEqual(before);
+    await deactivateResource('id1', OWNER);
+    const deleted = await getResource('id1');
+    expect(await updateResource('id1', OWNER, input({ url: 'https://A.JP/z' }))).toEqual({ ok: false, reason: 'not_found' });
+    expect(await getResource('id1')).toEqual(deleted);
+  });
+
   it('他人 (merchant !== owner) → forbidden で更新させない', async () => {
     const r = await updateResource('id1', STRANGER, input({ merchant: STRANGER, payTo: STRANGER }));
     expect(r).toEqual({ ok: false, reason: 'forbidden' });

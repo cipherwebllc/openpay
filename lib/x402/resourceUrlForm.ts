@@ -11,6 +11,8 @@
 //   2. 標準の形でも請求先が変わらずに残る部分が無い: fragment (`#` 以降)・ユーザー名とパスワード・ホスト名の末尾の
 //      ドット・中身の無い `?`。
 //   3. path の % 表記が 1 通り: 英数字と `-._~` は % 表記にしない・16 進は大文字 (RFC 3986 6.2.2 の正規化と同じ)。
+//      16 進 2 桁を伴わない `%` は path に置けない (URL として正しくない書き方で、% 表記をそろえると別の % 表記が
+//      生まれる: `/%%36%31` → `/%61`)。
 //
 // 見ないもの (別の請求先でありうるので、書き方の違いとは決められない): クエリの中身と順序 (`?x=1`)・path の大文字と
 // 小文字・path の末尾の `/` の有無・`//`・http と https。
@@ -18,14 +20,21 @@
 // 効かせるのは新規登録と URL の変更だけ。今ある掲載の読み出し・再検証・削除・URL を変えない編集には使わない
 // (normalizeResourceUrl に入れると、それらが巻き添えで落ちる)。
 
+// 登録の入力が受け付ける URL の長さの上限 (parseResourceInput の検査と同じ値・registry.ts が使う)。
+export const RESOURCE_URL_MAX_LENGTH = 2048;
+
 export type ResourceUrlFormCheck =
   | { ok: true }
   // canonical = 同じ請求先の、受け付ける書き方 (それをそのまま入れれば通る)。作れない書き方では付かない。
   | { ok: false; canonical?: string };
 
 const UNRESERVED = /^[A-Za-z0-9\-._~]$/;
+// 16 進 2 桁を伴わない `%`。
+const BARE_PERCENT = /%(?![0-9A-Fa-f]{2})/;
 
-// path の % 表記を 1 通りにする。% の後が 16 進 2 桁でない並びは WHATWG が そのまま残すので、ここでも触らない。
+// path の % 表記を 1 通りにする。全部の `%` が 16 進 2 桁を伴う path にだけ使う (その path では、直した結果をもう一度
+// 直しても変わらない: 残る % 表記は `%` + 大文字の 16 進 2 桁で、戻した文字は英数字と `-._~` だけなので、新しい % 表記は
+// 生まれない)。
 function normalizePathEscapes(pathname: string): string {
   return pathname.replace(/%([0-9A-Fa-f]{2})/g, (_all, hex: string) => {
     const ch = String.fromCharCode(parseInt(hex, 16));
@@ -47,6 +56,7 @@ function acceptable(url: string): boolean {
     parsed.password === '' &&
     !parsed.hostname.endsWith('.') &&
     !(parsed.search === '' && url.includes('?')) &&
+    !BARE_PERCENT.test(parsed.pathname) &&
     normalizePathEscapes(parsed.pathname) === parsed.pathname
   );
 }
@@ -61,13 +71,17 @@ export function checkResourceUrlForm(url: string): ResourceUrlFormCheck {
     u.password = '';
     if (u.search === '') u.search = '';
     u.hostname = u.hostname.replace(/\.+$/, '');
-    // % 表記を直すと `%2e` が `.` になり、`/./` や `/../` として畳まれうる。畳んだ後の形でもう一度そろえる
-    // (下の acceptable が最後に確かめるので、そろわなければ canonical を付けないだけ)。
-    u.pathname = normalizePathEscapes(u.pathname);
+    // 16 進 2 桁を伴わない `%` のある path は、どの書き方が同じ請求先かを決められないので、通る書き方を返さない
+    // (% 表記をそろえると `/%%36%31` → `/%61` のように別の請求先になる)。
+    if (BARE_PERCENT.test(u.pathname)) return { ok: false };
+    // `%2e` のドットの区間は new URL がすでに畳んでいるので、% 表記をそろえるのは 1 回で足りる。
     u.pathname = normalizePathEscapes(u.pathname);
     canonical = u.href;
   } catch {
     return { ok: false };
   }
-  return canonical !== url && acceptable(canonical) ? { ok: false, canonical } : { ok: false };
+  // 入れ直せない書き方は返さない: 上限より長いもの (日本語の path を % 表記にすると 9 倍になる) と、条件を通らないもの。
+  return canonical !== url && canonical.length <= RESOURCE_URL_MAX_LENGTH && acceptable(canonical)
+    ? { ok: false, canonical }
+    : { ok: false };
 }

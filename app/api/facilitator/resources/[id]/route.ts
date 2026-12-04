@@ -96,8 +96,8 @@ export async function PATCH(
   if (!parsed.ok) return NextResponse.json({ error: parsed.reason }, { status: 400 });
   // URL を替える編集は、新規登録と同じく標準の形の書き方だけを受け付ける (lib/x402/resourceUrlForm.ts)。下の probe の前に
   // 断る。URL を変えない編集は、古い書き方の掲載でも通す。事前の読取が null のときは updateResource が同じ検査をする
-  // (保存されている URL で「替えたか」を決める)。
-  if (existing && existing.url !== parsed.input.url) {
+  // (保存されている URL で「替えたか」を決める)。削除済みの掲載には当てない (今までどおり 404)。
+  if (existing && existing.active !== false && existing.url !== parsed.input.url) {
     const urlForm = checkResourceUrlForm(parsed.input.url);
     if (!urlForm.ok) {
       return NextResponse.json(

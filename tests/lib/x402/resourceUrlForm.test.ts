@@ -1,6 +1,6 @@
 // 新規登録と URL の変更で受け付ける URL の書き方 (監査 R2-H-01)。
 import { describe, expect, it } from 'vitest';
-import { checkResourceUrlForm } from '@/lib/x402/resourceUrlForm';
+import { checkResourceUrlForm, RESOURCE_URL_MAX_LENGTH } from '@/lib/x402/resourceUrlForm';
 import { resourceUrlClaimKey } from '@/lib/x402/resourceUrlClaim.mjs';
 
 const VICTIM = 'https://api.example.jp/paid/translate';
@@ -19,7 +19,8 @@ describe('checkResourceUrlForm', () => {
     'https://a.com/%2Fx',
     'https://a.com/~x;y=1',
     'https://xn--wgv71a119e.jp/x',
-    'https://a.com/%zz',
+    'https://a.com/x?a=%zz&b=%',
+    'https://a.com/%2561',
   ])('受け付ける: %s', (url) => {
     expect(checkResourceUrlForm(url)).toEqual({ ok: true });
   });
@@ -74,6 +75,39 @@ describe('checkResourceUrlForm', () => {
       expect(resourceUrlClaimKey(alias)).not.toBe(victim);
       expect(checkResourceUrlForm(alias)).toEqual({ ok: false, canonical: VICTIM });
     }
+  });
+
+  // 16 進 2 桁を伴わない % は path に置けない。% 表記をそろえると別の請求先になるので、通る書き方も返さない
+  // (`/%%36%31` → `/%61` → `/a`・`/a/%%32%65/b` → `/a/%2e/b` → `/a/b`・`/%2%35` → `/%25`)。
+  it.each([
+    'https://a.com/%zz',
+    'https://a.com/%',
+    'https://a.com/x%',
+    'https://example.test/paid/%%36%31',
+    'https://example.test/a/%%32%65/b',
+    'https://a.com/%2%35',
+    'https://A.com/%zz',
+  ])('16 進 2 桁を伴わないパーセント記号のある path は、通る書き方なしで断る: %s', (url) => {
+    expect(checkResourceUrlForm(url)).toEqual({ ok: false });
+  });
+
+  it('返す書き方は、もう一度そろえても変わらない (% 表記から新しい % 表記が生まれない)', () => {
+    for (const url of ['https://a.com/%25%36%31', 'https://a.com/%2f%61%2F', 'https://a.com/%e3%81%82%2d%7e']) {
+      const first = checkResourceUrlForm(url);
+      const canonical = first.ok ? url : first.canonical!;
+      expect(checkResourceUrlForm(canonical)).toEqual({ ok: true });
+    }
+    expect(checkResourceUrlForm('https://a.com/%25%36%31')).toEqual({ ok: false, canonical: 'https://a.com/%2561' });
+  });
+
+  it('通る書き方が上限 (2,048 文字) より長くなるときは返さない (入れ直しても invalid_url になる)', () => {
+    const long = 'https://example.test/' + 'あ'.repeat(230);
+    expect(long.length).toBeLessThanOrEqual(RESOURCE_URL_MAX_LENGTH);
+    expect(new URL(long).href.length).toBeGreaterThan(RESOURCE_URL_MAX_LENGTH);
+    expect(checkResourceUrlForm(long)).toEqual({ ok: false });
+    const fits = 'https://example.test/' + 'あ'.repeat(225);
+    expect(checkResourceUrlForm(fits)).toEqual({ ok: false, canonical: new URL(fits).href });
+    expect(new URL(fits).href.length).toBeLessThanOrEqual(RESOURCE_URL_MAX_LENGTH);
   });
 
   it('URL として読めない文字列は、通る書き方なしで断る', () => {
