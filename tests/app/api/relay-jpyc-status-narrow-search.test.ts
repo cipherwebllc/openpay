@@ -363,6 +363,16 @@ describe('relay status: 署名なしの照会の小分けの探索 (本物の he
     expect(kv.store.has(narrowSearchOnceKey(80002, FROM, NONCE, 'signed'))).toBe(false);
   });
 
+  it("(d) 中継の記録 (hash) があっても、署名なしの照会は 'unsigned' の予算だけを引く ('relayed' を公開の値で減らせない)", async () => {
+    idemState.value = { state: 'hash', txHash: `0x${'cd'.repeat(32)}` };
+    receiptState.reverted.add(`0x${'cd'.repeat(32)}`);
+    expect(await (await POST(nonceLookup())).json()).toEqual({ ok: true, state: 'settled', txHash: TX });
+    expect(kv.store.get(narrowSearchBudgetKey(80002))?.value).toBe('1');
+    expect(kv.store.has(narrowSearchBudgetKey(80002, Date.now(), 'relayed'))).toBe(false);
+    expect(kv.store.has(narrowSearchBudgetKey(80002, Date.now(), 'signed'))).toBe(false);
+    expect(kv.store.has(narrowSearchOnceKey(80002, FROM, NONCE, 'relayed'))).toBe(false);
+  });
+
   it("(d) 署名付き照会: 'relayed' の予算も 1 分に 5 回まで (使い切ったら探索を始めない)", async () => {
     idemState.value = { state: 'hash', txHash: `0x${'cd'.repeat(32)}` };
     receiptState.reverted.add(`0x${'cd'.repeat(32)}`);

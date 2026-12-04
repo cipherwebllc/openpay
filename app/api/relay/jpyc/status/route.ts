@@ -57,7 +57,8 @@ type ParsedIntent = {
   transfer?: Pick<Eip3009Authorization, 'to' | 'value'>;
   // 署名の有効期限 (tx 探しを、署名が使われうる時刻のブロックに絞るため)。再読み込み後の照会 (nonce だけ) は
   // validBefore を送ったときだけ持つ (validAfter は知らないので、validBefore − 照会の窓で下限を作る)。
-  // allowNarrowSearch: 小分けの探索を始める前の関門 (署名なしの照会だけ・チェーン単位の予算)。
+  // allowNarrowSearch: 署名なしの照会の、小分けの探索を始める前の関門 ('unsigned' の予算)。署名つきの照会の関門は
+  // POST が idem を読んだ後に作る (下の signed)。
   validity?: { validAfter: bigint; validBefore: bigint; allowNarrowSearch?: () => Promise<boolean> };
   // 署名つきの照会 (POST が署名を確かめる形)。小分けの探索の関門を、署名つきの予算で引く (下の POST)。
   signed?: true;

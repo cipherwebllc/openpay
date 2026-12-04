@@ -1,4 +1,5 @@
-// lib/relay/statusLookupBudget.ts: 署名なしの relay status の照会が小分けの探索を始めてよいか (第 9 回レビュー A-3)。
+// lib/relay/statusLookupBudget.ts: 支払い状況の照会が小分けの探索を始めてよいか (第 9 回レビュー A-3・署名つきの照会の
+// scope は 2026-12 の監査 R2-H-05)。
 // 鍵 (チェーン単位の 1 分の窓・(chain, from, nonce) の重複の抑止)、上限の境目、予算で断ったときに自分の重複の鍵だけを
 // 消すこと、KV の障害・遅れで探索を止めない (fail-open・判定全体の待ちの上限) を固定する。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

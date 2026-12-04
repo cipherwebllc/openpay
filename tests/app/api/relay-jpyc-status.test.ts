@@ -849,14 +849,16 @@ describe('relay status の成功 on-chain 証拠 (A1)', () => {
     });
 
     it.each([
-      ['素の transfer', () => req()],
-      ['forwarder の settlement', () => req(forwarderIntent)],
-    ])('%s の形: 署名が合わなければ 400 で、関門を引かない', async (_name, build) => {
-      h.forwarder = FORWARDER;
+      ['素の transfer', null, () => req()],
+      ['forwarder の settlement', FORWARDER, () => req(forwarderIntent)],
+    ] as const)('%s の形: 署名が合わなければ 400 signature_mismatch で、探しも関門も引かない', async (_name, forwarder, build) => {
+      h.forwarder = forwarder;
       rangeLimitedUsed();
       h.signer = '0x9999999999999999999999999999999999999999';
       const res = await POST(build());
       expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ ok: false, error: 'signature_mismatch' });
+      expect(findAuthorizationUsedTransactionHash).not.toHaveBeenCalled();
       expect(h.claim).not.toHaveBeenCalled();
     });
 

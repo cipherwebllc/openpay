@@ -438,10 +438,25 @@ describe('resolveFacilitatorPaymentStatus', () => {
       expect(vi.mocked(claimNonceLookupNarrowSearch).mock.calls).toEqual([[80002, PAYER, expectedNonce(), 'relayed']]);
     });
 
-    it('署名が payer に合わなければ関門を引かない', async () => {
+    it("'relayed' の関門が許せば、ログから探した tx を照合して settled", async () => {
+      h.idem = { state: 'hash', txHash: HASH };
+      h.used = true;
+      h.receiptOverrides.set(HASH, { status: 'reverted', logs: [] });
+      vi.mocked(claimNonceLookupNarrowSearch).mockResolvedValueOnce(true);
+      rangeLimitedFinder();
+      expect(await resolveFacilitatorPaymentStatus({})).toMatchObject({
+        ok: true,
+        state: 'settled',
+        txHash: LOG_HASH,
+      });
+      expect(vi.mocked(claimNonceLookupNarrowSearch).mock.calls).toEqual([[80002, PAYER, expectedNonce(), 'relayed']]);
+    });
+
+    it('署名が payer に合わなければ、探しも関門も引かない', async () => {
       h.used = true;
       h.signer = MERCHANT;
       expect(await resolveFacilitatorPaymentStatus({})).toMatchObject({ ok: false, error: 'signature_mismatch' });
+      expect(findAuthorizationUsedTransactionHash).not.toHaveBeenCalled();
       expect(claimNonceLookupNarrowSearch).not.toHaveBeenCalled();
     });
   });
