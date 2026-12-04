@@ -21,6 +21,9 @@ export function SellerDisclosureSection({ seller, sellerForm, sellerSaved, isLic
   const t = useTranslations('CreatorStoreSeller');
   const sellerComplete = seller !== null;
   const SellerDisclosure = sellerComplete ? 'details' : 'div';
+  const savedOnRequest = seller?.identityOnRequest === true;
+  // 保存済みの販売者が形を切り替えている途中 (保存すると公開のページの出し方が変わる)。
+  const switching = seller !== null && sellerForm.identityOnRequest !== savedOnRequest;
 
   return (
     <section
@@ -110,9 +113,15 @@ export function SellerDisclosureSection({ seller, sellerForm, sellerSaved, isLic
                 type="checkbox"
                 aria-describedby="creator-store-seller-identity-on-request-hint"
                 checked={sellerForm.identityOnRequest}
-                onChange={(event) =>
-                  updateSeller({ identityOnRequest: event.target.checked })
-                }
+                onChange={(event) => {
+                  const on = event.target.checked;
+                  // 名前の欄の意味 (氏名・名称 ⇔ 表示名) が変わるので、保存済みと同じ形に戻すとき以外は空にして
+                  // 入れ直してもらう (実名が表示名として出たり、活動名が氏名・名称として出たりしないように)。
+                  updateSeller({
+                    identityOnRequest: on,
+                    name: seller !== null && on === savedOnRequest ? seller.name : '',
+                  });
+                }}
                 className="mt-0.5 h-5 w-5 shrink-0 rounded border-slate-300 text-brand focus:ring-brand/30"
               />
               <span>{t('sellerIdentityOnRequestLabel')}</span>
@@ -123,6 +132,13 @@ export function SellerDisclosureSection({ seller, sellerForm, sellerSaved, isLic
             >
               {t('sellerIdentityOnRequestHint')}
             </p>
+            {switching ? (
+              <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-950">
+                {sellerForm.identityOnRequest
+                  ? t('sellerIdentityOnRequestReview')
+                  : t('sellerIdentityOffReview')}
+              </p>
+            ) : null}
           </div>
           <div className="sm:col-span-2">
             <label

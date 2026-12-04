@@ -982,10 +982,10 @@ describe('出品者の販売者情報 (特商法対応)', () => {
       ok: true,
       value: { ...base, identityOnRequest: true },
     });
-    for (const off of [false, undefined, null]) {
+    for (const off of [false, undefined]) {
       expect(parseSellerDisclosureInput({ ...base, identityOnRequest: off })).toEqual({ ok: true, value: base });
     }
-    for (const bad of ['true', 1, {}]) {
+    for (const bad of ['true', 1, {}, null]) {
       expect(parseSellerDisclosureInput({ ...base, identityOnRequest: bad })).toEqual({
         ok: false,
         error: 'invalid identityOnRequest',
@@ -1006,6 +1006,14 @@ describe('出品者の販売者情報 (特商法対応)', () => {
     });
     expect(await m.putSellerDisclosure(OWNER, { name: '山田太郎', contact: 'seller@example.com' }, 124)).toBe(true);
     expect(await m.getSellerDisclosure(OWNER)).toEqual({ name: '山田太郎', contact: 'seller@example.com', updatedAt: 124 });
+    // 保存値が true 以外 (文字列・数値・null) なら選んでいない扱い (定型文を出さず、名前は氏名・名称として出る)。
+    for (const stored of ['true', 1, null]) {
+      kvMocks.store.set(
+        m.sellerDisclosureKey(OWNER),
+        JSON.stringify({ name: '山田太郎', contact: 'seller@example.com', identityOnRequest: stored, updatedAt: 125 }),
+      );
+      expect(await m.getSellerDisclosure(OWNER)).toEqual({ name: '山田太郎', contact: 'seller@example.com', updatedAt: 125 });
+    }
   });
 
   it('put→get round-trip・未登録は null・KV 障害は storage (黙って許可しない)', async () => {

@@ -72,8 +72,9 @@ export function parseSellerDisclosureInput(input: {
     }
     if (len > 0) disclosure = cleaned;
   }
+  // 省略 (undefined) と false は「選ばない」。null は弾く (null の送り手が黙って定型文を消さないように)。
   const onRequest = input.identityOnRequest;
-  if (onRequest !== undefined && onRequest !== null && typeof onRequest !== 'boolean') {
+  if (onRequest !== undefined && typeof onRequest !== 'boolean') {
     return { ok: false, error: 'invalid identityOnRequest' };
   }
   return {

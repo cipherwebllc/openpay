@@ -231,8 +231,10 @@ describe('CreatorStoreSellerPanel', () => {
     expect(screen.getByRole('button', { name: '販売者情報を保存' })).toBeVisible();
   });
 
-  it('「請求があれば開示する」は保存済みの値で開き、選ぶと名前の欄が表示名になり、選んだときだけ送る', async () => {
-    let stored: Record<string, unknown> = { name: '活動名', contact: 'seller@example.com', identityOnRequest: true, updatedAt: 1 };
+  it('「請求があれば開示する」は保存済みの値で開き、切り替えると名前の欄を空にして入れ直させ、選んだときだけ送る', async () => {
+    let stored: Record<string, unknown> = {
+      name: '活動名', contact: 'seller@example.com', disclosure: '提供時期: 購入後すぐ', identityOnRequest: true, updatedAt: 1,
+    };
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url === '/api/store/seller') {
         if (init?.method === 'PUT') {
@@ -246,32 +248,57 @@ describe('CreatorStoreSellerPanel', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderPanel();
     fireEvent.click((await screen.findByText('登録済み')).closest('summary')!);
-    const checkbox = screen.getByRole('checkbox', { name: '氏名・住所・電話番号は表示せず、請求があれば開示する' });
-    expect(checkbox).toBeChecked();
+    const box = () => screen.getByRole('checkbox', { name: '氏名・住所・電話番号は表示せず、請求があれば開示する' });
+    const disclosure = () => screen.getByRole('textbox', { name: '法定表示の追加事項 (任意)' });
+    const puts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(box()).toBeChecked();
     expect(screen.getByRole('textbox', { name: '表示名（活動名など）' })).toHaveValue('活動名');
     expect(screen.queryByRole('textbox', { name: '氏名・名称' })).toBeNull();
-    expect(checkbox).toHaveAccessibleDescription(expect.stringContaining('OpenPay は請求を取り次がず'));
-    expect(screen.getByRole('textbox', { name: '法定表示の追加事項 (任意)' })).toHaveAccessibleDescription(
-      expect.not.stringContaining('住所・電話番号'),
-    );
+    expect(box()).toHaveAccessibleDescription(expect.stringContaining('OpenPay は請求を取り次がず'));
+    expect(disclosure()).toHaveAccessibleDescription(expect.not.stringContaining('住所・電話番号'));
+    // 保存済みの形のままなら切り替えの注意は出さない。
+    expect(screen.queryByText(/戸籍上の氏名/)).toBeNull();
+    expect(screen.queryByText(/表示名を入れてください/)).toBeNull();
 
-    fireEvent.click(checkbox);
-    expect(screen.getByRole('textbox', { name: '氏名・名称' })).toHaveValue('活動名');
-    expect(screen.getByRole('textbox', { name: '法定表示の追加事項 (任意)' })).toHaveAccessibleDescription(
-      expect.stringContaining('住所・電話番号'),
-    );
+    // 外す = 名前の欄の意味が「氏名・名称」に変わる: 活動名を残さず空にし、何を入れるかを出す。
+    fireEvent.click(box());
+    expect(screen.getByRole('textbox', { name: '氏名・名称' })).toHaveValue('');
+    expect(screen.getByText(/戸籍上の氏名か登記した商号/)).toBeInTheDocument();
+    expect(disclosure()).toHaveAccessibleDescription(expect.stringContaining('住所・電話番号'));
+    expect(disclosure()).toHaveValue('提供時期: 購入後すぐ');
+    // 保存済みの形に戻すと、保存済みの表示名に戻る。
+    fireEvent.click(box());
+    expect(screen.getByRole('textbox', { name: '表示名（活動名など）' })).toHaveValue('活動名');
+    fireEvent.click(box());
+    fireEvent.change(screen.getByRole('textbox', { name: '氏名・名称' }), { target: { value: '山田太郎' } });
     fireEvent.click(screen.getByRole('button', { name: '販売者情報を保存' }));
-    await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1));
-    const offBody = JSON.parse(String(fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')?.[1]?.body));
-    expect(offBody).toEqual({ name: '活動名', contact: 'seller@example.com', disclosure: null });
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(JSON.parse(String(puts()[0]?.[1]?.body))).toEqual({
+      name: '山田太郎', contact: 'seller@example.com', disclosure: '提供時期: 購入後すぐ',
+    });
     await screen.findByText('販売者情報を保存しました。');
-    expect(screen.getByRole('checkbox', { name: '氏名・住所・電話番号は表示せず、請求があれば開示する' })).not.toBeChecked();
+    expect(box()).not.toBeChecked();
 
-    fireEvent.click(screen.getByRole('checkbox', { name: '氏名・住所・電話番号は表示せず、請求があれば開示する' }));
+    // 選ぶ = 名前の欄が「表示名」に変わる: 実名を残さず空にし、連絡先と追加事項を見直す注意を出す。
+    fireEvent.click(box());
+    expect(screen.getByRole('textbox', { name: '表示名（活動名など）' })).toHaveValue('');
+    expect(screen.getByText(/氏名・住所・電話番号が残っていれば、消してから保存してください/)).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: '表示名（活動名など）' }), { target: { value: '活動名' } });
     fireEvent.click(screen.getByRole('button', { name: '販売者情報を保存' }));
-    await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(2));
-    const onBody = JSON.parse(String(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')[1]?.[1]?.body));
-    expect(onBody).toEqual({ name: '活動名', contact: 'seller@example.com', disclosure: null, identityOnRequest: true });
+    await waitFor(() => expect(puts()).toHaveLength(2));
+    expect(JSON.parse(String(puts()[1]?.[1]?.body))).toEqual({
+      name: '活動名', contact: 'seller@example.com', disclosure: '提供時期: 購入後すぐ', identityOnRequest: true,
+    });
+  });
+
+  it('未登録の販売者が選ぶと、入れかけた名前を空にして表示名を入れ直させる (切り替えの注意は出さない)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) =>
+      url === '/api/store/seller' ? response({ ok: true, seller: null }) : response({ ok: true, products: [], max: 12 })));
+    renderPanel();
+    fireEvent.change(await screen.findByRole('textbox', { name: '氏名・名称' }), { target: { value: '山田太郎' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: '氏名・住所・電話番号は表示せず、請求があれば開示する' }));
+    expect(screen.getByRole('textbox', { name: '表示名（活動名など）' })).toHaveValue('');
+    expect(screen.queryByText(/消してから保存してください/)).toBeNull();
   });
 
   it.each([
