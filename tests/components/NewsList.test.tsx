@@ -60,12 +60,16 @@ describe('NewsList: 一覧描画 / 既読化', () => {
     if (!internal) return; // 内部 link 無しなら skip (規約上は存在)
     // 同一 label の内部 link が複数 item に存在しうる (例: /terms へ「利用規約を読む」が
     // 料金改定と旧料金告知の両方に)。全該当 link が locale prefix 付きであることを assert。
-    const links = screen.getAllByRole('link', {
-      name: new RegExp(internal.link!.labelJa),
-    });
+    // 同じ label でも行き先が item ごとに違うことがある (例: 「ウォレットの選び方を見る」は 2026-11-06 の UPBOND が
+    // /guide/wallet#store-wallet・2026-12-04 の Saify が /guide/wallet) ので、その label を持つ item の行き先のどれかと照合する。
+    const name = new RegExp(internal.link!.labelJa);
+    const links = screen.getAllByRole('link', { name });
     expect(links.length).toBeGreaterThan(0);
+    const expected = sortedNews()
+      .filter((n) => n.link?.href.startsWith('/') && name.test(n.link.labelJa))
+      .map((n) => `/ja${n.link!.href}`);
     for (const link of links) {
-      expect(link).toHaveAttribute('href', `/ja${internal.link!.href}`);
+      expect(expected).toContain(link.getAttribute('href'));
     }
   });
 
