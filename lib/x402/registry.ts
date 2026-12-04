@@ -5,6 +5,7 @@
 //   x402:resource:<id>            → JSON (1 resource)
 //   x402:resource:urlclaim:<sha256> → active resource id (hidden も保持)
 //   x402:resources:index          → list of resource id (discovery 列挙)
+//   x402:resources:pending        → list of resource id (一度も公開されていない掲載・RESOURCES_PENDING のコメント)
 //   x402:merchant:<wallet>:resources → list of resource id (owner の一覧)
 //   x402:settlement:<id>          → JSON (1 settlement・会計用)
 //   x402:settlements:index        → list of settlement id

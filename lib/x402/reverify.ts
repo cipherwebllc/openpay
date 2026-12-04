@@ -550,6 +550,8 @@ export function selectPendingReverifyBatch(
 ): string[] {
   const inIndex = new Set(indexIds);
   const unique = [...new Set(pendingIds)].filter((id) => !inIndex.has(id));
+  // 空のほかは、呼び手 (定数の上限と時計) からは来ない値。来たときに NaN の添字で undefined の id を対象にしないよう、
+  // 何も選ばない側へ倒す (公開中の枠はその分だけ今までどおり 25 になる)。
   if (unique.length === 0 || limit <= 0 || !Number.isSafeInteger(hourIndex) || hourIndex < 0) return [];
   const count = Math.min(limit, unique.length);
   const start = (hourIndex * limit) % unique.length;

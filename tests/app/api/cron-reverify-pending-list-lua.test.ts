@@ -14,6 +14,8 @@ const holder = vi.hoisted(() => ({
   cursor: { offset: 0 } as ReverifyCursor,
   fetch: null as unknown as (url: string) => Promise<Fetched>,
   lrange: [] as Array<[string, number, number]>,
+  // LRANGE が失敗する鍵。
+  lrangeFail: new Set<string>(),
   warn: vi.fn(),
 }));
 vi.mock('@/lib/kv', () => ({
@@ -21,6 +23,7 @@ vi.mock('@/lib/kv', () => ({
   kvGet: async (key: string) => ({ ok: true, value: holder.store!.strings.get(key) ?? null }),
   kvLrange: async (key: string, start: number, stop: number) => {
     holder.lrange.push([key, start, stop]);
+    if (holder.lrangeFail.has(key)) return { ok: false, reason: 'http_error', status: 500 };
     return { ok: true, value: (holder.store!.lists.get(key) ?? []).slice(start, stop + 1) };
   },
   kvEval: async (script: string, keys: string[], args: string[]) => ({
@@ -46,7 +49,8 @@ vi.mock('@/lib/x402/reverify', async (importOriginal) => ({
 
 import { applyExternalReverify, REVERIFY_HIDE_THRESHOLD, utcDateId } from '@/lib/x402/reverify';
 import {
-  deactivateResource, listActiveResources, merchantResourcesKey, RESOURCES_INDEX, RESOURCES_PENDING, resourceKey,
+  createResource, deactivateResource, listActiveResources, merchantResourcesKey, RESOURCES_INDEX, RESOURCES_PENDING,
+  resourceKey, updateResource,
 } from '@/lib/x402/registry';
 import { registrationAcceptExpectation } from '@/lib/x402/registrationGateMatch';
 import { resourceUrlClaimKey } from '@/lib/x402/resourceUrlClaim.mjs';
@@ -113,6 +117,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   holder.store = createFakeRedisStore();
   holder.lrange = [];
+  holder.lrangeFail = new Set();
   holder.warn.mockClear();
   // 既定: どの URL も、掲載の受取先の 402 を返す。
   holder.fetch = async (url) => gate402(url, SELLER);
@@ -233,9 +238,65 @@ describe('公開待ちの LIST にしか無い掲載の再検証', () => {
   it('probe の間に受取先が編集されていたら結果を捨て、LIST も動かさない', async () => {
     seedPending('new', { payTo: OTHER });
     // 照合に使った受取先 (SELLER) と、CAS の時点の掲載 (OTHER) が違う。
-    expect(await okFor('new', 'run-1')).toMatchObject({ applied: false });
+    expect(await okFor('new', 'run-1')).toMatchObject({ applied: false, reason: 'pay_to_changed' });
     expect(pending()).toEqual(['new']);
     expect(index()).toEqual([]);
+  });
+
+  it('公開待ちの LIST の LRANGE だけが失敗した回は、公開中の掲載を確かめて 503 と pending-list を返す (公開待ちは次の回)', async () => {
+    put('moderated', { hidden: true });
+    holder.store!.lists.set(RESOURCES_INDEX, ['moderated']);
+    holder.store!.strings.set(resourceUrlClaimKey(urlOf('moderated')), 'moderated');
+    seedPending('new');
+    holder.lrangeFail = new Set([RESOURCES_PENDING]);
+    vi.setSystemTime(new Date('2026-12-05T01:00:00.000Z'));
+    holder.cursor = { offset: 0, directoryDate: utcDateId(new Date('2026-12-05T01:00:00.000Z')) };
+
+    const response = await GET(request());
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({
+      checked: 1, restored: 1, storageFailures: [{ target: 'pending-list', stage: 'read', detail: null }],
+    });
+    expect(stored('moderated')).toMatchObject({ hidden: false });
+    expect(stored('new')).toMatchObject({ hidden: true, pendingFirstVerification: true });
+    expect(pending()).toEqual(['new']);
+
+    // LIST が読めるようになった次の回に、公開待ちも確かめる。
+    holder.lrangeFail = new Set();
+    await runAt('2026-12-05T02:00:00.000Z');
+    expect(stored('new')).toMatchObject({ hidden: false });
+    expect(index()).toEqual(['new', 'moderated']);
+  });
+});
+
+// この版の登録と編集は、公開待ちの LIST へ書かない (読む・移す・消す側だけを先に配る)。書く側を切り替える変更が、
+// ここを意図して書き換える。
+describe('この版の登録と編集は公開待ちの LIST へ書かない', () => {
+  const body = (url: string) => ({
+    merchant: SELLER, url, description: 'paid', priceJpyc: '1', category: 'api' as const, payTo: SELLER,
+  });
+
+  it('公開で作る登録も、公開待ちで作る登録も、index の先頭へ入る', async () => {
+    expect(await createResource(body(urlOf('pub')), 'pub', 1)).toMatchObject({ ok: true });
+    expect(await createResource(body(urlOf('wait')), 'wait', 2, { pendingFirstVerification: true }))
+      .toMatchObject({ ok: true, resource: { hidden: true, pendingFirstVerification: true } });
+
+    expect(index()).toEqual(['wait', 'pub']);
+    expect(pending()).toEqual([]);
+  });
+
+  it('確かめていない URL への編集で公開待ちになった掲載も、index の先頭へ動くだけ', async () => {
+    seedPublic('a');
+    seedPublic('b');
+    expect(index()).toEqual(['b', 'a']);
+
+    expect(await updateResource('a', SELLER, body('https://seller.example/api/a-moved'), 5, { pendingIfUrlChanged: true }))
+      .toMatchObject({ ok: true });
+
+    expect(stored('a')).toMatchObject({ hidden: true, pendingFirstVerification: true });
+    expect(index()).toEqual(['a', 'b']);
+    expect(pending()).toEqual([]);
   });
 });
 
