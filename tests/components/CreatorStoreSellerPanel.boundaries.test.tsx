@@ -262,17 +262,19 @@ describe('seller extraction DOM and request pins', () => {
   // (ヒントの要素と aria-describedby だけを除くと旧値と一致することを確かめてから)。
   // 2026-11-02 入力欄を高さ 44px・スマホ 16px・placeholder AA にそろえて採り直した (shared.ts の inputClass と
   // CreatorStoreLicenseFields の inputClass を旧 class に戻すと旧値と一致することを確かめてから)。
+  // 2026-12-04 販売者情報に「氏名・住所・電話番号は表示せず、請求があれば開示する」の選択 (チェックボックスと説明) を足して
+  // 採り直した (その選択の要素を除き、英語の氏名の欄の見出しを旧文言に戻すと旧値と一致することを確かめてから)。
   const domHashes: Record<string, string> = {
-    'ja/empty': 'b64ee591d8545c0c0e37cc51cccea4e205a9101f9d81c07b83fe51eb66afb191',
-    'ja/list': '6600433bc7f01d0ff70b7b21a29f1eb16b04b0ca842845cb946dbe8211267898',
-    'ja/digital-edit': '50517420622c2e65f396b96b3d558e095585d6090381e308893836d35853473e',
-    'ja/license-new': '0d84ef933f64b19b72fb1ecc633ba9254fc8be5386dd2c8f710e726dec7da1c7',
-    'ja/license-edit': 'bb1d58fb70ecc487c25e0bdaecf17c1919ce18a74057d7ade3e15293afa111bc',
-    'en/empty': '1bbd8651e874d4604e73dd4a85896196ef4fb21107a686455f17ae1adeb872cb',
-    'en/list': 'c620ee3fdabdc695f3ac473b2d675bef21e67ba2550467532b6b0c8f277429dc',
-    'en/digital-edit': '75bc92608a736b57d7d43cfa7ba3e42197811762d264b68dd5bdcc0d3d3568e0',
-    'en/license-new': 'bebdec687216957797fef1d6f6bada41b1bd4d755c83f104804b8c867d0d3ac3',
-    'en/license-edit': 'ad3211e37a3428b3c921c141a4b23038c8ac8baa8b34d748cf33121f774daa4d',
+    'ja/empty': 'dbe41fcdfaf834265a476b7495abc8a3203819c24a7214aa10436ee96a8baf95',
+    'ja/list': 'de9a5bb227352de54d5e0c4c09b3366134816305293323fc2c64c35bbc6b3426',
+    'ja/digital-edit': '2882e64b943105d9fd654aba237a3170ffba2ebb55ab2be3b5dc2bc76b9bba45',
+    'ja/license-new': '20a31b40cdbbf33785acdcea6f906646abbad5b8a5e972ec911f3f95bfe7585a',
+    'ja/license-edit': '33346e2e96ef55292923c43feddbac4c1cff9f3e37c7c2325beb3deff0bf3874',
+    'en/empty': '11c0f2e5e39307539621f03ff66565ea3d25f36c27353d5d57b472a6ce5f43da',
+    'en/list': 'ac3d41647b6bc6caf7037fb5c913c3bd453542a9442443c7b2bd95714e79942d',
+    'en/digital-edit': 'd6b548312d66d4bd46d386b0934dfe74e5d3431c408226e1e750190d7f5d40d4',
+    'en/license-new': 'adc058ae92a4d18665621500c852c72f23585cf6b0e4811124e0ce51d8c98c1a',
+    'en/license-edit': '7e5ac7fbf130c857119833a414ec29608fd20f208357059322ad0476ac5ba558',
   };
   it.each((['ja', 'en'] as const).flatMap((locale) => ['empty', 'list', 'digital-edit', 'license-new', 'license-edit'].map((mode) => ({ locale, mode }))))('$locale $mode DOM bytes', async ({ locale, mode }) => {
     state.license = mode !== 'empty';
@@ -496,11 +498,13 @@ describe('seller extraction DOM pins for error states', () => {
   // 同 P6 で販売者情報の要約の名前に inline-block を足して採り直し。2026-10-19 利用条件の欄を足して errors の 2 つを採り直し。
   // 2026-10-28 説明欄のヒントを足して 4 つとも採り直し (ヒントと aria-describedby を除くと旧値と一致を確認済み)。
   // 2026-11-02 入力欄の class (高さ 44px・スマホ 16px・placeholder AA) で 4 つとも採り直し (旧 class に戻すと旧値と一致を確認済み)。
+  // 2026-12-04 販売者情報の「請求があれば開示する」の選択を足して 4 つとも採り直し (その要素を除き、英語の氏名の欄の見出しを
+  // 旧文言に戻すと旧値と一致を確認済み)。
   const domHashes: Record<string, string> = {
-    'ja/errors': 'a575a0c7af2d22e21c5691462e3539e3ff5149f06b547a770f19918003289fe1',
-    'ja/license-invalid': '43ce216212132dde22012767e9cae02c1c0f33bea08f6804536c5572fd08c79e',
-    'en/errors': 'e648255034df6c49431a5250116aa76f4b139b1acf894c75821e8d8f50a8f67c',
-    'en/license-invalid': '0474b9f8801d28308451374702bceaceb19f4b5afc28576543d43da35208851a',
+    'ja/errors': 'c3ac64b7415ed051906b6415d53090182ea7953b4e307906507a6700ca64f18c',
+    'ja/license-invalid': '4f8b35226651028e51b7cbdc7706a3806aaf4b78f1988a671d4386c8e04d1080',
+    'en/errors': '3be8d59e2da8864d430db35bd4b2e68ed47dc5d8a7f6ca7ba14ef07174352a90',
+    'en/license-invalid': 'caea8892a744a8eb2cefe8f048b22a951ca8019df765823595c4e35d65cfb043',
   };
   it.each((['ja', 'en'] as const).flatMap((locale) => ['errors', 'license-invalid'].map((mode) => ({ locale, mode }))))('$locale $mode DOM bytes', async ({ locale, mode }) => {
     state.license = true;

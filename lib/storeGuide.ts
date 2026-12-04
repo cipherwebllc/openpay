@@ -182,7 +182,7 @@ const JA: StoreGuideContent = {
   basicsBody:
     'デジタル商品は 2 タイプだけです。URL 型は「ファイルを無料サービスに置き、その共有リンクを商品にする」のが基本。購入者は支払いと同時にリンク (または本文) を受け取り、以後もライブラリからいつでも受け取り直せます。',
   basicsPoint:
-    '出品はすべて共通で、「受け取る」ページの「プロフ」タブ →「デジタル商品」から。初回のみ販売者情報 (氏名または名称・連絡先) の登録が必要です (特定商取引法対応)。1 ウォレットにつき 24 商品まで、価格は 1〜1,000,000 の整数 JPYC。',
+    '出品はすべて共通で、「受け取る」ページの「プロフ」タブ →「デジタル商品」から。初回のみ販売者情報 (氏名または名称と連絡先。氏名・住所・電話番号を表示しない形なら表示名と連絡先) の登録が必要です (特定商取引法対応)。1 ウォレットにつき 24 商品まで、価格は 1〜1,000,000 の整数 JPYC。',
 
   methodsTitle: '配布のしかたを選ぶ',
   methodsLead: '使うサービスを 1 つ選んで、手順を開いてください。迷ったら、外部サービスが要らないテキスト商品から。',
@@ -315,7 +315,7 @@ const JA: StoreGuideContent = {
     {
       title: '販売者としての表示義務',
       summary: '継続して売るなら、氏名・住所・連絡先の表示が必要になることがあります。',
-      body: 'デジタル商品を継続的・反復的に販売する場合、特定商取引法にもとづく表示が必要になることがあります。OpenPay は購入画面に、販売者のウォレットアドレス・価格・提供方法・撤回の可否などを自動で表示します。これに加えて、あなた自身の氏名または名称・住所・連絡先などは、出品時の「法定表示の追加事項」欄に記載してください。事業として販売するかどうか、開示がどこまで必要かは個々の状況で変わります。判断がつかない場合は専門家にご確認ください。',
+      body: 'デジタル商品を継続的・反復的に販売する場合、特定商取引法にもとづく表示が必要になることがあります。OpenPay は購入画面に、販売者のウォレットアドレス・価格・提供方法・撤回の可否などを自動で表示します。これに加えて、販売者情報は次のどちらかの形で登録してください。① 氏名または名称と連絡先を登録し、住所・電話番号などは「法定表示の追加事項」欄に記載する。② 「氏名・住所・電話番号は表示せず、請求があれば開示する」を選び、表示名と連絡先を登録する (連絡先と追加事項の欄には氏名・住所・電話番号を書かない)。②では販売者情報のページに「請求があれば遅滞なく提供する」旨が表示されるので、請求にすぐ応じられる連絡先にし、請求があったら、購入を決める前に十分な余裕をもってあなたから直接お知らせしてください。事業として販売するかどうか、開示がどこまで必要かは個々の状況で変わります。判断がつかない場合は専門家にご確認ください。',
     },
     {
       title: '提供開始後は自己都合の撤回ができない',
@@ -453,7 +453,7 @@ const EN: StoreGuideContent = {
   basicsBody:
     'Digital products come in just two types. For URL products, the core idea is to host the file on a free service and sell the share link. Buyers receive the link (or text) the moment they pay, and can get it again anytime from their library.',
   basicsPoint:
-    'All listings start from the Create page → Profile tab → Digital products. First-time sellers register seller information (name and contact — required by the Specified Commercial Transactions Act). Up to 24 products per wallet; prices are whole JPYC from 1 to 1,000,000.',
+    'All listings start from the Create page → Profile tab → Digital products. First-time sellers register seller information (name and contact, or a display name and contact if you choose not to show your name, address and phone number), which OpenPay requires for Specified Commercial Transactions Act disclosures. Up to 24 products per wallet; prices are whole JPYC from 1 to 1,000,000.',
 
   methodsTitle: 'Choose how to deliver',
   methodsLead: 'Pick one service and open its steps. If unsure, start with a text product — no outside service needed.',
@@ -586,7 +586,7 @@ const EN: StoreGuideContent = {
     {
       title: 'Your disclosure duties as a seller',
       summary: 'If you sell repeatedly, you may need to show your name, address and contact details.',
-      body: 'Selling digital products on a continuing, repeated basis may require disclosures under Japan’s Act on Specified Commercial Transactions. OpenPay automatically shows the seller wallet address, price, delivery method, and withdrawal terms on the purchase screen. Beyond that, your own name or business name, address, and contact details go in the "additional statutory disclosures" field when you list. Whether you are selling as a business, and how much disclosure is required, depends on your situation — consult a professional if you are unsure.',
+      body: 'Selling digital products on a continuing, repeated basis may require disclosures under Japan’s Act on Specified Commercial Transactions. OpenPay automatically shows the seller wallet address, price, delivery method, and withdrawal terms on the purchase screen. Beyond that, register your seller information in one of two ways. (1) Register your name or business name and a contact, and put your address, phone number and similar details in the "Additional legal disclosure" field. (2) Choose "Don\'t show my name, address and phone number; disclose them on request" and register a display name and a contact (do not put your name, address or phone number in the contact or additional disclosure fields). With (2), your seller page states that they will be provided without delay on request, so use a contact where you can respond promptly, and when someone asks, send them yourself well before they decide to buy. Whether you are selling as a business, and how much disclosure is required, depends on your situation — consult a professional if you are unsure.',
     },
     {
       title: 'No change of mind after delivery starts',

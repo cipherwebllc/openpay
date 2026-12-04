@@ -91,6 +91,8 @@ export const SELLER_FORM: SellerForm = {
   name: MARKERS.sellerName,
   contact: MARKERS.sellerContact,
   disclosure: MARKERS.sellerDisclosure,
+  // 選んだ状態でも販売者情報は AI へ送らない (送る欄は allowlist だけ)。
+  identityOnRequest: true,
 };
 
 /** 送る欄 (仕様の PR 1: 商品名・説明・詳しい説明・仕様表・カテゴリ・タグ・通常商品の利用条件)。 */

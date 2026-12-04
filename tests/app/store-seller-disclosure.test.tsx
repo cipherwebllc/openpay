@@ -12,6 +12,12 @@ const state = vi.hoisted(() => ({
     contact: 'seller@example.com',
     disclosure: 'Test disclosure',
     updatedAt: '2026-09-22T23:30:00Z',
+  } as {
+    name: string;
+    contact: string;
+    disclosure: string;
+    updatedAt: string;
+    identityOnRequest?: true;
   },
 }));
 
@@ -52,5 +58,35 @@ describe.each(['ja', 'en'] as const)('JST regression: seller disclosure (%s)', (
       locale === 'ja' ? japanese : english,
     );
     expect(state.disclosure).toEqual(original);
+  });
+});
+
+describe.each(['ja', 'en'] as const)('identity on request: seller disclosure (%s)', (locale) => {
+  const messages = { ja, en }[locale].CreatorStoreSellerDisclosure;
+  const render$ = async () => render(await SellerDisclosurePage({
+    params: Promise.resolve({ locale, address: '0x1111111111111111111111111111111111111111' }),
+  }));
+
+  it('選んでいない販売者は今までどおり「氏名・名称」で、省略の文を出さない', async () => {
+    delete state.disclosure.identityOnRequest;
+    await render$();
+    expect(screen.getByText(messages.nameLabel).nextElementSibling).toHaveTextContent('Test seller');
+    expect(screen.queryByText(messages.displayNameLabel)).toBeNull();
+    expect(screen.queryByText(messages.identityOnRequestLabel)).toBeNull();
+    expect(screen.queryByText(messages.identityOnRequestBody)).toBeNull();
+  });
+
+  it('選んだ販売者は名前を「表示名」で出し、請求があれば提供する旨を出す', async () => {
+    state.disclosure.identityOnRequest = true;
+    await render$();
+    expect(screen.getByText(messages.displayNameLabel).nextElementSibling).toHaveTextContent('Test seller');
+    expect(screen.queryByText(messages.nameLabel)).toBeNull();
+    expect(screen.getByText(messages.identityOnRequestLabel).nextElementSibling).toHaveTextContent(
+      messages.identityOnRequestBody,
+    );
+    // 購入前でも請求できることを文言に固定する (訳から期待値を作るだけだと、その一文を消しても通るため)。
+    expect(messages.identityOnRequestBody).toContain(locale === 'ja' ? '購入前でも請求でき' : 'including before you buy');
+    expect(screen.getByText(messages.contactLabel).nextElementSibling).toHaveTextContent('seller@example.com');
+    delete state.disclosure.identityOnRequest;
   });
 });

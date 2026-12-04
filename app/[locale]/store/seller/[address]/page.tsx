@@ -72,7 +72,9 @@ export default async function CreatorStoreSellerDisclosurePage({
         <dl className="mt-5 divide-y divide-slate-100 overflow-hidden rounded-3xl border border-slate-200 bg-white px-6 shadow-card sm:px-8">
           <div className="py-5">
             <dt className="text-xs font-bold text-slate-500">
-              {t('nameLabel')}
+              {disclosure.identityOnRequest
+                ? t('displayNameLabel')
+                : t('nameLabel')}
             </dt>
             <dd className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-900">
               {disclosure.name}
@@ -86,6 +88,16 @@ export default async function CreatorStoreSellerDisclosurePage({
               {disclosure.contact}
             </dd>
           </div>
+          {disclosure.identityOnRequest ? (
+            <div className="py-5">
+              <dt className="text-xs font-bold text-slate-500">
+                {t('identityOnRequestLabel')}
+              </dt>
+              <dd className="mt-1 text-sm leading-relaxed text-slate-900">
+                {t('identityOnRequestBody')}
+              </dd>
+            </div>
+          ) : null}
           <div className="py-5">
             <dt className="text-xs font-bold text-slate-500">
               {t('detailsLabel')}

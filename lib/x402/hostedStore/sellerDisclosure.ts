@@ -30,6 +30,12 @@ export type SellerDisclosure = {
    * 特商法上の必要事項を記載する欄。改行可。
    */
   disclosure?: string;
+  /**
+   * 氏名 (名称)・住所・電話番号を「請求があれば遅滞なく提供する」形で表示を省略する (特商法 11 条ただし書)。
+   * true のとき name は表示名 (活動名など) として出し、販売者情報のページに省略と請求の受け方の定型文を出す。
+   * 実名は OpenPay に預からない (請求への提供は出品者が直接行う)。false は保存しない (既存の記録と同じ形)。
+   */
+  identityOnRequest?: true;
   updatedAt: number;
 };
 
@@ -45,6 +51,7 @@ export function parseSellerDisclosureInput(input: {
   name: unknown;
   contact: unknown;
   disclosure?: unknown;
+  identityOnRequest?: unknown;
 }): ParsedSellerDisclosure {
   const name = sanitizeLine(input.name, MAX_SELLER_NAME_LEN);
   if (!name) return { ok: false, error: 'invalid name' };
@@ -65,7 +72,20 @@ export function parseSellerDisclosureInput(input: {
     }
     if (len > 0) disclosure = cleaned;
   }
-  return { ok: true, value: { name, contact, ...(disclosure ? { disclosure } : {}) } };
+  // 省略 (undefined) と false は「選ばない」。null は弾く (null の送り手が黙って定型文を消さないように)。
+  const onRequest = input.identityOnRequest;
+  if (onRequest !== undefined && typeof onRequest !== 'boolean') {
+    return { ok: false, error: 'invalid identityOnRequest' };
+  }
+  return {
+    ok: true,
+    value: {
+      name,
+      contact,
+      ...(disclosure ? { disclosure } : {}),
+      ...(onRequest === true ? { identityOnRequest: true as const } : {}),
+    },
+  };
 }
 
 export async function putSellerDisclosure(
@@ -105,6 +125,7 @@ export async function getSellerDisclosure(
       ...(typeof r.disclosure === 'string' && r.disclosure.trim()
         ? { disclosure: r.disclosure }
         : {}),
+      ...(r.identityOnRequest === true ? { identityOnRequest: true as const } : {}),
       updatedAt: r.updatedAt,
     };
   } catch {

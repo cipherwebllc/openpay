@@ -21,7 +21,7 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const SELLER_INPUT_KEYS = new Set(['name', 'contact', 'disclosure']);
+const SELLER_INPUT_KEYS = new Set(['name', 'contact', 'disclosure', 'identityOnRequest']);
 
 function notFound(): NextResponse {
   return storePrivateJson({ ok: false, error: 'not_found' }, 404);
@@ -76,6 +76,7 @@ export async function PUT(req: Request): Promise<NextResponse> {
     name: raw.name,
     contact: raw.contact,
     disclosure: raw.disclosure,
+    identityOnRequest: raw.identityOnRequest,
   });
   if (!parsed.ok) {
     return storePrivateJson(

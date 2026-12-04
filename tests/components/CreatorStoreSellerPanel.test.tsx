@@ -231,6 +231,84 @@ describe('CreatorStoreSellerPanel', () => {
     expect(screen.getByRole('button', { name: '販売者情報を保存' })).toBeVisible();
   });
 
+  it('「請求があれば開示する」は保存済みの値で開き、切り替えると名前の欄を空にして入れ直させ、選んだときだけ送る', async () => {
+    let stored: Record<string, unknown> = {
+      name: '活動名', contact: 'seller@example.com', disclosure: '提供時期: 購入後すぐ', identityOnRequest: true, updatedAt: 1,
+    };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/store/seller') {
+        if (init?.method === 'PUT') {
+          stored = { ...JSON.parse(String(init.body)), updatedAt: 2 };
+          return response({ ok: true, seller: stored });
+        }
+        return response({ ok: true, seller: stored });
+      }
+      return response({ ok: true, products: [], max: 12 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPanel();
+    fireEvent.click((await screen.findByText('登録済み')).closest('summary')!);
+    const box = () => screen.getByRole('checkbox', { name: '氏名・住所・電話番号は表示せず、請求があれば開示する' });
+    const disclosure = () => screen.getByRole('textbox', { name: '法定表示の追加事項 (任意)' });
+    const puts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(box()).toBeChecked();
+    expect(screen.getByRole('textbox', { name: '表示名（活動名など）' })).toHaveValue('活動名');
+    expect(screen.queryByRole('textbox', { name: '氏名・名称' })).toBeNull();
+    expect(box()).toHaveAccessibleDescription(expect.stringContaining('OpenPay は請求を取り次ぎません'));
+    expect(disclosure()).toHaveAccessibleDescription(expect.not.stringContaining('住所・電話番号'));
+    // 選んでいる間は、連絡先と追加事項がそのまま出る注意をいつも出し、checkbox の説明にも入れる。
+    expect(box()).toHaveAccessibleDescription(expect.stringContaining('氏名・住所・電話番号は書かないでください'));
+    expect(screen.queryByText(/戸籍上の氏名/)).toBeNull();
+
+    // 外す = 名前の欄の意味が「氏名・名称」に変わる: 活動名を残さず空にし、何を入れるかを出す。
+    fireEvent.click(box());
+    expect(screen.getByRole('textbox', { name: '氏名・名称' })).toHaveValue('');
+    expect(box()).toHaveAccessibleDescription(expect.stringContaining('戸籍上の氏名か登記した商号'));
+    expect(screen.queryByText(/氏名・住所・電話番号は書かないでください/)).toBeNull();
+    expect(disclosure()).toHaveAccessibleDescription(expect.stringContaining('住所・電話番号'));
+    expect(disclosure()).toHaveValue('提供時期: 購入後すぐ');
+    // 保存済みの形に戻すと、保存済みの表示名に戻る。
+    fireEvent.click(box());
+    expect(screen.getByRole('textbox', { name: '表示名（活動名など）' })).toHaveValue('活動名');
+    fireEvent.click(box());
+    fireEvent.change(screen.getByRole('textbox', { name: '氏名・名称' }), { target: { value: '山田太郎' } });
+    fireEvent.click(screen.getByRole('button', { name: '販売者情報を保存' }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(JSON.parse(String(puts()[0]?.[1]?.body))).toEqual({
+      name: '山田太郎', contact: 'seller@example.com', disclosure: '提供時期: 購入後すぐ',
+    });
+    await screen.findByText('販売者情報を保存しました。');
+    expect(box()).not.toBeChecked();
+
+    // 選ぶ = 名前の欄が「表示名」に変わる: 実名を残さず空にし、連絡先と追加事項を見直す注意を出す。
+    fireEvent.click(box());
+    expect(screen.getByRole('textbox', { name: '表示名（活動名など）' })).toHaveValue('');
+    expect(box()).toHaveAccessibleDescription(expect.stringContaining('氏名・住所・電話番号は書かないでください'));
+    // 注意は置いたままの読み上げ領域の中に出る。
+    expect(screen.getByText(/氏名・住所・電話番号は書かないでください/).parentElement).toHaveAttribute('aria-live', 'polite');
+    fireEvent.change(screen.getByRole('textbox', { name: '表示名（活動名など）' }), { target: { value: '活動名' } });
+    fireEvent.click(screen.getByRole('button', { name: '販売者情報を保存' }));
+    await waitFor(() => expect(puts()).toHaveLength(2));
+    expect(JSON.parse(String(puts()[1]?.[1]?.body))).toEqual({
+      name: '活動名', contact: 'seller@example.com', disclosure: '提供時期: 購入後すぐ', identityOnRequest: true,
+    });
+  });
+
+  it('未登録の販売者が選ぶと、入れかけた名前を空にして表示名を入れ直させ、連絡先と追加事項の注意を出す', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) =>
+      url === '/api/store/seller' ? response({ ok: true, seller: null }) : response({ ok: true, products: [], max: 12 })));
+    renderPanel();
+    fireEvent.change(await screen.findByRole('textbox', { name: '氏名・名称' }), { target: { value: '山田太郎' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: '氏名・住所・電話番号は表示せず、請求があれば開示する' }));
+    expect(screen.getByRole('textbox', { name: '表示名（活動名など）' })).toHaveValue('');
+    expect(screen.getByText(/氏名・住所・電話番号は書かないでください/)).toBeInTheDocument();
+    expect(screen.queryByText(/戸籍上の氏名/)).toBeNull();
+    // 外すと注意は消える (未登録なので外すときの注意も出さない)。
+    fireEvent.click(screen.getByRole('checkbox', { name: '氏名・住所・電話番号は表示せず、請求があれば開示する' }));
+    expect(screen.queryByText(/氏名・住所・電話番号は書かないでください/)).toBeNull();
+    expect(screen.queryByText(/戸籍上の氏名/)).toBeNull();
+  });
+
   it.each([
     [false, '0x52d4901142e2B5680027da5EB47C86CB02a3cA81'],
     [true, undefined],
