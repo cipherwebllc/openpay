@@ -26,6 +26,7 @@ import {
 } from './hiddenUrlLedger';
 import { isPrivateHost } from './moderation';
 import { normalizeResourceUrl, resourceUrlClaimKey, URL_CLAIM_GUARD } from './resourceUrlClaim.mjs';
+import { checkResourceUrlForm } from './resourceUrlForm';
 
 export const RESOURCES_INDEX = 'x402:resources:index';
 export const SETTLEMENTS_INDEX = 'x402:settlements:index';
@@ -588,7 +589,9 @@ export const CAS_DEACTIVATE_WITH_LEDGER =
 
 export type UpdateResourceResult =
   | { ok: true; resource: X402Resource }
-  | { ok: false; reason: 'not_found' | 'forbidden' | 'url_taken' | 'storage' };
+  | { ok: false; reason: 'not_found' | 'forbidden' | 'url_taken' | 'storage' }
+  // URL を替える編集で、替えた先の書き方が標準の形でない (resourceUrlForm.ts)。canonical = 入れ直せば通る形。
+  | { ok: false; reason: 'url_not_canonical'; canonical?: string };
 
 async function readResourceClaim(id: string): Promise<
   | { ok: true; url: string; key: string | null }
@@ -625,6 +628,12 @@ export async function updateResource(
 ): Promise<UpdateResourceResult> {
   const previous = await readResourceClaim(id);
   if (!previous.ok) return previous;
+  // URL を替えるときだけ、替えた先の書き方を確かめる (今ある掲載の URL を変えない編集は、古い書き方のままでも通す)。
+  // 「替えたか」は保存されている record の URL で決める (route の事前の読取が null でも、ここは通る)。
+  if (previous.url !== input.url) {
+    const form = checkResourceUrlForm(input.url);
+    if (!form.ok) return { ok: false, reason: 'url_not_canonical', ...(form.canonical ? { canonical: form.canonical } : {}) };
+  }
   const cas = await kvEval<number | string>(CAS_UPDATE, [
     resourceKey(id), resourceUrlClaimKey(input.url), previous.key ?? '',
     hiddenUrlLedgerKey(input.url), legacyHiddenUrlLedgerKey(input.url), RESOURCES_INDEX,

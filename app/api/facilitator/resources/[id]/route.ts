@@ -25,6 +25,7 @@ import { arcPayToRejection } from '@/lib/x402/arcPayToReachability';
 import { isFreelyAccessible, probeGateDetailed } from '@/lib/x402/moderation';
 import { buildPaywallSnippet } from '@/lib/x402/paywallSnippet';
 import { gateAcceptMismatch, registrationAcceptExpectation } from '@/lib/x402/registrationGateMatch';
+import { checkResourceUrlForm } from '@/lib/x402/resourceUrlForm';
 import {
   checkResourceWalletRateLimit,
   RESOURCE_BODY_MAX_BYTES,
@@ -93,6 +94,18 @@ export async function PATCH(
   }
   const parsed = parseResourceInput(body.value, session.address);
   if (!parsed.ok) return NextResponse.json({ error: parsed.reason }, { status: 400 });
+  // URL を替える編集は、新規登録と同じく標準の形の書き方だけを受け付ける (lib/x402/resourceUrlForm.ts)。下の probe の前に
+  // 断る。URL を変えない編集は、古い書き方の掲載でも通す。事前の読取が null のときは updateResource が同じ検査をする
+  // (保存されている URL で「替えたか」を決める)。
+  if (existing && existing.url !== parsed.input.url) {
+    const urlForm = checkResourceUrlForm(parsed.input.url);
+    if (!urlForm.ok) {
+      return NextResponse.json(
+        { error: 'url_not_canonical', ...(urlForm.canonical ? { canonical: urlForm.canonical } : {}) },
+        { status: 400 },
+      );
+    }
+  }
 
   // 新規登録と同じ Arc 受取先の検査。同意済みで受取先も同じ編集は検査しない (existing=null なら検査する)。
   // 新規登録と同じく、下の probe と並行に走らせて更新の前に結果を見る (順に待つと route の 15 秒を超えうる)。
@@ -170,6 +183,12 @@ export async function PATCH(
     }
     if (result.reason === 'not_found') return notFound();
     if (result.reason === 'forbidden') return forbidden();
+    if (result.reason === 'url_not_canonical') {
+      return NextResponse.json(
+        { error: 'url_not_canonical', ...(result.canonical ? { canonical: result.canonical } : {}) },
+        { status: 400 },
+      );
+    }
     logger.warn('x402.facilitator.resource_update_failed', { id, merchant: session.address });
     return NextResponse.json({ error: 'storage_unavailable' }, { status: 503 });
   }

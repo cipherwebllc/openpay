@@ -661,6 +661,40 @@ describe('lib/x402/registry updateResource (owner 編集)', () => {
     expect((await listActiveResources())!.map((r) => r.id)).not.toContain('id1');
   });
 
+  // 監査 R2-H-01: URL を替える編集は、標準の形の書き方だけ (lib/x402/resourceUrlForm.ts)。route の事前の読取が null でも
+  // ここで止まる (「替えたか」は保存されている URL で決める)。
+  it.each([
+    ['https://a.jp/y#frag', 'https://a.jp/y'],
+    ['https://@a.jp/y', 'https://a.jp/y'],
+    ['https://a.jp:/y', 'https://a.jp/y'],
+    ['https://a.jp./y', 'https://a.jp/y'],
+    ['https://A.JP:443/x', 'https://a.jp/x'],
+    ['https://a.jp/./x', 'https://a.jp/x'],
+  ])('URL を標準の形でない書き方へ替える編集 → url_not_canonical (保存しない): %s', async (url, canonical) => {
+    const before = await getResource('id1');
+    expect(await updateResource('id1', OWNER, input({ url, priceJpyc: '999' }))).toEqual({
+      ok: false, reason: 'url_not_canonical', canonical,
+    });
+    expect(await getResource('id1')).toEqual(before);
+  });
+
+  it('古い書き方のまま保存されている掲載は、URL を変えない編集なら通す (標準の形へ直す編集も通す)', async () => {
+    const legacy = 'https://A.JP:443/x#old';
+    store.kv.set(resourceKey('id1'), JSON.stringify({ ...(await getResource('id1'))!, url: legacy }));
+    const same = await updateResource('id1', OWNER, input({ url: legacy, priceJpyc: '5' }));
+    expect(same).toMatchObject({ ok: true, resource: { url: legacy, priceJpyc: '5' } });
+    // 別の、標準の形でない書き方へは替えられない。
+    expect(await updateResource('id1', OWNER, input({ url: 'https://A.JP:443/x' }))).toEqual({
+      ok: false, reason: 'url_not_canonical', canonical: 'https://a.jp/x',
+    });
+    const fixed = await updateResource('id1', OWNER, input({ url: 'https://a.jp/x', priceJpyc: '6' }));
+    expect(fixed).toMatchObject({ ok: true, resource: { url: 'https://a.jp/x', priceJpyc: '6' } });
+  });
+
+  it('存在しない id は、書き方より先に not_found', async () => {
+    expect(await updateResource('nope', OWNER, input({ url: 'https://A.JP/x' }))).toEqual({ ok: false, reason: 'not_found' });
+  });
+
   it('他人 (merchant !== owner) → forbidden で更新させない', async () => {
     const r = await updateResource('id1', STRANGER, input({ merchant: STRANGER, payTo: STRANGER }));
     expect(r).toEqual({ ok: false, reason: 'forbidden' });

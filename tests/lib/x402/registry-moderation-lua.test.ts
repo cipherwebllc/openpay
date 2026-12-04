@@ -96,7 +96,9 @@ describe('registry moderation inheritance (real Lua)', () => {
     holder.store!.strings.set(legacyKey, '1');
     holder.store!.setTtl(legacyKey, HIDDEN_URL_LEDGER_TTL_SEC);
     holder.store!.advance(expired ? (HIDDEN_URL_LEDGER_TTL_SEC + 1) * 1000 : 1000);
-    const url = 'https://SELLER.EXAMPLE:443/x?v=1#fragment';
+    // 編集で URL を替えられるのは標準の形だけ (updateResource が書き方を確かめる)。旧キーは標準の形の全文から作るので、
+    // 編集はその形で当てる。書き方をそろえて旧キーを作る所は、新規登録の側で見る。
+    const url = action === 'create' ? 'https://SELLER.EXAMPLE:443/x?v=1#fragment' : 'https://seller.example/x?v=1';
     const result = action === 'create'
       ? await createResource(input(url), 'current', 2)
       : await updateResource('current', OWNER, input(url), 2);

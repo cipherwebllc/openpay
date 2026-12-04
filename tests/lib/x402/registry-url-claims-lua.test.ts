@@ -70,8 +70,11 @@ describe('atomic registry URL claims (real Lua)', () => {
   });
 
   it('moves the claim with PATCH and retains it for a spelling-only change', async () => {
-    await createResource(input(), 'a', 1);
-    expect(await updateResource('a', A, input('https://EXAMPLE.COM:443/api'))).toMatchObject({ ok: true });
+    // 書き方だけの変更は、古い書き方の掲載を標準の形へ直す向きだけが残る (逆向きは url_not_canonical)。
+    await createResource(input('https://EXAMPLE.COM:443/api'), 'a', 1);
+    expect(holder.store!.strings.get(claim())).toBe('a');
+    expect(await updateResource('a', A, input())).toMatchObject({ ok: true });
+    expect(stored('a').url).toBe(URL);
     expect(holder.store!.strings.get(claim())).toBe('a');
     expect(await updateResource('a', A, input(URL + '/new'))).toMatchObject({ ok: true });
     expect(holder.store!.strings.has(claim())).toBe(false);

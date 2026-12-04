@@ -36,7 +36,7 @@ export function DiscoveryRegistrationForm({
   const locale = useLocale();
   const {
     form, setForm, editId, created, notice, usdcReminder,
-    error, errorSnippet, errorMismatch, errorWasEdit, attested, setAttested, ownedQuery, owned, onCancelEdit, submitMutation,
+    error, errorSnippet, errorMismatch, errorCanonical, errorWasEdit, attested, setAttested, ownedQuery, owned, onCancelEdit, submitMutation,
   } = owner;
   const { copiedKey, copyText } = display;
   const atResourceLimit = owned.length >= maxResourcesPerMerchant;
@@ -58,6 +58,10 @@ export function DiscoveryRegistrationForm({
           ? errorWasEdit
             ? t('errorGateAcceptMismatchEdit')
             : t('errorGateAcceptMismatch', { field: errorMismatch })
+          : error === 'url_not_canonical'
+            ? errorCanonical
+              ? t('errorUrlNotCanonical', { canonical: errorCanonical })
+              : t('errorUrlForm')
           : error === 'attestation_required'
           ? t('errorAttestationRequired')
           : error === 'too_many_resources'
@@ -403,7 +407,7 @@ export function DiscoveryRegistrationForm({
             />
           </div>
         ) : (
-          <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+          <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 [overflow-wrap:anywhere]">
             {errorMsg}
           </p>
         ))}

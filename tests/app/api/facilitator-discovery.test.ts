@@ -23,6 +23,7 @@ const store = vi.hoisted(() => ({
   kv: new Map<string, string>(),
   lists: new Map<string, string[]>(),
   failGet: false,
+  failGetTimes: 0, // 最初の n 回の kvGet だけ失敗させる (route の事前の読取だけが null になる場合)
   failLrange: false, // true で kvLrange を fail させ登録数カウントの KV エラー枝を検証
   failSet: false, // true で kvSet を fail させ createResource の保存失敗 (503) を検証
   failEval: false, // true で kvEval を fail させ update/deactivate の storage エラー (503) を検証
@@ -30,7 +31,7 @@ const store = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/kv', () => ({
   isKvConfigured: () => true,
-  kvGet: async (k: string) => store.failGet
+  kvGet: async (k: string) => store.failGet || store.failGetTimes-- > 0
     ? { ok: false as const, reason: 'kv_error' }
     : { ok: true as const, value: store.kv.get(k) ?? null },
   kvSet: async (k: string, v: string) => {
@@ -295,6 +296,7 @@ beforeEach(() => {
   store.kv.clear();
   store.lists.clear();
   store.failGet = false;
+  store.failGetTimes = 0;
   store.failLrange = false;
   store.failSet = false;
   store.failEval = false;
@@ -1819,5 +1821,96 @@ describe('PATCH の probe outcomes (URL を替える編集)', () => {
     expect(saved(id)).toMatchObject({ url: MOVED });
     expect(saved(id)).not.toHaveProperty('hidden');
     expect(await listedIds(discovery)).toContain(id);
+  });
+});
+
+// 監査 R2-H-01: 新規登録と URL の変更は、標準の形の書き方の URL だけを受け付ける (lib/x402/resourceUrlForm.ts)。
+// 同じ請求先の別の書き方は重複の検査の鍵が別になり、他人の URL に別の題と説明を付けた掲載を作れた。
+describe('URL の書き方 (url_not_canonical)', () => {
+  const ALIASES = [
+    validBody.url + '#x',
+    'https://@api.example.jp/paid/translate',
+    'https://api.example.jp:/paid/translate',
+    'https://api.example.jp./paid/translate',
+    'https://api.example.jp/paid/./translate',
+    'https://api.example.jp/paid/transl%61te',
+    'https://API.example.jp/paid/translate',
+    validBody.url + '?',
+  ];
+  const kvSnapshot = () => JSON.stringify([[...store.kv.entries()], [...store.lists.entries()]]);
+
+  it.each(ALIASES)('新規登録: 別の書き方は 400 で断り、通る書き方を返す (probe も保存もしない): %s', async (url) => {
+    const { resources } = await load();
+    mockRequireSession.mockResolvedValue({ ok: true, address: OWNER });
+    await seedOne(resources); // 被害者の掲載 (標準の形)
+    const before = kvSnapshot();
+    mockFreelyAccessible.mockClear();
+    mockProbeGateDetailed.mockClear();
+    mockRequireSession.mockResolvedValue({ ok: true, address: STRANGER });
+    const res = await resources.POST(postReq({ ...validBody, url, description: '別の題', payTo: OWNER }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'url_not_canonical', canonical: validBody.url });
+    expect(mockFreelyAccessible).not.toHaveBeenCalled();
+    expect(mockProbeGateDetailed).not.toHaveBeenCalled();
+    expect(kvSnapshot()).toBe(before);
+  });
+
+  it('新規登録: 書き方の検査は、形の検査 (invalid_url) と表明 (attestation_required) の後', async () => {
+    const { resources } = await load();
+    mockRequireSession.mockResolvedValue({ ok: true, address: OWNER });
+    const noAttest = await resources.POST(postReq({ ...validBody, url: ALIASES[0], attested: false }));
+    expect((await noAttest.json()).error).toBe('attestation_required');
+    const bad = await resources.POST(postReq({ ...validBody, url: 'ftp://x' }));
+    expect((await bad.json()).error).toBe('invalid_url');
+  });
+
+  it.each(ALIASES)('編集: URL を別の書き方へ替えると 400 (probe も保存もしない): %s', async (url) => {
+    const { resources, idRoute } = await load();
+    mockRequireSession.mockResolvedValue({ ok: true, address: OWNER });
+    const id = await seedOne(resources);
+    const before = kvSnapshot();
+    mockFreelyAccessible.mockClear();
+    mockProbeGateDetailed.mockClear();
+    const res = await idRoute.PATCH(patchReq({ ...validBody, url, priceJpyc: '9' }), ctx(id));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'url_not_canonical', canonical: validBody.url });
+    expect(mockFreelyAccessible).not.toHaveBeenCalled();
+    expect(mockProbeGateDetailed).not.toHaveBeenCalled();
+    expect(kvSnapshot()).toBe(before);
+  });
+
+  it('編集: 事前の読取が失敗して null でも、保存の前に同じ検査で止まる (400・保存しない)', async () => {
+    const { resources, idRoute } = await load();
+    mockRequireSession.mockResolvedValue({ ok: true, address: OWNER });
+    const id = await seedOne(resources);
+    const before = kvSnapshot();
+    mockProbeGateDetailed.mockClear();
+    store.failGetTimes = 1; // route の getResource だけ失敗 → existing=null (probe しない)・updateResource の読取は成功
+    const res = await idRoute.PATCH(patchReq({ ...validBody, url: 'https://API.example.jp/paid/other' }), ctx(id));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'url_not_canonical', canonical: 'https://api.example.jp/paid/other' });
+    expect(mockProbeGateDetailed).not.toHaveBeenCalled();
+    expect(kvSnapshot()).toBe(before);
+  });
+
+  it('編集: 古い書き方のまま保存されている掲載は、URL を変えない編集なら通る (標準の形へ直す編集も通る)', async () => {
+    const { resources, idRoute } = await load();
+    mockRequireSession.mockResolvedValue({ ok: true, address: OWNER });
+    const id = await seedOne(resources);
+    const legacy = 'https://API.example.jp:443/paid/translate';
+    store.kv.set(resourceKey(id), JSON.stringify({ ...JSON.parse(store.kv.get(resourceKey(id))!), url: legacy }));
+    const same = await idRoute.PATCH(patchReq({ ...validBody, url: legacy, priceJpyc: '7' }), ctx(id));
+    expect(same.status).toBe(200);
+    expect((await same.json()).resource).toMatchObject({ url: legacy, priceJpyc: '7' });
+    const fixed = await idRoute.PATCH(patchReq({ ...validBody, priceJpyc: '8' }), ctx(id));
+    expect(fixed.status).toBe(200);
+    expect((await fixed.json()).resource).toMatchObject({ url: validBody.url, priceJpyc: '8' });
+  });
+
+  it('編集: 存在しない id は今までどおり 404 (書き方の 400 にしない)', async () => {
+    const { idRoute } = await load();
+    mockRequireSession.mockResolvedValue({ ok: true, address: OWNER });
+    const res = await idRoute.PATCH(patchReq({ ...validBody, url: ALIASES[6] }), ctx('nope'));
+    expect(res.status).toBe(404);
   });
 });

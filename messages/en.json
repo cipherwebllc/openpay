@@ -3739,6 +3739,8 @@
     "errorGateNotOpenPay": "We could not confirm an OpenPay JPYC gate (402 response) at this URL. Install the snippet below on your site, then register again.",
     "errorGateAcceptMismatch": "The JPYC recipient, network, token or forwarder in this URL's 402 does not match your registration ({field}). Check your gate settings, then register again.",
     "errorGateAcceptMismatchEdit": "The 402 returned by the new URL does not match this listing's recipient or network. The listing was not changed. Fix the gate settings, then save again.",
+    "errorUrlNotCanonical": "To prevent duplicate listings of the same URL, please enter the URL in this form: {canonical}",
+    "errorUrlForm": "This URL cannot be registered as written. Please check the URL and enter it again.",
     "errorTooManyResources": "You have reached the registration limit ({limit} resources). Remove registrations you no longer need before adding another.",
     "errorAttestationRequired": "Registration requires agreeing (checking the box) that you have the right and that the resource is gated behind payment.",
     "copy": "Copy",
