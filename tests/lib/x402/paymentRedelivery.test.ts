@@ -23,6 +23,7 @@ vi.mock('@/lib/logger', () => ({
 import {
   PAYMENT_REDELIVERY_TTL_SEC,
   claimPaymentRedelivery,
+  isFacilitatorHostedGateRejection,
   isFacilitatorPreBroadcastRejection,
   lookupPaymentRedelivery,
   paymentRedeliveryIdentity,
@@ -435,6 +436,20 @@ describe('payment redelivery record binding', () => {
         errorReason: 'preflight_unavailable',
       }),
     ).toBe(true);
+    // hosted intent の関門の 2 つは、共有の一覧には入れない (hosted の購入と外部の facilitator の応答の分類に
+    // 波及させない・2026-12 の監査 R2-M-08)。agent-order は下の専用の判定で数える。
+    expect(
+      isFacilitatorPreBroadcastRejection(503, {
+        success: false,
+        errorReason: 'storage_unavailable',
+      }),
+    ).toBe(false);
+    expect(
+      isFacilitatorPreBroadcastRejection(409, {
+        success: false,
+        errorReason: 'hosted_intent_required',
+      }),
+    ).toBe(false);
     expect(
       isFacilitatorPreBroadcastRejection(202, {
         success: false,
@@ -447,5 +462,15 @@ describe('payment redelivery record binding', () => {
         errorReason: 'unknown_after_submit',
       }),
     ).toBe(false);
+  });
+  it('hosted intent の関門の応答は、status と errorReason の組が関門のものと一致するときだけ', () => {
+    expect(isFacilitatorHostedGateRejection(503, { success: false, errorReason: 'storage_unavailable' })).toBe(true);
+    expect(isFacilitatorHostedGateRejection(409, { success: false, errorReason: 'hosted_intent_required' })).toBe(true);
+    // 組が違う・errorReason でなく error・ほかの理由は数えない
+    expect(isFacilitatorHostedGateRejection(409, { success: false, errorReason: 'storage_unavailable' })).toBe(false);
+    expect(isFacilitatorHostedGateRejection(503, { success: false, errorReason: 'hosted_intent_required' })).toBe(false);
+    expect(isFacilitatorHostedGateRejection(503, { error: 'storage_unavailable' })).toBe(false);
+    expect(isFacilitatorHostedGateRejection(202, { success: false, errorReason: 'pending' })).toBe(false);
+    expect(isFacilitatorHostedGateRejection(200, { success: true, errorReason: 'storage_unavailable' })).toBe(false);
   });
 });

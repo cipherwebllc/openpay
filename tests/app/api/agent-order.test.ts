@@ -52,7 +52,7 @@ vi.mock('@/app/api/order/notify/route', () => ({ POST: routeMocks.notify }));
 vi.mock('@/lib/order/agentOrderFinalize', () => ({ finalizeAgentOrder: routeMocks.finalize }));
 // This suite isolates route branches. Real persistence, TTL, CAS and cross-flow guards run in
 // tests/lib/order/*-lua.test.ts; programmable conflict mocks pin both challenge responses here.
-const reservationMocks = vi.hoisted(() => ({ lookup: vi.fn(), reserve: vi.fn() }));
+const reservationMocks = vi.hoisted(() => ({ lookup: vi.fn(), reserve: vi.fn(), claimRetry: vi.fn(), releaseAttempt: vi.fn() }));
 vi.mock('@/lib/order/agentOrderReservation', () => {
   const make = (snapshot: unknown) => ({ key: 'reservation', raw: 'reserved', record: { snapshot, tuple: { nonce: '0x' + 'cd'.repeat(32) } } });
   return {
@@ -60,7 +60,9 @@ vi.mock('@/lib/order/agentOrderReservation', () => {
     lookupAgentOrderReservation: reservationMocks.lookup,
     reserveAgentOrder: reservationMocks.reserve,
     reservationForBinding: async (_identity: unknown, snapshot: unknown) => ({ kind: 'match', reservation: make(snapshot) }),
-    rememberAgentSettlement: vi.fn(), releaseAgentOrderAttempt: vi.fn(), claimAgentOrderRetry: async () => null,
+    rememberAgentSettlement: vi.fn(),
+    releaseAgentOrderAttempt: reservationMocks.releaseAttempt,
+    claimAgentOrderRetry: reservationMocks.claimRetry,
   };
 });
 vi.mock('@/lib/x402/facilitatorStatus', () => ({
@@ -79,7 +81,10 @@ const redeliveryMocks = vi.hoisted(() => ({
   preBroadcast: vi.fn(),
   record: null as Record<string, unknown> | null,
 }));
-vi.mock('@/lib/x402/paymentRedelivery', () => ({
+vi.mock('@/lib/x402/paymentRedelivery', async (importOriginal) => ({
+  // hosted intent の関門の判定は本物を使う (status と errorReason の組だけを見る純粋な関数)。
+  isFacilitatorHostedGateRejection:
+    (await importOriginal<typeof import('@/lib/x402/paymentRedelivery')>()).isFacilitatorHostedGateRejection,
   paymentRedeliveryIdentity: redeliveryMocks.identity,
   lookupPaymentRedelivery: redeliveryMocks.lookup,
   claimPaymentRedelivery: redeliveryMocks.claim,
@@ -208,6 +213,9 @@ function paymentHeader(): string {
 
 beforeEach(() => {
   reservationMocks.lookup.mockReset().mockResolvedValue({ kind: 'missing' });
+  // 既定は「再試行の印が取れない」(今までの固定の null と同じ)。
+  reservationMocks.claimRetry.mockReset().mockResolvedValue(null);
+  reservationMocks.releaseAttempt.mockReset().mockResolvedValue(undefined);
   reservationMocks.reserve.mockReset().mockImplementation(async (input: { snapshot: unknown }) => ({
     kind: 'created', owner: 'owner',
     reservation: {
@@ -1117,6 +1125,141 @@ describe('agent-order pay route', () => {
       network: 'eip155:80002',
       payer: PAYER,
     });
+  });
+
+  // 2026-12 の監査 R2-M-08: settle の hosted intent の関門 (検証と submit の前) の応答は、未送信が確定した拒否。
+  // pending の印と再試行の印を戻し、同じ署名で払い直せる。
+  it.each([
+    [503, 'storage_unavailable'],
+    [409, 'hosted_intent_required'],
+  ] as const)('settle の関門の %i %s は 2 つの印を戻し、同じ署名の再試行が通る', async (status, errorReason) => {
+    routeMocks.verify.mockImplementation(async () => NextResponse.json({ isValid: true, payer: PAYER }));
+    routeMocks.settle
+      .mockResolvedValueOnce(NextResponse.json({ success: false, errorReason, payer: PAYER }, { status }))
+      .mockResolvedValueOnce(NextResponse.json({ success: true, transaction: TX_HASH, payer: PAYER }));
+    routeMocks.finalize.mockResolvedValue({ ok: true, duplicate: false });
+    const { pay } = await load();
+    const request = () => pay.GET(payReq(`h=shop&cart=${CART}`, { 'X-PAYMENT': paymentHeader() }));
+
+    const rejected = await request();
+    expect(rejected.status).toBe(status);
+    expect((await rejected.json()).errorReason).toBe(errorReason);
+    expect(redeliveryMocks.release).toHaveBeenCalledWith({
+      identity: PAYMENT_IDENTITY,
+      binding: expect.objectContaining({ scope: 'agent-order' }),
+      ownerToken: 'c'.repeat(64),
+    });
+    expect(redeliveryMocks.record).toBeNull();
+    expect(reservationMocks.releaseAttempt).toHaveBeenCalledTimes(1);
+    expect(reservationMocks.releaseAttempt).toHaveBeenCalledWith(expect.objectContaining({ key: 'reservation' }), 'owner');
+
+    const retried = await request();
+    expect(retried.status).toBe(200);
+    expect(routeMocks.settle).toHaveBeenCalledTimes(2);
+    expect(routeMocks.finalize).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [409, 'storage_unavailable'],
+    [503, 'hosted_intent_required'],
+    [502, 'unknown_after_submit'],
+  ] as const)('関門の応答と組が違う %i %s は、印を戻さない (送信済みかもしれない)', async (status, errorReason) => {
+    routeMocks.verify.mockResolvedValue(NextResponse.json({ isValid: true, payer: PAYER }));
+    routeMocks.settle.mockResolvedValue(NextResponse.json({ success: false, errorReason, payer: PAYER }, { status }));
+    const { pay } = await load();
+    const res = await pay.GET(payReq(`h=shop&cart=${CART}`, { 'X-PAYMENT': paymentHeader() }));
+    expect(res.status).toBe(status);
+    expect(redeliveryMocks.release).not.toHaveBeenCalled();
+    expect(reservationMocks.releaseAttempt).not.toHaveBeenCalled();
+    expect(redeliveryMocks.record).toMatchObject({ state: 'pending' });
+  });
+
+  // 本番の再試行の道 (予約の match → 再試行の印 → verify → settle) で関門の応答を受けたとき。この request は
+  // pending の印を取っていないので、戻すのは再試行の印だけ。
+  it.each([
+    [503, 'storage_unavailable'],
+    [409, 'hosted_intent_required'],
+  ] as const)('再試行の印を取った request が settle の関門の %i %s を受けたら、再試行の印だけを戻す', async (status, errorReason) => {
+    routeMocks.verify.mockImplementation(async () => NextResponse.json({ isValid: true, payer: PAYER }));
+    routeMocks.settle.mockResolvedValue(
+      NextResponse.json({ success: false, errorReason: 'pending', transaction: TX_HASH, payer: PAYER }, { status: 202 }),
+    );
+    routeMocks.status.mockResolvedValue({ ok: true, chainId: AMOY, payer: PAYER, state: 'indeterminate' });
+    const { pay } = await load();
+    const request = () => payReq(`h=shop&cart=${CART}`, { 'X-PAYMENT': paymentHeader() });
+    expect((await pay.GET(request())).status).toBe(202);
+
+    reservationMocks.claimRetry.mockResolvedValue('retry-owner');
+    routeMocks.settle.mockReset().mockResolvedValue(
+      NextResponse.json({ success: false, errorReason, payer: PAYER }, { status }),
+    );
+    const res = await pay.GET(request());
+    expect(res.status).toBe(status);
+    expect((await res.json()).errorReason).toBe(errorReason);
+    expect(routeMocks.settle).toHaveBeenCalledTimes(1);
+    expect(reservationMocks.releaseAttempt).toHaveBeenCalledTimes(1);
+    expect(reservationMocks.releaseAttempt).toHaveBeenCalledWith(expect.objectContaining({ key: 'reservation' }), 'retry-owner');
+    expect(redeliveryMocks.release).not.toHaveBeenCalled();
+    expect(routeMocks.finalize).not.toHaveBeenCalled();
+  });
+
+  // 再試行の印を取った後の verify (broadcast しない) が投げたら、印を戻してから同じ例外を投げる
+  // (印を残すと、未送信が確定しているのに払い直せない)。
+  it('再試行の印を取った後に verify が投げたら、印を戻して同じ例外を投げる (settle へ進まない)', async () => {
+    routeMocks.verify.mockResolvedValue(
+      NextResponse.json({ isValid: true, payer: PAYER }),
+    );
+    routeMocks.settle.mockResolvedValue(
+      NextResponse.json(
+        { success: false, errorReason: 'pending', transaction: TX_HASH, payer: PAYER },
+        { status: 202 },
+      ),
+    );
+    routeMocks.status.mockResolvedValue({ ok: true, chainId: AMOY, payer: PAYER, state: 'indeterminate' });
+    const { pay } = await load();
+    const request = () => payReq(`h=shop&cart=${CART}`, { 'X-PAYMENT': paymentHeader() });
+    expect((await pay.GET(request())).status).toBe(202);
+    expect(redeliveryMocks.record).toMatchObject({ state: 'pending' });
+
+    // 2 通目: pending の記録の再照会で、再試行の印が取れた (前の試みは broadcast 前に断られていた)
+    reservationMocks.claimRetry.mockResolvedValue('retry-owner');
+    const boom = new Error('verify down');
+    routeMocks.verify.mockReset().mockRejectedValue(boom);
+    routeMocks.settle.mockClear();
+    await expect(pay.GET(request())).rejects.toBe(boom);
+    expect(reservationMocks.releaseAttempt).toHaveBeenCalledTimes(1);
+    expect(reservationMocks.releaseAttempt).toHaveBeenCalledWith(
+      expect.objectContaining({ key: 'reservation' }),
+      'retry-owner',
+    );
+    expect(routeMocks.settle).not.toHaveBeenCalled();
+    expect(routeMocks.finalize).not.toHaveBeenCalled();
+  });
+
+  it('再試行の印を取った後の verify の応答が JSON でないときも、印を戻して投げる', async () => {
+    routeMocks.verify.mockResolvedValue(
+      NextResponse.json({ isValid: true, payer: PAYER }),
+    );
+    routeMocks.settle.mockResolvedValue(
+      NextResponse.json(
+        { success: false, errorReason: 'pending', transaction: TX_HASH, payer: PAYER },
+        { status: 202 },
+      ),
+    );
+    routeMocks.status.mockResolvedValue({ ok: true, chainId: AMOY, payer: PAYER, state: 'indeterminate' });
+    const { pay } = await load();
+    const request = () => payReq(`h=shop&cart=${CART}`, { 'X-PAYMENT': paymentHeader() });
+    expect((await pay.GET(request())).status).toBe(202);
+
+    reservationMocks.claimRetry.mockResolvedValue('retry-owner');
+    routeMocks.verify.mockReset().mockResolvedValue(new NextResponse('not json', { status: 200 }));
+    routeMocks.settle.mockClear();
+    await expect(pay.GET(request())).rejects.toThrow();
+    expect(reservationMocks.releaseAttempt).toHaveBeenCalledWith(
+      expect.objectContaining({ key: 'reservation' }),
+      'retry-owner',
+    );
+    expect(routeMocks.settle).not.toHaveBeenCalled();
   });
 
   it('settle pending が indeterminate の間は既存 202 を保ち受注しない', async () => {

@@ -40,6 +40,7 @@ import {
 } from '@/lib/x402/agentOrderRecovery';
 import {
   claimPaymentRedelivery,
+  isFacilitatorHostedGateRejection,
   isFacilitatorPreBroadcastRejection,
   lookupPaymentRedelivery,
   paymentRedeliveryIdentity,
@@ -326,14 +327,24 @@ async function recoverMatchedPayment(input: {
       }
       // Only a proven pre-broadcast rejection resumes settlement. Use the saved binding,
       // never today's menu/handle; an ambiguous prior attempt remains status-only.
-      const verifyRes = await verifyPayment(
-        new Request(new URL('/api/facilitator/verify', req.url), {
-          method: 'POST',
-          headers: cloneForwardHeaders(req),
-          body: JSON.stringify(record.facilitatorBody),
-        }),
-      );
-      const verified = await verifyRes.json() as VerifyBody;
+      let verifyRes: Awaited<ReturnType<typeof verifyPayment>>;
+      let verified: VerifyBody;
+      try {
+        verifyRes = await verifyPayment(
+          new Request(new URL('/api/facilitator/verify', req.url), {
+            method: 'POST',
+            headers: cloneForwardHeaders(req),
+            body: JSON.stringify(record.facilitatorBody),
+          }),
+        );
+        verified = await verifyRes.json() as VerifyBody;
+      } catch (error) {
+        // verify は broadcast しないので、ここで投げたら未送信が確定している。上で取った再試行の印を
+        // 残すと、同じ署名では署名の期限まで払い直せない。その波及を断つため印を戻し、例外は今までどおり上へ投げる
+        // (応答は変えない・2026-12 の監査 R2-M-08)。印を戻す処理は投げない (失敗は warn・lib/order/agentOrderReservation.ts)。
+        await releaseAgentOrderAttempt(reservation, owner);
+        throw error;
+      }
       if (verifyRes.status !== 200 || verified.isValid !== true) {
         await releaseAgentOrderAttempt(reservation, owner);
         if (verifyRes.status !== 200) {
@@ -855,17 +866,20 @@ async function settleBoundOrder(input: {
     }),
   );
   const settleBody = (await settleRes.json()) as SettleBody;
-  if (
-    recoveryOwnerToken !== null &&
-    isFacilitatorPreBroadcastRejection(settleRes.status, settleBody)
-  ) {
+  // 未送信が確定した拒否。一覧のほか、settle の hosted intent の関門の 2 つの応答 (503 storage_unavailable・
+  // 409 hosted_intent_required) も数える: 関門は検証と submit の前なので、この呼び出しは broadcast していない。
+  // 数えないと、KV の一瞬の障害の 503 で下の 2 つの印が残り、同じ署名で払い直せない (2026-12 の監査 R2-M-08)。
+  const preBroadcastRejection =
+    isFacilitatorPreBroadcastRejection(settleRes.status, settleBody) ||
+    isFacilitatorHostedGateRejection(settleRes.status, settleBody);
+  if (recoveryOwnerToken !== null && preBroadcastRejection) {
     await releasePaymentRedelivery({
       identity,
       binding,
       ownerToken: recoveryOwnerToken,
     });
   }
-  if (isFacilitatorPreBroadcastRejection(settleRes.status, settleBody)) {
+  if (preBroadcastRejection) {
     await releaseAgentOrderAttempt(reservation, reservationOwner);
   }
   if (settleRes.status !== 200 || settleBody.success !== true) {
