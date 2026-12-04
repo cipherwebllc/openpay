@@ -207,12 +207,13 @@ describe('lib/news: sortedNews / latestNewsId', () => {
   });
 
   // 2026-11-07: UPBOND Wallet でガス代不要の支払いの署名が通らなくなった (user 実機)。11/06 のお知らせは書き換えず、注を足す。
+  // 2026-12-04: また払えた (user 実機・本番 Polygon) ので、注を「通らなくなっていたが、12/04 の確認では再び払えた」に直す。
   it('UPBOND Wallet のお知らせ (11/06) に、11/07 の確認の注がある (本文は書き換えない)', () => {
     const upbond = NEWS_ITEMS.find((n) => n.id === 'upbond-wallet-2026-11-06');
     expect(upbond).toBeDefined();
     expect(upbond!.body.ja).toContain('Polygon の JPYC のガス代不要の支払いでも使えることを確かめました。');
-    expect(upbond!.body.ja).toContain('\n※ 2026-11-07 の確認では、UPBOND Wallet でガス代不要の支払いの署名が通らなくなっています。お店の受け取り用には、引き続き使えます。');
-    expect(upbond!.body.en).toContain('\n※ As of our check on 2026-11-07, signing JPYC payments with no gas fee no longer goes through in UPBOND Wallet.');
+    expect(upbond!.body.ja).toContain('\n※ 2026-11-07 の確認では、UPBOND Wallet でガス代不要の支払いの署名が通らなくなっていましたが、2026-12-04 の確認では再び払えました。');
+    expect(upbond!.body.en).toContain('\n※ In our check on 2026-11-07, signing JPYC payments with no gas fee stopped going through in UPBOND Wallet, but in our check on 2026-12-04 it worked again.');
   });
 
   // 「売上をほかのウォレットへ移す」のお知らせ (別 SOT = DISCLOSED_SALES_MOVE)。利用料 (送金 1 回 N JPYC)・チェーン・
