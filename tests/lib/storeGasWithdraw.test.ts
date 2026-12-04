@@ -82,7 +82,7 @@ describe('storeGasWithdraw', () => {
     expect(pendingStoreGasWithdraws(OTHER, NOW)).toHaveLength(1);
   });
 
-  it('鍵を消した後の片付けは、期限の切れた記録も保存から落とす (時計が戻っても生き返らない)', () => {
+  it('鍵を消した後の片付けは、期限の切れた記録も保存から落とす (保存の掃除)', () => {
     noteStoreGasWithdraw({ address: GAS, chainId: 137, hash: TX, at: NOW }, NOW);
     const later = NOW + WITHDRAW_BLOCK_TTL_MS + 1;
     expect(pendingStoreGasWithdraws(GAS, later)).toEqual([]);

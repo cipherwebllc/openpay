@@ -11,7 +11,8 @@
 //   - 置くのは hash が返った後だけ (送れたか分からない引き出しは、今までどおり画面の state が残高の読み直しで解く)。
 //   - 鍵の削除を止めるのは WITHDRAW_BLOCK_TTL_MS まで。取引が落ちて receipt が永久に出ないとき、鍵を永久に消せなくしない
 //     (その後は、残高が残っていれば削除の確認が「先に戻して」と出す = 今までの守り)。
-//   - 片付けるのは: 自分の hash の receipt が取れた・期限が切れた・鍵を消した、だけ。
+//   - 片付けるのは: 自分の hash の receipt が取れた・同じ nonce の別の取引が確定した (= この引き出しはもう載らない)・
+//     期限が切れた・鍵を消した、だけ。
 // 読み書きは鍵の Web Lock の中で呼ぶこと (lib/storeGasWallet.ts の withStoreGasWalletLock)。同じタブの変化は
 // onStoreGasWithdrawChange で購読する (storage イベントは自タブに届かない)。
 
@@ -62,7 +63,11 @@ export function onStoreGasWithdrawChange(listener: () => void): () => void {
   };
 }
 
-/** 生きている記録だけを読む。壊れた値・形の違う記録・期限の切れた記録・先の時刻の記録は捨てる。 */
+/**
+ * 生きている記録だけを読む。壊れた値・形の違う記録・期限の切れた記録・先の時刻の記録は捨てる。
+ * 保存を読めないときは記録なしとして読む: 鍵も同じ保存先なので、片方だけ読めない状態は扱わない (読めない保存のせいで
+ * 鍵の削除と引き出しを止めない)。
+ */
 function readAll(now: number): Record<string, StoreGasWithdrawRecord> {
   let raw: string | null;
   try {
@@ -125,7 +130,7 @@ export function finishStoreGasWithdraw(address: Address, chainId: number, hash: 
 
 /**
  * このガス用ウォレットの記録をすべて片付ける (鍵を消した後)。生きている記録が無くても書き直す = 期限の切れた記録も
- * 保存から落とす (端末の時計が戻ったときに、消した鍵の古い記録が生き返らない)。
+ * 保存から落とす (保存の掃除。消した鍵の記録を残し続けない)。
  */
 export function clearStoreGasWithdraws(address: Address, now: number = Date.now()): void {
   const records = readAll(now);

@@ -360,7 +360,31 @@ describe('StoreGasWalletTopUp', () => {
     }
   });
 
-  it('キャンセルの取引のガス代を上げても (repriced)、キャンセルのまま (このタブ・開き直した後)', async () => {
+  // 記録への保存はロック待ちなので、同じ画面で続けて知らせが来たときは、このタブが見た前の結果 (メモリ) を引き継ぐ。
+  it('同じ画面で、キャンセルの後に repriced の知らせが続いても、キャンセルのまま (保存を待たずに引き継ぐ)', async () => {
+    const v = show();
+    await act(async () => {
+      fireEvent.click(sendButton());
+    });
+    // 2 つの知らせを、保存 (ロック) を待たずに続けて受ける。
+    act(() => {
+      const replaced = lastReplaced();
+      replaced({ reason: 'cancelled', transaction: { to: SHOP, value: 0n, hash: TX2, from: SHOP, nonce: 9 } as never });
+      replaced({
+        reason: 'repriced',
+        replacedTransaction: { to: SHOP },
+        transaction: { to: SHOP, value: 0n, hash: TX3, from: SHOP, nonce: 9 } as never,
+      });
+    });
+    w.receipt = { data: { status: 'success', transactionHash: TX3 }, isError: false };
+    await act(async () => {
+      v.rerender();
+    });
+    expect(await screen.findByText('ウォレットで取り消されました。補充されていません。')).toBeTruthy();
+    expect(screen.queryByText('補充しました。')).toBeNull();
+  });
+
+  it('キャンセルの取引のガス代を上げても (repriced)、キャンセルのまま (開き直した後)', async () => {
     const v = show();
     await act(async () => {
       fireEvent.click(sendButton());

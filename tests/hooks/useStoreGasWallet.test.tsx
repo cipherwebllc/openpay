@@ -774,6 +774,32 @@ describe('useStoreGasWallet', () => {
       expect(result.current.chains[0]).toMatchObject({ balance: 10n ** 18n, gasPrice: 30n * 10n ** 9n });
     });
 
+    it('記録がある間は、画面に戻ってきたときに読み直す (リロードの後に確定した引き出しを、期限まで待たせない)', async () => {
+      const { result } = await setup();
+      const address = result.current.address!;
+      // 記録が無い間は、画面に戻っても読み直さない (待っていないときの RPC を増やさない)。
+      await waitFor(() => expect(result.current.chains[0]?.balance).toBe(10n ** 18n));
+      rpc.calls.length = 0;
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(rpc.calls).toHaveLength(0);
+
+      rpc.receiptStatus = null;
+      act(() => {
+        noteStoreGasWithdraw({ address, chainId: 80002, hash: TX as `0x${string}`, at: Date.now() });
+      });
+      await waitFor(() => expect(result.current.removeBlocked).toBe(true));
+      // 「取引を見る」で確定を見て、画面に戻る。
+      rpc.receiptStatus = '0x1';
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await waitFor(() => expect(pendingStoreGasWithdraws(address)).toEqual([]));
+      await waitFor(() => expect(result.current.removeBlocked).toBe(false));
+    });
+
     it('別のタブが記録を書いた・片付けたら、このタブも残高を読み直す (古い残高のまま消す確認を出さない)', async () => {
       const { result } = await setup();
       await waitFor(() => expect(result.current.chains[0]?.balance).toBe(10n ** 18n));

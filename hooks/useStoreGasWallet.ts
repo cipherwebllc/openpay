@@ -226,6 +226,19 @@ export function useStoreGasWallet() {
     };
   }, [address, withdrawTick]);
 
+  // 記録がある間だけ、画面に戻ってきたとき (「取引を見る」から戻った・タブを切り替えた) に読み直す。リロードの後は
+  // 送ったタブの確定待ちが無いので、これが無いと、確定した引き出しでも「更新」を押すか期限まで消せないまま。
+  // 記録が無い間は張らない (待っていないときの RPC を増やさない)。
+  const hasPendingWithdraw = pendingWithdraws.length > 0;
+  useEffect(() => {
+    if (!hasPendingWithdraw) return;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refreshRef.current?.();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [hasPendingWithdraw]);
+
   // 鍵があるときは、ブラウザに消されにくい保存を頼む (作った直後・開いたとき)。結果は画面の案内に使うだけ。
   const [persisted, setPersisted] = useState<boolean | null>(null);
   useEffect(() => {
@@ -329,7 +342,7 @@ export function useStoreGasWallet() {
           [w.chainId]: { balance: b, gasPrice: prev[w.chainId]?.gasPrice ?? null, readFailed: false },
         }));
         await withStoreGasWalletLock(async () => finishStoreGasWithdraw(address, w.chainId, w.hash));
-        // このタブの「不明」が同じ取引なら、同じ receipt で結果にする (下の出口でもう一度読んで、記録と表示が食い違わない)。
+        // このタブの「不明」が同じ取引なら、同じ receipt で結果にする (下の出口で同じ receipt をもう一度読まない)。
         const mine = unknownRef.current;
         if (mine && mine.chainId === w.chainId && mine.hash === w.hash) {
           unknownRef.current = null;
