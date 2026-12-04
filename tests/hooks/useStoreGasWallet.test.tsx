@@ -23,6 +23,10 @@ const rpc = vi.hoisted(() => ({
   chainIds: [80002] as number[],
   // この宛先の残高の応答を止める (古い鍵の読み取りが遅れて返る競合の再現用)。
   hold: null as { address: string; gate: Promise<void> } | null,
+  // receipt の transactionHash を差し替える (viem の待ちが、同じ nonce の別の取引の receipt を返した場合の再現用)。
+  receiptHash: null as string | null,
+  // ガス価格の RPC だけ落とす。
+  failGasPrice: false,
 }));
 // 対象のチェーン (既定は Amoy だけ・複数チェーンのテストで差し替える)。
 vi.mock('@/lib/storeDevicePayment', async (importOriginal) => ({
@@ -50,6 +54,7 @@ vi.mock('@/lib/chains', async (importOriginal) => {
               return `0x${(rpc.balanceByChain[chainId] ?? rpc.balance).toString(16)}`;
             }
             case 'eth_gasPrice':
+              if (rpc.failGasPrice) throw new Error('gas price down');
               return '0x6fc23ac00'; // 30 gwei
             case 'eth_getCode':
               return rpc.code;
@@ -92,7 +97,7 @@ vi.mock('@/lib/chains', async (importOriginal) => {
                 ? null
                 : {
                     status,
-                    transactionHash: hash,
+                    transactionHash: rpc.receiptHash ?? hash,
                     blockHash: `0x${'cd'.repeat(32)}`,
                     blockNumber: '0x1',
                     transactionIndex: '0x0',
@@ -162,6 +167,8 @@ describe('useStoreGasWallet', () => {
     rpc.balanceByChain = {};
     rpc.failChains = new Set();
     rpc.hold = null;
+    rpc.receiptHash = null;
+    rpc.failGasPrice = false;
   });
 
   it('作ると残高とガス価格を読み、鍵は戻り値に載らない', async () => {
@@ -694,18 +701,95 @@ describe('useStoreGasWallet', () => {
       expect(window.localStorage.getItem(STORE_GAS_WALLET_STORAGE_KEY)).not.toBeNull();
 
       // 残高を読み直して receipt が見えたら、残高を読み直してから記録を片付け、消せるようになる。
+      // その残高の読み直しを止めている間は、receipt が見えていても記録は残り、消せない。
       rpc.receiptStatus = '0x1';
       rpc.calls.length = 0;
+      let releaseBalance!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        releaseBalance = resolve;
+      });
+      const sawReceipt = () =>
+        rpc.calls.some((c) => c.method === 'eth_getTransactionReceipt' && (c.params as unknown[])[0] === TX);
+      // receipt を読んだ後の残高 (記録を片付ける前の読み直し) だけを止める。
+      let held = 0;
+      rpc.hold = {
+        address,
+        get gate() {
+          if (!sawReceipt()) return Promise.resolve();
+          held += 1;
+          return gate;
+        },
+      };
+      let refreshing: Promise<void> = Promise.resolve();
+      act(() => {
+        refreshing = result.current.refresh();
+      });
+      await waitFor(() => expect(held).toBeGreaterThan(0));
+      expect(pendingStoreGasWithdraws(address)).toHaveLength(1);
+      expect(result.current.removeBlocked).toBe(true);
+      await act(async () => {
+        releaseBalance();
+        await refreshing;
+      });
+      rpc.hold = null;
+      expect(pendingStoreGasWithdraws(address)).toEqual([]);
+      expect(result.current.removeBlocked).toBe(false);
+      await act(async () => {
+        expect(await result.current.remove()).toBe(true);
+      });
+    });
+
+    // viem の待ちは、同じ nonce の別の取引 (別のタブのやり直し・会計の送信) が確定すると、その receipt を返す。
+    it('待ちが別の取引の receipt を返したら「戻しました」と言わない (hash なしの不明 → 残高を読めたら解ける)・記録は片付ける', async () => {
+      const { result } = await setup();
+      const address = result.current.address!;
+      rpc.receiptHash = `0x${'ef'.repeat(32)}`;
+      let returned: unknown = null;
+      let left: unknown = null;
+      await act(async () => {
+        returned = await result.current.withdraw(80002, DEST);
+        left = pendingStoreGasWithdraws(address);
+      });
+      expect(returned).toEqual({ phase: 'unknown', chainId: 80002 });
+      // この引き出しはもう載らないので、記録は残さない (30 分の「消せない」を残さない)。
+      expect(left).toEqual([]);
+      // 残高を読めた時点で解ける (残っていれば「消す」の確認で出る)。
+      await waitFor(() => expect(result.current.withdrawStatus).toEqual({ phase: 'idle' }));
+      expect(result.current.removeBlocked).toBe(false);
+    });
+
+    it('ガス価格を読めなくても、receipt と残高が読めれば記録を片付ける', async () => {
+      const { result } = await setup();
+      const address = result.current.address!;
+      act(() => {
+        noteStoreGasWithdraw({ address, chainId: 80002, hash: TX as `0x${string}`, at: Date.now() });
+      });
+      await waitFor(() => expect(result.current.removeBlocked).toBe(true));
+      rpc.failGasPrice = true;
       await act(async () => {
         await result.current.refresh();
       });
       expect(pendingStoreGasWithdraws(address)).toEqual([]);
-      expect(result.current.removeBlocked).toBe(false);
-      const methods = rpc.calls.map((c) => c.method);
-      expect(methods.lastIndexOf('eth_getBalance')).toBeGreaterThan(methods.indexOf('eth_getTransactionReceipt'));
+      // 前に読めたガス価格は残す。
+      expect(result.current.chains[0]).toMatchObject({ balance: 10n ** 18n, gasPrice: 30n * 10n ** 9n });
+    });
+
+    it('別のタブが記録を書いた・片付けたら、このタブも残高を読み直す (古い残高のまま消す確認を出さない)', async () => {
+      const { result } = await setup();
+      await waitFor(() => expect(result.current.chains[0]?.balance).toBe(10n ** 18n));
+      rpc.balance = 5n * 10n ** 17n;
+      rpc.calls.length = 0;
       await act(async () => {
-        expect(await result.current.remove()).toBe(true);
+        window.dispatchEvent(new StorageEvent('storage', { key: STORE_GAS_WITHDRAW_KEY }));
       });
+      await waitFor(() => expect(result.current.chains[0]?.balance).toBe(5n * 10n ** 17n));
+      // ほかの鍵の storage イベントでは読み直さない。
+      rpc.calls.length = 0;
+      await act(async () => {
+        window.dispatchEvent(new StorageEvent('storage', { key: 'something-else' }));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(rpc.calls.filter((c) => c.method === 'eth_getBalance')).toHaveLength(0);
     });
 
     it('receipt がまだ無い間は、読み直しても記録は残る (消せないまま)', async () => {

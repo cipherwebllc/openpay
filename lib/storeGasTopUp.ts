@@ -77,7 +77,6 @@ function isRecord(v: unknown, now: number): v is StoreGasTopUpRecord {
     (r.nonce === undefined || (typeof r.nonce === 'number' && Number.isInteger(r.nonce) && r.nonce >= 0)) &&
     (r.suspect === undefined || r.suspect === true) &&
     (r.unknown === undefined || r.unknown === true) &&
-    (r.replacedBy === undefined || r.replacedBy === 'cancelled' || r.replacedBy === 'replaced') &&
     (r.overflow === undefined || (typeof r.overflow === 'number' && Number.isInteger(r.overflow) && r.overflow >= 1))
   );
 }
@@ -210,6 +209,14 @@ export function touchStoreGasTopUp(id: string, now: number = Date.now()): void {
   if (!r || r.hash) return;
   records[id] = { ...r, at: now };
   writeAll(records);
+}
+
+/**
+ * 記録の「置き換え先がこの補充でない」印を読む。形の違う値は印なしとして読む (結果の表示用の値の不整合で、送った補充の
+ * 記録そのもの = 次の補充と鍵の削除を止める守りを捨てない)。
+ */
+export function storeGasTopUpReplacedBy(r: { replacedBy?: unknown } | null | undefined): 'cancelled' | 'replaced' | undefined {
+  return r?.replacedBy === 'cancelled' || r?.replacedBy === 'replaced' ? r.replacedBy : undefined;
 }
 
 /**

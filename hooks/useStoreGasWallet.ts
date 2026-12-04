@@ -193,6 +193,7 @@ export function useStoreGasWallet() {
   // 鍵が変わったとき・記録の変化 (同じタブ・別のタブ)・記録の期限 (タイマー)。
   const [pendingWithdraws, setPendingWithdraws] = useState<StoreGasWithdrawRecord[]>([]);
   const [withdrawTick, setWithdrawTick] = useState(0);
+  const refreshRef = useRef<(() => Promise<void>) | null>(null);
   useEffect(() => {
     if (!address) {
       setPendingWithdraws([]);
@@ -210,7 +211,11 @@ export function useStoreGasWallet() {
     const edges = current.map((r) => r.at + WITHDRAW_BLOCK_TTL_MS - now);
     const timer = edges.length > 0 ? setTimeout(update, Math.max(0, Math.min(...edges)) + 1_000) : null;
     function onStorage(e: StorageEvent) {
-      if (e.key === STORE_GAS_WITHDRAW_KEY || e.key === null) update();
+      if (e.key !== STORE_GAS_WITHDRAW_KEY && e.key !== null) return;
+      update();
+      // 別のタブが引き出しを送った・結果を片付けた。このタブの残高は古い (引き出しが revert して残った残高を、0 のまま
+      // 見せて注意なしに消させない) ので、このタブでも読み直す。
+      void refreshRef.current?.();
     }
     window.addEventListener('storage', onStorage);
     const offOwn = onStoreGasWithdrawChange(update);
@@ -310,16 +315,30 @@ export function useStoreGasWallet() {
     setStaleTick((t) => t + 1);
     // 送った引き出しの記録を片付ける (送ったタブを閉じた・リロードした後でも、結果が出たら「消せない」を外す)。
     // 片付けてよい証拠は自分の hash の receipt だけ (無ければ記録は残り、期限で切れる)。外す前に、そのチェーンの残高を
-    // 読み直す (引き出しが revert して残った残高を、古い値のまま見せて注意なしに消させない)。
+    // 読み直す (引き出しが revert して残った残高を、古い値のまま見せて注意なしに消させない)。ガス価格は読まない
+    // (目安の表示用で、その RPC の失敗を「消せない」に波及させない)。
     for (const w of pendingStoreGasWithdraws(address)) {
       const client = clients.get(w.chainId);
       if (!client) continue;
       try {
-        await client.getTransactionReceipt({ hash: w.hash });
-        const [b, g] = await Promise.all([client.getBalance({ address }), client.getGasPrice()]);
+        const receipt = await client.getTransactionReceipt({ hash: w.hash });
+        const b = await client.getBalance({ address });
         if (gen !== walletGenRef.current) return;
-        setReads((prev) => ({ ...prev, [w.chainId]: { balance: b, gasPrice: g, readFailed: false } }));
+        setReads((prev) => ({
+          ...prev,
+          [w.chainId]: { balance: b, gasPrice: prev[w.chainId]?.gasPrice ?? null, readFailed: false },
+        }));
         await withStoreGasWalletLock(async () => finishStoreGasWithdraw(address, w.chainId, w.hash));
+        // このタブの「不明」が同じ取引なら、同じ receipt で結果にする (下の出口でもう一度読んで、記録と表示が食い違わない)。
+        const mine = unknownRef.current;
+        if (mine && mine.chainId === w.chainId && mine.hash === w.hash) {
+          unknownRef.current = null;
+          setWithdrawStatus({
+            phase: receipt.status === 'success' ? 'confirmed' : 'reverted',
+            chainId: w.chainId,
+            hash: w.hash,
+          });
+        }
       } catch {
         // まだ receipt が無い・読めない。記録は残す (次の読み直しで片付ける・期限で切れる)。
       }
@@ -353,6 +372,7 @@ export function useStoreGasWallet() {
   }, [chains, clients, address]);
 
   useEffect(() => {
+    refreshRef.current = refresh;
     void refresh();
   }, [refresh]);
 
@@ -522,21 +542,31 @@ export function useStoreGasWallet() {
         const { hash } = sent;
         setWithdrawStatus({ phase: 'pending', chainId, hash });
         let final: WithdrawStatus;
+        // この引き出しの行方が決まったか (自分の receipt が出た・同じ nonce の別の取引が確定してもう載らない)。
+        let settled = true;
         try {
           const receipt = await publicClient.waitForTransactionReceipt({
             hash,
             timeout: RECEIPT_TIMEOUT_MS,
           });
-          final =
-            receipt.status === 'success'
-              ? { phase: 'confirmed', chainId, hash }
-              : { phase: 'reverted', chainId, hash };
+          if (receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) {
+            // viem の待ちは、同じ nonce の別の取引 (別のタブのやり直し・会計の送信) が確定すると、その receipt を返す。
+            // 別の取引の成否を、この引き出しの「戻しました」にしない。この引き出しはもう載らないので記録は片付け、
+            // 表示は hash なしの「不明」にする (残高を読めた時点で解け、残っていれば「消す」の確認で出る)。
+            final = { phase: 'unknown', chainId };
+          } else {
+            final =
+              receipt.status === 'success'
+                ? { phase: 'confirmed', chainId, hash }
+                : { phase: 'reverted', chainId, hash };
+          }
         } catch {
           final = { phase: 'unknown', chainId, hash };
+          settled = false;
         }
-        // 結果が出たら記録を片付ける (不明のままなら残す = リロードしても、別のタブでも「消せない」のまま)。
+        // 行方が決まったら記録を片付ける (確かめられないままなら残す = リロードしても、別のタブでも「消せない」のまま)。
         setWithdrawStatus(final);
-        if (final.phase !== 'unknown') {
+        if (settled) {
           await withStoreGasWalletLock(async () => finishStoreGasWithdraw(address, chainId, hash));
         }
         return final;

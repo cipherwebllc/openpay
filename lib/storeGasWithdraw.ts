@@ -123,11 +123,12 @@ export function finishStoreGasWithdraw(address: Address, chainId: number, hash: 
   writeAll(records);
 }
 
-/** このガス用ウォレットの記録をすべて片付ける (鍵を消した後)。 */
+/**
+ * このガス用ウォレットの記録をすべて片付ける (鍵を消した後)。生きている記録が無くても書き直す = 期限の切れた記録も
+ * 保存から落とす (端末の時計が戻ったときに、消した鍵の古い記録が生き返らない)。
+ */
 export function clearStoreGasWithdraws(address: Address, now: number = Date.now()): void {
   const records = readAll(now);
-  const keys = Object.entries(records).filter(([, r]) => same(r.address, address)).map(([k]) => k);
-  if (keys.length === 0) return;
-  for (const k of keys) delete records[k];
+  for (const [k, r] of Object.entries(records)) if (same(r.address, address)) delete records[k];
   writeAll(records);
 }

@@ -82,6 +82,15 @@ describe('storeGasWithdraw', () => {
     expect(pendingStoreGasWithdraws(OTHER, NOW)).toHaveLength(1);
   });
 
+  it('鍵を消した後の片付けは、期限の切れた記録も保存から落とす (時計が戻っても生き返らない)', () => {
+    noteStoreGasWithdraw({ address: GAS, chainId: 137, hash: TX, at: NOW }, NOW);
+    const later = NOW + WITHDRAW_BLOCK_TTL_MS + 1;
+    expect(pendingStoreGasWithdraws(GAS, later)).toEqual([]);
+    clearStoreGasWithdraws(GAS, later);
+    expect(window.localStorage.getItem(STORE_GAS_WITHDRAW_KEY)).toBeNull();
+    expect(pendingStoreGasWithdraws(GAS, NOW)).toEqual([]);
+  });
+
   it('保存できなければ false を返し、投げない (引き出しの本体を巻き込まない)', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('quota');

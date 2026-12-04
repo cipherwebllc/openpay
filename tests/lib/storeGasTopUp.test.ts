@@ -18,6 +18,7 @@ import {
   reserveStoreGasTopUp,
   resolveStoreGasTopUp,
   staleStoreGasTopUps,
+  storeGasTopUpReplacedBy,
   touchStoreGasTopUp,
 } from '@/lib/storeGasTopUp';
 
@@ -242,12 +243,16 @@ describe('storeGasTopUp: 置き換え先がこの補充でない印 (replacedBy)
     expect(liveStoreGasTopUps(A, T0)[0]?.replacedBy).toBeUndefined();
   });
 
-  it('形の違う印の記録は捨てる', () => {
+  it('形の違う印は印なしとして読み、記録は捨てない (送った補充の記録 = 次の補充と鍵の削除を止める守りを残す)', () => {
     window.localStorage.setItem(
       'openpay:store-gas-wallet:topup:v2',
       JSON.stringify({ x: { id: 'x', address: A, chainId: 137, at: T0, hash: TX, replacedBy: 'success' } }),
     );
-    expect(liveStoreGasTopUps(A, T0)).toEqual([]);
+    expect(liveStoreGasTopUps(A, T0)).toHaveLength(1);
+    expect(storeGasTopUpReplacedBy(liveStoreGasTopUps(A, T0)[0])).toBeUndefined();
+    expect(storeGasTopUpReplacedBy({ replacedBy: 'cancelled' })).toBe('cancelled');
+    expect(storeGasTopUpReplacedBy({ replacedBy: 'replaced' })).toBe('replaced');
+    expect(storeGasTopUpReplacedBy(undefined)).toBeUndefined();
   });
 });
 

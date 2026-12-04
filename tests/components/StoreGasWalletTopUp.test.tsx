@@ -13,7 +13,11 @@ type Receipt = {
 type ReceiptArgs = {
   hash?: string;
   chainId?: number;
-  onReplaced?: (r: { reason: string; transaction: { to: string | null; value: bigint; hash?: string } }) => void;
+  onReplaced?: (r: {
+    reason: string;
+    replacedTransaction?: { to: string | null };
+    transaction: { to: string | null; value: bigint; hash?: string };
+  }) => void;
 };
 const w = vi.hoisted(() => ({
   account: { address: undefined as string | undefined, isConnected: false, chainId: undefined as number | undefined },
@@ -67,6 +71,7 @@ const SHOP = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 const OTHER = '0x1111111111111111111111111111111111111111';
 const TX = `0x${'ab'.repeat(32)}` as const;
 const TX2 = `0x${'cd'.repeat(32)}` as const;
+const TX3 = `0x${'ef'.repeat(32)}` as const;
 const chainState = (id: number, name: string) => ({
   chainId: id,
   chain: { id, name } as never,
@@ -87,7 +92,12 @@ function show(chains = [AMOY]) {
 }
 const sendButton = () => screen.getByRole('button', { name: /を送る/ });
 const records = () => liveStoreGasTopUps(gas);
-const lastReplaced = () => w.receiptArgs.filter((a) => a.hash).at(-1)!.onReplaced!;
+// 置き換えられた側の取引 (元) は、指定が無ければガス用ウォレットへの直接の送金。
+type ReplacedArg = Parameters<NonNullable<(typeof w.receiptArgs)[number]['onReplaced']>>[0];
+const lastReplaced = () => {
+  const fn = w.receiptArgs.filter((a) => a.hash).at(-1)!.onReplaced!;
+  return (r: ReplacedArg) => fn({ replacedTransaction: { to: gas }, ...r });
+};
 
 describe('StoreGasWalletTopUp', () => {
   beforeEach(() => {
@@ -348,6 +358,83 @@ describe('StoreGasWalletTopUp', () => {
       expect(records()).toHaveLength(0);
       cleanup();
     }
+  });
+
+  it('キャンセルの取引のガス代を上げても (repriced)、キャンセルのまま (このタブ・開き直した後)', async () => {
+    const v = show();
+    await act(async () => {
+      fireEvent.click(sendButton());
+    });
+    await act(async () => {
+      lastReplaced()({ reason: 'cancelled', transaction: { to: SHOP, value: 0n, hash: TX2, from: SHOP, nonce: 9 } as never });
+    });
+    expect(records()[0]).toMatchObject({ hash: TX2, replacedBy: 'cancelled' });
+    // 開き直した後 (メモリの理由なし) に、キャンセルの取引がガス代だけ上げて置き換えられた。
+    v.unmount();
+    w.receiptArgs = [];
+    await act(async () => {
+      show();
+    });
+    await act(async () => {
+      lastReplaced()({
+        reason: 'repriced',
+        replacedTransaction: { to: SHOP },
+        transaction: { to: SHOP, value: 0n, hash: TX3, from: SHOP, nonce: 9 } as never,
+      });
+    });
+    expect(records()[0]).toMatchObject({ hash: TX3, replacedBy: 'cancelled' });
+    cleanup();
+    w.receiptArgs = [];
+    w.receipt = { data: { status: 'success', transactionHash: TX3 }, isError: false };
+    await act(async () => {
+      show();
+    });
+    expect(await screen.findByText('ウォレットで取り消されました。補充されていません。')).toBeTruthy();
+    expect(screen.queryByText('補充しました。')).toBeNull();
+  });
+
+  // スマートウォレットの束ねた取引 (宛先は EntryPoint・額は 0)。束ね直しで中身が変わると viem は replaced と見るが、
+  // 補充は入りうるので、外側の宛先と額で「補充されていません」と言わない (印も残さない)。
+  it('置き換えられた取引がガス用ウォレットへの直接の送金でないとき (束ねた取引) は、置き換えの宛先と額で決めない', async () => {
+    const v = show();
+    await act(async () => {
+      fireEvent.click(sendButton());
+    });
+    await act(async () => {
+      lastReplaced()({
+        reason: 'replaced',
+        replacedTransaction: { to: OTHER },
+        transaction: { to: OTHER, value: 0n, hash: TX2, from: SHOP, nonce: 9 } as never,
+      });
+    });
+    expect(records()[0]).toMatchObject({ hash: TX2 });
+    expect(records()[0]?.replacedBy).toBeUndefined();
+    w.receipt = { data: { status: 'success', transactionHash: TX2 }, isError: false };
+    await act(async () => {
+      v.rerender();
+    });
+    expect(await screen.findByText('補充しました。')).toBeTruthy();
+  });
+
+  // 置き換えの保存はロック待ち。保存が入る前の古い記録 (印なし) を描いたままの画面が、結果を出すときに読み直す。
+  it('結果を出す時点で記録を読み直す (描いた記録に印が無くても、保存された印で決める)', async () => {
+    const v = show();
+    await act(async () => {
+      fireEvent.click(sendButton());
+    });
+    const before = records()[0]!;
+    expect(before.replacedBy).toBeUndefined();
+    // 別のタブが置き換えを保存した (この画面にはまだ届いていない = storage イベントなしで直接書く)。
+    const KEY = 'openpay:store-gas-wallet:topup:v2';
+    const stored = JSON.parse(window.localStorage.getItem(KEY)!) as Record<string, Record<string, unknown>>;
+    stored[before.id] = { ...stored[before.id], replacedBy: 'cancelled' };
+    window.localStorage.setItem(KEY, JSON.stringify(stored));
+    w.receipt = { data: { status: 'success', transactionHash: TX }, isError: false };
+    await act(async () => {
+      v.rerender();
+    });
+    expect(await screen.findByText('ウォレットで取り消されました。補充されていません。')).toBeTruthy();
+    expect(screen.queryByText('補充しました。')).toBeNull();
   });
 
   it('ロック待ちの間に画面を閉じたら、送らず (ウォレットに依頼を出さず)、記録も残さない', async () => {
