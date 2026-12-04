@@ -304,6 +304,14 @@ async function readBody(req: Request): Promise<Record<string, unknown> | null> {
   }
 }
 
+// 署名つきの照会の小分けの探索 (1 回で最大 60 回の RPC) も、始める前に予算を通す (2026-12 の監査 R2-H-05)。
+// 自分の署名を cancelAuthorization で使用済みにすれば、同じ本文の送り直しで毎回この探索を起こせる (中継の記録も
+// 7 日の控えも無いので、下の探索まで進む)。予算と重複の鍵は署名なしの照会と分ける ('signed'・理由は
+// lib/relay/statusLookupBudget.ts の冒頭)。断られたら finder は元のエラーを投げ、catch で indeterminate に戻る
+// (RPC が範囲を拒んだときに探索を足す前と同じ応答)。POST は署名を確かめてからこの関数を呼ぶ。
+const signedNarrowSearch = (chainId: number, from: Address, nonce: Hex) => () =>
+  claimNonceLookupNarrowSearch(chainId, from, nonce, 'signed');
+
 function parseIntent(raw: Record<string, unknown>): ParsedIntent | null {
   if (raw.lookup === 'nonce') {
     if (
@@ -401,13 +409,18 @@ function parseIntent(raw: Record<string, unknown>): ParsedIntent | null {
       validBefore: BigInt(raw.validBefore),
       intentSalt: raw.intentSalt as Hex,
     };
+    const nonce = buildForwarderNonce(params, chainId, forwarder);
     return {
       chainId,
       from,
-      nonce: buildForwarderNonce(params, chainId, forwarder),
+      nonce,
       forwarder,
       settlement: params,
-      validity: { validAfter: params.validAfter, validBefore: params.validBefore },
+      validity: {
+        validAfter: params.validAfter,
+        validBefore: params.validBefore,
+        allowNarrowSearch: signedNarrowSearch(chainId, from, nonce),
+      },
       verifySignature: () =>
         recoverReceiveWithAuthorizationSigner(
           params,
@@ -440,7 +453,11 @@ function parseIntent(raw: Record<string, unknown>): ParsedIntent | null {
     from,
     nonce: auth.nonce,
     transfer: auth,
-    validity: { validAfter: auth.validAfter, validBefore: auth.validBefore },
+    validity: {
+      validAfter: auth.validAfter,
+      validBefore: auth.validBefore,
+      allowNarrowSearch: signedNarrowSearch(chainId, from, auth.nonce),
+    },
     verifySignature: () =>
       recoverTransferAuthorizationSigner(auth, chainId, token, signature),
   };

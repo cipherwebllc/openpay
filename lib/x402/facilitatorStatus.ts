@@ -28,6 +28,7 @@ import { recoverReceiveWithAuthorizationSigner } from '@/lib/relay/forwarderSett
 import { feeReceiverFor } from '@/lib/relay/forwarderSettleService';
 import { AUTHORIZATION_LOOKUP_WINDOW_SEC } from '@/lib/relay/validityWindow';
 import { readIdempotency } from '@/lib/relay/relayGuards';
+import { claimNonceLookupNarrowSearch } from '@/lib/relay/statusLookupBudget';
 import { parseFacilitatorRequest } from '@/lib/x402/facilitatorSettle';
 import { hasMatchingForwarderSettlement } from '@/lib/relay/settlementReceipt';
 
@@ -200,10 +201,15 @@ export async function resolveFacilitatorPaymentStatus(
     // その場合だけ署名 nonce の AuthorizationUsed event から実行 tx を再解決する。
     // 署名が使われうる時刻 (facilitator が受け付ける有効窓の上限 20 分 + 時計のずれの余裕) に絞れるようにする
     // (RPC の範囲制限)。
+    // その小分けの探索 (1 回で最大 60 回の RPC) は、始める前に署名つきの照会の予算を通す (2026-12 の監査 R2-H-05・
+    // relay status の署名つきの照会と同じ鍵 = lib/relay/statusLookupBudget.ts の 'signed')。自分の署名を
+    // cancelAuthorization で使用済みにすれば、同じ本文の送り直しで毎回この探索を起こせるため。断られたら finder は
+    // 元のエラーを投げ、下の catch で indeterminate に戻る (探索を足す前と同じ応答・KV の障害や遅れでは探す)。
     const txHash = await findAuthorizationUsedTransactionHash(chainId, token, params.from, nonce, {
       validAfter: params.validAfter,
       validBefore: params.validBefore,
       maxWindowSec: AUTHORIZATION_LOOKUP_WINDOW_SEC,
+      allowNarrowSearch: () => claimNonceLookupNarrowSearch(chainId, params.from, nonce, 'signed'),
     });
     if (
       !txHash ||

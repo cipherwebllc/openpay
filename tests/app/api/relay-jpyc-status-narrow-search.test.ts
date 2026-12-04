@@ -272,10 +272,18 @@ describe('relay status: 署名なしの照会の小分けの探索 (本物の he
     expect(kv.store.get(onceKey)?.value).toBe('another-request');
   });
 
-  it('(c) 予算を使い切っても署名付き照会は従来どおり小分けに探す (関門は署名なしの照会だけ)', async () => {
+  it('(c) 署名なしの照会の予算を使い切っても、署名付き照会は小分けに探す (予算の鍵が別)', async () => {
     for (let i = 0; i < NONCE_LOOKUP_NARROW_SEARCH_PER_MINUTE + 1; i++) await POST(nonceLookup(otherNonce(i)));
     const res = await POST(signedLookup());
     expect(await res.json()).toEqual({ ok: true, state: 'settled', txHash: TX });
+  });
+
+  it('(c) 署名なしの照会が同じ nonce を探した直後でも、署名付き照会は小分けに探す (重複の鍵が別)', async () => {
+    expect(await (await POST(nonceLookup())).json()).toEqual({ ok: true, state: 'settled', txHash: TX });
+    expect(kv.store.has(narrowSearchOnceKey(80002, FROM, NONCE))).toBe(true);
+    const res = await POST(signedLookup());
+    expect(await res.json()).toEqual({ ok: true, state: 'settled', txHash: TX });
+    expect(kv.store.has(narrowSearchOnceKey(80002, FROM, NONCE, 'signed'))).toBe(true);
   });
 
   it('同じ nonce は 30 秒に 1 回だけ探す (validBefore を変えても同じ・予算も減らさない)', async () => {
@@ -288,6 +296,53 @@ describe('relay status: 署名なしの照会の小分けの探索 (本物の he
 
     vi.setSystemTime(new Date('2026-11-05T00:00:36Z'));
     expect(await (await POST(nonceLookup())).json()).toEqual({ ok: true, state: 'settled', txHash: TX });
+  });
+
+  // 2026-12 の監査 R2-H-05: 署名つきの照会も、自分の署名を cancelAuthorization で使用済みにすれば同じ本文の
+  // 送り直しで毎回小分けの探索を起こせた。署名つきの照会の予算と重複の抑止 (鍵は 'signed') を固定する。
+  it('(d) 署名付き照会: 同じ本文の送り直しは 30 秒に 1 回だけ探す (署名つきの予算も減らさない)', async () => {
+    expect(await (await POST(signedLookup())).json()).toEqual({ ok: true, state: 'settled', txHash: TX });
+    chainState.calls = { getLogs: 0, getBlock: 0 };
+    for (let i = 0; i < 3; i++) {
+      expect(await (await POST(signedLookup())).json()).toEqual({ ok: true, state: 'indeterminate' });
+    }
+    // 送り直し 3 回は、広い検索の 1 回ずつだけ (小分けの探索を始めない)
+    expect(chainState.calls).toEqual({ getLogs: 3, getBlock: 0 });
+    expect(kv.store.get(narrowSearchBudgetKey(80002, Date.now(), 'signed'))?.value).toBe('1');
+    // 署名なしの照会の予算と重複の鍵には触れていない
+    expect(kv.store.has(narrowSearchBudgetKey(80002))).toBe(false);
+    expect(kv.store.has(narrowSearchOnceKey(80002, FROM, NONCE))).toBe(false);
+
+    vi.setSystemTime(new Date('2026-11-05T00:00:36Z'));
+    expect(await (await POST(signedLookup())).json()).toEqual({ ok: true, state: 'settled', txHash: TX });
+  });
+
+  it(`(d) 署名付き照会: 署名つきの予算 (1 分に ${NONCE_LOOKUP_NARROW_SEARCH_PER_MINUTE} 回) を使い切ったら小分けの探索を始めず indeterminate`, async () => {
+    const signedBudget = narrowSearchBudgetKey(80002, Date.now(), 'signed');
+    kv.store.set(signedBudget, {
+      value: String(NONCE_LOOKUP_NARROW_SEARCH_PER_MINUTE),
+      expiresAt: Date.now() + 120_000,
+    });
+    const res = await POST(signedLookup());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, state: 'indeterminate' });
+    expect(chainState.calls).toEqual({ getLogs: 1, getBlock: 0 });
+    // 断った照会は重複の鍵を残さない
+    expect(kv.store.has(narrowSearchOnceKey(80002, FROM, NONCE, 'signed'))).toBe(false);
+    // 署名つきの予算を使い切っても、署名なしの照会は探す (予算の鍵が別)
+    expect(await (await POST(nonceLookup())).json()).toEqual({ ok: true, state: 'settled', txHash: TX });
+
+    // 次の 1 分には予算が戻る
+    vi.setSystemTime(new Date('2026-11-05T00:01:05Z'));
+    expect(await (await POST(signedLookup())).json()).toEqual({ ok: true, state: 'settled', txHash: TX });
+  });
+
+  it('(d) 署名付き照会: KV が無いときは予算を見ずに探す (fail-open)', async () => {
+    kv.configured = false;
+    for (let i = 0; i < 3; i++) {
+      expect(await (await POST(signedLookup())).json()).toEqual({ ok: true, state: 'settled', txHash: TX });
+    }
+    expect(kv.store.size).toBe(0);
   });
 
   it('KV が無いときは予算を見ずに探す (fail-open: 決済済みの復旧を止めない)', async () => {

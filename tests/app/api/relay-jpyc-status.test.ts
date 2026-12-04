@@ -306,13 +306,15 @@ describe('POST /api/relay/jpyc/status', () => {
       state: 'settled',
       txHash: LOG_HASH,
     });
-    // tx 探しには署名の有効期限と中継の有効窓の上限 (20 分) を渡す (RPC の範囲制限で拒まれたときに範囲を絞れる)
+    // tx 探しには署名の有効期限と中継の有効窓の上限 (20 分) を渡す (RPC の範囲制限で拒まれたときに範囲を絞れる)。
+    // allowNarrowSearch は署名つきの照会の小分けの探索を始める前の関門 (署名つきの予算・lib/relay/statusLookupBudget.ts・
+    // 本物の動きは tests/app/api/relay-jpyc-status-narrow-search.test.ts の (d))。
     expect(findAuthorizationUsedTransactionHash).toHaveBeenCalledWith(
       80002,
       expect.any(String),
       FROM,
       expect.any(String),
-      { validAfter: 0n, validBefore: 9999999999n, maxWindowSec: 1230 },
+      { validAfter: 0n, validBefore: 9999999999n, maxWindowSec: 1230, allowNarrowSearch: expect.any(Function) },
     );
   });
 

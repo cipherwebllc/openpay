@@ -35,6 +35,9 @@ const h = vi.hoisted(() => ({
   receiptThrows: false,
 }));
 
+vi.mock('@/lib/relay/statusLookupBudget', () => ({
+  claimNonceLookupNarrowSearch: vi.fn(async () => false),
+}));
 vi.mock('@/lib/x402/facilitatorSettle', () => ({
   parseFacilitatorRequest: vi.fn(() => h.parsed),
 }));
@@ -83,6 +86,7 @@ import {
   readAuthorizationUsed,
 } from '@/lib/relay/relayProvider';
 import { readIdempotency } from '@/lib/relay/relayGuards';
+import { claimNonceLookupNarrowSearch } from '@/lib/relay/statusLookupBudget';
 import { resolveFacilitatorPaymentStatus } from '@/lib/x402/facilitatorStatus';
 
 const PAYER = getAddress('0x1111111111111111111111111111111111111111');
@@ -381,11 +385,19 @@ describe('resolveFacilitatorPaymentStatus', () => {
     });
     expect(findAuthorizationUsedTransactionHash).toHaveBeenCalledOnce();
     // 署名の有効期限と facilitator の有効窓の上限 (20 分) を渡す (RPC の範囲制限で拒まれたときに範囲を絞れる)
-    expect(vi.mocked(findAuthorizationUsedTransactionHash).mock.calls[0][4]).toEqual({
+    const window = vi.mocked(findAuthorizationUsedTransactionHash).mock.calls[0][4];
+    expect(window).toEqual({
       validAfter: 0n,
       validBefore: 9999999999n,
       maxWindowSec: 1230,
+      allowNarrowSearch: expect.any(Function),
     });
+    // 小分けの探索の関門は、署名つきの照会の予算 ('signed') を (chain, payer, forwarder の nonce) で引く。
+    // 引くのは finder が広い検索を拒まれたときだけ (ここでは呼ばれていない)。結果はそのまま返す。
+    expect(claimNonceLookupNarrowSearch).not.toHaveBeenCalled();
+    const [chainId, , from, nonce] = vi.mocked(findAuthorizationUsedTransactionHash).mock.calls[0];
+    expect(await window?.allowNarrowSearch?.()).toBe(false);
+    expect(claimNonceLookupNarrowSearch).toHaveBeenCalledExactlyOnceWith(chainId, from, nonce, 'signed');
   });
 
   it('AuthorizationUsed 再解決経路も複数 settle batch の対象 event で解錠する', async () => {
