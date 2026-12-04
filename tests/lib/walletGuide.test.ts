@@ -190,12 +190,13 @@ describe('walletGuide content', () => {
     const jaC = walletGuideContentFor('ja');
     expect(jaC.scanWays.map((w) => w.name)).toEqual(['スマホのカメラ', `「${ja.Scan.pageTitle}」`]);
     // 2026-10-13 user 実機: MetaMask は開ける・HashPort Wallet (「支払い」で読むとエラー)・マイナウォレットは開けない。
-    expect(jaC.scanNote).toContain('MetaMask は開けますが、マイナウォレットと HashPort Wallet は開けません');
+    // 2026-12-04 user 実機: Saify のアプリの QR 読み取りでも開いて払えた (本番 Polygon・ガス代不要の支払い)。
+    expect(jaC.scanNote).toContain('MetaMask と Saify は開けますが、マイナウォレットと HashPort Wallet は開けません');
     expect(jaC.scanNote).toContain('「このQRコードでは支払えません」');
     expect(jaC.summary).toContain('マイナウォレットや HashPort Wallet のアプリの QR 読み取りでは開けません');
     const enC = walletGuideContentFor('en');
     expect(enC.scanWays.map((w) => w.name)).toEqual(['Your phone camera', `“${en.Scan.pageTitle}”`]);
-    expect(enC.scanNote).toContain('MetaMask can, but MynaWallet and HashPort Wallet cannot');
+    expect(enC.scanNote).toContain('MetaMask and Saify can, but MynaWallet and HashPort Wallet cannot');
     // パソコンの接続用 QR (WalletConnect) はお店の QR とは別、と書く (読み取り方の注意と取り違えない)。
     expect(jaC.wcTip).toContain('お店の QR とは別');
     expect(enC.wcTip).toContain('not the shop’s QR');

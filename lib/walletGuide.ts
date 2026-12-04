@@ -40,6 +40,8 @@
 //   - ホーム画面に追加した OpenPay から WalletConnect で Saify をつなぎ、ガス代不要の支払いで払えた (払うときに HashPort Wallet の
 //     アプリが開くことがあった = WalletConnect の承認の依頼が別のウォレットのアプリに渡る、10/01・11/06 と同じ癖)。Saify のアプリの
 //     中のブラウザで open-pay.jp を開いて WalletConnect でつなぐと、その癖がなくスムーズだった → カードにはこちらのつなぎ方を書く。
+//   - Saify のアプリの QR 読み取りでも、お店の QR (OpenPay の支払いの URL) を読み取って払えた (2026-12-04 user 実機・本番 Polygon・
+//     ガス代不要の支払い・チェーン上の記録で確認) → 読み取り方の注意 (scanNote) の「開ける」側に MetaMask と並べて書く。
 //   - アドレスはスマートアカウントではない普通のウォレット (コードなし) なので、ガス代不要の支払いの署名が通る。通常支払いと USDC は
 //     試していない (POL を持っていない) ので、使えるとも使えないとも書かない。
 //   - アプリに JPYC EX は組み込まれていない (発行・償還はアプリの中でできない) → JPYC は JPYC EX やほかのウォレットから送って入れる
@@ -180,7 +182,7 @@ const JA: WalletGuideContent = {
     },
   ],
   scanNote:
-    'お店の QR は、ウォレットのアプリの QR 読み取りでは開けないことがあります。MetaMask は開けますが、マイナウォレットと HashPort Wallet は開けません (HashPort Wallet の「支払い」で読み取ると「このQRコードでは支払えません」と出ます)。スマホのカメラか「スキャンして支払う」で読み取ってください。',
+    'お店の QR は、ウォレットのアプリの QR 読み取りでは開けないことがあります。MetaMask と Saify は開けますが、マイナウォレットと HashPort Wallet は開けません (HashPort Wallet の「支払い」で読み取ると「このQRコードでは支払えません」と出ます)。スマホのカメラか「スキャンして支払う」で読み取ってください。',
 
   wcTitle: 'WalletConnect でつなぐ',
   wcSteps: [
@@ -279,7 +281,7 @@ const EN: WalletGuideContent = {
     },
   ],
   scanNote:
-    'The QR scanner inside a wallet app may not open the shop’s QR. MetaMask can, but MynaWallet and HashPort Wallet cannot (scanning it with “支払い” (Pay) in HashPort Wallet shows a message that the QR cannot be used for payment). Scan with your phone camera or with “Scan to pay” instead.',
+    'The QR scanner inside a wallet app may not open the shop’s QR. MetaMask and Saify can, but MynaWallet and HashPort Wallet cannot (scanning it with “支払い” (Pay) in HashPort Wallet shows a message that the QR cannot be used for payment). Scan with your phone camera or with “Scan to pay” instead.',
 
   wcTitle: 'Connecting with WalletConnect',
   wcSteps: [
