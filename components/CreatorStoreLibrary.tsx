@@ -138,10 +138,17 @@ function EnabledCreatorStoreLibrary({ source }: { source: 'purchases' | 'holders
     signInError,
   } = useSiweSession();
   useStoreCacheScope(sessionAddress);
-  const [selectedContent, setSelectedContent] = useState<{
+  // 選んだ内容は、選んだときのウォレット (owner) と一緒に持つ。ウォレットを替えてサインインし直すと、前の
+  // ウォレットの選択が残って、新しいウォレットで content を読みに行き 404 の枠が出る (2026-12 の監査 R2-L-07)。
+  // owner が今のウォレットと違う選択は、選んでいないものとして扱う (effect で消さず、描画で決める)。
+  const [selection, setSelection] = useState<{
+    owner: string | null;
     resourceId: string;
     contentRevision: number;
   } | null>(null);
+  const selectedContent = selection !== null && selection.owner === (sessionAddress ?? null) ? selection : null;
+  const setSelectedContent = (next: { resourceId: string; contentRevision: number }) =>
+    setSelection({ owner: sessionAddress ?? null, ...next });
   const selectedResourceId = selectedContent?.resourceId ?? null;
   const selectedRevision = selectedContent?.contentRevision ?? null;
   const purchaseDate = useMemo(

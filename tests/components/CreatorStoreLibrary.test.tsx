@@ -395,3 +395,73 @@ describe('protected delivery library navigation', () => {
     expect(JSON.stringify(queryClient.getQueryCache().getAll().map((q) => q.state.data))).not.toContain('ticket=');
   });
 });
+
+// 2026-12 の監査 R2-L-07: 選んだ内容は選んだときのウォレットのもの。ウォレットを替えてサインインし直したら、
+// 前のウォレットの選択で content を読みに行かない (新しいウォレットは持っていないので 404 の枠が出る)。
+describe('CreatorStoreLibrary: ウォレットを替えたときの選択', () => {
+  const OTHER = '0x9999999999999999999999999999999999999999';
+  const CONTENT_URL = '/api/store/content/h_product-a?revision=1';
+  const item = {
+    resourceId: 'h_product-a', title: '購入済みプロンプト', priceJpyc: '300', contentKind: 'text', label: 'prompt',
+    purchasedAt: 1_750_000_000_000, contentRevision: 1,
+    revisions: [{ title: '購入済みプロンプト', priceJpyc: '300', contentKind: 'text', label: 'prompt', purchasedAt: 1_750_000_000_000, contentRevision: 1 }],
+  };
+  // 持ち主 (ADDRESS) のセッションのときだけ内容を返す。ほかのウォレットには 404 (本物の route と同じ)。
+  function mockFetch() {
+    return vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input);
+      if (url === '/api/store/library') return Promise.resolve(jsonResponse({ ok: true, items: [item], nextCursor: null }));
+      if (url === CONTENT_URL && state.sessionAddress === ADDRESS) {
+        return Promise.resolve(jsonResponse({
+          ok: true, state: 'ready', resourceId: 'h_product-a', title: '購入済みプロンプト', contentRevision: 1,
+          intentSalt: `0x${'a'.repeat(64)}`, purchasedAt: 1_700_000_000_000, txHash: `0x${'ab'.repeat(32)}`, kind: 'text', value: '持ち主の本文',
+        }));
+      }
+      return Promise.resolve(jsonResponse({ ok: false, error: 'not_found' }, 404));
+    });
+  }
+  const contentCalls = (fetchMock: ReturnType<typeof mockFetch>) => fetchMock.mock.calls.filter(([input]) => String(input) === CONTENT_URL).length;
+  const tree = (queryClient: QueryClient) => (
+    <QueryClientProvider client={queryClient}><CreatorStoreLibrary /></QueryClientProvider>
+  );
+
+  beforeEach(() => { vi.restoreAllMocks(); state.sessionAddress = ADDRESS; state.isSignedIn = true; state.licenseEnabled = false; state.deliveryEnabled = false; });
+
+  it('ウォレットを替えてサインインし直すと、前の選択は消え、content を読みに行かず、取得失敗の枠を出さない', async () => {
+    const fetchMock = mockFetch();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = renderWithIntl(tree(queryClient));
+    fireEvent.click(await screen.findByRole('button', { name: 'リビジョン 1 を表示' }));
+    expect(await screen.findByText('持ち主の本文')).toBeInTheDocument();
+    expect(contentCalls(fetchMock)).toBe(1);
+
+    // ウォレットを替えた: いったんサインアウトの欄になり、別のウォレットでサインインする。
+    state.isSignedIn = false; state.sessionAddress = null;
+    view.rerender(tree(queryClient));
+    await waitFor(() => expect(screen.queryByText('持ち主の本文')).toBeNull());
+    state.isSignedIn = true; state.sessionAddress = OTHER;
+    view.rerender(tree(queryClient));
+
+    expect(await screen.findByText('購入済みプロンプト')).toBeInTheDocument();
+    await waitFor(() => expect(queryClient.getQueryState(['store', 'library', OTHER])?.status).toBe('success'));
+    expect(contentCalls(fetchMock)).toBe(1); // 新しいウォレットでは読みに行っていない
+    expect(screen.queryByText('購入内容を取得できませんでした。')).toBeNull();
+    expect(screen.queryByText('持ち主の本文')).toBeNull();
+
+    // 新しいウォレットで選び直せば、そのウォレットで読みに行く (ここでは持っていないので失敗の枠)。
+    fireEvent.click(screen.getByRole('button', { name: 'リビジョン 1 を表示' }));
+    expect(await screen.findByText('購入内容を取得できませんでした。')).toBeInTheDocument();
+    expect(contentCalls(fetchMock)).toBe(2);
+  });
+
+  it('同じウォレットのままなら、選択は残る (描き直しても内容を出したまま)', async () => {
+    const fetchMock = mockFetch();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = renderWithIntl(tree(queryClient));
+    fireEvent.click(await screen.findByRole('button', { name: 'リビジョン 1 を表示' }));
+    expect(await screen.findByText('持ち主の本文')).toBeInTheDocument();
+    view.rerender(tree(queryClient));
+    expect(screen.getByText('持ち主の本文')).toBeInTheDocument();
+    expect(contentCalls(fetchMock)).toBe(1);
+  });
+});
