@@ -453,7 +453,7 @@ const EN: StoreGuideContent = {
   basicsBody:
     'Digital products come in just two types. For URL products, the core idea is to host the file on a free service and sell the share link. Buyers receive the link (or text) the moment they pay, and can get it again anytime from their library.',
   basicsPoint:
-    'All listings start from the Create page → Profile tab → Digital products. First-time sellers register seller information (name and contact, or a display name and contact if you choose not to show your name, address and phone number — required by the Specified Commercial Transactions Act). Up to 24 products per wallet; prices are whole JPYC from 1 to 1,000,000.',
+    'All listings start from the Create page → Profile tab → Digital products. First-time sellers register seller information (name and contact, or a display name and contact if you choose not to show your name, address and phone number), which OpenPay requires for Specified Commercial Transactions Act disclosures. Up to 24 products per wallet; prices are whole JPYC from 1 to 1,000,000.',
 
   methodsTitle: 'Choose how to deliver',
   methodsLead: 'Pick one service and open its steps. If unsure, start with a text product — no outside service needed.',

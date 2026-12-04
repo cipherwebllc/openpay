@@ -22,8 +22,14 @@ export function SellerDisclosureSection({ seller, sellerForm, sellerSaved, isLic
   const sellerComplete = seller !== null;
   const SellerDisclosure = sellerComplete ? 'details' : 'div';
   const savedOnRequest = seller?.identityOnRequest === true;
-  // 保存済みの販売者が形を切り替えている途中 (保存すると公開のページの出し方が変わる)。
-  const switching = seller !== null && sellerForm.identityOnRequest !== savedOnRequest;
+  // 選んでいる間はいつも「連絡先と追加事項はそのまま表示される」を出す (新規でも、外して戻したときでも)。
+  // 保存済みの選択を外している途中は、氏名・名称の欄に何を入れるかを出す。
+  const switchingOff = seller !== null && savedOnRequest && !sellerForm.identityOnRequest;
+  const identityNote = sellerForm.identityOnRequest
+    ? t('sellerIdentityOnRequestReview')
+    : switchingOff
+      ? t('sellerIdentityOffReview')
+      : null;
 
   return (
     <section
@@ -111,7 +117,11 @@ export function SellerDisclosureSection({ seller, sellerForm, sellerSaved, isLic
               <input
                 id="creator-store-seller-identity-on-request"
                 type="checkbox"
-                aria-describedby="creator-store-seller-identity-on-request-hint"
+                aria-describedby={
+                  identityNote
+                    ? 'creator-store-seller-identity-on-request-hint creator-store-seller-identity-on-request-note'
+                    : 'creator-store-seller-identity-on-request-hint'
+                }
                 checked={sellerForm.identityOnRequest}
                 onChange={(event) => {
                   const on = event.target.checked;
@@ -132,13 +142,17 @@ export function SellerDisclosureSection({ seller, sellerForm, sellerSaved, isLic
             >
               {t('sellerIdentityOnRequestHint')}
             </p>
-            {switching ? (
-              <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-950">
-                {sellerForm.identityOnRequest
-                  ? t('sellerIdentityOnRequestReview')
-                  : t('sellerIdentityOffReview')}
-              </p>
-            ) : null}
+            {/* 切り替えで出る注意を読み上げる (中身だけを出し入れし、領域は置いたままにする)。 */}
+            <div aria-live="polite">
+              {identityNote ? (
+                <p
+                  id="creator-store-seller-identity-on-request-note"
+                  className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-950"
+                >
+                  {identityNote}
+                </p>
+              ) : null}
+            </div>
           </div>
           <div className="sm:col-span-2">
             <label

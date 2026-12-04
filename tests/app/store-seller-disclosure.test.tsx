@@ -84,6 +84,8 @@ describe.each(['ja', 'en'] as const)('identity on request: seller disclosure (%s
     expect(screen.getByText(messages.identityOnRequestLabel).nextElementSibling).toHaveTextContent(
       messages.identityOnRequestBody,
     );
+    // 購入前でも請求できることを文言に固定する (訳から期待値を作るだけだと、その一文を消しても通るため)。
+    expect(messages.identityOnRequestBody).toContain(locale === 'ja' ? '購入前でも請求でき' : 'including before you buy');
     expect(screen.getByText(messages.contactLabel).nextElementSibling).toHaveTextContent('seller@example.com');
     delete state.disclosure.identityOnRequest;
   });

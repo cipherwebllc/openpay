@@ -254,16 +254,17 @@ describe('CreatorStoreSellerPanel', () => {
     expect(box()).toBeChecked();
     expect(screen.getByRole('textbox', { name: '表示名（活動名など）' })).toHaveValue('活動名');
     expect(screen.queryByRole('textbox', { name: '氏名・名称' })).toBeNull();
-    expect(box()).toHaveAccessibleDescription(expect.stringContaining('OpenPay は請求を取り次がず'));
+    expect(box()).toHaveAccessibleDescription(expect.stringContaining('OpenPay は請求を取り次ぎません'));
     expect(disclosure()).toHaveAccessibleDescription(expect.not.stringContaining('住所・電話番号'));
-    // 保存済みの形のままなら切り替えの注意は出さない。
+    // 選んでいる間は、連絡先と追加事項がそのまま出る注意をいつも出し、checkbox の説明にも入れる。
+    expect(box()).toHaveAccessibleDescription(expect.stringContaining('氏名・住所・電話番号は書かないでください'));
     expect(screen.queryByText(/戸籍上の氏名/)).toBeNull();
-    expect(screen.queryByText(/表示名を入れてください/)).toBeNull();
 
     // 外す = 名前の欄の意味が「氏名・名称」に変わる: 活動名を残さず空にし、何を入れるかを出す。
     fireEvent.click(box());
     expect(screen.getByRole('textbox', { name: '氏名・名称' })).toHaveValue('');
-    expect(screen.getByText(/戸籍上の氏名か登記した商号/)).toBeInTheDocument();
+    expect(box()).toHaveAccessibleDescription(expect.stringContaining('戸籍上の氏名か登記した商号'));
+    expect(screen.queryByText(/氏名・住所・電話番号は書かないでください/)).toBeNull();
     expect(disclosure()).toHaveAccessibleDescription(expect.stringContaining('住所・電話番号'));
     expect(disclosure()).toHaveValue('提供時期: 購入後すぐ');
     // 保存済みの形に戻すと、保存済みの表示名に戻る。
@@ -282,7 +283,9 @@ describe('CreatorStoreSellerPanel', () => {
     // 選ぶ = 名前の欄が「表示名」に変わる: 実名を残さず空にし、連絡先と追加事項を見直す注意を出す。
     fireEvent.click(box());
     expect(screen.getByRole('textbox', { name: '表示名（活動名など）' })).toHaveValue('');
-    expect(screen.getByText(/氏名・住所・電話番号が残っていれば、消してから保存してください/)).toBeInTheDocument();
+    expect(box()).toHaveAccessibleDescription(expect.stringContaining('氏名・住所・電話番号は書かないでください'));
+    // 注意は置いたままの読み上げ領域の中に出る。
+    expect(screen.getByText(/氏名・住所・電話番号は書かないでください/).parentElement).toHaveAttribute('aria-live', 'polite');
     fireEvent.change(screen.getByRole('textbox', { name: '表示名（活動名など）' }), { target: { value: '活動名' } });
     fireEvent.click(screen.getByRole('button', { name: '販売者情報を保存' }));
     await waitFor(() => expect(puts()).toHaveLength(2));
@@ -291,14 +294,19 @@ describe('CreatorStoreSellerPanel', () => {
     });
   });
 
-  it('未登録の販売者が選ぶと、入れかけた名前を空にして表示名を入れ直させる (切り替えの注意は出さない)', async () => {
+  it('未登録の販売者が選ぶと、入れかけた名前を空にして表示名を入れ直させ、連絡先と追加事項の注意を出す', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) =>
       url === '/api/store/seller' ? response({ ok: true, seller: null }) : response({ ok: true, products: [], max: 12 })));
     renderPanel();
     fireEvent.change(await screen.findByRole('textbox', { name: '氏名・名称' }), { target: { value: '山田太郎' } });
     fireEvent.click(screen.getByRole('checkbox', { name: '氏名・住所・電話番号は表示せず、請求があれば開示する' }));
     expect(screen.getByRole('textbox', { name: '表示名（活動名など）' })).toHaveValue('');
-    expect(screen.queryByText(/消してから保存してください/)).toBeNull();
+    expect(screen.getByText(/氏名・住所・電話番号は書かないでください/)).toBeInTheDocument();
+    expect(screen.queryByText(/戸籍上の氏名/)).toBeNull();
+    // 外すと注意は消える (未登録なので外すときの注意も出さない)。
+    fireEvent.click(screen.getByRole('checkbox', { name: '氏名・住所・電話番号は表示せず、請求があれば開示する' }));
+    expect(screen.queryByText(/氏名・住所・電話番号は書かないでください/)).toBeNull();
+    expect(screen.queryByText(/戸籍上の氏名/)).toBeNull();
   });
 
   it.each([

@@ -265,16 +265,16 @@ describe('seller extraction DOM and request pins', () => {
   // 2026-12-04 販売者情報に「氏名・住所・電話番号は表示せず、請求があれば開示する」の選択 (チェックボックスと説明) を足して
   // 採り直した (その選択の要素を除き、英語の氏名の欄の見出しを旧文言に戻すと旧値と一致することを確かめてから)。
   const domHashes: Record<string, string> = {
-    'ja/empty': 'cd9a5b3b4fdd427c7ddb5a12ea8ae6e68fdd88cf4a807d8400e4e6e7ca0a36ac',
-    'ja/list': '95863d79227c1693b223dd60227b3065f03b5f3a59e678e59ff837665503ecf3',
-    'ja/digital-edit': 'c894a3780cb2a222e289c3418022a5ec40013c5eafe57a4f801250d91c6d4c8e',
-    'ja/license-new': 'e4825ec662778aa5f2d93f125b8e8ada64af47b9d2e33af077890b2a8fc78baf',
-    'ja/license-edit': '8c929e349fb62414a108a4bf7c8691cae7da9db84218ba536ce67009d10dc755',
-    'en/empty': '75dcb4789a19803e6ca9619eeadb0d6dffd366585a40c5d3a07019d05d039cd4',
-    'en/list': '24baf1e307a7388fa37557ae4c85965383f47c8b81a02f89617591acc3ad55b4',
-    'en/digital-edit': 'a30bae2fe3725224f76f5ab39f5cc8a7430a4b5c4eea0054f6f9e751e6581b58',
-    'en/license-new': '59d38f8ecaf054203ec20d7158e76307d0bdcfe6ceba9ff591f9ccb67e406783',
-    'en/license-edit': '1919cb20f8faccefc19024157422fc32305efd58fcf7a8fb198378d5dce2d473',
+    'ja/empty': 'dbe41fcdfaf834265a476b7495abc8a3203819c24a7214aa10436ee96a8baf95',
+    'ja/list': 'de9a5bb227352de54d5e0c4c09b3366134816305293323fc2c64c35bbc6b3426',
+    'ja/digital-edit': '2882e64b943105d9fd654aba237a3170ffba2ebb55ab2be3b5dc2bc76b9bba45',
+    'ja/license-new': '20a31b40cdbbf33785acdcea6f906646abbad5b8a5e972ec911f3f95bfe7585a',
+    'ja/license-edit': '33346e2e96ef55292923c43feddbac4c1cff9f3e37c7c2325beb3deff0bf3874',
+    'en/empty': '11c0f2e5e39307539621f03ff66565ea3d25f36c27353d5d57b472a6ce5f43da',
+    'en/list': 'ac3d41647b6bc6caf7037fb5c913c3bd453542a9442443c7b2bd95714e79942d',
+    'en/digital-edit': 'd6b548312d66d4bd46d386b0934dfe74e5d3431c408226e1e750190d7f5d40d4',
+    'en/license-new': 'adc058ae92a4d18665621500c852c72f23585cf6b0e4811124e0ce51d8c98c1a',
+    'en/license-edit': '7e5ac7fbf130c857119833a414ec29608fd20f208357059322ad0476ac5ba558',
   };
   it.each((['ja', 'en'] as const).flatMap((locale) => ['empty', 'list', 'digital-edit', 'license-new', 'license-edit'].map((mode) => ({ locale, mode }))))('$locale $mode DOM bytes', async ({ locale, mode }) => {
     state.license = mode !== 'empty';
@@ -501,10 +501,10 @@ describe('seller extraction DOM pins for error states', () => {
   // 2026-12-04 販売者情報の「請求があれば開示する」の選択を足して 4 つとも採り直し (その要素を除き、英語の氏名の欄の見出しを
   // 旧文言に戻すと旧値と一致を確認済み)。
   const domHashes: Record<string, string> = {
-    'ja/errors': '8a2b612e27b05a89592ac3bdc5aded42ca0299b670e1c1c6fbe3aa61df1d3eb1',
-    'ja/license-invalid': 'ea2bad0da1df5dbb25007909e0d1fb726c5a255a0124f2b9e3ad05a603104fe2',
-    'en/errors': 'aafdd0c43b3fb41a5fca555bc62cf6e8e5195cdfd54130ee199b4f346284f795',
-    'en/license-invalid': '96c2a327abfad97a57915c5908e6aea732a1460f052d2731f89f1658b9ee007a',
+    'ja/errors': 'c3ac64b7415ed051906b6415d53090182ea7953b4e307906507a6700ca64f18c',
+    'ja/license-invalid': '4f8b35226651028e51b7cbdc7706a3806aaf4b78f1988a671d4386c8e04d1080',
+    'en/errors': '3be8d59e2da8864d430db35bd4b2e68ed47dc5d8a7f6ca7ba14ef07174352a90',
+    'en/license-invalid': 'caea8892a744a8eb2cefe8f048b22a951ca8019df765823595c4e35d65cfb043',
   };
   it.each((['ja', 'en'] as const).flatMap((locale) => ['errors', 'license-invalid'].map((mode) => ({ locale, mode }))))('$locale $mode DOM bytes', async ({ locale, mode }) => {
     state.license = true;
