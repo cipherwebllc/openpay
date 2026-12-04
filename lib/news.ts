@@ -40,6 +40,20 @@ export type NewsItem = {
 // 表示順を強制しないが、可読性のため宣言時点でも新しい順に並べる。
 export const NEWS_ITEMS: readonly NewsItem[] = [
   {
+    id: 'saify-wallet-2026-12-04',
+    date: '2026-12-04',
+    category: 'feature',
+    title: {
+      ja: '「ウォレットを選ぶ」に Saify を加えました',
+      en: 'Saify added to “Choosing a wallet”',
+    },
+    body: {
+      ja: 'スマホのアプリのウォレット Saify を、ガイドの「ウォレットを選ぶ」に加えました。お店の QR は Saify のアプリでも読み取れ、Polygon の JPYC のガス代不要の支払いで使えることを確かめました。また、UPBOND Wallet から「売上をほかのウォレットへ移す」で売上を移せることも確かめたので、お店の受け取り用の案内に戻しました。',
+      en: 'We added Saify, a wallet app for your phone, to “Choosing a wallet” in the guide. You can also scan the shop’s QR with the Saify app, and we have confirmed that it works for JPYC payments with no gas fee on Polygon. We have also confirmed that you can move sales out of UPBOND Wallet with “Move sales to another wallet”, so we have put that pointer back in the section on receiving payments at your shop.',
+    },
+    link: { href: '/guide/wallet', labelJa: 'ウォレットの選び方を見る', labelEn: 'See how to choose a wallet' },
+  },
+  {
     // 2026-12-04 user 承認の文案 (「文言とお知らせ OK」・販売者情報の「氏名・住所・電話番号は表示せず、請求があれば開示する」)。
     id: 'store-seller-identity-on-request-2026-12-04',
     date: '2026-12-04',
