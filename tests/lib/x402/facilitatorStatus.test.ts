@@ -392,12 +392,58 @@ describe('resolveFacilitatorPaymentStatus', () => {
       maxWindowSec: 1230,
       allowNarrowSearch: expect.any(Function),
     });
-    // 小分けの探索の関門は、署名つきの照会の予算 ('signed'・送った記録が無いとき) を (chain, payer, forwarder の nonce) で引く。
-    // 引くのは finder が広い検索を拒まれたときだけ (ここでは呼ばれていない)。結果はそのまま返す。
+    // 関門を引くのは finder が広い検索を拒まれたときだけ (ここでは呼ばれていない)
     expect(claimNonceLookupNarrowSearch).not.toHaveBeenCalled();
-    const [chainId, , from, nonce] = vi.mocked(findAuthorizationUsedTransactionHash).mock.calls[0];
-    expect(await window?.allowNarrowSearch?.()).toBe(false);
-    expect(claimNonceLookupNarrowSearch).toHaveBeenCalledExactlyOnceWith(chainId, from, nonce, 'signed');
+  });
+
+  // 2026-12 の監査 R2-H-05: 広い検索を RPC に拒まれた finder は、小分けの探索の前に関門を引く。本物の finder と同じ順
+  // (関門が断ったら元のエラーを投げる) を mock で再現し、resolver の応答まで確かめる。
+  describe('小分けの探索の関門', () => {
+    const rangeLimitedFinder = () =>
+      vi.mocked(findAuthorizationUsedTransactionHash).mockImplementationOnce(
+        async (_chainId, _token, _from, _nonce, window) => {
+          if (!window?.allowNarrowSearch || !(await window.allowNarrowSearch())) {
+            throw new Error('eth_getLogs is limited to a 100 block range');
+          }
+          return LOG_HASH;
+        },
+      );
+    // 期待する nonce は finder の引数からでなく、支払いの中身から独立に作る
+    const expectedNonce = () => buildForwarderNonce(params, 80002, FORWARDER);
+
+    it("送った記録が無い照会は 'signed' の予算を forwarder の nonce で引き、断られたら indeterminate", async () => {
+      h.used = true;
+      rangeLimitedFinder();
+      expect(await resolveFacilitatorPaymentStatus({})).toMatchObject({ ok: true, state: 'indeterminate' });
+      expect(vi.mocked(claimNonceLookupNarrowSearch).mock.calls).toEqual([[80002, PAYER, expectedNonce(), 'signed']]);
+    });
+
+    it('関門が許せば探して settled', async () => {
+      h.used = true;
+      vi.mocked(claimNonceLookupNarrowSearch).mockResolvedValueOnce(true);
+      rangeLimitedFinder();
+      expect(await resolveFacilitatorPaymentStatus({})).toMatchObject({
+        ok: true,
+        state: 'settled',
+        txHash: LOG_HASH,
+      });
+    });
+
+    it("送った記録 (hash) の receipt が合わない照会は 'relayed' の予算を引く", async () => {
+      h.idem = { state: 'hash', txHash: HASH };
+      h.used = true;
+      h.receiptOverrides.set(HASH, { status: 'reverted', logs: [] });
+      rangeLimitedFinder();
+      expect(await resolveFacilitatorPaymentStatus({})).toMatchObject({ ok: true, state: 'indeterminate' });
+      expect(vi.mocked(claimNonceLookupNarrowSearch).mock.calls).toEqual([[80002, PAYER, expectedNonce(), 'relayed']]);
+    });
+
+    it('署名が payer に合わなければ関門を引かない', async () => {
+      h.used = true;
+      h.signer = MERCHANT;
+      expect(await resolveFacilitatorPaymentStatus({})).toMatchObject({ ok: false, error: 'signature_mismatch' });
+      expect(claimNonceLookupNarrowSearch).not.toHaveBeenCalled();
+    });
   });
 
   it('AuthorizationUsed 再解決経路も複数 settle batch の対象 event で解錠する', async () => {
@@ -425,10 +471,6 @@ describe('resolveFacilitatorPaymentStatus', () => {
       txHash: LOG_HASH,
     });
     expect(findAuthorizationUsedTransactionHash).toHaveBeenCalledOnce();
-    // 送った記録 (hash) があるうちは、関門を別の予算 ('relayed') で引く
-    const [chainId, , from, nonce, window] = vi.mocked(findAuthorizationUsedTransactionHash).mock.calls[0];
-    await window?.allowNarrowSearch?.();
-    expect(claimNonceLookupNarrowSearch).toHaveBeenCalledExactlyOnceWith(chainId, from, nonce, 'relayed');
   });
 
   it('KV hash 無し + authorization unused は unused', async () => {

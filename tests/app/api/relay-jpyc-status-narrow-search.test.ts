@@ -184,7 +184,7 @@ function req(body: unknown) {
 }
 const nonceLookup = (nonce: Hex = NONCE, validBefore: bigint = VALID_BEFORE) =>
   req({ lookup: 'nonce', chainId: 80002, from: FROM, nonce, validBefore: validBefore.toString() });
-const signedLookup = () =>
+const signedLookup = (nonce: Hex = NONCE) =>
   req({
     chainId: 80002,
     from: FROM,
@@ -192,7 +192,7 @@ const signedLookup = () =>
     value: VALUE.toString(),
     validAfter: '0',
     validBefore: VALID_BEFORE.toString(),
-    nonce: NONCE,
+    nonce,
     signature: `0x${'2'.repeat(130)}`,
   });
 const otherNonce = (i: number) => `0x${(i + 1).toString(16).padStart(64, 'e')}` as Hex;
@@ -373,6 +373,19 @@ describe('relay status: 署名なしの照会の小分けの探索 (本物の he
     chainState.calls = { getLogs: 0, getBlock: 0 };
     expect(await (await POST(signedLookup())).json()).toEqual({ ok: true, state: 'indeterminate' });
     expect(chainState.calls).toEqual({ getLogs: 1, getBlock: 0 });
+  });
+
+  it('(d) 署名付き照会: 別々の署名の 5 件目までは小分けの探索を始め、6 件目は始めない (上限の境目)', async () => {
+    // 上限は実装の定数から取らず 5 と書く (定数を変えたらこのテストが落ちる)
+    for (let i = 0; i < 5; i++) {
+      chainState.calls = { getLogs: 0, getBlock: 0 };
+      await POST(signedLookup(otherNonce(i)));
+      expect(chainState.calls.getBlock).toBeGreaterThan(0);
+    }
+    chainState.calls = { getLogs: 0, getBlock: 0 };
+    expect(await (await POST(signedLookup(otherNonce(5)))).json()).toEqual({ ok: true, state: 'indeterminate' });
+    expect(chainState.calls).toEqual({ getLogs: 1, getBlock: 0 });
+    expect(kv.store.get(narrowSearchBudgetKey(80002, Date.now(), 'signed'))?.value).toBe('6');
   });
 
   it('(d) 署名付き照会: KV が無いときは予算を見ずに探す (fail-open)', async () => {

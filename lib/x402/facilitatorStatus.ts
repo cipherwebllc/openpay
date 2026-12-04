@@ -206,7 +206,7 @@ export async function resolveFacilitatorPaymentStatus(
     // cancelAuthorization で使用済みにすれば、同じ本文の送り直しで毎回この探索を起こせるため。facilitator がこの署名を
     // 送った記録 (idem の hash) が残っているあいだは、別の予算 ('relayed') を使う (置き換え・先回りの後の復旧を、
     // 使用済みにした署名による 'signed' の予算の使い切りで止めない)。断られたら finder は元のエラーを投げ、下の catch で
-    // indeterminate に戻る (探索を足す前と同じ応答・KV の障害や遅れでは探す)。
+    // indeterminate に戻る (探索を足す前と同じ応答)。KV が無い・予算の往復が失敗か遅いときは探す (関門の fail-open)。
     const txHash = await findAuthorizationUsedTransactionHash(chainId, token, params.from, nonce, {
       validAfter: params.validAfter,
       validBefore: params.validBefore,

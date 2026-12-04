@@ -25,6 +25,11 @@
 // 通した自分の署名を、中継の tx より先に自分で使うこと (30 分ごとにやり直し) が要る。
 //
 // チェーンごとの探索の開始の上限は、3 つの scope それぞれ 5 回 = 合わせて 15 回 (1 分の窓ごと) になる。
+// 同じ署名の重複の抑止 (30 秒) も scope ごとなので、記録が消える境目 (relayed → signed) をまたぐと、同じ署名を
+// 30 秒の内側にもう 1 回探しうる (1 つの署名につき 1 回だけ)。
+//
+// 関門を引くのは、finder の最初の広い検索 (直近 10,000 ブロック) が投げたとき (lib/relay/relayProvider.ts)。
+// エラーの種類は見ないので、範囲の制限のほか、RPC の一時的な失敗でも引く。
 
 import { randomUUID } from 'node:crypto';
 import type { Address, Hex } from 'viem';
@@ -34,7 +39,7 @@ import { isKvConfigured, kvEval, kvIncr, kvSet } from '@/lib/kv';
 import { RELEASE_PAYMENT_CLAIM_IF_OWNED as RELEASE_IF_OWNED } from '@/lib/paymentClaim';
 
 /**
- * チェーンごとに、固定の 1 分の窓で始めてよい小分けの探索の回数。KV が正常なとき、1 分の窓ごとに探索の開始は 5 回まで、
+ * チェーンと scope ごとに、固定の 1 分の窓で始めてよい小分けの探索の回数。KV が正常なとき、1 分の窓ごとに探索の開始は 5 回まで、
  * 各探索の helper の呼び出しは最大 60 回 (分の境目では短い間に 10 回始まりうる・最初の広い検索とその他の読み取り・
  * transport の再試行は別・KV が無い/失敗/遅いときは共有の上限も保証しない)。正規の利用は「使われたのに中継の記録
  * (KV の tx hash) が無い・RPC が範囲を制限する」ときだけで、1 件の復旧は下の重複の抑止で 1 分に 2 回まで
