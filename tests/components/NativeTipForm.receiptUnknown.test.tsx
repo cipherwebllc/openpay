@@ -145,7 +145,7 @@ describe('NativeTipForm: 送ったあと wagmi の待ちが失敗したとき', 
     h.wait = { data: undefined, isLoading: true, isSuccess: false, isError: false };
     view.rerender(form());
     // 待つ先は新しい hash・同じチェーン (古い hash を待ったままでない)。
-    expect(h.waitArgs).toEqual({ hash: HASH2, chainId: POLYGON.id });
+    expect(h.waitArgs).toMatchObject({ hash: HASH2, chainId: POLYGON.id });
     expect(screen.getByRole('button', { name: /確定待ち/ })).toBeDisabled();
     expect(screen.queryByText(/ネットワーク上で失敗/)).toBeNull();
     expect(screen.queryByText(TITLE)).toBeNull();
@@ -154,7 +154,7 @@ describe('NativeTipForm: 送ったあと wagmi の待ちが失敗したとき', 
     // 新しい tx が成功: 成功の表示・新しい tx のリンク・ボタンは閉じる (三重に送らせない)。
     h.wait = { data: { status: 'success' }, isLoading: false, isSuccess: true, isError: false };
     view.rerender(form());
-    expect(h.waitArgs).toEqual({ hash: HASH2, chainId: POLYGON.id }); // 成功を返した待ちは新しい hash のもの
+    expect(h.waitArgs).toMatchObject({ hash: HASH2, chainId: POLYGON.id }); // 成功を返した待ちは新しい hash のもの
     expect(screen.getByText(/応援ありがとう/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /エクスプローラで確認/ })).toHaveAttribute(
       'href',

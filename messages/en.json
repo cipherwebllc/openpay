@@ -840,6 +840,7 @@
     "btnMining": "Confirming…",
     "errorTitle": "Error",
     "errorReverted": "The transfer failed on-chain (it was reverted). Please check your balance and network.",
+    "errorReplaced": "This transfer was cancelled or replaced by another transaction. Before sending again, check the recipient and amount of the replacing transaction.",
     "errorAmountPrecision": "Amount can have at most {decimals} decimal places. Trim the digits so the displayed amount matches what is actually sent.",
     "successTitle": "Thank you for your support!",
     "successTx": "Transaction",

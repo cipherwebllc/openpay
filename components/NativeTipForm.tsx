@@ -9,10 +9,10 @@
 // payerReceipt は asset:TokenSymbol を要求し native は対象外のため保存しない
 // (成功パネル + エクスプローラリンクで控えとする)。
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useTranslations } from 'next-intl';
-import { formatUnits } from 'viem';
+import { formatUnits, type Hash } from 'viem';
 import {
   useAccount,
   useBalance,
@@ -94,16 +94,55 @@ export function NativeTipForm({ params }: { params: NativeTipParams }) {
     isPending: isSending,
     error: sendError,
   } = useSendTransaction();
+  // 送った tx が、同じ nonce の別の tx に置き換えられたとき (本人がウォレットでスピードアップ / キャンセルした)
+  // の結果。viem の待ちは置き換え先の receipt で終わるので、これを見ないと、キャンセル (自分宛ての 0 送金) を
+  // 「送れた」と出し、スピードアップでは古い hash を見せる (2026-12 の監査 R2-M-07)。
+  //   delivered = 置き換え先が成功していて、宛先と額が送ったチップと同じ = チップは届いた。
+  // 送った hash ごとに持つ: 前の送金の待ちは、置き換え先が revert した後の再試行で、送り直した後にもう一度
+  // 置き換えを知らせることがある。1 つしか持たないと、その遅れた知らせが送り直した分の結果を上書きし、送り直した
+  // 分のキャンセルが成功の表示に戻る。同じ hash の 2 回目以降の知らせは使わない (最初の結果を変えない)。
+  const [replacements, setReplacements] = useState<
+    Partial<Record<Hash, { hash: Hash; delivered: boolean; reverted: boolean }>>
+  >({});
+  // 置き換えが分かった hash (待ちの再試行を止める判定用。state は待ちの中から読めないので ref にも写す)。
+  const replacedSentRef = useRef(new Set<Hash>());
+  // ウォレットへ依頼した額 (置き換え先の照合用。送った時点の額を ref に写す)。
+  const sentValueRef = useRef<bigint | null>(null);
   const receipt = useWaitForTransactionReceipt({
     hash: txHash,
     chainId: requiredChain.id,
+    onReplaced: ({ transaction, transactionReceipt }) => {
+      if (!txHash || replacedSentRef.current.has(txHash)) return;
+      replacedSentRef.current.add(txHash);
+      // reason (repriced / cancelled / replaced) ではなく、置き換え先の宛先・額・成否で「届いたか」を決める
+      // (AgentFundFromWallet・StoreGasWalletTopUp と同じ考え方)。
+      const delivered =
+        transactionReceipt.status === 'success' &&
+        transaction.to?.toLowerCase() === params.to.toLowerCase() &&
+        sentValueRef.current !== null &&
+        transaction.value === sentValueRef.current;
+      const result = {
+        hash: transactionReceipt.transactionHash,
+        delivered,
+        reverted: transactionReceipt.status === 'reverted',
+      };
+      setReplacements((prev) => (prev[txHash] ? prev : { ...prev, [txHash]: result }));
+    },
+    query: {
+      // 置き換えが分かった hash は、待ちを再試行しない: 置き換え先が revert だと wagmi は例外を投げ、再試行は
+      // チェーンに載らない元の hash を待ち続ける (結果は上の置き換えでもう決まっている)。それ以外は既定と同じ 3 回。
+      retry: (failureCount) => !(txHash && replacedSentRef.current.has(txHash)) && failureCount < 3,
+    },
   });
+  // 今の送金 (txHash) の置き換えだけを使う。
+  const replaced = (txHash && replacements[txHash]) || null;
   // wagmi の待ち (上) は、receipt が reverted だと例外を投げる (= isError・data なし)。RPC の失敗と区別が
   // つかないので、待ちが失敗したときだけ、status を例外にせず返す読み取りで receipt を読み直す。
   const receiptRecheck = useTransactionReceipt({
     hash: txHash,
     chainId: requiredChain.id,
-    query: { enabled: !!txHash && receipt.isError && receipt.data === undefined },
+    // 置き換えが分かっているときは読み直さない (元の hash の receipt はもう無く、結果は置き換え先で決まっている)。
+    query: { enabled: !!txHash && replaced === null && receipt.isError && receipt.data === undefined },
   });
 
   // プリセット + カスタム金額の選択ステートマシン (ERC20 版 TipForm と共有・挙動不変)。
@@ -135,18 +174,27 @@ export function NativeTipForm({ params }: { params: NativeTipParams }) {
   // 待ちが失敗した後に読み直して分かった結果 (待ちが成功しているとき・読めていないときは undefined)。
   const recheckedStatus =
     receipt.isError && receipt.data === undefined ? receiptRecheck.data?.status : undefined;
-  const confirmed =
-    (receipt.isSuccess && receipt.data?.status === 'success') || recheckedStatus === 'success';
-  const reverted = receipt.data?.status === 'reverted' || recheckedStatus === 'reverted';
+  // 置き換えがあれば、置き換え先の照合 (delivered) が真実。無ければ元の hash の receipt。
+  const confirmed = replaced
+    ? replaced.delivered
+    : (receipt.isSuccess && receipt.data?.status === 'success') || recheckedStatus === 'success';
+  // 置き換え先が成功したが、宛先か額が送ったチップと違う (キャンセル・別の取引)。送り直せるが、別の形で届いている
+  // こともある (コントラクト経由・別の額) ので、文言は「届いていない」と言い切らず、置き換えた取引を確かめてもらう。
+  const replacedAway = replaced !== null && !replaced.delivered && !replaced.reverted;
+  // 再送を許す失敗: revert (元の tx・置き換え先) か、チップでない取引への置き換え。
+  const reverted = replaced
+    ? !replaced.delivered
+    : receipt.data?.status === 'reverted' || recheckedStatus === 'reverted';
   // 読み直しの間も確定待ちの表示のまま (結果が分かる前に「未確認」の枠を出さない)。
-  const isRechecking = !!txHash && receipt.isError && receiptRecheck.isLoading;
-  const isMining = !!txHash && (receipt.isLoading || isRechecking);
+  const isRechecking = !!txHash && replaced === null && receipt.isError && receiptRecheck.isLoading;
+  const isMining = !!txHash && replaced === null && (receipt.isLoading || isRechecking);
   // 送金は送信済み (txHash あり) だが、待ちも読み直しも失敗して結果が分からない状態。成功とも失敗とも
   // 言えないので、再送はさせず (canSubmit は txHash で無効のまま)、エクスプローラで確かめてもらう。
   // revert と分かったときは出さない (既存の revert の表示と再送に進む)。receipt が後から取れたら、
   // 既存の成功 / revert の表示に切り替わる。
   const receiptUnknown =
     !!txHash &&
+    replaced === null &&
     receipt.isError &&
     receipt.data === undefined &&
     recheckedStatus === undefined &&
@@ -168,9 +216,11 @@ export function NativeTipForm({ params }: { params: NativeTipParams }) {
   const error =
     sendError && !isUserRejection(sendError)
       ? sendError.message
-      : reverted
-        ? t('errorReverted')
-        : amountPrecisionError
+      : replacedAway
+        ? t('errorReplaced')
+        : reverted
+          ? t('errorReverted')
+          : amountPrecisionError
           ? t('errorAmountPrecision', { decimals: NATIVE_DECIMALS })
           : null;
 
@@ -182,7 +232,8 @@ export function NativeTipForm({ params }: { params: NativeTipParams }) {
     if (notifiedRef.current === txHash) return;
     notifiedRef.current = txHash;
     logger.info('tip.native.success', {
-      txHash,
+      // 置き換えられたときは、実際に届いた tx の hash。
+      txHash: replaced?.hash ?? txHash,
       chain: params.chain,
       chainId: requiredChain.id,
       to: params.to,
@@ -192,6 +243,7 @@ export function NativeTipForm({ params }: { params: NativeTipParams }) {
   }, [
     confirmed,
     txHash,
+    replaced?.hash,
     params.chain,
     params.to,
     requiredChain.id,
@@ -208,6 +260,7 @@ export function NativeTipForm({ params }: { params: NativeTipParams }) {
     if (!canSubmit || sendingRef.current) return;
     sendingRef.current = true;
     submittedAmountRef.current = amountStr;
+    sentValueRef.current = amountWei;
     sendTransaction(
       {
         to: params.to,
@@ -225,8 +278,10 @@ export function NativeTipForm({ params }: { params: NativeTipParams }) {
   }
 
   const explorerBase = blockExplorerUrl(requiredChain.id);
+  // 画面に出す hash とリンクは、置き換えられたときは置き換え先 (元の hash はチェーンに載らない)。
+  const shownTxHash = replaced?.hash ?? txHash;
   const explorerTxUrl =
-    explorerBase && txHash ? `${explorerBase}/tx/${txHash}` : undefined;
+    explorerBase && shownTxHash ? `${explorerBase}/tx/${shownTxHash}` : undefined;
 
   return (
     <div className="space-y-4">
@@ -380,14 +435,24 @@ export function NativeTipForm({ params }: { params: NativeTipParams }) {
         <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
           <p className="font-semibold">{t('errorTitle')}</p>
           <p className="mt-1 break-words">{error}</p>
+          {replacedAway && explorerTxUrl && (
+            <a
+              href={explorerTxUrl}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="mt-2 inline-block underline hover:text-red-900"
+            >
+              {t('viewOnExplorer')} ↗
+            </a>
+          )}
         </div>
       )}
 
-      {confirmed && txHash && (
+      {confirmed && shownTxHash && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
           <p className="font-semibold">{t('successTitle')}</p>
           <dl className="mt-3 space-y-1">
-            <ResultRow label={t('successTx')} value={txHash} copyable />
+            <ResultRow label={t('successTx')} value={shownTxHash} copyable />
           </dl>
           {explorerTxUrl && (
             <a
