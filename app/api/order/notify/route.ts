@@ -708,8 +708,14 @@ export async function POST(req: Request): Promise<NextResponse> {
     // 読んで答える: done → 下の今までの duplicate・pending → 409 processing (保存の途中)・無い → 上の窓の外と同じ
     // 422 tx_too_old (保存はしない)。読めないときは、保存済みとも未保存とも決めず、再試行できる失敗にする。
     // txHash の鍵が pending のとき (よその 1 通が処理中) と、multi でない注文は、今までの応答のまま (この鍵を読まない)。
-    // 残る限界: 保存は済んだが支払いごとの鍵の昇格だけが失敗した注文 (order.notify.promote_failed の warn) の、
-    // 窓の外の再送は tx_too_old になる。
+    // 残る限界: 保存は済んだのに支払いごとの鍵が done で残っていない注文の、窓の外の再送は tx_too_old になる
+    // (pending が残っている 120 秒のあいだは 409)。txHash の鍵が done のときだけの話で、無いときは今までも tx_too_old
+    // (上の staleMultiAlreadyStored)。そうなるのは、鍵の昇格だけが失敗したとき (order.notify.promote_failed の warn)・
+    // 保存と昇格の間で関数が落ちたとき・保存の応答だけが失われて下の後始末が鍵を消したあと、窓の中で送り直され
+    // なかったとき (この 2 つは promote_failed の warn が出ない)・支払いごとの鍵が txHash の鍵より先に 7 日で切れた
+    // とき (同じ取引のエージェントの注文が後から txHash の鍵を done にした)。
+    // どれも注文はお店に届いていて、お客様の画面に失敗が出る。支払いごとの保存の証拠を受注の側に持たせるのは別の直し
+    // (同じ tx の 2 件の取り違え = L6 と同じ設計)。
     if (existingMarker === 'done' && !multiWithinWindow && multiAuthorization) {
       const storedAuth = await kvGet(orderUsedAuthKey(
         chainId, deployment.address, multiAuthorization.authorizer, multiAuthorization.nonce,

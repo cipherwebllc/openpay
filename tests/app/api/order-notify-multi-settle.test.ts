@@ -668,9 +668,11 @@ describe('複数の支払いの receipt: bind で確かめた支払いの注文'
         kv.strings.set(TX_KEY, 'done');
         kv.strings.set(authKeyOf(victim), 'pending');
         blockAgeSec(30 * 60 + 1);
-        expect(await post(victim.body)).toEqual({ status: 409, json: { ok: false, error: 'processing' } });
+        expect(await post({ ...victim.body, feeTxHash: FEE_TXHASH })).toEqual({ status: 409, json: { ok: false, error: 'processing' } });
         expect(orders(MERCHANT)).toEqual([]);
         expect(kv.strings.get(authKeyOf(victim))).toBe('pending');
+        expect(callsOn(AUTH_PREFIX)).toEqual(AUTH_GET(victim));
+        expect(spies.after).not.toHaveBeenCalled();
       });
 
       it('支払いごとの鍵が読めない: 503 kv_error (保存済みとも未保存とも決めない)', async () => {
@@ -679,9 +681,12 @@ describe('複数の支払いの receipt: bind で確かめた支払いの注文'
         kv.strings.set(authKeyOf(victim), 'done');
         kv.fail = (op, key) => op === 'GET' && key === authKeyOf(victim);
         blockAgeSec(30 * 60 + 1);
-        expect(await post(victim.body)).toEqual({ status: 503, json: { ok: false, error: 'kv_error' } });
+        expect(await post({ ...victim.body, feeTxHash: FEE_TXHASH })).toEqual({ status: 503, json: { ok: false, error: 'kv_error' } });
         expect(orders(MERCHANT)).toEqual([]);
         expect(kv.strings.get(TX_KEY)).toBe('done');
+        expect(kv.strings.get(authKeyOf(victim))).toBe('done');
+        expect(callsOn(AUTH_PREFIX)).toEqual(AUTH_GET(victim));
+        expect(spies.after).not.toHaveBeenCalled();
       });
 
       it('ちょうど 30 分 + 1 秒で、支払いごとの鍵が無い 2 件目は、再送しても 422 のまま (保存されない)', async () => {
@@ -922,6 +927,20 @@ describe('複数の支払いの receipt: bind で確かめた支払いの注文'
       });
       expect(kv.strings.get(authKeyOf(victim))).toBe('pending');
       expect(kv.strings.get(TX_KEY)).toBe('done');
+    });
+
+    // 受け入れた限界の characterization (2026-12 の監査 R2-M-03 の直しの後): 保存は済んだが支払いごとの鍵が done に
+    // ならなかった注文の、窓の外の再送。txHash の鍵は done (よその注文か自分の昇格) のまま。
+    it('昇格が失敗した注文の、30 分を過ぎた再送: pending が残るあいだは 409・失効した後は 422 (保存は 1 件のまま)', async () => {
+      const { victim } = bundled();
+      kv.fail = (op, key, args) => op === 'SET' && key === authKeyOf(victim) && args[0] === 'done';
+      expect(await post(victim.body)).toEqual({ status: 200, json: { ok: true, orderId: 'alice-order' } });
+      kv.fail = null;
+      blockAgeSec(30 * 60 + 1);
+      expect(await post(victim.body)).toEqual({ status: 409, json: { ok: false, error: 'processing' } });
+      kv.strings.delete(authKeyOf(victim)); // pending の失効 (120 秒)
+      expect(await post(victim.body)).toEqual({ status: 422, json: { ok: false, error: 'tx_too_old' } });
+      expect(orders(MERCHANT)).toHaveLength(1);
     });
 
     it('保存を知らせる warn が例外を出しても、保存の後の処理は済んでいる (2 つの鍵は done・一覧の TTL・ポインタ・再送は duplicate)', async () => {
