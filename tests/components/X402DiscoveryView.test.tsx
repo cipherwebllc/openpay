@@ -1065,6 +1065,35 @@ describe('X402DiscoveryView', () => {
     expect(screen.queryByText(/操作に失敗しました/)).not.toBeInTheDocument();
   });
 
+  // 監査 R2-H-01: 標準の形でない書き方の URL は 400 url_not_canonical。サーバーが返す「通る書き方」を文言に出す
+  // (返らないときは、書き方を確かめる文言)。汎用の「操作に失敗しました」にしない。
+  it.each([
+    [
+      { error: 'url_not_canonical', canonical: 'https://api.example.jp/paid/translate' },
+      '同じ URL の重複した登録を防ぐため、URL は次の書き方で入力してください: https://api.example.jp/paid/translate',
+    ],
+    [{ error: 'url_not_canonical' }, 'この URL の書き方では登録できません。URL を確かめて、入れ直してください (% の文字そのものは %25 と書きます)。'],
+    [{ error: 'url_not_canonical', canonical: 42 }, 'この URL の書き方では登録できません。URL を確かめて、入れ直してください (% の文字そのものは %25 と書きます)。'],
+  ])('url_not_canonical 400 → 通る書き方を案内する: %j', async (body, expected) => {
+    state.connected = true;
+    state.address = '0x2222222222222222222222222222222222222222';
+    state.signedIn = true;
+    global.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      const method = init?.method ?? 'GET';
+      if (u === '/api/facilitator/resources' && method === 'POST') {
+        return { ok: false, status: 400, json: async () => body };
+      }
+      if (u === '/api/facilitator/resources') return { ok: true, json: async () => ({ resources: [] }) };
+      return { ok: true, json: async () => ({ items: [] }) };
+    }) as unknown as typeof fetch;
+    renderView();
+    fireEvent.click(await screen.findByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: '登録する' }));
+    expect(await screen.findByText(expected)).toBeInTheDocument();
+    expect(screen.queryByText(/操作に失敗しました/)).not.toBeInTheDocument();
+  });
+
   // PR #954: 登録の probe が判定不能なら 201 で hidden + pendingFirstVerification。「載った」と読ませない完了文言にする。
   it.each([
     [true, '登録しました。ゲートを置くと、自動の確認が OpenPay の 402 を確かめたあとカタログに載ります。'],

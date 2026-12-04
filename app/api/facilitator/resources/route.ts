@@ -16,6 +16,7 @@ import { arcPayToRejection } from '@/lib/x402/arcPayToReachability';
 import { isFreelyAccessible, probeGateDetailed } from '@/lib/x402/moderation';
 import { buildPaywallSnippet } from '@/lib/x402/paywallSnippet';
 import { gateAcceptMismatch, registrationAcceptExpectation } from '@/lib/x402/registrationGateMatch';
+import { checkResourceUrlForm } from '@/lib/x402/resourceUrlForm';
 import {
   checkResourceWalletRateLimit,
   RESOURCE_BODY_MAX_BYTES,
@@ -99,6 +100,15 @@ export async function POST(req: Request): Promise<NextResponse> {
   });
   if (!parsed.ok) {
     return NextResponse.json({ error: parsed.reason }, { status: 400 });
+  }
+  // URL は標準の形の書き方だけを受け付ける (同じ請求先の別の書き方で、他人の URL の複製を登録させない・
+  // lib/x402/resourceUrlForm.ts)。直せる書き方には、入れ直せば通る形を返す。
+  const urlForm = checkResourceUrlForm(parsed.input.url);
+  if (!urlForm.ok) {
+    return NextResponse.json(
+      { error: 'url_not_canonical', ...(urlForm.canonical ? { canonical: urlForm.canonical } : {}) },
+      { status: 400 },
+    );
   }
 
   // owner ごとの登録数 soft cap (濫用ガード)。soft-delete 済も数える (create→delete 反復で KV を
