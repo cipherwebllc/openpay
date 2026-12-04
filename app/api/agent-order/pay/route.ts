@@ -326,14 +326,24 @@ async function recoverMatchedPayment(input: {
       }
       // Only a proven pre-broadcast rejection resumes settlement. Use the saved binding,
       // never today's menu/handle; an ambiguous prior attempt remains status-only.
-      const verifyRes = await verifyPayment(
-        new Request(new URL('/api/facilitator/verify', req.url), {
-          method: 'POST',
-          headers: cloneForwardHeaders(req),
-          body: JSON.stringify(record.facilitatorBody),
-        }),
-      );
-      const verified = await verifyRes.json() as VerifyBody;
+      let verifyRes: Awaited<ReturnType<typeof verifyPayment>>;
+      let verified: VerifyBody;
+      try {
+        verifyRes = await verifyPayment(
+          new Request(new URL('/api/facilitator/verify', req.url), {
+            method: 'POST',
+            headers: cloneForwardHeaders(req),
+            body: JSON.stringify(record.facilitatorBody),
+          }),
+        );
+        verified = await verifyRes.json() as VerifyBody;
+      } catch (error) {
+        // verify は読むだけ (broadcast しない) なので、ここで投げたら未送信が確定している。上で取った再試行の印を
+        // 残すと、この注文は印が切れるまで払い直せない。その波及を断つため印を戻し、例外は今までどおり上へ投げる
+        // (応答は変えない・2026-12 の監査 R2-M-08)。印を戻す処理は投げない (失敗は warn・lib/order/agentOrderReservation.ts)。
+        await releaseAgentOrderAttempt(reservation, owner);
+        throw error;
+      }
       if (verifyRes.status !== 200 || verified.isValid !== true) {
         await releaseAgentOrderAttempt(reservation, owner);
         if (verifyRes.status !== 200) {

@@ -435,6 +435,19 @@ describe('payment redelivery record binding', () => {
         errorReason: 'preflight_unavailable',
       }),
     ).toBe(true);
+    // 2026-12 の監査 R2-M-08: hosted intent の関門の 2 つは settleViaForwarder の前に返る (未送信が確定)。
+    expect(
+      isFacilitatorPreBroadcastRejection(503, {
+        success: false,
+        errorReason: 'storage_unavailable',
+      }),
+    ).toBe(true);
+    expect(
+      isFacilitatorPreBroadcastRejection(409, {
+        success: false,
+        errorReason: 'hosted_intent_required',
+      }),
+    ).toBe(true);
     expect(
       isFacilitatorPreBroadcastRejection(202, {
         success: false,

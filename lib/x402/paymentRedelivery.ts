@@ -204,6 +204,11 @@ const PRE_BROADCAST_REJECTION_REASONS = new Set([
   'forwarder_unconfigured',
   'jpyc_unavailable',
   'reservation_invalid',
+  // Creator Store の hosted intent の関門 (app/api/facilitator/settle/route.ts の checkHostedIntentSettleAdmission)。
+  // どちらも settleViaForwarder (検証・submit) を呼ぶ前に返る (2026-12 の監査 R2-M-08: 無いと、KV の一瞬の障害の
+  // 503 で agent-order の再試行の印と pending の印が残り、署名の期限まで払い直せない)。
+  'storage_unavailable',
+  'hosted_intent_required',
   'unsupported_chain',
   'fee_receiver_mismatch',
   'fee_value_mismatch',
