@@ -98,20 +98,22 @@ export function NativeTipForm({ params }: { params: NativeTipParams }) {
   // の結果。viem の待ちは置き換え先の receipt で終わるので、これを見ないと、キャンセル (自分宛ての 0 送金) を
   // 「送れた」と出し、スピードアップでは古い hash を見せる (2026-12 の監査 R2-M-07)。
   //   delivered = 置き換え先が成功していて、宛先と額が送ったチップと同じ = チップは届いた。
-  //   sent = どの送金の置き換えか (送り直した後は、前の送金の置き換えを使わない)。
-  const [replacement, setReplacement] = useState<{
-    sent: Hash;
-    hash: Hash;
-    delivered: boolean;
-    reverted: boolean;
-  } | null>(null);
+  // 送った hash ごとに持つ: 前の送金の待ちは、置き換え先が revert した後の再試行で、送り直した後にもう一度
+  // 置き換えを知らせることがある。1 つしか持たないと、その遅れた知らせが送り直した分の結果を上書きし、送り直した
+  // 分のキャンセルが成功の表示に戻る。同じ hash の 2 回目以降の知らせは使わない (最初の結果を変えない)。
+  const [replacements, setReplacements] = useState<
+    Partial<Record<Hash, { hash: Hash; delivered: boolean; reverted: boolean }>>
+  >({});
+  // 置き換えが分かった hash (待ちの再試行を止める判定用。state は待ちの中から読めないので ref にも写す)。
+  const replacedSentRef = useRef(new Set<Hash>());
   // ウォレットへ依頼した額 (置き換え先の照合用。入力は送った後も変えられるので ref に写す)。
   const sentValueRef = useRef<bigint | null>(null);
   const receipt = useWaitForTransactionReceipt({
     hash: txHash,
     chainId: requiredChain.id,
     onReplaced: ({ transaction, transactionReceipt }) => {
-      if (!txHash) return;
+      if (!txHash || replacedSentRef.current.has(txHash)) return;
+      replacedSentRef.current.add(txHash);
       // reason (repriced / cancelled / replaced) ではなく、置き換え先の宛先・額・成否で「届いたか」を決める
       // (AgentFundFromWallet・StoreGasWalletTopUp と同じ考え方)。
       const delivered =
@@ -119,16 +121,21 @@ export function NativeTipForm({ params }: { params: NativeTipParams }) {
         transaction.to?.toLowerCase() === params.to.toLowerCase() &&
         sentValueRef.current !== null &&
         transaction.value === sentValueRef.current;
-      setReplacement({
-        sent: txHash,
+      const result = {
         hash: transactionReceipt.transactionHash,
         delivered,
         reverted: transactionReceipt.status === 'reverted',
-      });
+      };
+      setReplacements((prev) => (prev[txHash] ? prev : { ...prev, [txHash]: result }));
+    },
+    query: {
+      // 置き換えが分かった hash は、待ちを再試行しない: 置き換え先が revert だと wagmi は例外を投げ、再試行は
+      // チェーンに載らない元の hash を待ち続ける (結果は上の置き換えでもう決まっている)。それ以外は既定と同じ 3 回。
+      retry: (failureCount) => !(txHash && replacedSentRef.current.has(txHash)) && failureCount < 3,
     },
   });
   // 今の送金 (txHash) の置き換えだけを使う。
-  const replaced = replacement !== null && replacement.sent === txHash ? replacement : null;
+  const replaced = (txHash && replacements[txHash]) || null;
   // wagmi の待ち (上) は、receipt が reverted だと例外を投げる (= isError・data なし)。RPC の失敗と区別が
   // つかないので、待ちが失敗したときだけ、status を例外にせず返す読み取りで receipt を読み直す。
   const receiptRecheck = useTransactionReceipt({
@@ -171,7 +178,8 @@ export function NativeTipForm({ params }: { params: NativeTipParams }) {
   const confirmed = replaced
     ? replaced.delivered
     : (receipt.isSuccess && receipt.data?.status === 'success') || recheckedStatus === 'success';
-  // 置き換え先が成功したが、チップではなかった (キャンセル・別の取引)。チップは送られていないので再送できる。
+  // 置き換え先が成功したが、宛先か額が送ったチップと違う (キャンセル・別の取引)。送り直せるが、別の形で届いている
+  // こともある (コントラクト経由・別の額) ので、文言は「届いていない」と言い切らず、置き換えた取引を確かめてもらう。
   const replacedAway = replaced !== null && !replaced.delivered && !replaced.reverted;
   // 再送を許す失敗: revert (元の tx・置き換え先) か、チップでない取引への置き換え。
   const reverted = replaced

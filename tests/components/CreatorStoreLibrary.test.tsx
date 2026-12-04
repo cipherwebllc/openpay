@@ -454,6 +454,26 @@ describe('CreatorStoreLibrary: ウォレットを替えたときの選択', () =
     expect(contentCalls(fetchMock)).toBe(2);
   });
 
+  it('サインアウトを挟まずにウォレットが替わっても (セッションの差し替え)、前の選択で読みに行かない', async () => {
+    const fetchMock = mockFetch();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = renderWithIntl(tree(queryClient));
+    fireEvent.click(await screen.findByRole('button', { name: 'リビジョン 1 を表示' }));
+    expect(await screen.findByText('持ち主の本文')).toBeInTheDocument();
+
+    state.sessionAddress = OTHER;
+    view.rerender(tree(queryClient));
+    await waitFor(() => expect(queryClient.getQueryState(['store', 'library', OTHER])?.status).toBe('success'));
+    expect(screen.queryByText('持ち主の本文')).toBeNull();
+    expect(screen.queryByText('購入内容を取得できませんでした。')).toBeNull();
+    expect(contentCalls(fetchMock)).toBe(1);
+
+    // 元のウォレットに戻ると、そのウォレットで選んでいた内容に戻る (選択は owner つきで残っている)。
+    state.sessionAddress = ADDRESS;
+    view.rerender(tree(queryClient));
+    expect(await screen.findByText('持ち主の本文')).toBeInTheDocument();
+  });
+
   it('同じウォレットのままなら、選択は残る (描き直しても内容を出したまま)', async () => {
     const fetchMock = mockFetch();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });

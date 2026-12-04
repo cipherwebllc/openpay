@@ -3,7 +3,7 @@
 // viem の待ちは置き換え先の receipt で終わる。キャンセル (自分宛ての 0 送金) は成功の receipt なので、見分けないと
 // 「応援ありがとうございます！」と出る。置き換え先の宛先・額・成否で「チップが届いたか」を決める:
 //   届いた (同じ宛先・同じ額・成功) → 成功の表示と、置き換え先の hash・リンク (再送させない)
-//   届いていない (別の宛先・別の額) → 「行われませんでした」と置き換え先のリンク (再送できる)
+//   宛先か額が違う (キャンセル・別の取引) → 「取り消されたか置き換えられた・確かめて」と置き換え先のリンク (再送できる)
 //   置き換え先が revert → 既存の revert の表示 (再送できる)
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, screen } from '@testing-library/react';
@@ -20,7 +20,7 @@ type Replaced = {
   transaction: { to: `0x${string}` | null; value: bigint };
   transactionReceipt: { status: 'success' | 'reverted'; transactionHash: `0x${string}` };
 };
-type WaitArgs = { hash?: string; chainId?: number; onReplaced?: (r: Replaced) => void };
+type WaitArgs = { hash?: string; chainId?: number; onReplaced?: (r: Replaced) => void; query?: { retry?: (failureCount: number) => boolean } };
 
 const h = vi.hoisted(() => ({
   account: { address: undefined as `0x${string}` | undefined, isConnected: false, chainId: undefined as number | undefined },
@@ -35,6 +35,8 @@ const h = vi.hoisted(() => ({
   recheckArgs: undefined as RecheckArgs | undefined,
   // hash ごとに、待ちに渡された onReplaced (本物の待ちは、始めたときの onReplaced を呼ぶ)。
   onReplacedByHash: new Map<string, (r: Replaced) => void>(),
+  // 最後に待ちへ渡された引数 (再試行の判定を読む)。
+  waitArgs: undefined as { hash?: string; query?: { retry?: (failureCount: number) => boolean } } | undefined,
 }));
 
 vi.mock('wagmi', () => ({
@@ -43,6 +45,7 @@ vi.mock('wagmi', () => ({
   useSendTransaction: () => h.send,
   useWaitForTransactionReceipt: (args: WaitArgs) => {
     if (args.hash && args.onReplaced && !h.onReplacedByHash.has(args.hash)) h.onReplacedByHash.set(args.hash, args.onReplaced);
+    h.waitArgs = args;
     return h.wait;
   },
   useTransactionReceipt: (args: RecheckArgs) => {
@@ -64,10 +67,11 @@ const POLYGON = chainForSlug('polygon');
 const HASH: `0x${string}` = `0x${'a'.repeat(64)}`;
 // 置き換え先の tx。
 const NEW_HASH: `0x${string}` = `0x${'c'.repeat(64)}`;
-// 送り直した送金の hash。
+// 送り直した送金の hash と、その置き換え先。
 const HASH3: `0x${string}` = `0x${'d'.repeat(64)}`;
+const NEW_HASH3: `0x${string}` = `0x${'e'.repeat(64)}`;
 const UNKNOWN_TITLE = '送金は送信済みです。結果をまだ確認できていません';
-const REPLACED = 'この送金は行われませんでした。ウォレットで取り消されたか、別の取引に置き換えられています。';
+const REPLACED = 'この送金は、ウォレットで取り消されたか、別の取引に置き換えられました。送り直す前に、置き換えた取引の宛先と額を確かめてください。';
 const SUCCESS: Wait = { data: { status: 'success' }, isLoading: false, isSuccess: true, isError: false };
 const MINING: Wait = { data: undefined, isLoading: true, isSuccess: false, isError: false };
 const WAIT_FAILED: Wait = { data: undefined, isLoading: false, isSuccess: false, isError: true };
@@ -112,6 +116,7 @@ beforeEach(() => {
   h.wait = { data: undefined, isLoading: false, isSuccess: false, isError: false };
   h.recheckArgs = undefined;
   h.onReplacedByHash.clear();
+  h.waitArgs = undefined;
 });
 
 describe('NativeTipForm: 送った tx が置き換えられたとき', () => {
@@ -145,7 +150,17 @@ describe('NativeTipForm: 送った tx が置き換えられたとき', () => {
     expect(screen.getByText(/応援ありがとう/)).toBeInTheDocument();
   });
 
-  it('キャンセル (自分宛ての 0 送金・成功): 成功と出さず、「行われませんでした」と置き換え先のリンクを出し、再送できる', () => {
+  it('理由が replaced でも、同じ宛先・同じ額で成功していれば届いたと見る (理由でなく宛先・額・成否で決める)', () => {
+    const { view, value } = sendTip();
+    replace(HASH, { reason: 'replaced', transaction: { to: TO, value }, transactionReceipt: { status: 'success', transactionHash: NEW_HASH } });
+    h.wait = SUCCESS;
+    view.rerender(form());
+    expect(screen.getByText(/応援ありがとう/)).toBeInTheDocument();
+    expect(screen.getByText(NEW_HASH)).toBeInTheDocument();
+    expect(sendButton().disabled).toBe(true);
+  });
+
+  it('キャンセル (自分宛ての 0 送金・成功): 成功と出さず、取り消し・置き換えの案内と置き換え先のリンクを出し、再送できる', () => {
     const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
     const { view } = sendTip();
     replace(HASH, { reason: 'cancelled', transaction: { to: PAYER, value: 0n }, transactionReceipt: { status: 'success', transactionHash: NEW_HASH } });
@@ -160,7 +175,7 @@ describe('NativeTipForm: 送った tx が置き換えられたとき', () => {
     expect(screen.queryByText(UNKNOWN_TITLE)).toBeNull();
     expect(screen.queryByText(/ネットワーク上で失敗/)).toBeNull();
     expect(info.mock.calls.filter(([event]) => event === 'tip.native.success')).toHaveLength(0);
-    // チップは送られていないので、リロードせずに送り直せる。
+    // リロードせずに送り直せる (送り直す前に確かめるよう案内している)。
     expect(sendButton().disabled).toBe(false);
     sendButton().click();
     expect(h.send.sendTransaction).toHaveBeenCalledTimes(2);
@@ -216,12 +231,84 @@ describe('NativeTipForm: 送った tx が置き換えられたとき', () => {
     expect(screen.getByText(HASH3)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /エクスプローラで確認/ })).toHaveAttribute('href', explorer(HASH3));
     expect(sendButton().disabled).toBe(true);
+  });
 
-    // 送り直した tx がスピードアップされても、その tx の置き換えとして扱う。
-    replace(HASH3, { reason: 'repriced', transaction: { to: TO, value }, transactionReceipt: { status: 'success', transactionHash: NEW_HASH } });
+  it('送り直した tx がスピードアップされた: 確定待ち → 置き換え → 成功の順で、送り直した分の置き換え先を出し、ログは 1 回', () => {
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
+    const { view, value } = sendTip();
+    replace(HASH, { reason: 'cancelled', transaction: { to: PAYER, value: 0n }, transactionReceipt: { status: 'success', transactionHash: NEW_HASH } });
+    h.wait = SUCCESS;
+    view.rerender(form());
+    sendButton().click();
+    h.send = { ...h.send, data: HASH3 };
+    h.wait = MINING;
+    view.rerender(form());
+
+    replace(HASH3, { reason: 'repriced', transaction: { to: TO, value }, transactionReceipt: { status: 'success', transactionHash: NEW_HASH3 } });
+    h.wait = SUCCESS;
     view.rerender(form());
     expect(screen.getByText(/応援ありがとう/)).toBeInTheDocument();
-    expect(screen.getByText(NEW_HASH)).toBeInTheDocument();
+    expect(screen.getByText(NEW_HASH3)).toBeInTheDocument();
+    expect(screen.queryByText(HASH3)).toBeNull();
+    expect(screen.getByRole('link', { name: /エクスプローラで確認/ })).toHaveAttribute('href', explorer(NEW_HASH3));
+    const logged = info.mock.calls.filter(([event]) => event === 'tip.native.success');
+    expect(logged).toHaveLength(1);
+    expect(logged[0]![1]).toMatchObject({ txHash: NEW_HASH3 });
+  });
+
+  // 前の送金 (A) の待ちは、置き換え先が revert した後の再試行で、送り直した後にもう一度置き換えを知らせることがある。
+  it('前の送金の遅れた置き換えの知らせが、送り直した分 (キャンセル) の結果を上書きしない', () => {
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
+    const { view, value } = sendTip();
+    const revertedA: Replaced = { reason: 'repriced', transaction: { to: TO, value }, transactionReceipt: { status: 'reverted', transactionHash: NEW_HASH } };
+    replace(HASH, revertedA);
+    h.wait = WAIT_FAILED;
+    view.rerender(form());
+    sendButton().click();
+    h.send = { ...h.send, data: HASH3 };
+    h.wait = MINING;
+    view.rerender(form());
+    // 送り直した B をウォレットでキャンセルした (成功の receipt)。
+    replace(HASH3, { reason: 'cancelled', transaction: { to: PAYER, value: 0n }, transactionReceipt: { status: 'success', transactionHash: NEW_HASH3 } });
+    h.wait = SUCCESS;
+    view.rerender(form());
+    expect(screen.getByText(REPLACED)).toBeInTheDocument();
+
+    // A の待ちの再試行が、遅れてもう一度知らせる。
+    replace(HASH, revertedA);
+    view.rerender(form());
+    expect(screen.getByText(REPLACED)).toBeInTheDocument();
+    expect(screen.queryByText(/応援ありがとう/)).toBeNull();
+    expect(info.mock.calls.filter(([event]) => event === 'tip.native.success')).toHaveLength(0);
+    expect(sendButton().disabled).toBe(false);
+  });
+
+  it('同じ送金の 2 回目の置き換えの知らせは使わない (最初の結果を変えない)', () => {
+    const { view, value } = sendTip();
+    replace(HASH, { reason: 'cancelled', transaction: { to: PAYER, value: 0n }, transactionReceipt: { status: 'success', transactionHash: NEW_HASH } });
+    replace(HASH, { reason: 'repriced', transaction: { to: TO, value }, transactionReceipt: { status: 'success', transactionHash: NEW_HASH3 } });
+    h.wait = SUCCESS;
+    view.rerender(form());
+    expect(screen.getByText(REPLACED)).toBeInTheDocument();
+    expect(screen.queryByText(/応援ありがとう/)).toBeNull();
+  });
+
+  it('待ちの再試行: 置き換えが分かった hash は再試行しない・それ以外は既定と同じ 3 回まで', () => {
+    const { view, value } = sendTip();
+    const retry = () => h.waitArgs!.query!.retry!;
+    expect(h.waitArgs?.hash).toBe(HASH);
+    expect([0, 1, 2, 3].map((n) => retry()(n))).toEqual([true, true, true, false]);
+    replace(HASH, { reason: 'repriced', transaction: { to: TO, value }, transactionReceipt: { status: 'reverted', transactionHash: NEW_HASH } });
+    h.wait = WAIT_FAILED;
+    view.rerender(form());
+    expect(retry()(0)).toBe(false); // チェーンに載らない元の hash を待ち続けない
+    // 送り直した tx の待ちは、また既定どおり再試行する。
+    sendButton().click();
+    h.send = { ...h.send, data: HASH3 };
+    h.wait = MINING;
+    view.rerender(form());
+    expect(h.waitArgs?.hash).toBe(HASH3);
+    expect(retry()(0)).toBe(true);
   });
 
   it('置き換えが無ければ、今までどおり元の hash で成功を出す', () => {
