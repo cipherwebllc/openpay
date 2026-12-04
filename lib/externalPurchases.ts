@@ -1,5 +1,6 @@
 // /transparency 「9. 外部からの実購入 (オンチェーン記録)」の単一情報源。
-// 出典 = 受取ウォレット宛の ERC-20 着金 (Base: Alchemy asset transfers・最終集計は EXTERNAL_PURCHASES_AS_OF)。
+// 出典 = 受取ウォレット宛の ERC-20 着金 (Base: 2026-12-01 までは Alchemy asset transfers・12-02 以降は公開 RPC の
+// eth_getLogs・最終集計は EXTERNAL_PURCHASES_AS_OF)。
 // 掟: 自社・関係者ウォレット (FIRST_PARTY_WALLETS) の動作確認決済は載せない (8. 実績の数え方と同じ)。
 // 週次更新で末尾に追記する (日付昇順)。金額は表示価格の実払い額。商品名は精算記録 (KV) が要るので載せない。
 // 一部はインデクサー (x402scan / x402 List 等) の検証購入の可能性があるが、第三者が実 USDC を払い
@@ -24,7 +25,7 @@ export type ExternalPurchase = {
 export const FIRST_PARTY_WALLETS: readonly string[] = firstPartyWallets.map(({ address }) => address);
 
 /** 集計時点 (週次更新で進める)。 */
-export const EXTERNAL_PURCHASES_AS_OF = '2026-11-30';
+export const EXTERNAL_PURCHASES_AS_OF = '2026-12-04';
 
 export const EXTERNAL_PURCHASES: readonly ExternalPurchase[] = [
   { chain: 'base', date: '2026-07-19', amount: '0.01', asset: 'USDC', payer: '0x7e571e959cc7c75ccdd2eac24f8775ea2eaa2f09', tx: '0xdea66bfcd77d7c439774b344b64b5750b111b71a3fb23eaee6c24a6947eeed53' },
@@ -147,6 +148,10 @@ export const EXTERNAL_PURCHASES: readonly ExternalPurchase[] = [
   { chain: 'base', date: '2026-11-27', amount: '0.01', asset: 'USDC', payer: '0x79f896ff38691931fc2494610c106ad755e6f758', tx: '0x50682909c9b3a466011c04f61e981c905e6a10bb1d787e5f88eae2cf58558c31' },
   { chain: 'base', date: '2026-11-30', amount: '0.001', asset: 'USDC', payer: '0x9d42eba8868cfd38a50ba615ee0cf903f1bbece9', tx: '0x0daada0849c46ca314e142fd3e390851303055ba118082032859a507651ee643' },
   { chain: 'base', date: '2026-11-30', amount: '0.001', asset: 'USDC', payer: '0x9d42eba8868cfd38a50ba615ee0cf903f1bbece9', tx: '0xb7d61f1ffd7d89c3b51c2f0322624530249a691672c36e8a7617c4a4137953f0' },
+  { chain: 'base', date: '2026-12-02', amount: '0.001', asset: 'USDC', payer: '0xeda6e1203f26d0e68a0d57c10317ae03a093d776', tx: '0x555e2430c78275e037875173f999308ba49d10f5ddf07ee6cbb55c3dda493c37' },
+  { chain: 'base', date: '2026-12-02', amount: '0.001', asset: 'USDC', payer: '0x679ecda12e6a1f9fbe16dd91f73c43b86a1f54b2', tx: '0x02b77f39d10fc4d823a0273530b41a601e25cef1ed4b71394d2b86ee65430f85' },
+  { chain: 'base', date: '2026-12-03', amount: '0.001', asset: 'USDC', payer: '0x7722dfae6bbed2fd02dc07455c2f5bf14be25e4a', tx: '0x82871825acbb61b5aa1d875829f8ba95c98c63ce00125e01fb5881e74b2b04da' },
+  { chain: 'base', date: '2026-12-04', amount: '0.01', asset: 'USDC', payer: '0x3ed93a7b87832f04a91137cacb273d39295e430e', tx: '0x096641b813d9ff5fe35b861cb184aad535405b2719e8e176313676af02069f36' },
 ];
 
 export function externalPurchaseSummary(rows: readonly ExternalPurchase[] = EXTERNAL_PURCHASES): {

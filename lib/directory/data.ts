@@ -44,12 +44,13 @@ export const DIRECTORY_ENTRIES = [
     //   銀行 API サービスの一時停止に伴う) は changelog のみ (エントリの事実は不変)
     // 2026-11-24 (第 16 回): 11/20 のアップデート (マイページを開く手順・取引履歴) は changelog のみ (エントリの事実は不変)
     // 2026-11-29 (第 17 回): 11/27 の計画メンテナンス (告知と完了) は changelog のみ (エントリの事実は不変)
+    // 2026-12-05 (第 19 回): 償還上限を 1日→1回 100万円に (PR TIMES 2026-12-04) → 発行・償還とも 1 回あたり 100 万円
     ...provenance('https://jpyc.co.jp/', 'JPYC株式会社', 'official', {
-      verifiedAt: '2026-11-29',
-      updatedAt: '2026-10-06',
+      verifiedAt: '2026-12-05',
+      updatedAt: '2026-12-04',
     }),
     facts: {
-      description: 'JPYCの発行と償還を受け付ける公式プラットフォーム。発行上限は1回あたり100万円。',
+      description: 'JPYCの発行と償還を受け付ける公式プラットフォーム。発行・償還の上限はそれぞれ1回あたり100万円。',
       category: 'exchange',
       tags: ['Japan', 'issuance', 'redemption'],
       tokens: ['jpyc'],
@@ -122,7 +123,7 @@ export const DIRECTORY_ENTRIES = [
     // 2026-08-27: 電子決済手段等取引業者に登録 (金融庁登録一覧・第00002号・取扱 USDC)。
     // 取扱開始時期は未発表のため tokens は空のまま (sourced-facts-only)。
     ...provenance('https://coincheck.com/', 'コインチェック株式会社', 'official', {
-      verifiedAt: '2026-12-01',
+      verifiedAt: '2026-12-05',
       updatedAt: '2026-09-04',
     }),
     facts: {
@@ -241,11 +242,13 @@ export const DIRECTORY_ENTRIES = [
     // 2026-11-02 (第 12 回): 1 周年の公表値 (10/27)・日本免税の還付 (10/29) も changelog のみ
     // 2026-11-24 (第 16 回): JPYC Apps (JPYC Prepaid のギフトコード販売) の臨時メンテナンスの継続 (11/18) は changelog のみ
     //   (資金移動業型の JPYC と JPYC EX は通常どおり = エントリの事実は不変)
+    // 2026-12-05 (第 19 回): 12/04 23:59 頃からの外部連携システムの障害 (発行・償還の完了の遅延) は changelog のみ。
+    //   4 チェーン (Avalanche・Ethereum・Polygon・Kaia) での発行は 12/04 の PR TIMES で再確認 (エントリの事実は不変)
     ...provenance(
       'https://corporate.jpyc.co.jp/news/posts/jpyc-ex-launch',
       'JPYC株式会社',
       'official',
-      { verifiedAt: '2026-11-23', updatedAt: '2026-08-27' },
+      { verifiedAt: '2026-12-05', updatedAt: '2026-08-27' },
     ),
     facts: {
       description: '日本円と連動するよう設計された電子決済手段のステーブルコイン。',
@@ -341,7 +344,9 @@ export const DIRECTORY_ENTRIES = [
     // 2026-09-22: DOZN と JPYC → 韓国ウォン精算の検証 MOU (Kaia Japan 公式 X・第 6 回週次更新)
     // 2026-10-18 (第 9 回): 貢献報酬プログラム CR の対象資産に JPYC を追加 (10/14 発表) は changelog のみ (エントリの事実は不変)
     // 2026-10-27 (第 11 回): その Epoch 4 の開始 (10/21) も changelog のみ
-    ...provenance('https://www.kaia.io/ja/about', 'Kaia DLT Foundation', 'official', { verifiedAt: '2026-10-27', updatedAt: '2026-09-22' }),
+    // 2026-12-05 (第 19 回): マイナウォレットとの覚書 (11/20 締結・12/02 発表) も changelog のみ。Kaia のメインネットで 2026 年
+    //   5 月から JPYC が発行されていることを同じ発表で再確認 (エントリの事実は不変)
+    ...provenance('https://www.kaia.io/ja/about', 'Kaia DLT Foundation', 'official', { verifiedAt: '2026-12-05', updatedAt: '2026-09-22' }),
     facts: {
       description: 'アジア圏のステーブルコイン利用を対象に含むEVM互換レイヤー1ネットワーク。',
       category: 'network',
