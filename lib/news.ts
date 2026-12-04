@@ -40,6 +40,21 @@ export type NewsItem = {
 // 表示順を強制しないが、可読性のため宣言時点でも新しい順に並べる。
 export const NEWS_ITEMS: readonly NewsItem[] = [
   {
+    // 2026-12-04 user 承認の文案 (「文言とお知らせ OK」・販売者情報の「氏名・住所・電話番号は表示せず、請求があれば開示する」)。
+    id: 'store-seller-identity-on-request-2026-12-04',
+    date: '2026-12-04',
+    category: 'feature',
+    title: {
+      ja: 'デジタル商品の販売者情報で、氏名・住所・電話番号を請求があれば開示する形を選べるようにしました',
+      en: 'Digital product sellers can now choose to disclose their name, address and phone number on request',
+    },
+    body: {
+      ja: 'デジタル商品の販売者情報で「氏名・住所・電話番号は表示せず、請求があれば開示する」を選べるようにしました。選ぶと、販売者情報のページには表示名と、購入前でも請求でき、販売者が遅滞なく提供する旨が表示されます。この形では実名を登録する必要はなく、請求には出品者が直接お応えします。',
+      en: 'In the seller information for digital products, you can now choose “Don\'t show my name, address and phone number; disclose them on request”. Your seller page then shows your display name and states that buyers can request these details, including before they buy, and that the seller will provide them without delay. In this form you do not need to register your real name, and sellers answer requests directly.',
+    },
+    link: { href: '/guide/store', labelJa: '販売ガイドを見る', labelEn: 'Read the selling guide' },
+  },
+  {
     // 2026-12-02 user 承認の文案 (「お知らせも OK」・施行日 12/2 のプライバシーポリシーの改定・計測に送る URL と店舗側の計測)。
     id: 'privacy-analytics-2026-12-02',
     date: '2026-12-02',
