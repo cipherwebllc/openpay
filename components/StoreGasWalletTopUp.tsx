@@ -43,6 +43,8 @@ import {
   attachStoreGasTopUpHash,
   finishStoreGasTopUp,
   liveStoreGasTopUps,
+  staleStoreGasTopUps,
+  storeGasTopUpReplacedBy,
   noteStoreGasTopUpSender,
   readStoreGasTopUpSender,
   reserveStoreGasTopUp,
@@ -80,8 +82,36 @@ type Result = { chainId: number; hash: Hex; result: 'success' | 'reverted' | 'ca
 // unknown = 送れたかどうか分からない (ウォレットで断った以外の失敗・記録は残る)。
 type LocalError = 'wallet_changed' | 'storage' | 'busy' | 'unknown';
 // 置き換えは操作 (記録の id) ごとに持つ (前の操作の置き換えを次の操作に持ち越さない)。
-type Replacement = { id: string; reason: 'cancelled' | 'replaced' | 'repriced'; to: Address | null; value: bigint };
+type ReplacedBy = 'cancelled' | 'replaced' | undefined;
+type Replacement = { id: string; outcome: ReplacedBy };
 type Watched = StoreGasTopUpRecord & { hash: Hex };
+
+/**
+ * 置き換え先がこの補充でないときの結果 (キャンセル = 'cancelled'・ガス用ウォレット宛てでない別の取引 = 'replaced')。
+ * 補充のまま (ガス代を上げただけ・同じ宛先への送金) なら undefined (結果は receipt の成否で決まる)。
+ *   prior = 置き換えられた側の取引に付いていた結果 (置き換えが続いたとき)。
+ *   - repriced (宛先・額・データが同じでガス代だけ違う) は、置き換えられた取引と同じ意味 = prior を引き継ぐ
+ *     (キャンセルの取引のガス代を上げても、キャンセルのまま)。
+ *   - replaced は、置き換えられた取引がガス用ウォレットへの直接の送金 (か、そのキャンセル等 = prior あり) のときだけ
+ *     判定する。スマートウォレットの束ねた取引 (宛先が EntryPoint) は、束ね直しで中身が変わっても補充は入りうるので、
+ *     外側の宛先と額では決めない (今までどおり receipt の成否)。
+ */
+function replacementOutcome(
+  r: {
+    reason: 'cancelled' | 'replaced' | 'repriced';
+    replacedTransaction: { to?: Address | null };
+    transaction: { to?: Address | null; value: bigint };
+  },
+  gasAddress: Address,
+  prior: ReplacedBy,
+): ReplacedBy {
+  if (r.reason === 'repriced') return prior;
+  if (r.reason === 'cancelled') return 'cancelled';
+  const original = r.replacedTransaction.to;
+  if (prior === undefined && !(original && same(original, gasAddress))) return undefined;
+  const to = r.transaction.to;
+  return to && same(to, gasAddress) && r.transaction.value > 0n ? undefined : 'replaced';
+}
 
 export function StoreGasWalletTopUp({
   chains,
@@ -168,15 +198,21 @@ export function StoreGasWalletTopUp({
     chainId: watching?.chainId,
     onReplaced: (r) => {
       if (!watching) return;
-      replacedRef.current = { id: watching.id, reason: r.reason, to: r.transaction.to, value: r.transaction.value };
+      // 置き換えられた側の結果: このタブが前の置き換えを見ていればそれ、無ければ記録の印 (リロードの後)。
+      const prior =
+        replacedRef.current?.id === watching.id ? replacedRef.current.outcome : storeGasTopUpReplacedBy(watching);
+      const replacedBy = replacementOutcome(r, gasAddress, prior);
+      replacedRef.current = { id: watching.id, outcome: replacedBy };
       // 置き換え先の tx を記録に残す (置き換え先が失敗 = revert しても、その receipt で結果を出せる)。送り手と nonce も
-      // 置き換え先のもの (同じ送り手・同じ nonce)。
+      // 置き換え先のもの (同じ送り手・同じ nonce)。置き換え先がこの補充でない (キャンセル・別の取引) ことも一緒に残す
+      // (リロードの後・別のタブが、置き換え先の成功の receipt を「補充しました」と出さない)。
       const next = {
         id: watching.id,
         address: gasAddress,
         chainId: watching.chainId,
         from: r.transaction.from,
         nonce: r.transaction.nonce,
+        ...(replacedBy ? { replacedBy } : {}),
       };
       void withStoreGasWalletLock(async () => attachStoreGasTopUpHash(next, r.transaction.hash)).then(reload);
       if (localSent?.id === watching.id) setLocalSent({ ...localSent, hash: r.transaction.hash });
@@ -203,17 +239,18 @@ export function StoreGasWalletTopUp({
     async (rec: Watched, status: 'success' | 'reverted', txHash: Hex) => {
       if (finishedRef.current.has(rec.id)) return;
       finishedRef.current.add(rec.id);
-      const rep = replacedRef.current?.id === rec.id ? replacedRef.current : null;
-      const toGas = !!rep?.to && same(rep.to, gasAddress) && rep.value > 0n;
-      const outcome: Result['result'] =
-        rep?.reason === 'cancelled'
-          ? 'cancelled'
-          : rep?.reason === 'replaced' && !toGas
-            ? 'replaced'
-            : status;
       if (heartbeatRef.current) clearInterval(heartbeatRef.current);
       heartbeatRef.current = null;
-      await withStoreGasWalletLock(async () => finishStoreGasTopUp(rec.id));
+      // 片付ける前に、ロックの中で記録を読み直す: 置き換えの保存 (上の onReplaced・別のタブ) はロック待ちなので、
+      // 描画のときの rec はまだ印の無い古い記録のことがある (古い rec で「補充しました」と出さない)。
+      const latest = await withStoreGasWalletLock(async () => {
+        const cur = [...liveStoreGasTopUps(gasAddress), ...staleStoreGasTopUps(gasAddress)].find((r) => r.id === rec.id);
+        finishStoreGasTopUp(rec.id);
+        return cur;
+      });
+      const rep = replacedRef.current?.id === rec.id ? replacedRef.current : null;
+      // このタブが見た置き換え (メモリ) が無ければ、記録に残した置き換え (リロードの後・別のタブ) で決める。
+      const outcome: Result['result'] = (rep ? rep.outcome : storeGasTopUpReplacedBy(latest ?? rec)) ?? status;
       setLocalSent((cur) => (cur?.id === rec.id ? null : cur));
       setResult({ chainId: rec.chainId, hash: txHash, result: outcome });
       reload();
@@ -274,6 +311,12 @@ export function StoreGasWalletTopUp({
         return;
       }
       const id = reserved.id;
+      if (!mountedRef.current) {
+        // ロック待ちの間に画面を閉じていたら送らない (閉じた画面からウォレットの承認の依頼を出さない)。送っていない
+        // ので、ウォレットで断ったときと同じに記録を片付ける。
+        await withStoreGasWalletLock(async () => finishStoreGasTopUp(id));
+        return;
+      }
       ownIdRef.current = id;
       replacedRef.current = null;
       reload();
@@ -284,7 +327,6 @@ export function StoreGasWalletTopUp({
         void withStoreGasWalletLock(async () => touchStoreGasTopUp(id));
       }, TOPUP_HEARTBEAT_MS);
       heartbeatRef.current = heartbeat;
-      if (!mountedRef.current) clearInterval(heartbeat);
       let keepHeartbeat = false;
       try {
         const hash = await sendTransactionAsync({ to: gasAddress, value, chainId: sendChainId });
