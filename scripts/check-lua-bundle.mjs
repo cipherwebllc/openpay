@@ -70,10 +70,6 @@ const EXPECTED = [
   // registry.ts CAS_DEACTIVATE_WITH_LEDGER (印つきの削除は台帳を書かない)
   "if o.url~=ARGV[5] then return -4 end; if o.hidden==true and o.pendingFirstVerification~=true then " +
     "redis.call('SET',KEYS[3],ARGV[3],'EX',ARGV[4]) end; ",
-  // registry.ts CAS_DEACTIVATE_BODY (削除は discovery index と公開待ちの LIST の両方から id を消す・監査 R2-H-01 の b)。
-  // 落ちると、削除済みの id が公開待ちの LIST に残り、再検証の公開待ちの枠を使い続ける。
-  "redis.call('LREM',KEYS[2],0,ARGV[2]); redis.call('LREM',KEYS[5],0,ARGV[2]); return 2 end; ",
-  "redis.call('LREM',KEYS[2],0,ARGV[2]); redis.call('LREM',KEYS[5],0,ARGV[2]); return 1",
   // reverify.ts REVERIFY_PROMOTE_PENDING (公開待ちの LIST の掲載を、初めて公開した回に index の先頭へ移す)。落ちると、
   // 公開待ちの LIST にしか無い掲載が、公開されても一覧 (index) に入らない。
   "if before and not hidden then if redis.call('LREM',KEYS[4],0,ARGV[8])>0 then " +
@@ -114,6 +110,19 @@ const COMPOSED = [
     name: '再検証の CAS が URL の直後に照合した受取先を確かめる',
     after: 'if o.active~=true then return 0 end; if o.url~=ARGV[1] then return -3 end; ',
     expected: "if ARGV[9]~='' and o.payTo~=ARGV[9] then return -5 end; ",
+  },
+  // registry.ts CAS_DEACTIVATE_BODY: 削除は discovery index と公開待ちの LIST の両方から id を消す (監査 R2-H-01 の b)。
+  // 落ちると、削除済みの id が公開待ちの LIST に残り、再検証の公開待ちの枠を使い続ける。断片の有無だけ (EXPECTED) だと、
+  // 同じ CAS がほかの chunk にも入っているとき、片方だけ壊れても通る。index の LREM のある所すべてで続くことを見る。
+  {
+    name: '削除の CAS (削除済みへの再 DELETE) が index の直後に公開待ちの LIST からも消す',
+    after: "if o.active==false then redis.call('LREM',KEYS[2],0,ARGV[2]); ",
+    expected: "redis.call('LREM',KEYS[5],0,ARGV[2]); return 2 end; ",
+  },
+  {
+    name: '削除の CAS (初回の削除) が index の直後に公開待ちの LIST からも消す',
+    after: "o.active=false; redis.call('SET',KEYS[1],cjson.encode(o)); redis.call('LREM',KEYS[2],0,ARGV[2]); ",
+    expected: "redis.call('LREM',KEYS[5],0,ARGV[2]); return 1",
   },
   {
     // reverify.ts CAS_EXTERNAL_REVERIFY: LIST の移動は、record の保存と claim の確定の直後 (その前に失敗しても LIST だけが動かない)。

@@ -2425,8 +2425,13 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
     削除はそこから消さない = そこにしか無い掲載が公開されず、削除済みの id が残る。
   - **切り戻し**: 2 を戻すときは 1 の版へ戻す (1 より前へは戻さない)。LIST に残った掲載は 1 の版の再検証が公開し、削除も
     できる。LIST の中身をスクリプトで index へ移さない (公開の一覧の窓を埋め直すことになる)。
-  - 公開待ちの 1 件の storage エラーは応答の 503 と warn `x402.reverify.storage_error` に出るが、公開中の巡回
-    (`reverify:cursor` の `offset`・`storageErrorStreak`) は止めない。
+  - 公開待ちの 1 件の storage エラーと、公開待ちの LIST の読取の失敗 (`storageFailures` の `pending-list`) は、応答の
+    503 と warn `x402.reverify.storage_error` に出るが、公開中の巡回 (`reverify:cursor` の `offset`・
+    `storageErrorStreak`) は止めない (LIST が読めない回は、公開待ちを選ばずに公開中だけを確かめる)。
+  - **公開待ちの巡回の限界 (2 を配る前に決める)**: 読むのは LIST の先頭 500 件まで (それより後ろは、前が公開されるか
+    削除されるまで確かめない・切り戻した後も同じ)。始点は時刻から決めるので、LIST の件数と順が変わらなければ
+    `ceil(件数 / 5)` 回で全件を確かめるが、件数が回ごとに増減すると、同じ掲載が続けて枠から外れることがある
+    (時刻に合わせて登録と削除を繰り返せば、特定の掲載を外し続けられる)。5 件以下なら毎回ぜんぶ確かめる。
 - **再検証で掲載の見え方が変わった回 (warn `x402.reverify.visibility_changed`・2026-11-09)**。毎時の再検証
   (`/api/cron/reverify`) で、掲載が公開から hidden になった回・hidden から公開に戻った回・公開待ちが最初の確認を通って公開に
   進んだ回に、対象ごとに warn を 1 件出す (外部の掲載と first-party の両方)。本番の logger は warn 以上しか出さず、集計

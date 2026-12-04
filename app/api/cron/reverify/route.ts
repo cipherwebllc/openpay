@@ -384,14 +384,18 @@ export async function GET(req: Request): Promise<NextResponse> {
       listExternalReverifyIds(),
       listPendingReverifyIds(),
     ]);
-    if (cursor === null || externalIds === null || pendingIds === null) {
+    if (cursor === null || externalIds === null) {
       return NextResponse.json({ error: 'storage_unavailable' }, { status: 503 });
     }
+    // 公開待ちの LIST だけが読めない回は、公開中の掲載の再検証と cursor の保存を今までどおり続ける (公開待ちは選ばない)。
+    // ここで止めると、公開待ちの LIST の読取 1 回の失敗が、公開中の掲載の巡回を止める。失敗は下で 503 と warn に出し、
+    // lastOkAt を進めない (公開待ちの対象の storage エラーと同じ扱い)。
+    const pendingListFailed = pendingIds === null;
 
     // 公開待ちの LIST (一度も公開されていない掲載) は別の枠で選ぶ (監査 R2-H-01 の b)。選んだ分だけ公開中の枠を減らし、
     // 合計は REVERIFY_BATCH_LIMIT のまま。公開待ちが無ければ、公開中の選び方と cursor は今までと同じ。
     const pendingTargets = selectPendingReverifyBatch(
-      pendingIds,
+      pendingIds ?? [],
       externalIds,
       Math.floor(now.getTime() / 3_600_000),
     );
@@ -423,7 +427,7 @@ export async function GET(req: Request): Promise<NextResponse> {
       outcomes.slice(0, selected.targets.length).some((outcome) => outcome.storageError) ||
       !directoryResult.saved;
     const storageError =
-      publicStorageError || outcomes.some((outcome) => outcome.storageError);
+      publicStorageError || pendingListFailed || outcomes.some((outcome) => outcome.storageError);
     const directoryPart =
       directoryResult.saved && directoryResult.summary.ran
         ? { directoryDate: today }
@@ -479,6 +483,9 @@ export async function GET(req: Request): Promise<NextResponse> {
         stage: outcome.checked ? 'apply' : 'read',
         detail: outcome.storageDetail ?? null,
       }));
+    if (pendingListFailed) {
+      storageFailures.push({ target: 'pending-list', stage: 'read', detail: null });
+    }
     if (!directoryResult.saved) {
       storageFailures.push({ target: 'directory-snapshot', stage: 'write', detail: null });
     }

@@ -13,14 +13,14 @@ const holder = vi.hoisted(() => ({
   store: null as FakeRedisStore | null,
   cursor: { offset: 0 } as ReverifyCursor,
   fetch: null as unknown as (url: string) => Promise<Fetched>,
-  lrange: [] as string[],
+  lrange: [] as Array<[string, number, number]>,
   warn: vi.fn(),
 }));
 vi.mock('@/lib/kv', () => ({
   kvEndpointInfo: () => ({ host: null, source: null }),
   kvGet: async (key: string) => ({ ok: true, value: holder.store!.strings.get(key) ?? null }),
   kvLrange: async (key: string, start: number, stop: number) => {
-    holder.lrange.push(key);
+    holder.lrange.push([key, start, stop]);
     return { ok: true, value: (holder.store!.lists.get(key) ?? []).slice(start, stop + 1) };
   },
   kvEval: async (script: string, keys: string[], args: string[]) => ({
@@ -147,15 +147,15 @@ describe('公開待ちの LIST にしか無い掲載の再検証', () => {
     seedPending('new');
     holder.lrange = [];
     expect(await publicIds()).toEqual(['old1']);
-    expect(holder.lrange).toEqual([RESOURCES_INDEX]);
+    expect(holder.lrange.map(([key]) => key)).toEqual([RESOURCES_INDEX]);
   });
 
-  it('1 回の再検証で公開待ちの LIST を読むのは 1 回だけ', async () => {
+  it('1 回の再検証で公開待ちの LIST を読むのは 1 回だけ・先頭の 500 件 (0〜499)', async () => {
     seedPublic('old1');
     seedPending('new');
     holder.lrange = [];
     await runAt('2026-12-05T01:00:00.000Z');
-    expect(holder.lrange.filter((key) => key === RESOURCES_PENDING)).toHaveLength(1);
+    expect(holder.lrange.filter(([key]) => key === RESOURCES_PENDING)).toEqual([[RESOURCES_PENDING, 0, 499]]);
   });
 
   it('他人の受取先の 402 では公開されず、公開待ちの LIST に残る (index へ入らない)', async () => {
@@ -240,7 +240,7 @@ describe('公開待ちの LIST にしか無い掲載の再検証', () => {
 });
 
 describe('index にいる掲載 (この変更の前からいる公開待ち・一度公開してから hidden になった掲載)', () => {
-  it('index にいる公開待ちが公開されても、index の順位は動かず、公開待ちの LIST にも触れない', async () => {
+  it('index にいる公開待ちが公開されても、index の順位も公開待ちの LIST の中身も変わらない', async () => {
     seedPublic('old1');
     put('legacy', { hidden: true, pendingFirstVerification: true });
     holder.store!.lists.set(RESOURCES_INDEX, ['top', 'legacy', 'old1']);

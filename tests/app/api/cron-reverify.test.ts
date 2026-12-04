@@ -350,7 +350,7 @@ describe('GET /api/cron/reverify 公開待ちの LIST の枠', () => {
     expect(io.writes.at(-1)).toMatchObject({ offset: 20 });
   });
 
-  it('公開待ちの始点は 1 時間ごとに 5 件ずつ進み、ひと回りで全部を 1 回ずつ選ぶ (保存する cursor に公開待ちの位置は持たない)', async () => {
+  it('公開待ちの始点は 1 時間ごとに 5 件ずつ進み、偏らずに回る (12 件なら 12 時間で 5 回ずつ・保存する cursor に公開待ちの位置は持たない)', async () => {
     io.pendingIds = Array.from({ length: 12 }, (_, i) => `p${i}`);
     const route = await load();
     const seen: string[][] = [];
@@ -379,8 +379,30 @@ describe('GET /api/cron/reverify 公開待ちの LIST の枠', () => {
     expect([...io.read].sort()).toEqual(['p0', 'r0', 'r1']);
   });
 
-  it('公開待ちの LIST が読めなければ 503 (何も確かめず、cursor も書かない)', async () => {
+  it('公開待ちの LIST だけが読めない回は、公開中の 25 件を今までどおり確かめて cursor を進め、503 と warn に出す (lastOkAt は進めない)', async () => {
+    const PREVIOUS = '2026-10-30T00:00:00.000Z';
+    io.cursor = { offset: 0, storageErrorStreak: 0, lastOkAt: PREVIOUS };
     io.pendingIds = null;
+    const route = await load();
+
+    const response = await route.GET(request('secret'));
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({
+      error: 'storage_unavailable',
+      storageFailures: [{ target: 'pending-list', stage: 'read', detail: null }],
+    });
+    expect(io.read).toEqual(INDEX.slice(0, 25));
+    const written = io.writes.at(-1) as ReverifyCursor;
+    expect(written.offset).toBe(25);
+    expect(written.storageErrorStreak).toBeUndefined();
+    expect(written.lastOkAt).toBe(PREVIOUS);
+    expect(logs.warn.map(([event]) => event)).toEqual(['x402.reverify.storage_error']);
+  });
+
+  it('index の LIST が読めない回は、今までどおり何も確かめずに 503 (cursor も書かない)', async () => {
+    io.externalIds = null;
+    io.pendingIds = ['p0'];
     const route = await load();
     const response = await route.GET(request('secret'));
     expect(response.status).toBe(503);
