@@ -30,7 +30,7 @@ import {
   markStoreUsdcIndeterminate, parseStoreUsdcIntent, readSettledStoreUsdcAccess,
   reconcilePendingStoreUsdcPurchases, reconcileStoreUsdcIntent, recordStoreUsdcTransaction,
   storeUsdcAuthorizationHash, storeUsdcIntentKey, storeUsdcNonce, storeUsdcNonceIntentKey,
-  storeUsdcPendingKey, STORE_USDC_RECONCILE_BATCH_SIZE,
+  storeUsdcPendingKey, STORE_USDC_INTENT_TTL_SEC, STORE_USDC_RECONCILE_BATCH_SIZE, STORE_USDC_RECONCILE_PAGE_BLOCKS,
   type QuotedStoreUsdcIntent, type SettledStoreUsdcIntent, type SettlingStoreUsdcIntent,
   type StoreUsdcAuthorizationClaim,
 } from '@/lib/x402/storeUsdcIntent';
@@ -907,6 +907,31 @@ describe('Store USDC reconciler: 取り消し (cancelAuthorization) の終端 (�
     expect(h.release).not.toHaveBeenCalled();
   });
 
+  // 回の途中の再検証で保留候補が列から外れても (採用できない tx と分かった等)、その回は探さない: 「使用の log を見た購入」
+  // かどうかは回の始めの列で決める (探すのは、列が空で始まった次の回から)。
+  it('持ち越した保留候補が、この回の再検証で列から外れても、その回は探さない', async () => {
+    reads(key, { ...active, reconcileDeferred: [MID] });
+    h.verify.mockResolvedValue({ ok: false, reason: 'transfer_missing' });
+    h.cancel.mockResolvedValue({ evidence: CANCEL, unfinalized: false });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'pending' });
+    expect(h.verify).toHaveBeenCalledWith(expect.objectContaining({ txHash: MID }));
+    expect(h.transactions).toHaveBeenCalledTimes(20);
+    expect(h.cancel).not.toHaveBeenCalled();
+    expect(lastWritten()).not.toHaveProperty('reconcileDeferred');
+    expect(h.release).not.toHaveBeenCalled();
+  });
+
+  // 取り消しの探索は、後ろのページの読み取りを遅らせる。支払いの採用を遅らせないのは、支払いの log が anchor から始まる
+  // 最初のページにしか無いから: 支払いは validBefore (見積もりの期限 = 作成から STORE_USDC_INTENT_TTL_SEC 以内) までに
+  // しか採掘されない。1 秒に 1 ブロックの速さでも、期限までのブロック数が 1 ページに収まることを固定する (Base は 2 秒)。
+  it('支払いが採掘されうる範囲 (見積もりの期限まで) は、anchor から始まる最初のページに収まる', () => {
+    expect(BigInt(STORE_USDC_INTENT_TTL_SEC)).toBeLessThan(STORE_USDC_RECONCILE_PAGE_BLOCKS);
+    // validBefore は見積もりの期限を越えられない (越える署名は受け付けない)。
+    expect(parseStoreUsdcIntent(JSON.stringify(signed))).not.toBeNull();
+    const late = { ...signed.claim, validBefore: String(Math.floor(quoted.intentExpiresAt / 1000) + 1) };
+    expect(parseStoreUsdcIntent(JSON.stringify({ ...signed, claim: late }))).toBeNull();
+  });
+
   // cron (deadline 付き): 探す時間が無いページは探さずに進む (cursor の進み方は、この探索の前と同じ)。
   it('時間予算が足りないページは探さず、cursor は今までどおり次のページへ進む', async () => {
     let clock = NOW;
@@ -935,6 +960,8 @@ describe('Store USDC reconciler: 取り消し (cancelAuthorization) の終端 (�
       h.cancel.mockResolvedValue({ evidence: CANCEL, unfinalized: false });
       h.kvEval.mockResolvedValue({ ok: true, value: code });
       expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual(expected);
+      // 終端の CAS の 1 回だけ (負けた raw で cursor を保存し直さない)。
+      expect(h.kvEval).toHaveBeenCalledTimes(1);
       expect(h.release).not.toHaveBeenCalled();
       expect(h.warn).not.toHaveBeenCalledWith('creator_store.usdc_purchase_authorization_canceled', expect.anything());
     },

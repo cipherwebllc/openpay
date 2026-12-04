@@ -320,7 +320,9 @@ describe.each(['jpyc', 'usdc'] as const)('%s finalized authorization expiry (rea
         return logs(args);
       });
       const result = await f.reconcile(Number(f.validBefore - 200n) * 1000);
-      expect(result).not.toMatchObject({ state: 'failed_prebroadcast' });
+      // USDC の終端の応答は 'failed' なので、rail ごとの形で「終端でない」を固定する。
+      if (rail === 'usdc') expect(result).toEqual({ ok: true, state: 'pending' });
+      else expect(result).not.toMatchObject({ state: 'failed_prebroadcast' });
       expect(await f.read()).toMatchObject({ state: 'indeterminate', txHash: REPLACEMENT });
       expect(h.store!.strings.has(f.activeKey)).toBe(true);
       expect(h.store!.zsets.get(f.pendingKey)?.has(SALT)).toBe(true);

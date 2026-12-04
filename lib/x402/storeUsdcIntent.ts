@@ -1670,9 +1670,15 @@ async function reconcileStoreUsdcIntentOnce(
     //     「証明できない」で、今までどおり先へ進む (cursor の進み方をこの探索の前と同じに保つ。ページに留まると、後ろの
     //     ページにある支払いの採用まで止まる)。そのページの取り消しは、走査が同じページへ戻った回 (cursor が head に届いて
     //     anchor へ戻った後・購入者の画面からの照会) にだけ見つかる。
+    // 取り消しの探索は、後ろのページの読み取りを RPC 1 回ぶん遅らせる。支払いの採用は遅らせない: 支払い
+    // (transferWithAuthorization) は validBefore までにしか採掘されず、validBefore は見積もりの期限 (作成から最大
+    // STORE_USDC_INTENT_TTL_SEC = 10 分 ≈ Base の 300 ブロック) を越えない。anchor は作成時の head なので、支払いの log は
+    // anchor から始まる最初のページ (STORE_USDC_RECONCILE_PAGE_BLOCKS = 2,000 ブロック) にしか無く、そのページでは使用の
+    // 走査が取り消しの探索より先に来る (この大小は tests/lib/x402/storeUsdcIntent.test.ts が固定する)。
+    // 「持ち越した保留候補」は回の始めの列で見る (この回の再検証で外れた候補も、使用の log を見た購入として数える)。
     const cancelScan: { evidence: AuthorizationCancelEvidence | null; usedLogSeen: boolean } = {
       evidence: null,
-      usedLogSeen: deferred.length > 0,
+      usedLogSeen: (intent.reconcileDeferred ?? []).length > 0,
     };
     const scan = await scanReconcileBlockPages({
       anchor,
@@ -1734,8 +1740,8 @@ async function reconcileStoreUsdcIntentOnce(
       const evidence = cancelScan.evidence;
       const failed = await failExpiredAuthorization(intent, raw, 'authorization_canceled', now, { dropTxHash: true });
       if (failed === 'storage') return { ok: false, reason: 'storage' };
-      // 並行の更新に負けた回は終端にしない (cursor は証拠のページに留まるので、次の回に同じページから探し直す)。
-      if (failed === 'conflict') return { fromBlock: scan.nextFromBlock };
+      // 並行の更新に負けた回は終端にしない (この回の cursor も保存しない。保存は負けた raw との比較で、どうせ通らない)。
+      if (failed === 'conflict') return { ok: true, state: 'pending' };
       // 監視の記録の失敗を、保存済みの終端 (failed の応答・rail の解放) へ波及させない。
       try {
         logger.warn('creator_store.usdc_purchase_authorization_canceled', {

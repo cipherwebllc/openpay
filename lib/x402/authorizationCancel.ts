@@ -76,8 +76,10 @@ export async function findFinalizedAuthorizationCancel(input: {
       fromBlock: input.fromBlock,
       toBlock: input.toBlock,
     });
+    // 頼んだ範囲の外の log は使わない (範囲の外の「確定前」で、確定済みのページに呼出側を留めない)。
     const log = logs.find((l) =>
       l.removed !== true && typeof l.blockNumber === 'bigint' &&
+      l.blockNumber >= input.fromBlock && l.blockNumber <= input.toBlock &&
       typeof l.blockHash === 'string' && HASH_RE.test(l.blockHash) &&
       typeof l.transactionHash === 'string' && HASH_RE.test(l.transactionHash));
     if (!log || log.blockNumber === null || log.blockHash === null || log.transactionHash === null) return null;
@@ -121,7 +123,8 @@ export async function findFinalizedAuthorizationCancel(input: {
     if (input.txHash) {
       try {
         const stored = await input.client.getTransactionReceipt({ hash: input.txHash });
-        if (stored.status !== 'reverted') return null;
+        // 別の tx の receipt (hash が違う) を、保存済みの支払い tx の revert の証拠にしない。
+        if (stored.status !== 'reverted' || stored.transactionHash !== input.txHash) return null;
       } catch (error) {
         if (!(error instanceof TransactionReceiptNotFoundError)) return null;
       }
