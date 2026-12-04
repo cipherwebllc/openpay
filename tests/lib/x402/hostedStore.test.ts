@@ -975,6 +975,39 @@ describe('出品者の販売者情報 (特商法対応)', () => {
     ).toBe(false);
   });
 
+  it('identityOnRequest: true だけを残し、false・未指定は保存しない・真偽値以外は拒否', async () => {
+    const { parseSellerDisclosureInput } = await mod();
+    const base = { name: '活動名', contact: 'seller@example.com' };
+    expect(parseSellerDisclosureInput({ ...base, identityOnRequest: true })).toEqual({
+      ok: true,
+      value: { ...base, identityOnRequest: true },
+    });
+    for (const off of [false, undefined, null]) {
+      expect(parseSellerDisclosureInput({ ...base, identityOnRequest: off })).toEqual({ ok: true, value: base });
+    }
+    for (const bad of ['true', 1, {}]) {
+      expect(parseSellerDisclosureInput({ ...base, identityOnRequest: bad })).toEqual({
+        ok: false,
+        error: 'invalid identityOnRequest',
+      });
+    }
+  });
+
+  it('identityOnRequest は保存と読込で残り、true 以外の保存値は落とす', async () => {
+    const m = await mod();
+    expect(
+      await m.putSellerDisclosure(OWNER, { name: '活動名', contact: 'seller@example.com', identityOnRequest: true }, 123),
+    ).toBe(true);
+    expect(await m.getSellerDisclosure(OWNER)).toEqual({
+      name: '活動名',
+      contact: 'seller@example.com',
+      identityOnRequest: true,
+      updatedAt: 123,
+    });
+    expect(await m.putSellerDisclosure(OWNER, { name: '山田太郎', contact: 'seller@example.com' }, 124)).toBe(true);
+    expect(await m.getSellerDisclosure(OWNER)).toEqual({ name: '山田太郎', contact: 'seller@example.com', updatedAt: 124 });
+  });
+
   it('put→get round-trip・未登録は null・KV 障害は storage (黙って許可しない)', async () => {
     const m = await mod();
     expect(await m.sellerDisclosureComplete(OWNER)).toBe(false);

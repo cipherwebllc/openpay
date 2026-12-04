@@ -315,7 +315,7 @@ const JA: StoreGuideContent = {
     {
       title: '販売者としての表示義務',
       summary: '継続して売るなら、氏名・住所・連絡先の表示が必要になることがあります。',
-      body: 'デジタル商品を継続的・反復的に販売する場合、特定商取引法にもとづく表示が必要になることがあります。OpenPay は購入画面に、販売者のウォレットアドレス・価格・提供方法・撤回の可否などを自動で表示します。これに加えて、あなた自身の氏名または名称・住所・連絡先などは、出品時の「法定表示の追加事項」欄に記載してください。事業として販売するかどうか、開示がどこまで必要かは個々の状況で変わります。判断がつかない場合は専門家にご確認ください。',
+      body: 'デジタル商品を継続的・反復的に販売する場合、特定商取引法にもとづく表示が必要になることがあります。OpenPay は購入画面に、販売者のウォレットアドレス・価格・提供方法・撤回の可否などを自動で表示します。これに加えて、販売者情報にあなた自身の氏名または名称と連絡先を登録し、住所・電話番号などは出品時の「法定表示の追加事項」欄に記載してください。氏名・住所・電話番号をページに出したくない場合は「氏名・住所・電話番号は表示せず、請求があれば開示する」を選べます。販売者情報のページには表示名と「請求があれば遅滞なく提供する」旨が表示されるので、請求があったら、購入を決める前に十分な余裕をもってあなたから直接お知らせしてください。事業として販売するかどうか、開示がどこまで必要かは個々の状況で変わります。判断がつかない場合は専門家にご確認ください。',
     },
     {
       title: '提供開始後は自己都合の撤回ができない',
@@ -586,7 +586,7 @@ const EN: StoreGuideContent = {
     {
       title: 'Your disclosure duties as a seller',
       summary: 'If you sell repeatedly, you may need to show your name, address and contact details.',
-      body: 'Selling digital products on a continuing, repeated basis may require disclosures under Japan’s Act on Specified Commercial Transactions. OpenPay automatically shows the seller wallet address, price, delivery method, and withdrawal terms on the purchase screen. Beyond that, your own name or business name, address, and contact details go in the "additional statutory disclosures" field when you list. Whether you are selling as a business, and how much disclosure is required, depends on your situation — consult a professional if you are unsure.',
+      body: 'Selling digital products on a continuing, repeated basis may require disclosures under Japan’s Act on Specified Commercial Transactions. OpenPay automatically shows the seller wallet address, price, delivery method, and withdrawal terms on the purchase screen. Beyond that, register your own name or business name and a contact in your seller information, and put your address, phone number and similar details in the "Additional legal disclosure" field when you list. If you would rather not show your name, address and phone number, choose "Don\'t show my name, address and phone number; disclose them on request". Your seller page then shows your display name and states that they will be provided without delay on request, so when a buyer asks, send them yourself well before they decide to buy. Whether you are selling as a business, and how much disclosure is required, depends on your situation — consult a professional if you are unsure.',
     },
     {
       title: 'No change of mind after delivery starts',

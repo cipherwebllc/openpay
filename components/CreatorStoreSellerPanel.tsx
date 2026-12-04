@@ -73,6 +73,7 @@ const EMPTY_SELLER_FORM: SellerForm = {
   name: '',
   contact: '',
   disclosure: '',
+  identityOnRequest: false,
 };
 
 function sellerFormOf(seller: SellerDisclosure | null): SellerForm {
@@ -81,6 +82,7 @@ function sellerFormOf(seller: SellerDisclosure | null): SellerForm {
         name: seller.name,
         contact: seller.contact,
         disclosure: seller.disclosure ?? '',
+        identityOnRequest: seller.identityOnRequest === true,
       }
     : EMPTY_SELLER_FORM;
 }
@@ -254,6 +256,8 @@ function SignedInSellerPanel({
           name: form.name,
           contact: form.contact,
           disclosure: form.disclosure.trim() || null,
+          // 選んだときだけ送る (送らなければ false = 今までの形で保存される)。
+          ...(form.identityOnRequest ? { identityOnRequest: true } : {}),
         }),
       }),
     onSuccess: async (_data, _form, startedAddress) => {

@@ -50,6 +50,8 @@ export type SellerDisclosure = {
   name: string;
   contact: string;
   disclosure?: string;
+  /** 氏名・住所・電話番号は請求があれば提供する (name は表示名)。 */
+  identityOnRequest?: boolean;
   updatedAt: number;
 };
 
@@ -62,6 +64,7 @@ export type SellerForm = {
   name: string;
   contact: string;
   disclosure: string;
+  identityOnRequest: boolean;
 };
 
 export type ProductsResponse = {

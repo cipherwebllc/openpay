@@ -782,6 +782,29 @@ describe('creator store seller routes', () => {
       seller: { name: 'Alice' },
     });
   });
+
+  it('seller PUT は identityOnRequest を受け付けて parser へ渡し、知らない key は 400', async () => {
+    const actual = await vi.importActual<typeof import('@/lib/x402/hostedStore')>('@/lib/x402/hostedStore');
+    parseSellerDisclosureInput.mockImplementation(actual.parseSellerDisclosureInput);
+    getSellerDisclosure.mockResolvedValue({ name: '活動名', contact: 'a@example.com', identityOnRequest: true, updatedAt: 100 });
+    const saved = await putSeller(
+      request('/api/store/seller', 'PUT', { name: '活動名', contact: 'a@example.com', identityOnRequest: true }),
+    );
+    expect(saved.status).toBe(200);
+    expect(putSellerDisclosure).toHaveBeenCalledWith(OWNER, { name: '活動名', contact: 'a@example.com', identityOnRequest: true });
+    expect(await saved.json()).toMatchObject({ ok: true, seller: { identityOnRequest: true } });
+
+    const bad = await putSeller(
+      request('/api/store/seller', 'PUT', { name: '活動名', contact: 'a@example.com', identityOnRequest: 'yes' }),
+    );
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toEqual({ ok: false, error: 'invalid_seller', detail: 'invalid identityOnRequest' });
+
+    const unknown = await putSeller(
+      request('/api/store/seller', 'PUT', { name: '活動名', contact: 'a@example.com', realName: '山田太郎' }),
+    );
+    expect(unknown.status).toBe(400);
+  });
 });
 
 

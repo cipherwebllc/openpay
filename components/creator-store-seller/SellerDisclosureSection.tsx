@@ -72,7 +72,7 @@ export function SellerDisclosureSection({ seller, sellerForm, sellerSaved, isLic
             htmlFor="creator-store-seller-name"
             className="block text-sm font-medium text-slate-700"
           >
-            {t('sellerNameLabel')}
+            {sellerForm.identityOnRequest ? t('sellerDisplayNameLabel') : t('sellerNameLabel')}
             <input
               id="creator-store-seller-name"
               type="text"
@@ -102,6 +102,30 @@ export function SellerDisclosureSection({ seller, sellerForm, sellerSaved, isLic
           </label>
           <div className="sm:col-span-2">
             <label
+              htmlFor="creator-store-seller-identity-on-request"
+              className="flex min-h-11 items-start gap-3 text-sm font-medium text-slate-700"
+            >
+              <input
+                id="creator-store-seller-identity-on-request"
+                type="checkbox"
+                aria-describedby="creator-store-seller-identity-on-request-hint"
+                checked={sellerForm.identityOnRequest}
+                onChange={(event) =>
+                  updateSeller({ identityOnRequest: event.target.checked })
+                }
+                className="mt-0.5 h-5 w-5 shrink-0 rounded border-slate-300 text-brand focus:ring-brand/30"
+              />
+              <span>{t('sellerIdentityOnRequestLabel')}</span>
+            </label>
+            <p
+              id="creator-store-seller-identity-on-request-hint"
+              className="mt-1 text-xs leading-relaxed text-slate-500"
+            >
+              {t('sellerIdentityOnRequestHint')}
+            </p>
+          </div>
+          <div className="sm:col-span-2">
+            <label
               htmlFor="creator-store-seller-disclosure"
               className="block text-sm font-medium text-slate-700"
             >
@@ -122,7 +146,9 @@ export function SellerDisclosureSection({ seller, sellerForm, sellerSaved, isLic
               id="creator-store-seller-disclosure-hint"
               className="mt-1 text-xs leading-relaxed text-slate-500"
             >
-              {t('sellerDisclosureHint')}
+              {sellerForm.identityOnRequest
+                ? t('sellerDisclosureHintOnRequest')
+                : t('sellerDisclosureHint')}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
