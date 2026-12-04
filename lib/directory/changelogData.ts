@@ -2338,9 +2338,9 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
     changeCategory: 'partnership',
     chains: ['kaia'],
     summary:
-      'Kaia DLT Foundation announced an MOU with Mina Wallet, signed on 2026-11-20, to study how municipalities in Japan could use stablecoins for benefit payments and local currencies by combining Mina Wallet, a wallet verified with the My Number Card, with the Kaia blockchain; the two will also look at whether services on Kaia can be built into the Mina Wallet app. Specific plans such as the target municipalities and the linked services are to be announced once decided; the announcement names no specific stablecoin or timing.',
+      'Kaia DLT Foundation announced an MOU with Mina Wallet, signed on 2026-11-20, to study how municipalities in Japan could use stablecoins for benefit payments and local currencies by combining Mina Wallet, a wallet verified with the My Number Card, with the Kaia blockchain; the two will also look at whether services on Kaia can be built into the Mina Wallet app. Specific plans such as the target municipalities and the linked services are to be announced once decided; the announcement does not specify which stablecoin the proposed initiatives would use or when they would begin.',
     summaryJa:
-      'Kaia DLT Foundation がマイナウォレットとの覚書 (2026-11-20 締結) を発表。マイナンバーカードで本人確認するマイナウォレットと Kaia の基盤を組み合わせ、国内の自治体の給付金の支給や地域通貨の発行・利用にステーブルコインを使う方法を検討し、Kaia 上のサービスをマイナウォレットのアプリに組み込めるかも検討する。対象の自治体や連携するサービスなど具体的な内容は決まりしだい公表するとしており、今回の発表に使う銘柄や時期の記載はない。',
+      'Kaia DLT Foundation がマイナウォレットとの覚書 (2026-11-20 締結) を発表。マイナンバーカードで本人確認するマイナウォレットと Kaia の基盤を組み合わせ、国内の自治体の給付金の支給や地域通貨の発行・利用にステーブルコインを使う方法を検討し、Kaia 上のサービスをマイナウォレットのアプリに組み込めるかも検討する。対象の自治体や連携するサービスなど具体的な内容は決まりしだい公表するとしており、今回の発表に、この取り組みで使う銘柄や始める時期の記載はない。',
     sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000031.000154579.html',
   },
   {
