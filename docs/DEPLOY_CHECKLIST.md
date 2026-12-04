@@ -3605,7 +3605,7 @@ route は `POST /api/relay/jpyc/move` (Polygon と Amoy だけ)。画面は /cre
 
 ### 18.1 flag と前提
 - `NEXT_PUBLIC_ENABLE_SALES_MOVE` (コードの既定 OFF)。build 時に埋め込まれるので、変えたら再デプロイ。OFF の間は route が 404・
-  /create のフォームは描かれない (/guide/wallet の案内は 2026-11-07 に外した・下の 18.6)。
+  /create のフォームと /guide/wallet の案内 (#store-wallet) は描かれない (案内は 2026-11-07 に外し、2026-12-04 に戻した・下の 18.6)。
 - 既存の recover の経路がそろっていること (`NEXT_PUBLIC_ENABLE_JPYC_EIP3009`・`RELAYER_PRIVATE_KEY`・`NEXT_PUBLIC_JPYC_FORWARDER_POLYGON`・
   `NEXT_PUBLIC_FEE_RECEIVER_ADDRESS`・KV・`RELAY_MAX_GAS_COST_WEI`)。mainnet でガスの上限か KV が無いと 503 (`gas_ceiling_required`・`kv_required`)。
 - 利用料は route が `relayGasFeeValue(137)` をそのまま求める (開示の定数は読まない)。解決の順は `lib/relay/forwarderConfig.ts` の
@@ -3642,11 +3642,11 @@ route は `POST /api/relay/jpyc/move` (Polygon と Amoy だけ)。画面は /cre
      Transfer の from が forwarder であることを確かめる。支払い控えに「届く額」と「利用料」が別の行で残り、お店の履歴には入らない。
    - 料金ページ・LP (5 枚のカード)・規約・特商法・免責・プライバシー・/transparency の表示を確かめる。
 5. 点灯の直後に user が UPBOND Wallet から少額を自分の別のウォレットへ移す (署名が通ること・4. と同じ 3 点を Polygonscan で確かめる)。
-   通らなければ 18.3 で flag を外す (/create のフォームが消える・開示は残してよい)。
+   通らなければ 18.3 で flag を外す (/create のフォームと /guide/wallet の案内が消える・開示は残してよい)。
 6. お知らせ (lib/news.ts + lib/newsIndex.ts・3 文以内) は点灯の後に別 PR (文言は user 承認)。
 
 ### 18.3 ロールバック
-- `NEXT_PUBLIC_ENABLE_SALES_MOVE` を外して再デプロイ。route は 404、/create のフォームは出なくなる。
+- `NEXT_PUBLIC_ENABLE_SALES_MOVE` を外して再デプロイ。route は 404、/create のフォームと /guide/wallet の案内は出なくなる。
   開示はそのまま残してよい (提供停止を告知する場合は規約の手続きで)。
 - 外す前に送信済みの移動はオンチェーンで進む。`/api/relay/jpyc/status` は flag で止めないので照会できる (画面は出ないので、
   問い合わせには送り元のウォレットの履歴で確かめてもらう)。
@@ -3680,6 +3680,7 @@ route は `POST /api/relay/jpyc/move` (Polygon と Amoy だけ)。画面は /cre
 - 本番 (Polygon) で MetaMask から移せた (送り先にちょうどの額・受取口に 2 JPYC・送り先への Transfer の from が forwarder)。
 - **UPBOND Wallet (WalletConnect) では署名がウォレットの中で失敗した** (2 回・ウォレットが JSON-RPC の `Internal error` を返し、画面は「移せませんでした」・サーバーには届かず送金なし)。11/06 の UPBOND の JPYC 支払い (同じ forwarder 宛ての receiveWithAuthorization) は通っていた。**マイナウォレットでも失敗した** (パスキー + Account Abstraction のウォレット)。
 - そのため /guide/wallet#store-wallet (UPBOND の欄) の「ガス代が無いときは…でも移せます」の 1 文とリンクを外した (user 承認・UPBOND からも移せるように読めるため・試した範囲だけを書く)。UPBOND で通ったら戻す。
+- **2026-12-04 UPBOND Wallet から移せた** (user 実機・本番 Polygon・WalletConnect): 104 JPYC → 送り先 (Saify) にちょうど 102・受取口に 2・送り先への Transfer の from が forwarder・ガスは relayer (チェーン上の記録で確認)。→ 外した 1 文とリンクを #1044 の文のまま戻した (user 承認)。UPBOND のカードの支払いの一文は、支払いをまだ試していないので戻していない。
 ## §19 AI 出品アシスタント (運営者だけの試し) の点灯
 
 出品文の案を Google Gemini (`gemini-4-hydrogen`・無料枠) で作る `POST /api/store/seller/listing-assistant`。使えるのは

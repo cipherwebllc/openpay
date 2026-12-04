@@ -3,6 +3,7 @@
 // (3) 本文が引用する画面の文言が messages と一致する (4) リンク先のページが実在し、名前が目次と同じ
 // (5) お店の QR の読み取り方 (ウォレットのアプリでは開かないものがある・2026-10-13 user 実機確認) を書く (6) metadata
 // (7) UPBOND Wallet (2026-11-06 user) は支払い用の一覧の最後 (使い方の補足つき) とお店の受け取り用の節に、確かめた事実の範囲だけを書く。
+// (8) Saify (2026-12-04 user 実機) はマイナウォレットと UPBOND Wallet の間に、確かめた事実の範囲だけを書く。
 
 import { describe, expect, it } from 'vitest';
 import { existsSync } from 'node:fs';
@@ -58,10 +59,14 @@ describe('walletGuide content', () => {
       //   (UPBOND Wallet のカードの本文の「Polygon」は 2026-11-07 に支払いの一文ごと外した)
       //   - マイナウォレットのカードの「(Polygon で確かめました)」: 通常支払いに切り替えると払えたのを確かめたチェーン (2026-11-17・
       //     本番の実機とチェーン上の記録)。この括弧の中だけを外して検査する。
+      //   - Saify のカードの「Polygon の JPYC のガス代不要の支払い」: 払えたのを確かめたチェーン (2026-12-04・本番の実機と
+      //     チェーン上の記録)。この句だけを外して検査する。
       const mynaAt = walletGuideContentFor(locale).wallets.findIndex((w) => w.id === 'myna');
+      const saifyAt = walletGuideContentFor(locale).wallets.findIndex((w) => w.id === 'saify');
       const ALLOWED: Record<string, RegExp> = {
         [`${locale}.storeNote`]: /Polygon/g,
         [`${locale}.wallets[${mynaAt}].body`]: /\((Polygon で確かめました|we checked this on Polygon)\)/g,
+        [`${locale}.wallets[${saifyAt}].body`]: /Polygon の JPYC のガス代不要の支払い|JPYC payments with no gas fee on Polygon/g,
       };
       for (const [at, text] of copyLeaves(locale)) {
         const checked = ALLOWED[at] ? text.replace(ALLOWED[at], '') : text;
@@ -112,14 +117,16 @@ describe('walletGuide content', () => {
     // 「普段の」ウォレットとは書かない (この節はウォレットを持っていないお店向け・2026-11-06 user)。
     expect(walletGuideContentFor('ja').storeNote).not.toContain('普段');
     expect(walletGuideContentFor('en').storeNote).not.toContain('day to day');
-    expect(walletGuideContentFor('ja').wallets[3].body).toBe('アプリを入れずにブラウザで使えるウォレットです。LINE・Google のアカウントやパスキーでログインできます。お店の受け取り用に向いています (このページの「お店の受け取り用」)。');
-    expect(walletGuideContentFor('ja').wallets[3].howTo).toBeUndefined();
+    const upbondJa = walletGuideContentFor('ja').wallets.findIndex((w) => w.id === 'upbond');
+    const upbondEn = walletGuideContentFor('en').wallets.findIndex((w) => w.id === 'upbond');
+    expect(walletGuideContentFor('ja').wallets[upbondJa].body).toBe('アプリを入れずにブラウザで使えるウォレットです。LINE・Google のアカウントやパスキーでログインできます。お店の受け取り用に向いています (このページの「お店の受け取り用」)。');
+    expect(walletGuideContentFor('ja').wallets[upbondJa].howTo).toBeUndefined();
     // 受け取り用の節の「お客様の支払い用には、上のウォレットを」は UPBOND も一覧に入ったので書かない。
     expect(walletGuideContentFor('ja').storeNote).not.toContain('お客様の支払い用');
     expect(walletGuideContentFor('en').storeNote).toContain('sending from UPBOND Wallet requires gas, such as POL on Polygon');
     expect(walletGuideContentFor('en').storeNote).toContain('such as MynaWallet');
-    expect(walletGuideContentFor('en').wallets[3].body).toBe('A wallet that runs in your browser with no app to install. You can sign in with a LINE or Google account or a passkey. It suits receiving payments at your shop (see “For receiving payments at your shop” on this page).');
-    expect(walletGuideContentFor('en').wallets[3].howTo).toBeUndefined();
+    expect(walletGuideContentFor('en').wallets[upbondEn].body).toBe('A wallet that runs in your browser with no app to install. You can sign in with a LINE or Google account or a passkey. It suits receiving payments at your shop (see “For receiving payments at your shop” on this page).');
+    expect(walletGuideContentFor('en').wallets[upbondEn].howTo).toBeUndefined();
     expect(walletGuideContentFor('en').storeNote).not.toContain('as a customer');
     // ガス代の例に Polygon を出す以上、OpenPay の JPYC の受け取りに Polygon が残っていること (外したらこの節も直す)。
     expect(() => deploymentForSlug('jpyc', 'polygon')).not.toThrow();
@@ -128,9 +135,10 @@ describe('walletGuide content', () => {
   // 2026-11-17 (本番の実機とチェーン上の記録で確定・文案は user 承認): マイナウォレット (ERC-4337 のスマートアカウント) は
   // ガス代不要の支払い (EIP-3009) と「お店の端末で送る」で署名が通らず、通常支払いに切り替えると払えた (Polygon)。
   // HashPort Wallet と MetaMask はガスレスで払えた → HashPort Wallet を先に並べ、マイナウォレットのカードに通常支払いで払うことを書く。
-  it('ウォレットは MetaMask → HashPort Wallet → マイナウォレット → UPBOND Wallet の 4 つ (マイナウォレットは通常支払いで払う・UPBOND は最後)・WalletConnect は 1..4 の手順で検索の言葉まで書く', () => {
-    expect(walletGuideContentFor('ja').wallets.map((w) => w.name)).toEqual(['MetaMask', 'HashPort Wallet', 'マイナウォレット', 'UPBOND Wallet']);
-    expect(walletGuideContentFor('en').wallets.map((w) => w.name)).toEqual(['MetaMask', 'HashPort Wallet', 'MynaWallet', 'UPBOND Wallet']);
+  // 2026-12-04: Saify を JPYC EX が組み込まれたおすすめ (HashPort Wallet・マイナウォレット) の後ろ、UPBOND Wallet の前に足した。
+  it('ウォレットは MetaMask → HashPort Wallet → マイナウォレット → Saify → UPBOND Wallet の 5 つ (マイナウォレットは通常支払いで払う・UPBOND は最後)・WalletConnect は 1..4 の手順で検索の言葉まで書く', () => {
+    expect(walletGuideContentFor('ja').wallets.map((w) => w.name)).toEqual(['MetaMask', 'HashPort Wallet', 'マイナウォレット', 'Saify', 'UPBOND Wallet']);
+    expect(walletGuideContentFor('en').wallets.map((w) => w.name)).toEqual(['MetaMask', 'HashPort Wallet', 'MynaWallet', 'Saify', 'UPBOND Wallet']);
     expect(walletGuideContentFor('ja').walletLead).toContain('HashPort Wallet やマイナウォレットもおすすめです');
     expect(walletGuideContentFor('en').walletLead).toContain('HashPort Wallet and MynaWallet are good choices too');
     for (const locale of LOCALES) {
@@ -138,10 +146,11 @@ describe('walletGuide content', () => {
       expect(c.wcSteps.map((s) => s.n)).toEqual([1, 2, 3, 4]);
       expect(c.wcSteps[1].body).toContain('HashPort');
       expect(c.wcSteps[1].body).toContain('Myna');
+      expect(c.wcSteps[1].body).toContain('Saify');
     }
     // カードのマークの対応 (MetaMask は同梱の公式 SVG を使う)。
     for (const locale of LOCALES) {
-      expect(walletGuideContentFor(locale).wallets.map((w) => w.id)).toEqual(['metamask', 'hashport', 'myna', 'upbond']);
+      expect(walletGuideContentFor(locale).wallets.map((w) => w.id)).toEqual(['metamask', 'hashport', 'myna', 'saify', 'upbond']);
       expect(walletGuideContentFor(locale).scanWays.map((w) => w.id)).toEqual(['camera', 'scan']);
     }
     expect(existsSync(path.join(process.cwd(), 'public', 'wallets', 'MetaMask.svg'))).toBe(true);
@@ -155,6 +164,26 @@ describe('walletGuide content', () => {
     expect(walletGuideContentFor('en').wallets[2].body).toContain(
       'It cannot be used for payments with no gas fee (gasless payments) or for payments where the shop pays the gas. Switch to standard payment on the payment screen and you can pay (we checked this on Polygon).',
     );
+  });
+
+  // 2026-12-04 user 実機 (本番 Polygon・チェーン上の記録で確認): Saify は普通のウォレット (スマートアカウントではない) で、
+  // WalletConnect でつないでガス代不要の支払いで払えた。Saify のアプリの中のブラウザで開いてつなぐのがスムーズ (ホーム画面の
+  // OpenPay からだと、払うときに別のウォレットのアプリが開くことがあった)。アプリに JPYC EX は組み込まれていない。
+  // 通常支払い・USDC は試していないので、使えるとも使えないとも書かない。文案は user 承認 (JPYC の入れ方は user の文)。
+  it('Saify: アプリの中のブラウザ + WalletConnect でつなぐ・Polygon の JPYC のガス代不要の支払いで確認・JPYC EX は組み込まれていない', () => {
+    const jaCard = walletGuideContentFor('ja').wallets.find((w) => w.id === 'saify')!;
+    expect(jaCard.body).toBe(
+      'スマホのアプリのウォレットです。Saify のアプリの中のブラウザで支払い画面を開き、WalletConnect で Saify を選んでつなぐとスムーズです。OpenPay では、Polygon の JPYC のガス代不要の支払いで使えることを確かめています。アプリの中で JPYC の発行・償還はできないので、JPYC は JPYC EX やほかのウォレットから送って入れます。',
+    );
+    const enCard = walletGuideContentFor('en').wallets.find((w) => w.id === 'saify')!;
+    expect(enCard.body).toContain('browser inside the Saify app');
+    expect(enCard.body).toContain('we have confirmed that it works for JPYC payments with no gas fee on Polygon');
+    expect(enCard.body).toContain('from JPYC EX or another wallet');
+    for (const card of [jaCard, enCard]) {
+      expect(card.howTo).toBeUndefined();
+      // 試していない通常支払い・USDC について書かない (USDC は上の検査でも止まる)。
+      expect(card.body).not.toMatch(/通常支払い|通常決済|使えません|standard payment|cannot be used/i);
+    }
   });
 
   it('お店の QR はスマホのカメラか「スキャンして支払う」で読む・ウォレットのアプリの読み取りでは開かないものがある', () => {
@@ -180,6 +209,23 @@ describe('walletGuide content', () => {
     }
     for (const label of [en.Scan.pageTitle, en.Nav.pay, en.Scan.startCameraButton, en.Nav.connect]) {
       expect(text('en'), label).toContain(`“${label}”`);
+    }
+    // 売上の移動の案内 (flag ON のときだけ描く) は /create の折りたたみの見出しとフォームの題を引用する。
+    expect(walletGuideContentFor('ja').storeMoveNote).toContain(`「${ja.Create.offramp.heading}」にある「${ja.Create.salesMove.title}」`);
+    expect(walletGuideContentFor('en').storeMoveNote).toContain(`“${en.Create.salesMove.title}” under “${en.Create.offramp.heading}”`);
+  });
+
+  // 2026-11-07 (#1044): ガス代が無いときの「売上をほかのウォレットへ移す」への案内。同じ日に UPBOND Wallet で署名が通らず外し、
+  // 2026-12-04 に UPBOND Wallet から移せた (user 実機・本番 Polygon) ので #1044 の文のまま戻した。この案内は受け取り用の節の
+  // 一般の道として置き、UPBOND の名前は出さない。料率・金額は書かない (上の検査)。リンク先は /create (描画側が /{locale} を付ける・
+  // flag OFF では描かない)。
+  it('売上の移動の案内: UPBOND の名前を出さず・利用料がかかることだけを書き・リンク先は /create', () => {
+    for (const locale of LOCALES) {
+      const c = walletGuideContentFor(locale);
+      expect(c.storeMoveNote).not.toContain('UPBOND');
+      expect(c.storeMoveNote).toContain(locale === 'ja' ? '利用料がかかります' : 'a fee applies');
+      expect(c.storeMoveLink.path).toBe('/create');
+      expect(existsSync(path.join(PAGE_DIR, 'create', 'page.tsx'))).toBe(true);
     }
   });
 
