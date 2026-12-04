@@ -36,6 +36,10 @@
 //     104 JPYC → 送り先に 102・利用料 2・チェーン上の記録で確認) → 11/07 に外した受け取り用の節の移動の案内 (storeMoveNote) を
 //     #1044 の文のまま戻す (user 承認「推奨どおり」)。カードの支払いの一文は、支払いをまだ試していないので戻さない (少額で 1 回
 //     払えたら戻す)。
+//   - **2026-12-04 続き**: UPBOND Wallet でガス代不要の支払いがまた通った (user 実機・本番 Polygon・3 JPYC → お店 1・利用料 2・
+//     チェーン上の記録で確認)。払うときに別のウォレットのアプリ (Saify) が開き、UPBOND Wallet を開くと承認待ちになっていて、承認
+//     すると払えた (11/06 と同じ癖)。→ 11/07 に外したカードの支払いの一文と使い方の補足 (howTo) を 11/06 の文のまま戻す
+//     (11/07 の取り決め「通ったら戻す」)。受け取り用の節を指す一文は残す。
 // Saify (スマホのアプリのウォレット・2026-12-04 user 実機・本番 Polygon・チェーン上の記録で確認):
 //   - ホーム画面に追加した OpenPay から WalletConnect で Saify をつなぎ、ガス代不要の支払いで払えた (払うときに HashPort Wallet の
 //     アプリが開くことがあった = WalletConnect の承認の依頼が別のウォレットのアプリに渡る、10/01・11/06 と同じ癖)。Saify のアプリの
@@ -47,8 +51,8 @@
 //   - アプリに JPYC EX は組み込まれていない (発行・償還はアプリの中でできない) → JPYC は JPYC EX やほかのウォレットから送って入れる
 //     (user の文)。JPYC EX が組み込まれたおすすめ (HashPort Wallet・マイナウォレット) の後ろ、受け取り用に向く UPBOND Wallet の前に置く。
 // ⚠️ 料率・チェーン名・「無料」/free は書かない (tests/lib/walletGuide.test.ts が検査する)。例外は storeNote のガス代の例の
-// 「Polygon」と、マイナウォレットのカードの「Polygon で確かめました」と、Saify のカードの「Polygon の JPYC のガス代不要の支払い」
-// だけ (どれも確かめた事実で、OpenPay の対応チェーンの一覧ではない・同じ test が範囲を縛る)。
+// 「Polygon」と、マイナウォレットのカードの「Polygon で確かめました」と、Saify と UPBOND Wallet のカードの「Polygon の JPYC の
+// ガス代不要の支払い」だけ (どれも確かめた事実で、OpenPay の対応チェーンの一覧ではない・同じ test が範囲を縛る)。
 
 import type { Metadata } from 'next';
 import { guidePageMetadata } from '@/lib/guideMetadata';
@@ -160,7 +164,9 @@ const JA: WalletGuideContent = {
     {
       id: 'upbond',
       name: 'UPBOND Wallet',
-      body: 'アプリを入れずにブラウザで使えるウォレットです。LINE・Google のアカウントやパスキーでログインできます。お店の受け取り用に向いています (このページの「お店の受け取り用」)。',
+      body: 'アプリを入れずにブラウザで使えるウォレットです。LINE・Google のアカウントやパスキーでログインできます。OpenPay では、Polygon の JPYC のガス代不要の支払いで使えることを確かめています。お店の受け取り用に向いています (このページの「お店の受け取り用」)。',
+      howTo:
+        'つなぐときは、WalletConnect の QR の下の「Copy link」を押し、UPBOND Wallet の WalletConnect の接続コードの欄に貼ってください。払うときに別のウォレットアプリが開いたら、UPBOND Wallet のタブに戻ると承認の画面が出ています。',
     },
   ],
   walletNote:
@@ -259,7 +265,9 @@ const EN: WalletGuideContent = {
     {
       id: 'upbond',
       name: 'UPBOND Wallet',
-      body: 'A wallet that runs in your browser with no app to install. You can sign in with a LINE or Google account or a passkey. It suits receiving payments at your shop (see “For receiving payments at your shop” on this page).',
+      body: 'A wallet that runs in your browser with no app to install. You can sign in with a LINE or Google account or a passkey. On OpenPay, we have confirmed that it works for JPYC payments with no gas fee on Polygon. It suits receiving payments at your shop (see “For receiving payments at your shop” on this page).',
+      howTo:
+        'To connect, tap “Copy link” under the WalletConnect QR and paste it into the WalletConnect connection code field in UPBOND Wallet. If another wallet app opens when you pay, go back to the UPBOND Wallet tab and you will find the approval screen there.',
     },
   ],
   walletNote:

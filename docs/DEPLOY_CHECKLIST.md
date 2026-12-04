@@ -3680,7 +3680,7 @@ route は `POST /api/relay/jpyc/move` (Polygon と Amoy だけ)。画面は /cre
 - 本番 (Polygon) で MetaMask から移せた (送り先にちょうどの額・受取口に 2 JPYC・送り先への Transfer の from が forwarder)。
 - **UPBOND Wallet (WalletConnect) では署名がウォレットの中で失敗した** (2 回・ウォレットが JSON-RPC の `Internal error` を返し、画面は「移せませんでした」・サーバーには届かず送金なし)。11/06 の UPBOND の JPYC 支払い (同じ forwarder 宛ての receiveWithAuthorization) は通っていた。**マイナウォレットでも失敗した** (パスキー + Account Abstraction のウォレット)。
 - そのため /guide/wallet#store-wallet (UPBOND の欄) の「ガス代が無いときは…でも移せます」の 1 文とリンクを外した (user 承認・UPBOND からも移せるように読めるため・試した範囲だけを書く)。UPBOND で通ったら戻す。
-- **2026-12-04 UPBOND Wallet から移せた** (user 実機・本番 Polygon・WalletConnect): 104 JPYC → 送り先 (Saify) にちょうど 102・受取口に 2・送り先への Transfer の from が forwarder・ガスは relayer (チェーン上の記録で確認)。→ 外した 1 文とリンクを #1044 の文のまま戻した (user 承認)。UPBOND のカードの支払いの一文は、支払いをまだ試していないので戻していない。
+- **2026-12-04 UPBOND Wallet から移せた** (user 実機・本番 Polygon・WalletConnect): 104 JPYC → 送り先 (Saify) にちょうど 102・受取口に 2・送り先への Transfer の from が forwarder・ガスは relayer (チェーン上の記録で確認)。→ 外した 1 文とリンクを #1044 の文のまま戻した (user 承認)。UPBOND のカードの支払いの一文と使い方の補足も、同じ日に UPBOND でガス代不要の支払い (3 JPYC → お店 1・利用料 2) が通ったので戻した。
 ## §19 AI 出品アシスタント (運営者だけの試し) の点灯
 
 出品文の案を Google Gemini (`gemini-4-hydrogen`・無料枠) で作る `POST /api/store/seller/listing-assistant`。使えるのは
