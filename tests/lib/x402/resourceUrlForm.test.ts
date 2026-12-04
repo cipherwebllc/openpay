@@ -91,6 +91,37 @@ describe('checkResourceUrlForm', () => {
     expect(checkResourceUrlForm(url)).toEqual({ ok: false });
   });
 
+  // `|` と `^` は予約文字でも非予約文字でもなく、WHATWG がそのままでも % 表記でも通す。% 表記の側だけを受け付ける。
+  it.each([
+    ['https://a.com/a|b', 'https://a.com/a%7Cb'],
+    ['https://a.com/a%7cb', 'https://a.com/a%7Cb'],
+    ['https://a.com/a%5eb', 'https://a.com/a%5Eb'],
+    ['https://a.com/|/%61|', 'https://a.com/%7C/a%7C'],
+  ])('path の | と ^ は % 表記だけを受け付ける: %s', (url, canonical) => {
+    expect(checkResourceUrlForm(url)).toEqual({ ok: false, canonical });
+    expect(checkResourceUrlForm(canonical)).toEqual({ ok: true });
+  });
+
+  it('path にそのまま書いた ^ は、実行環境の版によらず通らない (通るのは %5E だけ)', () => {
+    expect(checkResourceUrlForm('https://a.com/a^b')).toEqual({ ok: false, canonical: 'https://a.com/a%5Eb' });
+    expect(checkResourceUrlForm('https://a.com/a%5Eb')).toEqual({ ok: true });
+  });
+
+  // 決めてあること: 別の請求先でありうる違いは見ない (どちらの書き方も通り、鍵は別のまま)。
+  it.each([
+    ['https://a.com/v1/items:search', 'https://a.com/v1/items%3Asearch'],
+    ['https://a.com/a+b', 'https://a.com/a%2Bb'],
+    ['https://a.com/Paid', 'https://a.com/paid'],
+    ['https://a.com/x', 'https://a.com/x/'],
+    ['https://a.com/x', 'https://a.com//x'],
+    ['https://a.com/x?a=1&b=2', 'https://a.com/x?b=2&a=1'],
+    ['https://a.com/x?q=a|b', 'https://a.com/x?q=a%7Cb'],
+  ])('見ない違いは、どちらの書き方も通る: %s / %s', (a, b) => {
+    expect(checkResourceUrlForm(a)).toEqual({ ok: true });
+    expect(checkResourceUrlForm(b)).toEqual({ ok: true });
+    expect(resourceUrlClaimKey(a)).not.toBe(resourceUrlClaimKey(b));
+  });
+
   it('返す書き方は、もう一度そろえても変わらない (% 表記から新しい % 表記が生まれない)', () => {
     for (const [url, canonical] of [
       ['https://a.com/%25%36%31', 'https://a.com/%2561'],

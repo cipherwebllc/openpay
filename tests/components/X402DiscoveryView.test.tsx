@@ -1072,8 +1072,8 @@ describe('X402DiscoveryView', () => {
       { error: 'url_not_canonical', canonical: 'https://api.example.jp/paid/translate' },
       '同じ URL の重複した登録を防ぐため、URL は次の書き方で入力してください: https://api.example.jp/paid/translate',
     ],
-    [{ error: 'url_not_canonical' }, 'この URL の書き方では登録できません。URL を確かめて、入れ直してください。'],
-    [{ error: 'url_not_canonical', canonical: 42 }, 'この URL の書き方では登録できません。URL を確かめて、入れ直してください。'],
+    [{ error: 'url_not_canonical' }, 'この URL の書き方では登録できません。URL を確かめて、入れ直してください (% の文字そのものは %25 と書きます)。'],
+    [{ error: 'url_not_canonical', canonical: 42 }, 'この URL の書き方では登録できません。URL を確かめて、入れ直してください (% の文字そのものは %25 と書きます)。'],
   ])('url_not_canonical 400 → 通る書き方を案内する: %j', async (body, expected) => {
     state.connected = true;
     state.address = '0x2222222222222222222222222222222222222222';
