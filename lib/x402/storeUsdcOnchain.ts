@@ -12,6 +12,11 @@ import {
 import { base } from 'viem/chains';
 import { transportForChain } from '@/lib/chains';
 import { kvGet } from '@/lib/kv';
+import {
+  findFinalizedAuthorizationCancel,
+  type AuthorizationCancelClient,
+  type AuthorizationCancelEvidence,
+} from '@/lib/x402/authorizationCancel';
 import { authorizationExpiredUnused } from '@/lib/x402/authorizationExpiry';
 import {
   legacyBillingPaymentKey,
@@ -108,6 +113,47 @@ export function storeUsdcAuthorizationExpiredUnused(input: {
     token: STORE_USDC_ADDRESS,
     client: input.client ?? baseClient(),
   });
+}
+
+/**
+ * [fromBlock, toBlock] の、Base USDC の取り消し (cancelAuthorization) の探索の結果。
+ *   evidence   = finalized・canonical な AuthorizationCanceled(payer, nonce) の在りか (決済状態の真実は on-chain の event だけ)
+ *   unfinalized = 取り消しの log はあるが、まだ finalized でない (いまは証明しない。待てば証明できうる)
+ * どちらでもない (evidence: null・unfinalized: false) は「取り消されていない」ではなく「このページでは証明できない」
+ * (log が無い・読めない・同じ tx に AuthorizationUsed がある・保存済みの支払い tx が成功している)。
+ */
+export type StoreUsdcAuthorizationCancelSearch = {
+  evidence: AuthorizationCancelEvidence | null;
+  unfinalized: boolean;
+};
+
+// Base の USDC (FiatTokenV2_2・実装 0x2Ce6311ddAE708829bc0784C967b7d77D19FD779 の検証済み source を 2026-12-05 に確認) は、
+// cancelAuthorization も transferWithAuthorization も「nonce が未使用」を確かめてから同じ印 (authorizationState) を立てる。
+// だから同じ nonce で取り消しと使用は両立せず、finalized・canonical な取り消しがあれば、その署名の支払いは二度と通らない。
+// proxy なので実装は替わりうる: 替わっても event の形が同じなら探索はそのまま動き、形が変われば log が見つからず
+// 「証明できない」(= 今までどおり pending のまま) に倒れる。
+// USDC は forwarder を通さず token へ直接 transferWithAuthorization するので、forwarder の Settled の検査は無い (省く)。
+export async function findStoreUsdcAuthorizationCancel(input: {
+  payer: Address;
+  nonce: Hex;
+  fromBlock: bigint;
+  toBlock: bigint;
+  txHash?: Hex;
+  client?: StoreUsdcPublicClient;
+}): Promise<StoreUsdcAuthorizationCancelSearch> {
+  let unfinalized = false;
+  const evidence = await findFinalizedAuthorizationCancel({
+    // 実物は viem の public client。型だけが違う (StoreUsdcPublicClient の getLogs は AuthorizationUsed 用に絞ってある)。
+    client: (input.client ?? baseClient()) as unknown as AuthorizationCancelClient,
+    token: STORE_USDC_ADDRESS,
+    payer: input.payer,
+    nonce: input.nonce,
+    fromBlock: input.fromBlock,
+    toBlock: input.toBlock,
+    ...(input.txHash ? { txHash: input.txHash } : {}),
+    onUnfinalizedLog: () => { unfinalized = true; },
+  });
+  return evidence ? { evidence, unfinalized: false } : { evidence: null, unfinalized };
 }
 
 export async function readStoreUsdcAnchorBlock(

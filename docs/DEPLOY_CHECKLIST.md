@@ -2972,6 +2972,11 @@ PR A/B/C/D の採用、公開文言と第13条の施行日、Amoy E2E、以下�
    (`x402:hosted:<id>:license:reservation:<salt>`) を確かめる。掃除の失敗は `license.hold_sweep_failed`。
    取り消し (cancelAuthorization) で戻した押さえは予約の evidence に取り消しの tx/block が残り、
    `creator_store.purchase_authorization_canceled` を warn する (通知 rule なし・記録用)。
+   Base の USDC の購入 (`store:usdc:intent:<salt>`) も同じ証拠 (finalized・canonical な AuthorizationCanceled・同じ tx に
+   AuthorizationUsed なし・保存済みの支払い tx が成功していない) で終端 (`failed_prebroadcast` / `authorization_canceled`) にし、
+   `creator_store.usdc_purchase_authorization_canceled` を warn する (2026-12-05・監査 R2-H-02・通知 rule なし・記録用)。
+   取り消しを探すのは、照合の走査で AuthorizationUsed の無かったページだけ。時間予算が足りずに探せなかったページは飛ばして進む
+   ので、そのページの取り消しは走査が同じページへ戻った回にだけ見つかる (それまでは今までどおり「確認中」)。
    hosted の settle は印付きで呼び、買い手の IP の `relay-admission` の枠ではなく `hosted-settle` の枠で数える
    (`lib/x402/hostedSettleRequest.ts`・外から `/api/facilitator/settle` を叩く経路は従来どおり)。
 6. **残余リスク**: hot minter が侵害されると、各定義の cap 内で偽の登録・mint が可能。

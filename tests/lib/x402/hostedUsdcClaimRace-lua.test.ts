@@ -82,6 +82,7 @@ vi.mock('@/lib/x402/storeUsdcOnchain', () => ({
   readStoreUsdcAuthorizationState: vi.fn(async () => h.authorizationUsed),
   readStoreUsdcAnchorBlock: vi.fn(async () => 114n),
   findStoreUsdcAuthorizationTransactions: vi.fn(async () => []),
+  findStoreUsdcAuthorizationCancel: vi.fn(async () => ({ evidence: null, unfinalized: false })),
   storeUsdcBoundedClient: vi.fn(),
 }));
 vi.mock('@/lib/x402/vanillaGate', () => ({ postFacilitator: h.postFacilitator }));

@@ -121,4 +121,42 @@ describe('findFinalizedAuthorizationCancel', () => {
     f.stored = new TransactionReceiptNotFoundError({ hash: STORED_TX });
     expect(await find({ txHash: STORED_TX })).toEqual(EVIDENCE);
   });
+
+  // Store の Base USDC は forwarder を通さず token へ直接 transferWithAuthorization する (監査 R2-H-02)。forwarder を省くと
+  // Settled の検査だけをしない。同じ tx の AuthorizationUsed (token の log) の検査は残る。
+  it('without a forwarder the Settled check is skipped, the same-tx AuthorizationUsed check is not', async () => {
+    f.receipt = { ...f.receipt, logs: [canceledLog(), settledLog()] };
+    expect(await findFinalizedAuthorizationCancel({ client, token: TOKEN, payer: PAYER, nonce: NONCE, fromBlock: 1n, toBlock: 600n })).toEqual(EVIDENCE);
+    expect(await find()).toBeNull();
+    f.receipt = { ...f.receipt, logs: [canceledLog(), usedLog()] };
+    expect(await findFinalizedAuthorizationCancel({ client, token: TOKEN, payer: PAYER, nonce: NONCE, fromBlock: 1n, toBlock: 600n })).toBeNull();
+  });
+
+  // 呼出側がそのページに留まるための合図。「待てば証明できうる」(log はあるが finalized の後) のときだけ呼ぶ。
+  it('onUnfinalizedLog fires only for a cancel log after the finalized block', async () => {
+    const onUnfinalizedLog = vi.fn();
+    expect(await find({ onUnfinalizedLog })).toEqual(EVIDENCE);
+    expect(onUnfinalizedLog).not.toHaveBeenCalled();
+    f.finalized = { number: 399n, hash: FINAL_HASH };
+    expect(await find({ onUnfinalizedLog })).toBeNull();
+    expect(onUnfinalizedLog).toHaveBeenCalledTimes(1);
+    expect(await find({ onUnfinalizedLog, finalized: { number: 399n, hash: FINAL_HASH } })).toBeNull();
+    expect(onUnfinalizedLog).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['no log', () => { f.logs = []; }],
+    ['removed log', () => { f.logs[0]!.removed = true; }],
+    ['reverted cancel tx', () => { f.receipt = { ...f.receipt, status: 'reverted' }; }],
+    ['same tx also used the nonce', () => { f.receipt = { ...f.receipt, logs: [canceledLog(), usedLog()] }; }],
+    ['non-canonical cancel block', () => { f.blocks.set(CANCEL_BLOCK, toHex(1n, { size: 32 })); }],
+    ['finalized without hash', () => { f.finalized = { number: FINAL_BLOCK, hash: null }; }],
+    ['stored payment tx succeeded', () => { f.stored = { ...(f.stored as Fixture['receipt']), status: 'success' }; }],
+    ['getLogs RPC failure', () => { client.getLogs.mockRejectedValueOnce(new Error('range too large')); }],
+  ] as const)('onUnfinalizedLog does not fire for %s (not provable by waiting)', async (_name, mutate) => {
+    mutate();
+    const onUnfinalizedLog = vi.fn();
+    expect(await find({ txHash: STORED_TX, onUnfinalizedLog })).toBeNull();
+    expect(onUnfinalizedLog).not.toHaveBeenCalled();
+  });
 });

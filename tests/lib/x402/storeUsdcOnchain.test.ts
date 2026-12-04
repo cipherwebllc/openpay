@@ -36,6 +36,7 @@ vi.mock('@/lib/kv', () => ({
 
 import { kvGet } from '@/lib/kv';
 import {
+  findStoreUsdcAuthorizationCancel,
   findStoreUsdcAuthorizationTransactions,
   STORE_USDC_ADDRESS,
   storeUsdcBoundedClient,
@@ -343,5 +344,70 @@ describe('Store USDC on-chain entitlement gate', () => {
         { blockNumber: 100n },
       ]);
     });
+  });
+});
+
+// 監査 R2-H-02: Base USDC の取り消し (cancelAuthorization) の探索。判定そのものは共有の findFinalizedAuthorizationCancel
+// (tests/lib/x402/authorizationCancel.test.ts) で、ここは USDC の側の結び方 (token・forwarder なし・結果の形) を見る。
+describe('Store USDC authorization cancel search', () => {
+  const CANCELED = parseAbi(['event AuthorizationCanceled(address indexed authorizer, bytes32 indexed nonce)']);
+  const USED = parseAbi(['event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)']);
+  const CANCEL_TX = `0x${'c1'.repeat(32)}` as Hex;
+  const CANCEL_BLOCK_HASH = `0x${'c2'.repeat(32)}` as Hex;
+  const FINAL_HASH = `0x${'c3'.repeat(32)}` as Hex;
+  const STORED_TX = `0x${'c4'.repeat(32)}` as Hex;
+  const cancelLog = (abi: typeof CANCELED | typeof USED, eventName: 'AuthorizationCanceled' | 'AuthorizationUsed') => ({
+    address: STORE_USDC_ADDRESS,
+    topics: encodeEventTopics({ abi, eventName, args: { authorizer: PAYER, nonce: NONCE } } as never) as Hex[],
+    data: '0x' as Hex, blockNumber: 400n, blockHash: CANCEL_BLOCK_HASH, transactionHash: CANCEL_TX,
+    transactionIndex: 0, logIndex: 0, removed: false,
+  });
+  function cancelClient(input: { finalized?: bigint; logs?: unknown[]; alsoUsed?: boolean; stored?: 'success' | 'reverted'; failLogs?: boolean } = {}) {
+    const getLogs = vi.fn(async () => {
+      if (input.failLogs) throw new Error('rpc');
+      return input.logs ?? [{ blockNumber: 400n, blockHash: CANCEL_BLOCK_HASH, transactionHash: CANCEL_TX, removed: false }];
+    });
+    return {
+      getLogs,
+      getBlock: vi.fn(async (args: { blockTag: string } | { blockNumber: bigint }) => 'blockTag' in args
+        ? { number: input.finalized ?? 500n, hash: FINAL_HASH }
+        : { number: args.blockNumber, hash: args.blockNumber === 400n ? CANCEL_BLOCK_HASH : FINAL_HASH }),
+      getTransactionReceipt: vi.fn(async ({ hash }: { hash: Hex }) => hash === CANCEL_TX
+        ? {
+            status: 'success' as const, blockNumber: 400n, blockHash: CANCEL_BLOCK_HASH, transactionHash: CANCEL_TX,
+            logs: [cancelLog(CANCELED, 'AuthorizationCanceled'), ...(input.alsoUsed ? [cancelLog(USED, 'AuthorizationUsed')] : [])],
+          }
+        : { status: input.stored ?? 'reverted', blockNumber: 300n, blockHash: FINAL_HASH, transactionHash: STORED_TX, logs: [] }),
+    };
+  }
+  const search = (c: ReturnType<typeof cancelClient>, txHash?: Hex) => findStoreUsdcAuthorizationCancel({
+    payer: PAYER, nonce: NONCE, fromBlock: 90n, toBlock: 2_089n, ...(txHash ? { txHash } : {}), client: c as never,
+  });
+  const EVIDENCE = { blockNumber: '400', blockHash: CANCEL_BLOCK_HASH, transactionHash: CANCEL_TX };
+
+  it('finalized・canonical な取り消しは証拠として返す (USDC の token の AuthorizationCanceled を payer と nonce で探す)', async () => {
+    const c = cancelClient();
+    expect(await search(c)).toEqual({ evidence: EVIDENCE, unfinalized: false });
+    expect(c.getLogs).toHaveBeenCalledTimes(1);
+    const [args] = c.getLogs.mock.calls[0] as unknown as [{ address: Address; event: { name: string }; args: unknown; fromBlock: bigint; toBlock: bigint }];
+    expect(args).toMatchObject({ address: STORE_USDC_ADDRESS, args: { authorizer: PAYER, nonce: NONCE }, fromBlock: 90n, toBlock: 2_089n });
+    expect(args.event.name).toBe('AuthorizationCanceled');
+  });
+
+  it('log はあるがまだ finalized でないときは、証拠にせず unfinalized だけを立てる', async () => {
+    expect(await search(cancelClient({ finalized: 399n }))).toEqual({ evidence: null, unfinalized: true });
+  });
+
+  it.each([
+    ['log が無い', { logs: [] as unknown[] }],
+    ['log の読み取りの失敗', { failLogs: true }],
+    ['同じ tx に AuthorizationUsed がある', { alsoUsed: true }],
+  ])('%s は「証明できない」(証拠なし・unfinalized でもない)', async (_name, input) => {
+    expect(await search(cancelClient(input))).toEqual({ evidence: null, unfinalized: false });
+  });
+
+  it('保存済みの支払い tx が成功していれば証拠にしない。revert なら取り消しと両立する', async () => {
+    expect(await search(cancelClient({ stored: 'success' }), STORED_TX)).toEqual({ evidence: null, unfinalized: false });
+    expect(await search(cancelClient({ stored: 'reverted' }), STORED_TX)).toEqual({ evidence: EVIDENCE, unfinalized: false });
   });
 });

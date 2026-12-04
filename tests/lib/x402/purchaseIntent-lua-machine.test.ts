@@ -2546,12 +2546,12 @@ describe('R4a differential reconcile traces (JPYC / USDC)', () => {
   const scan = [['used'], ['head'], ['page', 10_000n, 11_999n], ['page', 12_000n, 13_999n], ['page', 14_000n, 14_000n]];
   // 2026-10-12 (user 承認): JPYC は authorizationState が使用済みなのに AuthorizationUsed の無いページで、そのページの
   // 走査の直後に AuthorizationCanceled を探す (取り消された購入を終端にして rail を解放するため・予算切れで探さない
-  // ページを飛ばさないよう交互に読む)。旧 trace は JPYC / USDC で同じだった。USDC rail の照合は変えていない。
-  // 使用の log が見えた後のページは両 rail とも従来どおり。
-  const scanned = (rail: Rail) => rail === 'jpyc'
-    ? [['used'], ['head'], ['page', 10_000n, 11_999n], ['cancel-page', 10_000n, 11_999n], ['page', 12_000n, 13_999n],
-      ['cancel-page', 12_000n, 13_999n], ['page', 14_000n, 14_000n], ['cancel-page', 14_000n, 14_000n]]
-    : scan;
+  // ページを飛ばさないよう交互に読む)。
+  // 2026-12-05 (user 承認・監査 R2-H-02): USDC rail も同じページで取り消しを探す (取り消した署名の購入が「確認中」の
+  // まま残り、cron の先頭を占めたため)。trace は両 rail で同じに戻った。使用の log が見えた後のページは探さない。
+  const scanned = (_rail: Rail) =>
+    [['used'], ['head'], ['page', 10_000n, 11_999n], ['cancel-page', 10_000n, 11_999n], ['page', 12_000n, 13_999n],
+      ['cancel-page', 12_000n, 13_999n], ['page', 14_000n, 14_000n], ['cancel-page', 14_000n, 14_000n]];
   const lease = ['cas', 'lease', 'settling', null];
   const rescheduled = (rail: Rail, cursor: string | null) => ['cas', 'reschedule', rail === 'jpyc' ? 'indeterminate' : 'settling', cursor];
 
@@ -2560,7 +2560,7 @@ describe('R4a differential reconcile traces (JPYC / USDC)', () => {
       const f = await fixture(rail);
       await f.run(BASE_NOW + 3_000);
       expect(f.events).toEqual(rail === 'jpyc' ? [['get', 'intent'], pendingResult]
-        : [['get', 'intent'], ...scan, rescheduled(rail, '10000'), pendingResult]);
+        : [['get', 'intent'], ...scanned(rail), rescheduled(rail, '10000'), pendingResult]);
     }
   });
 
@@ -2637,17 +2637,17 @@ describe('R4a differential reconcile traces (JPYC / USDC)', () => {
       await f.run();
       const isCancel = (range: { event?: { name?: string } }) => range.event?.name === 'AuthorizationCanceled';
       const pages = () => h.publicClient.getLogs.mock.calls.filter(([range]) => !isCancel(range)).map(([range]) => [range.fromBlock, range.toBlock]);
-      // JPYC は AuthorizationUsed の無かった同じページだけで取り消しを探す (cursor・ページ数の上限は従来どおり)。
+      // 両 rail とも、AuthorizationUsed の無かった同じページだけで取り消しを探す (cursor・ページ数の上限は従来どおり)。
       const cancelPages = () => h.publicClient.getLogs.mock.calls.filter(([range]) => isCancel(range)).map(([range]) => [range.fromBlock, range.toBlock]);
       const first = cursor === '70000' ? [] : Array.from({ length: 20 }, (_, i) => [10_000n + BigInt(i) * 2_000n, 11_999n + BigInt(i) * 2_000n]);
       expect(pages()).toEqual(first);
-      expect(cancelPages()).toEqual(rail === 'jpyc' ? first : []);
+      expect(cancelPages()).toEqual(first);
       expect(f.stored().reconcileFromBlock).toBe(cursor === '70000' ? '10000' : '50000');
       h.publicClient.getLogs.mockClear();
       if (cursor !== '70000') {
         await f.run(RECONCILE_NOW + 60_000);
         expect(pages()).toEqual([[50_000n, 50_001n]]);
-        expect(cancelPages()).toEqual(rail === 'jpyc' ? [[50_000n, 50_001n]] : []);
+        expect(cancelPages()).toEqual([[50_000n, 50_001n]]);
         expect(f.stored().reconcileFromBlock).toBe('10000');
       }
     }

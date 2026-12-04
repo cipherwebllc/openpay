@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { encodeAbiParameters, encodeEventTopics, getAddress, parseAbi, type Hex } from 'viem';
+import { encodeAbiParameters, encodeEventTopics, getAddress, parseAbi, TransactionReceiptNotFoundError, type Hex } from 'viem';
 import { closeRedisLuaEngine, createFakeRedisStore, runRedisLua, type FakeRedisStore } from '../../_helpers/redisLua';
 
 type LuaCall = { script: string; keys: string[]; args: string[] };
@@ -18,6 +18,10 @@ const h = vi.hoisted(() => ({
   // kvEval の応答の差し替え (kvEval の契約は Redis の値の形まで・script ごとの意味は呼出側が確かめる)。
   // run() を呼べば本物の Lua を実行した結果、呼ばなければ Lua を走らせずに返した値がそのまま ok:true で届く。
   reply: null as ((script: string, run: () => Promise<unknown>) => Promise<unknown>) | null,
+  // 取り消し (cancelAuthorization) の探索を実物で通すか。既定は通さない (証明できない = 探索の前と同じ動き): この file の
+  // ほとんどの test は使用の log の getLogs の回数と順を数えるので、取り消しの getLogs を混ぜない。実物を通すのは末尾の
+  // 「取り消し」の describe だけ。
+  cancelSearch: false,
 }));
 vi.mock('@/lib/x402/storeUsdcOnchain', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/x402/storeUsdcOnchain')>();
@@ -28,6 +32,8 @@ vi.mock('@/lib/x402/storeUsdcOnchain', async (importOriginal) => {
       actual.findStoreUsdcAuthorizationTransactions(h.bounded && !input.client && input.budget
         ? { ...input, client: h.bounded(input.budget) }
         : input),
+    findStoreUsdcAuthorizationCancel: (input: Parameters<typeof actual.findStoreUsdcAuthorizationCancel>[0]) =>
+      h.cancelSearch ? actual.findStoreUsdcAuthorizationCancel(input) : Promise.resolve({ evidence: null, unfinalized: false }),
   };
 });
 vi.mock('@/lib/kv', () => ({
@@ -76,6 +82,7 @@ vi.mock('@/lib/x402/storeRailSelection', () => ({
 
 import { logger } from '@/lib/logger';
 import { paymentClaimKey } from '@/lib/paymentClaim';
+import { releaseActiveStoreRail } from '@/lib/x402/storeRailSelection';
 import {
   claimSignedStoreUsdcIntent, claimStoreUsdcSettlement, createQuotedStoreUsdcIntent,
   finalizeStoreUsdcPurchase, getStoreUsdcIntent, markStoreUsdcIndeterminate, parseStoreUsdcIntent,
@@ -203,6 +210,7 @@ beforeEach(() => {
   h.failReschedule = false;
   h.bounded = null;
   h.reply = null;
+  h.cancelSearch = false;
   vi.clearAllMocks();
 });
 afterAll(closeRedisLuaEngine);
@@ -1212,3 +1220,157 @@ describe('PR-20: USDC races and pending schedule with real Lua', () => {
     expect(rawIntent()).toMatchObject({ state: 'settling', nextReconcileAt: NOW + 2_000 + 60_000 + 30_000 });
   });
 });
+
+// 監査 R2-H-02: 取り消した署名 (cancelAuthorization) の購入を、finalized・canonical な AuthorizationCanceled の証拠で終端にする。
+// 本物の Lua (CAS・pending の ZSET) と、実物の探索 (findStoreUsdcAuthorizationCancel → findFinalizedAuthorizationCancel) を通す。
+describe('USDC reconciliation: 取り消し (cancelAuthorization) の終端 (real Lua・監査 R2-H-02)', () => {
+  const CANCEL_TX = `0x${'c1'.repeat(32)}` as Hex;
+  const CANCELED = parseAbi(['event AuthorizationCanceled(address indexed authorizer, bytes32 indexed nonce)']);
+  type CancelChain = {
+    latest?: bigint;
+    /** 取り消しの log のあるブロック (省略 = 取り消しなし)。 */
+    cancelBlock?: bigint;
+    /** AuthorizationUsed の log のあるブロック (省略 = 支払いなし)。 */
+    usedBlock?: bigint;
+    /** 保存済み OLD の receipt: 'missing' = 確かに無い / 'unreadable' = 読めない (一時障害) / 'reverted'。 */
+    old?: 'missing' | 'unreadable' | 'reverted';
+  };
+  function cancelChain(nonce: Hex, input: CancelChain = {}) {
+    const latest = input.latest ?? 114n;
+    const base = chain(nonce, { latest, eventBlock: input.usedBlock ?? 100n });
+    const state = { finalized: latest };
+    const within = (block: bigint | undefined, fromBlock: bigint, toBlock: bigint) =>
+      block !== undefined && block >= fromBlock && block <= toBlock;
+    const client = {
+      ...base,
+      getBlock: vi.fn(async (args: { blockTag: 'safe' | 'finalized' } | { blockNumber: bigint }) =>
+        'blockNumber' in args
+          ? { number: args.blockNumber, hash: BLOCK_HASH }
+          : args.blockTag === 'finalized' ? { number: state.finalized, hash: BLOCK_HASH } : { number: latest }),
+      getTransactionReceipt: vi.fn(async ({ hash }: { hash: Hex }) => {
+        if (hash === CANCEL_TX) {
+          return {
+            status: 'success' as const, blockNumber: input.cancelBlock!, blockHash: BLOCK_HASH, transactionHash: CANCEL_TX,
+            logs: [{
+              address: STORE_USDC_ADDRESS,
+              topics: encodeEventTopics({ abi: CANCELED, eventName: 'AuthorizationCanceled', args: { authorizer: PAYER, nonce } }) as Hex[],
+              data: '0x' as Hex,
+            }],
+          };
+        }
+        if (hash === OLD && input.old === 'missing') throw new TransactionReceiptNotFoundError({ hash });
+        if (hash === OLD && input.old === 'unreadable') throw new Error('timeout');
+        if (hash === OLD && input.old === 'reverted') {
+          return { status: 'reverted' as const, blockNumber: 95n, blockHash: BLOCK_HASH, transactionHash: OLD, logs: [] };
+        }
+        return base.getTransactionReceipt({ hash });
+      }),
+      getLogs: vi.fn(async ({ event, fromBlock, toBlock }: { event: { name: string }; fromBlock: bigint; toBlock: bigint }) => {
+        if (event.name === 'AuthorizationCanceled') {
+          return within(input.cancelBlock, fromBlock, toBlock)
+            ? [{ blockNumber: input.cancelBlock!, blockHash: BLOCK_HASH, transactionHash: CANCEL_TX, removed: false }]
+            : [];
+        }
+        return within(input.usedBlock, fromBlock, toBlock) ? [{ transactionHash: TX }] : [];
+      }),
+    };
+    return { client: client as unknown as StoreUsdcPublicClient, getLogs: client.getLogs, state };
+  }
+  const cancelLogCalls = (getLogs: ReturnType<typeof cancelChain>['getLogs']) =>
+    getLogs.mock.calls.filter(([args]) => args.event.name === 'AuthorizationCanceled').map(([args]) => [args.fromBlock, args.toBlock]);
+  const pendingHas = () => h.store!.zsets.get(storeUsdcPendingKey())?.has(SALT) ?? false;
+
+  beforeEach(() => { h.cancelSearch = true; });
+
+  it('署名だけの購入 (signed): 取り消しの証拠で終端になり、cron の列から外れ、rail を 1 回解く。以後の照会は RPC なしで failed', async () => {
+    const intent = await active(undefined, true);
+    const { client, getLogs } = cancelChain(intent.nonce, { cancelBlock: 100n });
+    expect(pendingHas()).toBe(true);
+    expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT, client })).toEqual({ ok: true, state: 'failed' });
+    expect(await getStoreUsdcIntent(SALT)).toMatchObject({ state: 'failed_prebroadcast', failureReason: 'authorization_canceled', failedAt: CHECKED_AT });
+    expect(pendingHas()).toBe(false);
+    expect(cancelLogCalls(getLogs)).toEqual([[90n, 114n]]);
+    expect(releaseActiveStoreRail).toHaveBeenCalledTimes(1);
+    expect(releaseActiveStoreRail).toHaveBeenCalledWith(expect.objectContaining({ rail: 'usdc', intentSalt: SALT, payer: PAYER }));
+    expect(logger.warn).toHaveBeenCalledWith('creator_store.usdc_purchase_authorization_canceled', {
+      intentSalt: SALT, cancelTransaction: CANCEL_TX, cancelBlock: '100',
+    });
+    getLogs.mockClear();
+    vi.mocked(client.readContract).mockClear();
+    expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT + 60_000, client })).toEqual({ ok: true, state: 'failed' });
+    expect(client.readContract).not.toHaveBeenCalled();
+    expect(getLogs).not.toHaveBeenCalled();
+    expect(releaseActiveStoreRail).toHaveBeenCalledTimes(1);
+    // cron の batch も、もう拾わない。
+    expect(await reconcilePendingStoreUsdcPurchases({ now: CHECKED_AT + 3_600_000, client }))
+      .toEqual({ checked: 0, settled: 0, failed: 0, pending: 0, storageErrors: 0, deferred: 0 });
+  });
+
+  it.each(['missing', 'reverted'] as const)(
+    '保存済みの hash (%s) がある購入: 終端の record は hash を持たず、読める (壊れた record にしない)',
+    async (old) => {
+      const intent = await active(OLD);
+      expect(rawIntent()).toMatchObject({ state: 'indeterminate', txHash: OLD });
+      const { client } = cancelChain(intent.nonce, { cancelBlock: 100n, old });
+      expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT, client })).toEqual({ ok: true, state: 'failed' });
+      expect(rawIntent()).not.toHaveProperty('txHash');
+      expect(await getStoreUsdcIntent(SALT)).toMatchObject({ state: 'failed_prebroadcast', failureReason: 'authorization_canceled' });
+      expect(pendingHas()).toBe(false);
+    },
+  );
+
+  it('保存済みの hash の receipt が読めない間は、取り消しの log があっても終端にしない (支払い済みかもしれない)', async () => {
+    const intent = await active(OLD);
+    const { client } = cancelChain(intent.nonce, { cancelBlock: 100n, old: 'unreadable' });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT, client })).toEqual({ ok: true, state: 'pending' });
+    expect(rawIntent()).toMatchObject({ state: 'indeterminate', txHash: OLD });
+    expect(pendingHas()).toBe(true);
+    expect(releaseActiveStoreRail).not.toHaveBeenCalled();
+  });
+
+  it('まだ finalized でない取り消し: 終端にせず cursor をそのページに留め、finalized になった回に終端にする', async () => {
+    const intent = await active();
+    const { client, getLogs, state } = cancelChain(intent.nonce, { latest: 5_000n, cancelBlock: 2_100n });
+    state.finalized = 2_099n;
+    expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT, client })).toEqual({ ok: true, state: 'pending' });
+    // 留めなければ、3 ページ目まで読んで head に届き、cursor は anchor (90) に戻る。
+    expect(rawIntent()).toMatchObject({ state: 'indeterminate', reconcileFromBlock: '2090' });
+    expect(cancelLogCalls(getLogs)).toEqual([[90n, 2_089n], [2_090n, 4_089n]]);
+    expect(pendingHas()).toBe(true);
+    expect(releaseActiveStoreRail).not.toHaveBeenCalled();
+    state.finalized = 2_100n;
+    getLogs.mockClear();
+    expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT + 30_000, client })).toEqual({ ok: true, state: 'failed' });
+    expect(cancelLogCalls(getLogs)).toEqual([[2_090n, 4_089n]]);
+    expect(await getStoreUsdcIntent(SALT)).toMatchObject({ state: 'failed_prebroadcast', failureReason: 'authorization_canceled' });
+    expect(pendingHas()).toBe(false);
+  });
+
+  it('取り消しの無い購入は今までどおり (証明できない = pending のまま・cursor は走査の先)', async () => {
+    const intent = await active();
+    const { client, getLogs } = cancelChain(intent.nonce, { latest: 5_000n });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT, client })).toEqual({ ok: true, state: 'pending' });
+    expect(cancelLogCalls(getLogs)).toEqual([[90n, 2_089n], [2_090n, 4_089n], [4_090n, 5_000n]]);
+    expect(rawIntent()).toMatchObject({ state: 'indeterminate', reconcileFromBlock: '90' });
+    expect(pendingHas()).toBe(true);
+  });
+
+  // 支払い済みの購入を未払いにしない: 使用の log を見たら取り消しを探さない (RPC が矛盾する取り消しの log を返しても使わない)。
+  it('支払い済みの購入は settled になる。使用の log のあるページでは取り消しを探さない', async () => {
+    const intent = await active();
+    const { client, getLogs } = cancelChain(intent.nonce, { usedBlock: 100n, cancelBlock: 100n });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT, client })).toEqual({ ok: true, state: 'settled' });
+    await expectSettled();
+    expect(cancelLogCalls(getLogs)).toEqual([]);
+    expect(logger.warn).not.toHaveBeenCalledWith('creator_store.usdc_purchase_authorization_canceled', expect.anything());
+  });
+
+  it('支払いが 2 ページ目にある購入: 1 ページ目で取り消しを探して無ければ、2 ページ目の支払いを採る', async () => {
+    const intent = await active();
+    const { client, getLogs } = cancelChain(intent.nonce, { latest: 5_000n, usedBlock: 2_100n });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT, client })).toEqual({ ok: true, state: 'settled' });
+    await expectSettled();
+    expect(cancelLogCalls(getLogs)).toEqual([[90n, 2_089n]]);
+  });
+});
+

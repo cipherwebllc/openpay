@@ -8,7 +8,7 @@ import fixture from '../../fixtures/x402/storeUsdcIntent.json';
 const h = vi.hoisted(() => ({
   reads: new Map<string, (string | null)[]>(),
   kvGet: vi.fn(), kvEval: vi.fn(), warn: vi.fn(),
-  verify: vi.fn(), used: vi.fn(), expired: vi.fn(), anchor: vi.fn(), transactions: vi.fn(),
+  verify: vi.fn(), used: vi.fn(), expired: vi.fn(), anchor: vi.fn(), transactions: vi.fn(), cancel: vi.fn(),
   associate: vi.fn(), select: vi.fn(), release: vi.fn(),
   bounded: vi.fn(), BOUNDED: { bounded: true },
 }));
@@ -21,6 +21,7 @@ vi.mock('@/lib/x402/storeUsdcOnchain', () => ({
   verifyStoreUsdcOnchain: h.verify, readStoreUsdcAuthorizationState: h.used,
   storeUsdcAuthorizationExpiredUnused: h.expired, readStoreUsdcAnchorBlock: h.anchor,
   findStoreUsdcAuthorizationTransactions: h.transactions, storeUsdcBoundedClient: h.bounded,
+  findStoreUsdcAuthorizationCancel: h.cancel,
 }));
 
 import {
@@ -69,6 +70,7 @@ beforeEach(() => {
   h.expired.mockReset().mockResolvedValue(false);
   h.anchor.mockReset().mockResolvedValue(114n);
   h.transactions.mockReset().mockResolvedValue([]);
+  h.cancel.mockReset().mockResolvedValue({ evidence: null, unfinalized: false });
   h.associate.mockReset().mockResolvedValue({ ok: true, parentIntentId: quoted.parentIntentId });
   h.select.mockReset().mockResolvedValue({ ok: true, kind: 'claimed' });
   h.release.mockReset().mockResolvedValue(true);
@@ -804,3 +806,153 @@ describe('PR-20 G12・G14・G17: reconciler entry conditions', () => {
     expect(h.kvEval).toHaveBeenCalledTimes(2);
   });
 });
+
+// 監査 R2-H-02: 取り消した署名 (cancelAuthorization) は authorizationState が使用済みになるが、AuthorizationUsed は出ない。
+// 照合が取り消しを見ていなかったので、その購入の記録は「確認中」のまま残り、cron の先頭を占めた。
+// finalized・canonical な取り消しの証拠があるときだけ終端 (failed_prebroadcast / authorization_canceled) にする。
+describe('Store USDC reconciler: 取り消し (cancelAuthorization) の終端 (監査 R2-H-02)', () => {
+  const CANCEL = { blockNumber: '95', blockHash: `0x${'77'.repeat(32)}` as Hex, transactionHash: `0x${'78'.repeat(32)}` as Hex };
+  const MID = `0x${'79'.repeat(32)}` as Hex;
+  const NONE = { evidence: null, unfinalized: false };
+  const lastWritten = () => JSON.parse(h.kvEval.mock.calls.at(-1)![2][4]) as Record<string, unknown>;
+  beforeEach(() => { h.anchor.mockResolvedValue(50_090n); });
+
+  it('証拠があれば終端にして、cron の列から外し、rail を解き、warn に残す (以後のページは読まない)', async () => {
+    h.cancel.mockResolvedValue({ evidence: CANCEL, unfinalized: false });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'failed' });
+    expect(h.transactions).toHaveBeenCalledTimes(1);
+    expect(h.cancel).toHaveBeenCalledTimes(1);
+    // 探すのは、使用の log が無かったページと同じ範囲。保存済みの hash が無い購入では txHash を渡さない。
+    expect(h.cancel).toHaveBeenCalledWith({ payer: active.claim.payer, nonce: active.nonce, fromBlock: 90n, toBlock: 2_089n });
+    expect(h.kvEval).toHaveBeenCalledTimes(1);
+    const args = h.kvEval.mock.calls[0]![2] as string[];
+    expect(args[3]).toBe(JSON.stringify(active));
+    expect(lastWritten()).toMatchObject({ state: 'failed_prebroadcast', failureReason: 'authorization_canceled', failedAt: NOW });
+    expect(args[5]).toBe('1');
+    expect(parseStoreUsdcIntent(args[4])).toMatchObject({ state: 'failed_prebroadcast', failureReason: 'authorization_canceled' });
+    expect(h.release).toHaveBeenCalledTimes(1);
+    expect(h.release).toHaveBeenCalledWith(expect.objectContaining({ rail: 'usdc', intentSalt: SALT, authorizationHash: active.authorizationHash }));
+    expect(h.warn).toHaveBeenCalledWith('creator_store.usdc_purchase_authorization_canceled', {
+      intentSalt: SALT, cancelTransaction: CANCEL.transactionHash, cancelBlock: '95',
+    });
+  });
+
+  // 保存 schema は failed の txHash を期限切れ未使用の証明のときだけ許す。残すと record が読めなくなる (parse が null)。
+  it('保存済みの hash がある購入は、hash を探索に渡し、終端の record からは外す', async () => {
+    const withHash = { ...active, txHash: TX };
+    reads(key, withHash);
+    h.verify.mockResolvedValue({ ok: false, reason: 'receipt_reverted' });
+    h.cancel.mockResolvedValue({ evidence: CANCEL, unfinalized: false });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'failed' });
+    expect(h.cancel).toHaveBeenCalledWith({ payer: active.claim.payer, nonce: active.nonce, fromBlock: 90n, toBlock: 2_089n, txHash: TX });
+    expect(lastWritten()).not.toHaveProperty('txHash');
+    expect(parseStoreUsdcIntent(h.kvEval.mock.calls.at(-1)![2][4])).toMatchObject({ state: 'failed_prebroadcast' });
+    // hash を残した record は読めない (この外し方が要る理由)。
+    expect(parseStoreUsdcIntent(JSON.stringify({ ...lastWritten(), txHash: TX }))).toBeNull();
+  });
+
+  it('署名だけの購入 (signed) は、indeterminate にしてから同じ道で終端にする', async () => {
+    reads(key, signed);
+    h.cancel.mockResolvedValue({ evidence: CANCEL, unfinalized: false });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'failed' });
+    expect(h.kvEval).toHaveBeenCalledTimes(2);
+    const [first, second] = h.kvEval.mock.calls as unknown as [unknown[], unknown[]];
+    expect(JSON.parse((first[2] as string[])[4]!)).toMatchObject({ state: 'indeterminate' });
+    // 終端の CAS は、直前に保存した indeterminate の record と比べる (古い signed の raw で比べない)。
+    expect((second[2] as string[])[3]).toBe((first[2] as string[])[4]);
+    expect(JSON.parse((second[2] as string[])[4]!)).toMatchObject({ state: 'failed_prebroadcast', failureReason: 'authorization_canceled' });
+  });
+
+  it('log はあるがまだ finalized でないページでは、終端にせず cursor をそのページに留める', async () => {
+    h.cancel.mockImplementation(async ({ fromBlock }: { fromBlock: bigint }) => fromBlock === 2_090n ? { evidence: null, unfinalized: true } : NONE);
+    expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'pending' });
+    expect(h.transactions).toHaveBeenCalledTimes(2);
+    expect(h.cancel).toHaveBeenCalledTimes(2);
+    expect(lastWritten()).toMatchObject({ state: 'settling', reconcileFromBlock: '2090', nextReconcileAt: NOW + 30_000 });
+    expect(h.release).not.toHaveBeenCalled();
+  });
+
+  it('証明できないページは今までどおり先へ進む (20 ページを走査し、cursor は走査の先)', async () => {
+    expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'pending' });
+    expect(h.transactions).toHaveBeenCalledTimes(20);
+    expect(h.cancel).toHaveBeenCalledTimes(20);
+    expect(h.cancel.mock.calls.map(([input]) => (input as { fromBlock: bigint }).fromBlock)).toEqual(
+      h.transactions.mock.calls.map(([input]) => (input as { fromBlock: bigint }).fromBlock),
+    );
+    expect(lastWritten()).toMatchObject({ state: 'settling', reconcileFromBlock: '40090' });
+    expect(h.release).not.toHaveBeenCalled();
+  });
+
+  // 取り消しと使用は同じ nonce で両立しない。使用の log を見ている購入では探さない (支払いの照合の道のまま)。
+  it('この回に使用の log を見たら、そのページからは探さない', async () => {
+    h.transactions.mockImplementation(async ({ fromBlock }: { fromBlock: bigint }) => fromBlock === 2_090n ? [TX] : []);
+    h.verify.mockResolvedValue({ ok: false, reason: 'transfer_missing' });
+    h.cancel.mockResolvedValue({ evidence: CANCEL, unfinalized: false });
+    // 1 ページ目 (使用の log なし) では探す。ここで証拠が出れば終端になるので、このテストでは 1 ページ目だけ証拠なしにする。
+    h.cancel.mockResolvedValueOnce(NONE);
+    expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'pending' });
+    expect(h.transactions).toHaveBeenCalledTimes(20);
+    expect(h.cancel).toHaveBeenCalledTimes(1);
+    expect(h.cancel).toHaveBeenCalledWith(expect.objectContaining({ fromBlock: 90n }));
+    expect(h.release).not.toHaveBeenCalled();
+  });
+
+  it('前の回から持ち越した保留候補 (使用の log で見つけた tx) がある購入では探さない', async () => {
+    reads(key, { ...active, reconcileDeferred: [MID] });
+    h.verify.mockResolvedValue({ ok: true, state: 'pending', reason: 'finality' });
+    h.cancel.mockResolvedValue({ evidence: CANCEL, unfinalized: false });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'pending' });
+    expect(h.cancel).not.toHaveBeenCalled();
+    expect(lastWritten()).toMatchObject({ state: 'settling', reconcileDeferred: [MID] });
+    expect(h.release).not.toHaveBeenCalled();
+  });
+
+  // cron (deadline 付き): 探す時間が無いページは探さずに進む (cursor の進み方は、この探索の前と同じ)。
+  it('時間予算が足りないページは探さず、cursor は今までどおり次のページへ進む', async () => {
+    let clock = NOW;
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    h.transactions.mockImplementation(async () => { clock += 22_000; return []; });
+    h.cancel.mockResolvedValue({ evidence: CANCEL, unfinalized: false });
+    try {
+      expect(await reconcileStoreUsdcIntent(SALT, { now: NOW, deadline: NOW + 25_000 })).toEqual({ ok: true, state: 'pending' });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(h.transactions).toHaveBeenCalledTimes(1);
+    expect(h.cancel).not.toHaveBeenCalled();
+    expect(lastWritten()).toMatchObject({ state: 'settling', reconcileFromBlock: '2090' });
+  });
+
+  it('cron (deadline 付き) の探索は、その時点の残り時間で絞った client を使う', async () => {
+    h.cancel.mockResolvedValue({ evidence: CANCEL, unfinalized: false });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: NOW, deadline: Date.now() + 25_000 })).toEqual({ ok: true, state: 'failed' });
+    expect(h.cancel).toHaveBeenCalledWith(expect.objectContaining({ client: h.BOUNDED, fromBlock: 90n }));
+  });
+
+  it.each([[-1, { ok: true, state: 'pending' }], [-4, { ok: false, reason: 'storage' }]] as const)(
+    '終端の CAS が通らなければ (%s) 終端にせず、rail も解かない',
+    async (code, expected) => {
+      h.cancel.mockResolvedValue({ evidence: CANCEL, unfinalized: false });
+      h.kvEval.mockResolvedValue({ ok: true, value: code });
+      expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual(expected);
+      expect(h.release).not.toHaveBeenCalled();
+      expect(h.warn).not.toHaveBeenCalledWith('creator_store.usdc_purchase_authorization_canceled', expect.anything());
+    },
+  );
+
+  it('warn の記録に失敗しても、保存済みの終端の結果を返す', async () => {
+    h.cancel.mockResolvedValue({ evidence: CANCEL, unfinalized: false });
+    h.warn.mockImplementation(() => { throw new Error('logger down'); });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'failed' });
+    expect(h.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('authorizationState が未使用・読めない購入では探さない (取り消しは使用済みの印を立てる)', async () => {
+    for (const used of [false, 'unavailable'] as const) {
+      h.used.mockResolvedValue(used);
+      expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'pending' });
+    }
+    expect(h.cancel).not.toHaveBeenCalled();
+  });
+});
+
