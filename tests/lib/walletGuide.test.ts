@@ -178,7 +178,7 @@ describe('walletGuide content', () => {
     const enCard = walletGuideContentFor('en').wallets.find((w) => w.id === 'saify')!;
     expect(enCard.body).toContain('browser inside the Saify app');
     expect(enCard.body).toContain('we have confirmed that it works for JPYC payments with no gas fee on Polygon');
-    expect(enCard.body).toContain('from JPYC EX or another wallet');
+    expect(enCard.body).toContain('You cannot issue or redeem JPYC inside the app, so send JPYC to it from JPYC EX or another wallet.');
     for (const card of [jaCard, enCard]) {
       expect(card.howTo).toBeUndefined();
       // 試していない通常支払い・USDC について書かない (USDC は上の検査でも止まる)。

@@ -3633,14 +3633,14 @@ route は `POST /api/relay/jpyc/move` (Polygon と Amoy だけ)。画面は /cre
 2. user が Vercel の Production に `NEXT_PUBLIC_ENABLE_SALES_MOVE=1` を入れる (**再デプロイはしない**。NEXT_PUBLIC は build 時に
    埋め込まれるので、入れただけでは今の本番は変わらない)。
 3. 開示 (規約 第 5 条 (12)・特商法・免責・プライバシー・LP と料金ページの 5 つの場合のカード・料金ページの行・/transparency・
-   public/llms.txt・README) の PR を merge する。merge で始まるデプロイが flag ON で build されるので、
+   public/llms.txt・README・/guide/wallet の案内) の PR を merge する。merge で始まるデプロイが flag ON で build されるので、
    開示と機能が 1 回のデプロイで同時に出る。`e2e/prodFlags.env` にも flag の行を足す (別 PR でよい)。
 4. 本番の確認 (少額・自社のウォレット):
    - /create →「受け取った通貨を換金」を開くと「売上をほかのウォレットへ移す」が出る。確認の段の「届く額」「利用料 2 JPYC」「ウォレット
      から出る合計」が合っている。
    - 署名 → 成立 → Polygonscan で、送り先に移す額ちょうど・受取口に 2 JPYC・送り元のウォレットから合計が出たこと、送り先への
      Transfer の from が forwarder であることを確かめる。支払い控えに「届く額」と「利用料」が別の行で残り、お店の履歴には入らない。
-   - 料金ページ・LP (5 枚のカード)・規約・特商法・免責・プライバシー・/transparency の表示を確かめる。
+   - /guide/wallet#store-wallet に案内とリンクが出る。料金ページ・LP (5 枚のカード)・規約・特商法・免責・プライバシー・/transparency の表示を確かめる。
 5. 点灯の直後に user が UPBOND Wallet から少額を自分の別のウォレットへ移す (署名が通ること・4. と同じ 3 点を Polygonscan で確かめる)。
    通らなければ 18.3 で flag を外す (/create のフォームと /guide/wallet の案内が消える・開示は残してよい)。
 6. お知らせ (lib/news.ts + lib/newsIndex.ts・3 文以内) は点灯の後に別 PR (文言は user 承認)。
