@@ -70,7 +70,14 @@ export function checkResourceUrlForm(url: string): ResourceUrlFormCheck {
     u.username = '';
     u.password = '';
     if (u.search === '') u.search = '';
-    u.hostname = u.hostname.replace(/\.+$/, '');
+    // 末尾のドットは 1 つだけ落とす。2 つ以上のホスト名 (`0xc0000201..`) は、落とすと数字の並びが IPv4 として読まれて
+    // 別のホストになるので、通る書き方を返さない。落とした結果がそのままホスト名にならないときも返さない。
+    if (u.hostname.endsWith('.')) {
+      const stripped = u.hostname.slice(0, -1);
+      if (stripped === '' || stripped.endsWith('.')) return { ok: false };
+      u.hostname = stripped;
+      if (u.hostname !== stripped) return { ok: false };
+    }
     // 16 進 2 桁を伴わない `%` のある path は、どの書き方が同じ請求先かを決められないので、通る書き方を返さない
     // (% 表記をそろえると `/%%36%31` → `/%61` のように別の請求先になる)。
     if (BARE_PERCENT.test(u.pathname)) return { ok: false };

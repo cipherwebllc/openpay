@@ -92,12 +92,33 @@ describe('checkResourceUrlForm', () => {
   });
 
   it('返す書き方は、もう一度そろえても変わらない (% 表記から新しい % 表記が生まれない)', () => {
-    for (const url of ['https://a.com/%25%36%31', 'https://a.com/%2f%61%2F', 'https://a.com/%e3%81%82%2d%7e']) {
-      const first = checkResourceUrlForm(url);
-      const canonical = first.ok ? url : first.canonical!;
+    for (const [url, canonical] of [
+      ['https://a.com/%25%36%31', 'https://a.com/%2561'],
+      ['https://a.com/%2f%61%2F', 'https://a.com/%2Fa%2F'],
+      ['https://a.com/%e3%81%82%2d%7e', 'https://a.com/%E3%81%82-~'],
+    ]) {
+      expect(checkResourceUrlForm(url)).toEqual({ ok: false, canonical });
       expect(checkResourceUrlForm(canonical)).toEqual({ ok: true });
     }
-    expect(checkResourceUrlForm('https://a.com/%25%36%31')).toEqual({ ok: false, canonical: 'https://a.com/%2561' });
+  });
+
+  // 末尾のドットが 2 つ以上のホスト名は、落とすと別のホストになりうる (`0xc0000201..` → 192.0.2.1) ので、通る書き方を返さない。
+  it.each([
+    'https://0xc0000201../p',
+    'https://a.com../p',
+    'https://3221225985../p',
+  ])('末尾のドットが 2 つ以上のホスト名は、通る書き方なしで断る: %s', (url) => {
+    expect(checkResourceUrlForm(url)).toEqual({ ok: false });
+  });
+
+  it('通る書き方のホスト名は、元のホスト名から末尾のドット 1 つを除いたものと同じ', () => {
+    for (const url of ['https://a.com./p', 'https://xn--wgv71a119e.jp./p', 'https://sub.a.com.:8443/p?x=1']) {
+      const r = checkResourceUrlForm(url);
+      expect(r.ok).toBe(false);
+      const canonical = (r as { canonical?: string }).canonical!;
+      expect(new URL(canonical).hostname).toBe(new URL(url).hostname.slice(0, -1));
+      expect(new URL(canonical).port).toBe(new URL(url).port);
+    }
   });
 
   it('通る書き方が上限 (2,048 文字) より長くなるときは返さない (入れ直しても invalid_url になる)', () => {
