@@ -340,7 +340,7 @@ async function recoverMatchedPayment(input: {
         verified = await verifyRes.json() as VerifyBody;
       } catch (error) {
         // verify は broadcast しないので、ここで投げたら未送信が確定している。上で取った再試行の印を
-        // 残すと、この注文は印が切れるまで払い直せない。その波及を断つため印を戻し、例外は今までどおり上へ投げる
+        // 残すと、同じ署名では署名の期限まで払い直せない。その波及を断つため印を戻し、例外は今までどおり上へ投げる
         // (応答は変えない・2026-12 の監査 R2-M-08)。印を戻す処理は投げない (失敗は warn・lib/order/agentOrderReservation.ts)。
         await releaseAgentOrderAttempt(reservation, owner);
         throw error;
