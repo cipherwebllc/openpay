@@ -16,8 +16,15 @@
 // (ガス 1 回)、同じ本文の送り直しで毎回この探索を起こせる = IP の数だけ RPC を使わせられる。鍵を分ける理由:
 // 署名なしの照会は公開の from/nonce だけで予算と重複の鍵を取れるので、鍵を共有すると、それを先に取られたときに
 // 署名つきの正規の復旧 (これまで予算の外だった) まで止まる。分けておけば、署名つきの予算を使い切るには
-// オンチェーンで使用済みにした自分の署名が要り、署名なしの照会からは止められない。チェーンごとの探索の開始の
-// 上限は、署名なし 5 回 + 署名つき 5 回 (1 分の窓ごと) になる。
+// オンチェーンで使用済みにした自分の署名が要り、署名なしの照会からは止められない。
+//
+// 署名つきの照会のうち、中継がその署名を送った記録 (冪等の記録の tx hash・30 分) が残っているものは、さらに別の
+// 予算と重複の鍵 (scope 'relayed') を使う。ここまで来る正規の照会は「記録の hash と実際に使った tx が違う」
+// (置き換え・先回りの後の復旧) で、'signed' の予算は使用済みにした署名 (ガス 1 回・ずっと使える) で使い切れる。
+// 分けておけば、その使い切りが置き換えの後の復旧へ波及しない。'relayed' の予算を使い切るには、中継の送信を
+// 通した自分の署名を、中継の tx より先に自分で使うこと (30 分ごとにやり直し) が要る。
+//
+// チェーンごとの探索の開始の上限は、3 つの scope それぞれ 5 回 = 合わせて 15 回 (1 分の窓ごと) になる。
 
 import { randomUUID } from 'node:crypto';
 import type { Address, Hex } from 'viem';
@@ -44,9 +51,12 @@ export const NONCE_LOOKUP_NARROW_SEARCH_DEDUP_SEC = 30;
 export const NONCE_LOOKUP_NARROW_SEARCH_CLAIM_TIMEOUT_MS = 1_200;
 const BUDGET_WINDOW_SEC = 60;
 
-/** 'unsigned' = 署名なしの照会 (既定・鍵の形は今までと同じ)。'signed' = 署名を確かめた後の照会 (鍵を分ける・冒頭)。 */
-export type NarrowSearchScope = 'unsigned' | 'signed';
-const scopePrefix = (scope: NarrowSearchScope) => (scope === 'signed' ? 'signed:' : '');
+/**
+ * 'unsigned' = 署名なしの照会 (既定・鍵の形は今までと同じ)。'signed' = 署名を確かめた後の照会。'relayed' = 署名を
+ * 確かめた後の照会のうち、中継がその署名を送った記録が残っているもの。scope ごとに予算と重複の鍵を分ける (冒頭)。
+ */
+export type NarrowSearchScope = 'unsigned' | 'signed' | 'relayed';
+const scopePrefix = (scope: NarrowSearchScope) => (scope === 'unsigned' ? '' : `${scope}:`);
 
 export const narrowSearchBudgetKey = (
   chainId: number,

@@ -112,6 +112,19 @@ describe('claimNonceLookupNarrowSearch', () => {
     );
   });
 
+  it("中継の記録がある照会 (scope 'relayed') も、予算と重複の鍵が別", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-05T00:00:59Z'));
+    expect(await claimNonceLookupNarrowSearch(137, FROM, NONCE, 'relayed')).toBe(true);
+    const minute = Math.floor(Date.parse('2026-12-05T00:00:59Z') / 60_000);
+    const once = `relay:status:narrow:relayed:once:137:${FROM.toLowerCase()}:${NONCE.toLowerCase()}`;
+    const budget = `relay:status:narrow:relayed:budget:137:${minute}`;
+    expect(narrowSearchOnceKey(137, FROM, NONCE, 'relayed')).toBe(once);
+    expect(narrowSearchBudgetKey(137, Date.now(), 'relayed')).toBe(budget);
+    expect(h.kvSet.mock.calls.map((c) => c[0])).toEqual([once]);
+    expect(h.kvIncr.mock.calls.map((c) => c[0])).toEqual([budget]);
+  });
+
   it('同じ nonce を直近に探していれば断り、共有の予算も重複の鍵の解放も触らない', async () => {
     h.kvSet.mockResolvedValueOnce({ ok: true, value: null });
     expect(await claimNonceLookupNarrowSearch(137, FROM, NONCE)).toBe(false);

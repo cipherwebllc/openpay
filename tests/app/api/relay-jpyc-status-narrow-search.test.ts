@@ -34,6 +34,12 @@ const kv = vi.hoisted(() => ({
   /** 次の SET を書かずに失敗させる (応答の喪失・保存の障害)。 */
   failNextSet: false,
 }));
+/** receipt が success でない tx (置き換えられた・落ちた tx)。 */
+const receiptState = vi.hoisted(() => ({ reverted: new Set<string>() }));
+/** 中継の冪等の記録 (既定は無い)。hash にすると「中継が送った tx の記録がある」照会になる。 */
+const idemState = vi.hoisted(() => ({
+  value: { state: 'missing' } as { state: 'missing' } | { state: 'hash'; txHash: string },
+}));
 
 const EVENTS = parseAbi([
   'event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)',
@@ -61,8 +67,8 @@ vi.mock('viem', async (importOriginal) => {
           ? [{ transactionHash: TX }]
           : [];
       },
-      getTransactionReceipt: async () => ({
-        status: 'success',
+      getTransactionReceipt: async ({ hash }: { hash: string }) => ({
+        status: receiptState.reverted.has(hash) ? 'reverted' : 'success',
         logs: [
           {
             address: chainState.token,
@@ -102,7 +108,7 @@ vi.mock('@/lib/relay/relayProvider', async (importOriginal) => ({
 vi.mock('@/lib/relay/relayGuards', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/relay/relayGuards')>()),
   checkIpRateLimit: async () => true,
-  readIdempotency: async () => ({ state: 'missing' }),
+  readIdempotency: async () => idemState.value,
 }));
 vi.mock('@/lib/relay/forwarderConfig', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/relay/forwarderConfig')>()),
@@ -204,6 +210,8 @@ beforeEach(() => {
   kv.configured = true;
   kv.store.clear();
   kv.failNextSet = false;
+  idemState.value = { state: 'missing' };
+  receiptState.reverted.clear();
 });
 
 afterEach(() => {
@@ -335,6 +343,36 @@ describe('relay status: 署名なしの照会の小分けの探索 (本物の he
     // 次の 1 分には予算が戻る
     vi.setSystemTime(new Date('2026-11-05T00:01:05Z'));
     expect(await (await POST(signedLookup())).json()).toEqual({ ok: true, state: 'settled', txHash: TX });
+  });
+
+  it("(d) 署名付き照会: 中継の記録 (hash) があるうちは、'signed' の予算を使い切られていても別の予算 ('relayed') で探す", async () => {
+    // 記録の hash は落ちた tx (receipt が意図と合わない) で、実際に使った tx はログから探す
+    idemState.value = { state: 'hash', txHash: `0x${'cd'.repeat(32)}` };
+    receiptState.reverted.add(`0x${'cd'.repeat(32)}`);
+    kv.store.set(narrowSearchBudgetKey(80002, Date.now(), 'signed'), {
+      value: String(NONCE_LOOKUP_NARROW_SEARCH_PER_MINUTE),
+      expiresAt: Date.now() + 120_000,
+    });
+    expect(await (await POST(signedLookup())).json()).toEqual({ ok: true, state: 'settled', txHash: TX });
+    expect(kv.store.get(narrowSearchBudgetKey(80002, Date.now(), 'relayed'))?.value).toBe('1');
+    expect(kv.store.has(narrowSearchOnceKey(80002, FROM, NONCE, 'relayed'))).toBe(true);
+    // 'signed' の予算と重複の鍵には触れていない
+    expect(kv.store.get(narrowSearchBudgetKey(80002, Date.now(), 'signed'))?.value).toBe(
+      String(NONCE_LOOKUP_NARROW_SEARCH_PER_MINUTE),
+    );
+    expect(kv.store.has(narrowSearchOnceKey(80002, FROM, NONCE, 'signed'))).toBe(false);
+  });
+
+  it("(d) 署名付き照会: 'relayed' の予算も 1 分に 5 回まで (使い切ったら探索を始めない)", async () => {
+    idemState.value = { state: 'hash', txHash: `0x${'cd'.repeat(32)}` };
+    receiptState.reverted.add(`0x${'cd'.repeat(32)}`);
+    kv.store.set(narrowSearchBudgetKey(80002, Date.now(), 'relayed'), {
+      value: String(NONCE_LOOKUP_NARROW_SEARCH_PER_MINUTE),
+      expiresAt: Date.now() + 120_000,
+    });
+    chainState.calls = { getLogs: 0, getBlock: 0 };
+    expect(await (await POST(signedLookup())).json()).toEqual({ ok: true, state: 'indeterminate' });
+    expect(chainState.calls).toEqual({ getLogs: 1, getBlock: 0 });
   });
 
   it('(d) 署名付き照会: KV が無いときは予算を見ずに探す (fail-open)', async () => {

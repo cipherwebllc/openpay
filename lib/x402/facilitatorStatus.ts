@@ -203,13 +203,16 @@ export async function resolveFacilitatorPaymentStatus(
     // (RPC の範囲制限)。
     // その小分けの探索 (1 回で最大 60 回の RPC) は、始める前に署名つきの照会の予算を通す (2026-12 の監査 R2-H-05・
     // relay status の署名つきの照会と同じ鍵 = lib/relay/statusLookupBudget.ts の 'signed')。自分の署名を
-    // cancelAuthorization で使用済みにすれば、同じ本文の送り直しで毎回この探索を起こせるため。断られたら finder は
-    // 元のエラーを投げ、下の catch で indeterminate に戻る (探索を足す前と同じ応答・KV の障害や遅れでは探す)。
+    // cancelAuthorization で使用済みにすれば、同じ本文の送り直しで毎回この探索を起こせるため。facilitator がこの署名を
+    // 送った記録 (idem の hash) が残っているあいだは、別の予算 ('relayed') を使う (置き換え・先回りの後の復旧を、
+    // 使用済みにした署名による 'signed' の予算の使い切りで止めない)。断られたら finder は元のエラーを投げ、下の catch で
+    // indeterminate に戻る (探索を足す前と同じ応答・KV の障害や遅れでは探す)。
     const txHash = await findAuthorizationUsedTransactionHash(chainId, token, params.from, nonce, {
       validAfter: params.validAfter,
       validBefore: params.validBefore,
       maxWindowSec: AUTHORIZATION_LOOKUP_WINDOW_SEC,
-      allowNarrowSearch: () => claimNonceLookupNarrowSearch(chainId, params.from, nonce, 'signed'),
+      allowNarrowSearch: () =>
+        claimNonceLookupNarrowSearch(chainId, params.from, nonce, idem.state === 'hash' ? 'relayed' : 'signed'),
     });
     if (
       !txHash ||

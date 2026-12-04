@@ -392,7 +392,7 @@ describe('resolveFacilitatorPaymentStatus', () => {
       maxWindowSec: 1230,
       allowNarrowSearch: expect.any(Function),
     });
-    // 小分けの探索の関門は、署名つきの照会の予算 ('signed') を (chain, payer, forwarder の nonce) で引く。
+    // 小分けの探索の関門は、署名つきの照会の予算 ('signed'・送った記録が無いとき) を (chain, payer, forwarder の nonce) で引く。
     // 引くのは finder が広い検索を拒まれたときだけ (ここでは呼ばれていない)。結果はそのまま返す。
     expect(claimNonceLookupNarrowSearch).not.toHaveBeenCalled();
     const [chainId, , from, nonce] = vi.mocked(findAuthorizationUsedTransactionHash).mock.calls[0];
@@ -425,6 +425,10 @@ describe('resolveFacilitatorPaymentStatus', () => {
       txHash: LOG_HASH,
     });
     expect(findAuthorizationUsedTransactionHash).toHaveBeenCalledOnce();
+    // 送った記録 (hash) があるうちは、関門を別の予算 ('relayed') で引く
+    const [chainId, , from, nonce, window] = vi.mocked(findAuthorizationUsedTransactionHash).mock.calls[0];
+    await window?.allowNarrowSearch?.();
+    expect(claimNonceLookupNarrowSearch).toHaveBeenCalledExactlyOnceWith(chainId, from, nonce, 'relayed');
   });
 
   it('KV hash 無し + authorization unused は unused', async () => {

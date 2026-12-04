@@ -59,6 +59,8 @@ type ParsedIntent = {
   // validBefore を送ったときだけ持つ (validAfter は知らないので、validBefore − 照会の窓で下限を作る)。
   // allowNarrowSearch: 小分けの探索を始める前の関門 (署名なしの照会だけ・チェーン単位の予算)。
   validity?: { validAfter: bigint; validBefore: bigint; allowNarrowSearch?: () => Promise<boolean> };
+  // 署名つきの照会 (POST が署名を確かめる形)。小分けの探索の関門を、署名つきの予算で引く (下の POST)。
+  signed?: true;
   // nonce lookup が任意で送る署名の期限。unused のとき「期限切れ未使用の証明」(expiry) をチェーンで取るためだけに使う。
   expiryValidBefore?: bigint;
   verifySignature: () => Promise<Address>;
@@ -195,12 +197,32 @@ export async function POST(req: Request): Promise<NextResponse> {
     // こちらも receipt を照合してから返す。used/cancelled フラグだけでは決済成功としない。
     // 有効期限が分かれば、RPC の範囲制限で 1 回の検索が拒まれても署名が使われうる時刻に絞って探せる
     // (有効窓の上限は中継が受け付ける 20 分 + 時計のずれの余裕)。
+    // 署名つきの照会の小分けの探索 (1 回で最大 60 回の RPC) も、始める前に関門を通す (2026-12 の監査 R2-H-05)。
+    // 自分の署名を cancelAuthorization で使用済みにすれば、同じ本文の送り直しで毎回この探索を起こせる (中継の記録も
+    // 7 日の控えも無いので、ここまで進む)。予算と重複の鍵は署名なしの照会と分ける ('signed'・理由は
+    // lib/relay/statusLookupBudget.ts の冒頭)。中継がこの署名を送った記録 (idem の hash) が残っているあいだは、
+    // さらに別の予算 ('relayed') を使う: 置き換え・先回りの後の復旧を、使用済みにした署名による 'signed' の予算の
+    // 使い切りで止めない。断られたら finder は元のエラーを投げ、下の catch で indeterminate に戻る (RPC が範囲を
+    // 拒んだときに探索を足す前と同じ応答)。署名は上で確かめてある。
+    const allowSignedNarrowSearch = parsed.signed && {
+      allowNarrowSearch: () =>
+        claimNonceLookupNarrowSearch(
+          parsed.chainId,
+          parsed.from,
+          parsed.nonce,
+          idem.state === 'hash' ? 'relayed' : 'signed',
+        ),
+    };
     const txHash = await findAuthorizationUsedTransactionHash(
       parsed.chainId,
       token,
       parsed.from,
       parsed.nonce,
-      parsed.validity && { ...parsed.validity, maxWindowSec: AUTHORIZATION_LOOKUP_WINDOW_SEC },
+      parsed.validity && {
+        ...parsed.validity,
+        maxWindowSec: AUTHORIZATION_LOOKUP_WINDOW_SEC,
+        ...allowSignedNarrowSearch,
+      },
     );
     if (!txHash || !(await receiptMatchesIntent(parsed, token, txHash))) {
       return json({ ok: true, state: 'indeterminate' });
@@ -304,14 +326,6 @@ async function readBody(req: Request): Promise<Record<string, unknown> | null> {
   }
 }
 
-// 署名つきの照会の小分けの探索 (1 回で最大 60 回の RPC) も、始める前に予算を通す (2026-12 の監査 R2-H-05)。
-// 自分の署名を cancelAuthorization で使用済みにすれば、同じ本文の送り直しで毎回この探索を起こせる (中継の記録も
-// 7 日の控えも無いので、下の探索まで進む)。予算と重複の鍵は署名なしの照会と分ける ('signed'・理由は
-// lib/relay/statusLookupBudget.ts の冒頭)。断られたら finder は元のエラーを投げ、catch で indeterminate に戻る
-// (RPC が範囲を拒んだときに探索を足す前と同じ応答)。POST は署名を確かめてからこの関数を呼ぶ。
-const signedNarrowSearch = (chainId: number, from: Address, nonce: Hex) => () =>
-  claimNonceLookupNarrowSearch(chainId, from, nonce, 'signed');
-
 function parseIntent(raw: Record<string, unknown>): ParsedIntent | null {
   if (raw.lookup === 'nonce') {
     if (
@@ -409,18 +423,14 @@ function parseIntent(raw: Record<string, unknown>): ParsedIntent | null {
       validBefore: BigInt(raw.validBefore),
       intentSalt: raw.intentSalt as Hex,
     };
-    const nonce = buildForwarderNonce(params, chainId, forwarder);
     return {
       chainId,
       from,
-      nonce,
+      nonce: buildForwarderNonce(params, chainId, forwarder),
       forwarder,
       settlement: params,
-      validity: {
-        validAfter: params.validAfter,
-        validBefore: params.validBefore,
-        allowNarrowSearch: signedNarrowSearch(chainId, from, nonce),
-      },
+      validity: { validAfter: params.validAfter, validBefore: params.validBefore },
+      signed: true,
       verifySignature: () =>
         recoverReceiveWithAuthorizationSigner(
           params,
@@ -453,11 +463,8 @@ function parseIntent(raw: Record<string, unknown>): ParsedIntent | null {
     from,
     nonce: auth.nonce,
     transfer: auth,
-    validity: {
-      validAfter: auth.validAfter,
-      validBefore: auth.validBefore,
-      allowNarrowSearch: signedNarrowSearch(chainId, from, auth.nonce),
-    },
+    validity: { validAfter: auth.validAfter, validBefore: auth.validBefore },
+    signed: true,
     verifySignature: () =>
       recoverTransferAuthorizationSigner(auth, chainId, token, signature),
   };
