@@ -2325,6 +2325,139 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
       'ネットスターズ公式サイトのお知らせで再確認: 2026-11-02〜11-30 の 8 件の見出しに、Stablecoin Pay の稼働日・手数料・対応チェーンの変更を伝えるものはない。本文も読んだ直近の 2 件 (11/26 発表のユーシーカードとの JPQR Global の取次業務契約・11/30 発表の子会社 SPE による Lumi Master の LINE ミニアプリ向けの展開) はステーブルコインの話ではなく、11/27 の Midnight Foundation・WEA JAPAN との MOU はこの一覧に載っていない。',
     sourceUrl: 'https://www.netstars.co.jp/',
   },
+  {
+    // 週次更新 第 19 回 (2026-12-05)。Kaia (PR TIMES 000000031.000154579) とマイナウォレット (000000016.000125732) の
+    // 同時の発表 (12/02 11:00)。覚書の締結は 11/20。JPYC の名前は Kaia 側の背景 (「Kaia のメインネットでは 2026 年 5 月より
+    // JPYC が発行されている」) にだけあり、覚書の対象の銘柄ではない → assets は書かない。決済スコープには入れない (自治体の
+    // 給付金・地域通貨の検討で、加盟店決済の提供や実証の具体策ではない。10/21 の SBI VC トレード × Shinhan Card と同じ扱い)。
+    date: '2026-12-02',
+    collectedAt: '2026-12-05',
+    scopes: ['jpyc-services'],
+    slug: 'kaia',
+    changeType: 'updated',
+    changeCategory: 'partnership',
+    chains: ['kaia'],
+    summary:
+      'Kaia DLT Foundation announced an MOU with Mina Wallet, signed on 2026-11-20, to study how municipalities in Japan could use stablecoins for benefit payments and local currencies by combining Mina Wallet, a wallet verified with the My Number Card, with the Kaia blockchain; the two will also look at whether services on Kaia can be built into the Mina Wallet app. The target municipalities, the linked services, the stablecoins to be used and the timing have not been announced.',
+    summaryJa:
+      'Kaia DLT Foundation がマイナウォレットとの覚書 (2026-11-20 締結) を発表。マイナンバーカードで本人確認するマイナウォレットと Kaia の基盤を組み合わせ、国内の自治体の給付金の支給や地域通貨の発行・利用にステーブルコインを使う方法を検討し、Kaia 上のサービスをマイナウォレットのアプリに組み込めるかも検討する。対象の自治体・連携するサービス・使う銘柄・時期は公表されていない。',
+    sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000031.000154579.html',
+  },
+  {
+    // 週次更新 第 19 回。JPYC の PR TIMES (12/04 12:30) と JPYC EX のお知らせ (announce-0055) は同じ文。発行上限の
+    // 「1 回あたり 100 万円」は 2026-05-15 の行で記録済み → 今回の差分は償還だけ。
+    date: '2026-12-04',
+    collectedAt: '2026-12-05',
+    scopes: ['jpyc-services'],
+    slug: 'jpyc-ex',
+    changeType: 'updated',
+    changeCategory: 'update',
+    assets: ['JPYC'],
+    diffs: [
+      {
+        field: 'limit',
+        previousValue: '1,000,000 JPY per day (redemption)',
+        currentValue: '1,000,000 JPY per transaction (redemption)',
+      },
+    ],
+    summary:
+      'JPYC EX changed the redemption cap from 1M JPY per day to 1M JPY per transaction, so issuance (capped per transaction since 2026-05-15) and redemption are now both capped at 1M JPY per transaction. Redemption requests made in quick succession are not accepted.',
+    summaryJa:
+      'JPYC EX の償還上限を「1日あたり100万円」から「1回あたり100万円」へ変更し、発行 (2026-05-15 から 1 回あたり) と償還がともに 1 回あたり 100 万円になった。短時間に連続した償還申請は認められない。',
+    sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000336.000054018.html',
+  },
+  {
+    // 週次更新 第 19 回。JPYC EX のお知らせ (announce-0056) と JPYC 公式 X (12/05 01:31 JST)。お知らせの題は【JPYC】。
+    // 同じ日の jpyc-ex の updated (償還上限) と鍵 (slug+date+changeType) がぶつかるので、slug は jpyc に置く (影響は JPYC の
+    // 発行・償還の処理とウォレットアドレスの登録)。お知らせの「記事の作成日 2026/12/04 16:20」は UTC の表示 (= 12/05 01:20 JST。
+    // announce-0055 の作成日 03:43 が PR TIMES の 12:30 JST の直後になるのと同じ)。12/05 02:06 JST に読み直した時点で「継続中」。
+    date: '2026-12-04',
+    collectedAt: '2026-12-05',
+    scopes: ['jpyc-services'],
+    slug: 'jpyc',
+    changeType: 'updated',
+    changeCategory: 'update',
+    assets: ['JPYC'],
+    summary:
+      'JPYC reported a failure in an external system it uses, from around 23:59 JST on 2026-12-04: completion of JPYC issuance and redemption is delayed, and registering a new wallet address may fail. Issuance and redemption already applied for have been accepted and will be processed in order after recovery, with no need to apply again; other procedures such as opening a new account are not affected. When the notice was checked at 02:06 JST on 2026-12-05 the failure was still ongoing, and the cause was being investigated by the provider of the external system.',
+    summaryJa:
+      '2026-12-04 の 23 時 59 分頃 (日本時間) から、JPYC が利用する外部連携システムの障害で、JPYC の発行・償還の処理の完了が遅れ、ウォレットアドレスの新規登録がエラーになる場合がある。申し込み済みの発行・償還は受付済みで、復旧後に順次処理される (再申請は不要)。新規の口座開設などほかの手続きには影響なし。2026-12-05 の 2 時 6 分 (日本時間) に確かめた時点でお知らせは「継続中」のままで、原因は外部システムの提供元が調査中。',
+    sourceUrl: 'https://faq.jpyc.co.jp/s/article/announce-0056',
+  },
+  {
+    date: '2026-12-05',
+    collectedAt: '2026-12-05',
+    scopes: ['jpyc-services'],
+    slug: 'coincheck',
+    changeType: 'verified',
+    assets: ['USDC'],
+    summary:
+      'Re-verified the FSA register of Electronic Payment Instruments Exchange Service Providers: the published register checked on 2026-12-05 was still the version as of 2026-08-27 and listed two providers, SBI VC Trade (No. 00001) and Coincheck (No. 00002, USDC).',
+    summaryJa:
+      '金融庁の電子決済手段等取引業者登録一覧で再確認: 2026-12-05 に確認した公表の一覧は令和 8 年 8 月 27 日現在の版のままで、掲載は SBI VC トレード (第00001号) とコインチェック (第00002号・USDC) の 2 社。',
+    sourceUrl: 'https://www.fsa.go.jp/menkyo/menkyoj/denshikessaisyudan.pdf',
+  },
+  {
+    date: '2026-12-05',
+    collectedAt: '2026-12-05',
+    scopes: ['stablecoin-payments'],
+    provider: 'HashPort (Osaka Pref. subsidy)',
+    changeType: 'verified',
+    assets: ['JPYC', 'USDC'],
+    summary:
+      'Re-verified on the Osaka Prefecture page (last updated date still 2026-11-30; it carries the notice dated 2026-11-30 for the Fintech Forum in OSAKA event on 2026-12-11, where HashPort, Mina Wallet, Mi&T and SBI XDC Network APAC are listed to present cases) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified still 2026-11-11): HashPort pilot schedule (an assumed one week or more between January and March 2027) unchanged.',
+    summaryJa:
+      '大阪府公式ページ (更新日は 2026-11-30 のまま。HashPort・マイナウォレット・Mi&T・SBI XDC Network APAC が事例を紹介する 2026-12-11 のイベント「Fintech Forum in OSAKA」の告知 (11/30 付) が載っている) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新は 2026-11-11 のまま) で再確認: HashPort の実証の予定 (2027 年 1〜3 月の間で 1 週間以上を想定) に変更なし。',
+    sourceUrl:
+      'https://www.pref.osaka.lg.jp/o020060/kikaku/osaka-kokusaikinyu/senkuteki_hojokin.html',
+  },
+  {
+    date: '2026-12-05',
+    collectedAt: '2026-12-05',
+    scopes: ['stablecoin-payments'],
+    provider: 'Mina Wallet / Sumitomo Mitsui Card (Osaka Pref. subsidy)',
+    changeType: 'verified',
+    assets: ['JPYC', 'USDC'],
+    summary:
+      'Re-verified on the Osaka Prefecture page (last updated date still 2026-11-30; it carries the notice dated 2026-11-30 for the Fintech Forum in OSAKA event on 2026-12-11, where HashPort, Mina Wallet, Mi&T and SBI XDC Network APAC are listed to present cases) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified still 2026-11-11): Mina Wallet / Sumitomo Mitsui Card pilot schedule (around October 2026 to February 2027, a few days to about a month) unchanged.',
+    summaryJa:
+      '大阪府公式ページ (更新日は 2026-11-30 のまま。HashPort・マイナウォレット・Mi&T・SBI XDC Network APAC が事例を紹介する 2026-12-11 のイベント「Fintech Forum in OSAKA」の告知 (11/30 付) が載っている) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新は 2026-11-11 のまま) で再確認: マイナウォレット / 三井住友カードの実証の予定 (2026 年 10 月〜2027 年 2 月頃の間で数日〜1 か月程度) に変更なし。',
+    sourceUrl:
+      'https://www.pref.osaka.lg.jp/o020060/kikaku/osaka-kokusaikinyu/senkuteki_hojokin.html',
+  },
+  {
+    // Mi&T の PR TIMES の一覧 (company_id 187870) の最新は 2026-11-11 のまま。府のページの「実証開始公表」の欄の Mi&T の期間
+    // (11/16〜2027 年 3 月中旬を予定) と一覧の PDF (5 店舗程度) は、現況行の値と同じ。12/02 からの公式 X の学生向けの
+    // 500 JPYC の配布 (先着 100 名) は販促なので書かない。
+    date: '2026-12-05',
+    collectedAt: '2026-12-05',
+    scopes: ['stablecoin-payments'],
+    provider: 'Mi&T (Osaka Pref. subsidy)',
+    changeType: 'verified',
+    assets: ['JPYC'],
+    summary:
+      'Re-verified on the Osaka Prefecture page (last updated date still 2026-11-30; it carries the notice dated 2026-11-30 for the Fintech Forum in OSAKA event on 2026-12-11, where HashPort, Mina Wallet, Mi&T and SBI XDC Network APAC are listed to present cases) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified still 2026-11-11): Mi&T pilot schedule (from 2026-11-16 to mid-March 2027 as listed in the section on started pilots, about five shops) unchanged; no new Mi&T release after 2026-11-11 on its PR TIMES list (https://prtimes.jp/main/html/searchrlp/company_id/187870).',
+    summaryJa:
+      '大阪府公式ページ (更新日は 2026-11-30 のまま。HashPort・マイナウォレット・Mi&T・SBI XDC Network APAC が事例を紹介する 2026-12-11 のイベント「Fintech Forum in OSAKA」の告知 (11/30 付) が載っている) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新は 2026-11-11 のまま) で再確認: Mi&T の実証の予定 (実証開始の公表の欄で 2026-11-16〜2027 年 3 月中旬を予定・5 店舗程度) に変更なし。Mi&T の PR TIMES の一覧 (https://prtimes.jp/main/html/searchrlp/company_id/187870) に 2026-11-11 のあとの新しい発表はない。',
+    sourceUrl:
+      'https://www.pref.osaka.lg.jp/o020060/kikaku/osaka-kokusaikinyu/senkuteki_hojokin.html',
+  },
+  {
+    // トップページのお知らせ (最新 8 件) で確かめた。前回 (12/01) のあとに増えたのは 12/01 のエンジョイジャパンとの戦略的
+    // 業務提携 (/news/20025/) だけで、本文も読みステーブルコインに触れない。11/27 の Midnight Foundation・WEA JAPAN との
+    // MOU はこの一覧に載っていない。
+    date: '2026-12-05',
+    collectedAt: '2026-12-05',
+    scopes: ['stablecoin-payments'],
+    provider: 'NetStars Stablecoin Pay',
+    changeType: 'verified',
+    assets: ['JPYC', 'USDT'],
+    summary:
+      'Re-verified on the news section of the NetStars website: none of the eight news headlines dated 2026-11-05 through 2026-12-01 reports a change to the launch date, fees or supported chains of Stablecoin Pay. The text of the only item added since the previous check, a strategic business alliance with Enjoy Japan for the inbound market announced on 2026-12-01, is not about stablecoins, and the 2026-11-27 MOU with Midnight Foundation and WEA JAPAN does not appear in the list.',
+    summaryJa:
+      'ネットスターズ公式サイトのお知らせで再確認: 2026-11-05〜12-01 の 8 件の見出しに、Stablecoin Pay の稼働日・手数料・対応チェーンの変更を伝えるものはない。前回の確認のあとに増えた 1 件 (12/01 発表のエンジョイジャパンとのインバウンド市場での戦略的業務提携) は本文も読み、ステーブルコインの話ではない。11/27 の Midnight Foundation・WEA JAPAN との MOU はこの一覧に載っていない。',
+    sourceUrl: 'https://www.netstars.co.jp/',
+  },
 ];
 
 // ディレクトリ初期公開日。baseline の 'added' はこの固定日に立てる — entry.updatedAt 由来に

@@ -207,7 +207,7 @@ describe('directory query pure functions', () => {
     expect(directoryStats(DIRECTORY_ENTRIES)).toEqual({
       entryCount: publishedDirectoryEntries(DIRECTORY_ENTRIES).length,
       categoryCount: directoryCategoryCounts(DIRECTORY_ENTRIES).length,
-      lastUpdated: '2026-11-18', // 2026-11-18 の週次更新 第 15 回 (myna-wallet の対応チェーンの訂正・updatedAt)
+      lastUpdated: '2026-12-04', // 2026-12-05 の週次更新 第 19 回 (jpyc-ex の償還上限の変更 12/04・updatedAt)
     });
   });
 
