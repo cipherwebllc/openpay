@@ -672,7 +672,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     // 取ったものでありうるので、下の重複の応答で終わらせず、支払いごとの鍵で数え直す。ただし既存の印があると上の
     // 鮮度の検査 (自分で txHash の鍵を取ったときだけ通る) を通っていないので、同じ 30 分の窓をここで見る。窓の外の
     // 取引は保存し直さない (古い着金が新しい注文に流用される波及を断つ)。窓の外は multiWithinWindow が false の
-    // ままで、下の今までの重複の応答 (done → duplicate・pending → 409 processing) をそのまま返す。
+    // ままで、下の重複の応答へ進む (txHash の鍵が done のときだけ、その前に支払いごとの鍵で確かめる = 下)。
     // ここでは鍵を 1 つも持っていない (txHash の鍵はほかの通知のもの・支払いごとの鍵はまだ取っていない) ので、
     // 途中で返すときに消す鍵は無い。
     let multiWithinWindow = false;
@@ -700,6 +700,26 @@ export async function POST(req: Request): Promise<NextResponse> {
         return fail('rpc_error', 503);
       }
       multiWithinWindow = multiPaymentAgeMs <= ORDER_PAYMENT_MAX_AGE_MS;
+    }
+
+    // 2026-12 の監査 R2-M-03: multi で窓の外・txHash の鍵が done のとき、その done は同じ取引に束ねられたほかの
+    // 支払いの注文のものでありうる。そのまま duplicate を返すと、この支払いの注文は保存していないのに、お客様の画面は
+    // 注文が届いたものとして進む (お店には届かない)。その波及を断つため、支払いごとの鍵 (multi の注文の保存の正本) を
+    // 読んで答える: done → 下の今までの duplicate・pending → 409 processing (保存の途中)・無い → 上の窓の外と同じ
+    // 422 tx_too_old (保存はしない)。読めないときは、保存済みとも未保存とも決めず、再試行できる失敗にする。
+    // txHash の鍵が pending のとき (よその 1 通が処理中) と、multi でない注文は、今までの応答のまま (この鍵を読まない)。
+    // 残る限界: 保存は済んだが支払いごとの鍵の昇格だけが失敗した注文 (order.notify.promote_failed の warn) の、
+    // 窓の外の再送は tx_too_old になる。
+    if (existingMarker === 'done' && !multiWithinWindow && multiAuthorization) {
+      const storedAuth = await kvGet(orderUsedAuthKey(
+        chainId, deployment.address, multiAuthorization.authorizer, multiAuthorization.nonce,
+      ));
+      if (!storedAuth.ok) return fail('kv_error', 503);
+      if (storedAuth.value === null) {
+        logger.warn('order.notify.verify_failed', { reason: 'tx_too_old', chainId, merchant, multi: true });
+        return fail('tx_too_old', 422);
+      }
+      if (storedAuth.value !== ORDER_MARK_DONE) return fail('processing', 409);
     }
 
     if (existingMarker && !multiWithinWindow) {
