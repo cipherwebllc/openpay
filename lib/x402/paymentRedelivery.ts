@@ -204,11 +204,6 @@ const PRE_BROADCAST_REJECTION_REASONS = new Set([
   'forwarder_unconfigured',
   'jpyc_unavailable',
   'reservation_invalid',
-  // Creator Store の hosted intent の関門 (app/api/facilitator/settle/route.ts の checkHostedIntentSettleAdmission)。
-  // どちらも settleViaForwarder (検証・submit) を呼ぶ前に返る (2026-12 の監査 R2-M-08: 無いと、KV の一瞬の障害の
-  // 503 で agent-order の再試行の印と pending の印が残り、署名の期限まで払い直せない)。
-  'storage_unavailable',
-  'hosted_intent_required',
   'unsupported_chain',
   'fee_receiver_mismatch',
   'fee_value_mismatch',
@@ -548,6 +543,29 @@ export function isFacilitatorPreBroadcastRejection(
         ? body.error
         : null;
   return reason !== null && PRE_BROADCAST_REJECTION_REASONS.has(reason);
+}
+
+/**
+ * OpenPay の facilitator の settle (app/api/facilitator/settle/route.ts) が、hosted intent の関門
+ * (checkHostedIntentSettleAdmission) で返す 2 つの応答か。どちらも settleViaForwarder (検証・submit) を呼ぶ前に返る
+ * ので、この呼び出しは broadcast していない (2026-12 の監査 R2-M-08)。
+ *
+ * 上の一覧 (PRE_BROADCAST_REJECTION_REASONS) には足さない。一覧はほかの所でも使われ、そこでは意味が変わる:
+ *   - Creator Store の hosted の購入 (app/api/paid/hosted/[id]) は、一覧に当たると購入の記録を「送信前に失敗」に
+ *     確定する。同じ署名の settle が並行して片方が送信済みのとき、関門の読み取りの失敗だけで支払い済みの購入を
+ *     失敗にしうる (今までどおり確認中のまま照合に任せる)。
+ *   - 外部の出品者の gate (lib/x402/vanillaGate.ts) は、外部の facilitator の応答も同じ一覧で分類する。
+ * この関数は、settle の POST を直接呼び、関門の応答が「自分の呼び出しは未送信」だけを意味する所でだけ使う
+ * (今は app/api/agent-order/pay)。status と errorReason の組が関門の応答そのものと一致するときだけ true。
+ */
+export function isFacilitatorHostedGateRejection(
+  status: number,
+  body: Record<string, unknown>,
+): boolean {
+  return (
+    (status === 503 && body.errorReason === 'storage_unavailable') ||
+    (status === 409 && body.errorReason === 'hosted_intent_required')
+  );
 }
 
 /**

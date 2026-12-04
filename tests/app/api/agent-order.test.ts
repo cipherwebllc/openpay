@@ -81,7 +81,10 @@ const redeliveryMocks = vi.hoisted(() => ({
   preBroadcast: vi.fn(),
   record: null as Record<string, unknown> | null,
 }));
-vi.mock('@/lib/x402/paymentRedelivery', () => ({
+vi.mock('@/lib/x402/paymentRedelivery', async (importOriginal) => ({
+  // hosted intent の関門の判定は本物を使う (status と errorReason の組だけを見る純粋な関数)。
+  isFacilitatorHostedGateRejection:
+    (await importOriginal<typeof import('@/lib/x402/paymentRedelivery')>()).isFacilitatorHostedGateRejection,
   paymentRedeliveryIdentity: redeliveryMocks.identity,
   lookupPaymentRedelivery: redeliveryMocks.lookup,
   claimPaymentRedelivery: redeliveryMocks.claim,
@@ -1124,7 +1127,54 @@ describe('agent-order pay route', () => {
     });
   });
 
-  // 2026-12 の監査 R2-M-08: 再試行の印を取った後の verify (読むだけ) が投げたら、印を戻してから同じ例外を投げる
+  // 2026-12 の監査 R2-M-08: settle の hosted intent の関門 (検証と submit の前) の応答は、未送信が確定した拒否。
+  // pending の印と再試行の印を戻し、同じ署名で払い直せる。
+  it.each([
+    [503, 'storage_unavailable'],
+    [409, 'hosted_intent_required'],
+  ] as const)('settle の関門の %i %s は 2 つの印を戻し、同じ署名の再試行が通る', async (status, errorReason) => {
+    routeMocks.verify.mockImplementation(async () => NextResponse.json({ isValid: true, payer: PAYER }));
+    routeMocks.settle
+      .mockResolvedValueOnce(NextResponse.json({ success: false, errorReason, payer: PAYER }, { status }))
+      .mockResolvedValueOnce(NextResponse.json({ success: true, transaction: TX_HASH, payer: PAYER }));
+    routeMocks.finalize.mockResolvedValue({ ok: true, duplicate: false });
+    const { pay } = await load();
+    const request = () => pay.GET(payReq(`h=shop&cart=${CART}`, { 'X-PAYMENT': paymentHeader() }));
+
+    const rejected = await request();
+    expect(rejected.status).toBe(status);
+    expect((await rejected.json()).errorReason).toBe(errorReason);
+    expect(redeliveryMocks.release).toHaveBeenCalledWith({
+      identity: PAYMENT_IDENTITY,
+      binding: expect.objectContaining({ scope: 'agent-order' }),
+      ownerToken: 'c'.repeat(64),
+    });
+    expect(redeliveryMocks.record).toBeNull();
+    expect(reservationMocks.releaseAttempt).toHaveBeenCalledTimes(1);
+    expect(reservationMocks.releaseAttempt).toHaveBeenCalledWith(expect.objectContaining({ key: 'reservation' }), 'owner');
+
+    const retried = await request();
+    expect(retried.status).toBe(200);
+    expect(routeMocks.settle).toHaveBeenCalledTimes(2);
+    expect(routeMocks.finalize).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [409, 'storage_unavailable'],
+    [503, 'hosted_intent_required'],
+    [502, 'unknown_after_submit'],
+  ] as const)('関門の応答と組が違う %i %s は、印を戻さない (送信済みかもしれない)', async (status, errorReason) => {
+    routeMocks.verify.mockResolvedValue(NextResponse.json({ isValid: true, payer: PAYER }));
+    routeMocks.settle.mockResolvedValue(NextResponse.json({ success: false, errorReason, payer: PAYER }, { status }));
+    const { pay } = await load();
+    const res = await pay.GET(payReq(`h=shop&cart=${CART}`, { 'X-PAYMENT': paymentHeader() }));
+    expect(res.status).toBe(status);
+    expect(redeliveryMocks.release).not.toHaveBeenCalled();
+    expect(reservationMocks.releaseAttempt).not.toHaveBeenCalled();
+    expect(redeliveryMocks.record).toMatchObject({ state: 'pending' });
+  });
+
+  // 再試行の印を取った後の verify (broadcast しない) が投げたら、印を戻してから同じ例外を投げる
   // (印を残すと、未送信が確定しているのに払い直せない)。
   it('再試行の印を取った後に verify が投げたら、印を戻して同じ例外を投げる (settle へ進まない)', async () => {
     routeMocks.verify.mockResolvedValue(
