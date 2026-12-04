@@ -2338,9 +2338,9 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
     changeCategory: 'partnership',
     chains: ['kaia'],
     summary:
-      'Kaia DLT Foundation announced an MOU with Mina Wallet, signed on 2026-11-20, to study how municipalities in Japan could use stablecoins for benefit payments and local currencies by combining Mina Wallet, a wallet verified with the My Number Card, with the Kaia blockchain; the two will also look at whether services on Kaia can be built into the Mina Wallet app. The target municipalities, the linked services, the stablecoins to be used and the timing have not been announced.',
+      'Kaia DLT Foundation announced an MOU with Mina Wallet, signed on 2026-11-20, to study how municipalities in Japan could use stablecoins for benefit payments and local currencies by combining Mina Wallet, a wallet verified with the My Number Card, with the Kaia blockchain; the two will also look at whether services on Kaia can be built into the Mina Wallet app. Specific plans such as the target municipalities and the linked services are to be announced once decided; the announcement names no specific stablecoin or timing.',
     summaryJa:
-      'Kaia DLT Foundation がマイナウォレットとの覚書 (2026-11-20 締結) を発表。マイナンバーカードで本人確認するマイナウォレットと Kaia の基盤を組み合わせ、国内の自治体の給付金の支給や地域通貨の発行・利用にステーブルコインを使う方法を検討し、Kaia 上のサービスをマイナウォレットのアプリに組み込めるかも検討する。対象の自治体・連携するサービス・使う銘柄・時期は公表されていない。',
+      'Kaia DLT Foundation がマイナウォレットとの覚書 (2026-11-20 締結) を発表。マイナンバーカードで本人確認するマイナウォレットと Kaia の基盤を組み合わせ、国内の自治体の給付金の支給や地域通貨の発行・利用にステーブルコインを使う方法を検討し、Kaia 上のサービスをマイナウォレットのアプリに組み込めるかも検討する。対象の自治体や連携するサービスなど具体的な内容は決まりしだい公表するとしており、今回の発表に使う銘柄や時期の記載はない。',
     sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000031.000154579.html',
   },
   {
@@ -2361,17 +2361,17 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
       },
     ],
     summary:
-      'JPYC EX changed the redemption cap from 1M JPY per day to 1M JPY per transaction, so issuance (capped per transaction since 2026-05-15) and redemption are now both capped at 1M JPY per transaction. Redemption requests made in quick succession are not accepted.',
+      'JPYC EX changed the redemption cap from 1M JPY per day to 1M JPY per transaction, so issuance (already capped per transaction by the update announced on 2026-05-15) and redemption are now both capped at 1M JPY per transaction. Redemption requests made in quick succession are not accepted.',
     summaryJa:
-      'JPYC EX の償還上限を「1日あたり100万円」から「1回あたり100万円」へ変更し、発行 (2026-05-15 から 1 回あたり) と償還がともに 1 回あたり 100 万円になった。短時間に連続した償還申請は認められない。',
+      'JPYC EX の償還上限を「1日あたり100万円」から「1回あたり100万円」へ変更し、発行 (2026-05-15 発表の更新ですでに 1 回あたり) と償還がともに 1 回あたり 100 万円になった。短時間に連続した償還申請は認められない。',
     sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000336.000054018.html',
   },
   {
-    // 週次更新 第 19 回。JPYC EX のお知らせ (announce-0056) と JPYC 公式 X (12/05 01:31 JST)。お知らせの題は【JPYC】。
-    // 同じ日の jpyc-ex の updated (償還上限) と鍵 (slug+date+changeType) がぶつかるので、slug は jpyc に置く (影響は JPYC の
-    // 発行・償還の処理とウォレットアドレスの登録)。お知らせの「記事の作成日 2026/12/04 16:20」は UTC の表示 (= 12/05 01:20 JST。
-    // announce-0055 の作成日 03:43 が PR TIMES の 12:30 JST の直後になるのと同じ)。12/05 02:06 JST に読み直した時点で「継続中」。
-    date: '2026-12-04',
+    // 週次更新 第 19 回。JPYC EX のお知らせ (announce-0056) と JPYC 公式 X (12/05 01:31 JST)。お知らせの題は【JPYC】で、
+    // slug は jpyc に置く (影響は JPYC の発行・償還の処理とウォレットアドレスの登録。user 承認)。date は発表日: お知らせの
+    // 「記事の作成日 2026/12/04 16:20」は UTC の表示 (= 12/05 01:20 JST。announce-0055 の作成日 03:43 が PR TIMES の
+    // 12:30 JST の直後になるのと同じ)。障害の発生 (12/04 23:59 頃) は本文に書く。12/05 02:15 JST に読み直した時点で「継続中」。
+    date: '2026-12-05',
     collectedAt: '2026-12-05',
     scopes: ['jpyc-services'],
     slug: 'jpyc',
@@ -2379,9 +2379,9 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
     changeCategory: 'update',
     assets: ['JPYC'],
     summary:
-      'JPYC reported a failure in an external system it uses, from around 23:59 JST on 2026-12-04: completion of JPYC issuance and redemption is delayed, and registering a new wallet address may fail. Issuance and redemption already applied for have been accepted and will be processed in order after recovery, with no need to apply again; other procedures such as opening a new account are not affected. When the notice was checked at 02:06 JST on 2026-12-05 the failure was still ongoing, and the cause was being investigated by the provider of the external system.',
+      'JPYC reported a failure in an external system it uses, from around 23:59 JST on 2026-12-04: completion of JPYC issuance and redemption is delayed, and registering a new wallet address may fail. Issuance and redemption already applied for have been accepted and will be processed in order after recovery, with no need to apply again; other procedures such as opening a new account are not affected. When the notice was checked at 02:15 JST on 2026-12-05 the failure was still ongoing, and the cause was being investigated by the provider of the external system.',
     summaryJa:
-      '2026-12-04 の 23 時 59 分頃 (日本時間) から、JPYC が利用する外部連携システムの障害で、JPYC の発行・償還の処理の完了が遅れ、ウォレットアドレスの新規登録がエラーになる場合がある。申し込み済みの発行・償還は受付済みで、復旧後に順次処理される (再申請は不要)。新規の口座開設などほかの手続きには影響なし。2026-12-05 の 2 時 6 分 (日本時間) に確かめた時点でお知らせは「継続中」のままで、原因は外部システムの提供元が調査中。',
+      '2026-12-04 の 23 時 59 分頃 (日本時間) から、JPYC が利用する外部連携システムの障害で、JPYC の発行・償還の処理の完了が遅れ、ウォレットアドレスの新規登録がエラーになる場合がある。申し込み済みの発行・償還は受付済みで、復旧後に順次処理される (再申請は不要)。新規の口座開設などほかの手続きには影響なし。2026-12-05 の 2 時 15 分 (日本時間) に確かめた時点でお知らせは「継続中」のままで、原因は外部システムの提供元が調査中。',
     sourceUrl: 'https://faq.jpyc.co.jp/s/article/announce-0056',
   },
   {

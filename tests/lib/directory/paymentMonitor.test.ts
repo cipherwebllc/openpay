@@ -76,7 +76,7 @@ describe('createPaymentMonitorEnvelope', () => {
     expect(env.changes.some((c) => c.provider === 'Aegis')).toBe(false);
   });
 
-  it('スコープ分離 (逆): 決済専用イベントは JPYC Service Monitor に載らない — 8/01 以降の delta は 77 件', () => {
+  it('スコープ分離 (逆): 決済専用イベントは JPYC Service Monitor に載らない — 8/01 以降の delta は 81 件', () => {
     const jpyc = createServiceMonitorEnvelope(
       { changedSince: '2026-08-01', limit: SERVICE_MONITOR_MAX_LIMIT },
       {},
@@ -109,8 +109,8 @@ describe('createPaymentMonitorEnvelope', () => {
     //   11/23 coincheck verified) = 74 件
     // + 第 17 回 (11/29 記録) の 2 件 (11/27 jpyc-ex の計画メンテナンス・11/29 coincheck verified) = 76 件
     // + 第 18 回 (12/01 記録) の 1 件 (12/01 coincheck verified) = 77 件
-    // + 第 19 回 (12/05 記録) の 4 件 (12/02 kaia × マイナウォレットの覚書・12/04 jpyc-ex の償還上限の変更・12/04 jpyc の
-    //   外部連携システムの障害・12/05 coincheck verified) = 81 件。
+    // + 第 19 回 (12/05 記録) の 4 件 (12/02 kaia × マイナウォレットの覚書・12/04 jpyc-ex の償還上限の変更・12/05 jpyc の
+    //   外部連携システムの障害の発表・12/05 coincheck verified) = 81 件。
     // 決済スコープ専用のイベント (8/10 DG SPS launch・大阪府採択・Mi&T・各回の verified・backfill など) が混ざれば
     // この件数より増え、slug の無いイベントも入る = スコープ分離の証明 (下の slug の検査と合わせて見る)。
     expect(jpyc.changes).toHaveLength(81);
