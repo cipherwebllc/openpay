@@ -621,31 +621,98 @@ describe('複数の支払いの receipt: bind で確かめた支払いの注文'
   });
 
   describe('txHash の鍵に既存の印があるときの鮮度 (30 分の窓)', () => {
-    it.each([
-      ['done', { status: 200, json: { ok: true, duplicate: true } }],
-      ['pending', { status: 409, json: { ok: false, error: 'processing' } }],
-    ] as const)('30 分を過ぎた取引・txHash の鍵が %s: 今までと同じ応答 (保存しない・支払いごとの鍵に触れない)', async (marker, expected) => {
+    it('30 分を過ぎた取引・txHash の鍵が pending (よその 1 通が処理中): 今までと同じ 409 (保存しない・支払いごとの鍵に触れない)', async () => {
       const { victim } = bundled();
-      kv.strings.set(TX_KEY, marker);
+      kv.strings.set(TX_KEY, 'pending');
       blockAgeSec(30 * 60 + 1);
-      expect(await post({ ...victim.body, feeTxHash: FEE_TXHASH })).toEqual(expected);
+      expect(await post({ ...victim.body, feeTxHash: FEE_TXHASH })).toEqual({ status: 409, json: { ok: false, error: 'processing' } });
       expect(orders(MERCHANT)).toEqual([]);
       expect(callsOn(AUTH_PREFIX)).toEqual([]);
-      expect(kv.strings.get(TX_KEY)).toBe(marker);
+      expect(kv.strings.get(TX_KEY)).toBe('pending');
       expect(spies.after).not.toHaveBeenCalled();
     });
 
+    // 2026-12 の監査 R2-M-03: txHash の鍵の done は、束ねられたほかの支払いの注文のものでありうる。窓の外では、
+    // 支払いごとの鍵 (この支払いの注文が保存済みか) を読んで答える。保存していない注文に duplicate を返さない。
+    describe('30 分を過ぎた取引・txHash の鍵が done: 支払いごとの鍵で答える', () => {
+      const AUTH_GET = (f: Fixture) => [{ op: 'GET', key: authKeyOf(f), args: [] }];
+
+      it('支払いごとの鍵が無い (この支払いの注文は保存していない): 422 tx_too_old (保存しない・鍵を書かない)', async () => {
+        const { victim, attacker } = bundled();
+        kv.strings.set(TX_KEY, 'done');
+        kv.strings.set(authKeyOf(attacker), 'done'); // done は束ねた側の注文のもの
+        blockAgeSec(30 * 60 + 1);
+        expect(await post({ ...victim.body, feeTxHash: FEE_TXHASH })).toEqual({ status: 422, json: { ok: false, error: 'tx_too_old' } });
+        expect(orders(MERCHANT)).toEqual([]);
+        expect(callsOn(AUTH_PREFIX)).toEqual(AUTH_GET(victim));
+        expect(kv.strings.get(TX_KEY)).toBe('done');
+        expect(kv.strings.has(authKeyOf(victim))).toBe(false);
+        expect(spies.after).not.toHaveBeenCalled();
+        expect(spies.warn).toHaveBeenCalledWith('order.notify.verify_failed', expect.objectContaining({ reason: 'tx_too_old', multi: true }));
+      });
+
+      it('支払いごとの鍵が done (保存済みの注文の再送): 今までと同じ duplicate', async () => {
+        const { victim } = bundled();
+        kv.strings.set(TX_KEY, 'done');
+        kv.strings.set(authKeyOf(victim), 'done');
+        blockAgeSec(30 * 60 + 1);
+        expect(await post({ ...victim.body, feeTxHash: FEE_TXHASH })).toEqual({ status: 200, json: { ok: true, duplicate: true } });
+        expect(orders(MERCHANT)).toEqual([]);
+        expect(callsOn(AUTH_PREFIX)).toEqual(AUTH_GET(victim));
+        expect(kv.strings.get(TX_KEY)).toBe('done');
+        expect(spies.after).not.toHaveBeenCalled();
+      });
+
+      it('支払いごとの鍵が pending (この支払いの 1 通が保存の途中): 409 processing', async () => {
+        const { victim } = bundled();
+        kv.strings.set(TX_KEY, 'done');
+        kv.strings.set(authKeyOf(victim), 'pending');
+        blockAgeSec(30 * 60 + 1);
+        expect(await post({ ...victim.body, feeTxHash: FEE_TXHASH })).toEqual({ status: 409, json: { ok: false, error: 'processing' } });
+        expect(orders(MERCHANT)).toEqual([]);
+        expect(kv.strings.get(authKeyOf(victim))).toBe('pending');
+        expect(callsOn(AUTH_PREFIX)).toEqual(AUTH_GET(victim));
+        expect(spies.after).not.toHaveBeenCalled();
+      });
+
+      it('支払いごとの鍵が読めない: 503 kv_error (保存済みとも未保存とも決めない)', async () => {
+        const { victim } = bundled();
+        kv.strings.set(TX_KEY, 'done');
+        kv.strings.set(authKeyOf(victim), 'done');
+        kv.fail = (op, key) => op === 'GET' && key === authKeyOf(victim);
+        blockAgeSec(30 * 60 + 1);
+        expect(await post({ ...victim.body, feeTxHash: FEE_TXHASH })).toEqual({ status: 503, json: { ok: false, error: 'kv_error' } });
+        expect(orders(MERCHANT)).toEqual([]);
+        expect(kv.strings.get(TX_KEY)).toBe('done');
+        expect(kv.strings.get(authKeyOf(victim))).toBe('done');
+        expect(callsOn(AUTH_PREFIX)).toEqual(AUTH_GET(victim));
+        expect(spies.after).not.toHaveBeenCalled();
+      });
+
+      it('ちょうど 30 分 + 1 秒で、支払いごとの鍵が無い 2 件目は、再送しても 422 のまま (保存されない)', async () => {
+        const { victim } = bundled();
+        kv.strings.set(TX_KEY, 'done');
+        blockAgeSec(30 * 60 + 1);
+        for (let i = 0; i < 2; i++) {
+          expect(await post(victim.body)).toEqual({ status: 422, json: { ok: false, error: 'tx_too_old' } });
+        }
+        expect(orders(MERCHANT)).toEqual([]);
+        expect(kv.strings.has(authKeyOf(victim))).toBe(false);
+      });
+    });
+
     it.each([
-      ['done', { status: 200, json: { ok: true, duplicate: true } }],
-      ['pending', { status: 409, json: { ok: false, error: 'processing' } }],
-    ] as const)('30 分を過ぎた取引・txHash の鍵が %s・ほかの支払いにエージェントの予約: 予約の 409 ではなく重複の応答 (保存しない)', async (marker, expected) => {
+      ['done', { status: 422, json: { ok: false, error: 'tx_too_old' } }, true],
+      ['pending', { status: 409, json: { ok: false, error: 'processing' } }, false],
+    ] as const)('30 分を過ぎた取引・txHash の鍵が %s・ほかの支払いにエージェントの予約: 予約の 409 ではなく窓の外の応答 (保存しない)', async (marker, expected, readsAuthKey) => {
       const { victim, attacker } = bundled();
       kv.strings.set(TX_KEY, marker);
       kv.strings.set(reservationKeyOf(attacker), '{}');
       blockAgeSec(30 * 60 + 1);
       expect(await post(victim.body)).toEqual(expected);
       expect(orders(MERCHANT)).toEqual([]);
-      expect(callsOn(AUTH_PREFIX)).toEqual([]); // 支払いごとの鍵を取らない (読みもしない)
+      // 支払いごとの鍵は取らない。done のときだけ読む (pending は読みもしない)。
+      expect(callsOn(AUTH_PREFIX)).toEqual(readsAuthKey ? [{ op: 'GET', key: authKeyOf(victim), args: [] }] : []);
       expect(kv.strings.get(TX_KEY)).toBe(marker);
       expect(writesOn(TX_KEY)).toEqual([{ op: 'SET', key: TX_KEY, args: ['pending', { nx: true, ttlSec: 120 }] }]);
       // 柵はほかの支払いの予約で reserved。自分の支払いの予約 (無い) を読んでから、鮮度で終わる。
@@ -860,6 +927,20 @@ describe('複数の支払いの receipt: bind で確かめた支払いの注文'
       });
       expect(kv.strings.get(authKeyOf(victim))).toBe('pending');
       expect(kv.strings.get(TX_KEY)).toBe('done');
+    });
+
+    // 受け入れた限界の characterization (2026-12 の監査 R2-M-03 の直しの後): 保存は済んだが支払いごとの鍵が done に
+    // ならなかった注文の、窓の外の再送。txHash の鍵は done (よその注文か自分の昇格) のまま。
+    it('昇格が失敗した注文の、30 分を過ぎた再送: pending が残るあいだは 409・失効した後は 422 (保存は 1 件のまま)', async () => {
+      const { victim } = bundled();
+      kv.fail = (op, key, args) => op === 'SET' && key === authKeyOf(victim) && args[0] === 'done';
+      expect(await post(victim.body)).toEqual({ status: 200, json: { ok: true, orderId: 'alice-order' } });
+      kv.fail = null;
+      blockAgeSec(30 * 60 + 1);
+      expect(await post(victim.body)).toEqual({ status: 409, json: { ok: false, error: 'processing' } });
+      kv.strings.delete(authKeyOf(victim)); // pending の失効 (120 秒)
+      expect(await post(victim.body)).toEqual({ status: 422, json: { ok: false, error: 'tx_too_old' } });
+      expect(orders(MERCHANT)).toHaveLength(1);
     });
 
     it('保存を知らせる warn が例外を出しても、保存の後の処理は済んでいる (2 つの鍵は done・一覧の TTL・ポインタ・再送は duplicate)', async () => {
