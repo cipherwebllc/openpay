@@ -47,6 +47,12 @@ export type StoreGasTopUpRecord = {
   /** 送れたかどうか分からない (送る前に付け、hash が付くか、ウォレットで断るまで残る)。30 分は途中、その後は「確かめられていない」。 */
   unknown?: true;
   /**
+   * hash が置き換え先のもので、その取引はこの補充ではないと分かっている (本人がウォレットでキャンセルした・別の取引に
+   * 置き換えた)。置き換えの理由は画面のメモリにしか無かったので、リロードの後・別のタブでは、置き換え先の成功の receipt を
+   * 「補充しました」と出していた (2026-12 の監査 R2-M-10)。
+   */
+  replacedBy?: 'cancelled' | 'replaced';
+  /**
    * 溢れた分の要約 (宛先ごとに 1 件・id は overflow:<address>)。明細を捨てた未確認の補充の件数。at は最古の時刻・
    * chainId は持たない (0)。常に「確かめられていない」。
    */
@@ -71,6 +77,7 @@ function isRecord(v: unknown, now: number): v is StoreGasTopUpRecord {
     (r.nonce === undefined || (typeof r.nonce === 'number' && Number.isInteger(r.nonce) && r.nonce >= 0)) &&
     (r.suspect === undefined || r.suspect === true) &&
     (r.unknown === undefined || r.unknown === true) &&
+    (r.replacedBy === undefined || r.replacedBy === 'cancelled' || r.replacedBy === 'replaced') &&
     (r.overflow === undefined || (typeof r.overflow === 'number' && Number.isInteger(r.overflow) && r.overflow >= 1))
   );
 }
@@ -210,7 +217,7 @@ export function touchStoreGasTopUp(id: string, now: number = Date.now()): void {
  * (送った補充の宛先を消させない)。
  */
 export function attachStoreGasTopUpHash(
-  op: { id: string; address: Address; chainId: number; from?: Address; nonce?: number },
+  op: { id: string; address: Address; chainId: number; from?: Address; nonce?: number; replacedBy?: 'cancelled' | 'replaced' },
   hash: Hex,
   now: number = Date.now(),
 ): boolean {
@@ -224,6 +231,7 @@ export function attachStoreGasTopUpHash(
     hash,
     ...(op.from ? { from: op.from } : {}),
     ...(op.nonce !== undefined ? { nonce: op.nonce } : {}),
+    ...(op.replacedBy ? { replacedBy: op.replacedBy } : {}),
   };
   return writeAll(records);
 }

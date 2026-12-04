@@ -315,6 +315,73 @@ describe('StoreGasWalletTopUp', () => {
     }
   });
 
+  // 2026-12 の監査 R2-M-10: 置き換えの理由は画面のメモリにしか無く、リロードの後・別のタブは、置き換え先の成功の
+  // receipt を「補充しました。」と出していた。置き換え先がこの補充でないことを記録に残す。
+  it('置き換えの後に画面を開き直しても (メモリの理由が無くても)、取り消し・別の宛先を「補充しました」と言わない', async () => {
+    for (const [reason, to, value, replacedBy, text] of [
+      ['cancelled', SHOP, 0n, 'cancelled', 'ウォレットで取り消されました。補充されていません。'],
+      ['replaced', OTHER, 10n ** 18n, 'replaced', 'ウォレットで別の取引に置き換えられました。補充されていません。'],
+      ['replaced', 'GAS', 5n * 10n ** 17n, undefined, '補充しました。'],
+      ['repriced', 'GAS', 10n ** 18n, undefined, '補充しました。'],
+    ] as const) {
+      window.localStorage.removeItem('openpay:store-gas-wallet:topup:v2');
+      w.receipt = { data: undefined, isError: false };
+      show();
+      await act(async () => {
+        fireEvent.click(sendButton());
+      });
+      await act(async () => {
+        lastReplaced()({ reason, transaction: { to: to === 'GAS' ? gas : to, value, hash: TX2, from: SHOP, nonce: 9 } as never });
+      });
+      // 記録は置き換え先の tx と、置き換え先がこの補充でないこと (補充のままなら印は付けない)。
+      expect(records()[0]).toMatchObject({ hash: TX2 });
+      expect(records()[0]?.replacedBy).toBe(replacedBy);
+      // 画面を閉じて開き直す (リロード・別のタブ)。置き換え先は成功の receipt。
+      cleanup();
+      w.receiptArgs = [];
+      w.receipt = { data: { status: 'success', transactionHash: TX2 }, isError: false };
+      await act(async () => {
+        show();
+      });
+      expect(await screen.findByText(text)).toBeTruthy();
+      if (replacedBy) expect(screen.queryByText('補充しました。')).toBeNull();
+      expect(records()).toHaveLength(0);
+      cleanup();
+    }
+  });
+
+  it('ロック待ちの間に画面を閉じたら、送らず (ウォレットに依頼を出さず)、記録も残さない', async () => {
+    // 1 回目のロック (補充の記録を置く) を待たせる。
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    Object.defineProperty(window.navigator, 'locks', {
+      configurable: true,
+      value: {
+        request: async (_name: string, fn: () => unknown) => {
+          if (calls++ === 0) await gate;
+          return fn();
+        },
+      },
+    });
+    const v = show();
+    await act(async () => {
+      fireEvent.click(sendButton());
+    });
+    expect(w.sendAsync).not.toHaveBeenCalled(); // まだロック待ち
+    v.unmount();
+    await act(async () => {
+      release();
+      await gate;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(w.sendAsync).not.toHaveBeenCalled();
+    expect(records()).toHaveLength(0);
+    expect(staleStoreGasTopUps(gas)).toHaveLength(0);
+  });
+
   it('置き換え先の取引が失敗 (revert) しても、置き換え先の receipt で結果を出す', async () => {
     const v = show();
     await act(async () => {

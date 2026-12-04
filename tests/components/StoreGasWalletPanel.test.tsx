@@ -60,6 +60,7 @@ function base({ balance, gasPrice, readFailed, ...over }: Record<string, unknown
     address: null,
     withdrawStatus: { phase: 'idle' },
     removeBlocked: false,
+    pendingWithdraws: [],
     staleTopUps: [],
     refreshStaleTopUps: vi.fn(),
     refresh: vi.fn(),
@@ -176,6 +177,26 @@ describe('StoreGasWalletPanel', () => {
     render(<StoreGasWalletPanel />);
     expect(screen.getByRole('button', { name: 'この端末から消す' })).toBeDisabled();
     expect(screen.getByText(/確定を待っている間は消せません/)).toBeTruthy();
+  });
+
+  it('リロードの後・別のタブ: 送った引き出しの記録がある間は消せず、待っている取引へのリンクを出す', () => {
+    hold.state = ready({ removeBlocked: true, pendingWithdraws: [{ address: ADDR, chainId: 80002, hash: TX, at: 1 }] });
+    render(<StoreGasWalletPanel />);
+    expect(screen.getByRole('button', { name: 'この端末から消す' })).toBeDisabled();
+    const note = screen.getByText(/確定を待っている間は消せません/);
+    const link = within(note).getByRole('link', { name: '取引を見る' });
+    expect(link.getAttribute('href')).toContain(TX);
+  });
+
+  it('このタブが確定を待っている引き出しは、引き出しの欄に出ているので、消す欄にリンクを重ねない', () => {
+    hold.state = ready({
+      withdrawStatus: { phase: 'pending', chainId: 80002, hash: TX },
+      removeBlocked: true,
+      pendingWithdraws: [{ address: ADDR, chainId: 80002, hash: TX, at: 1 }],
+    });
+    render(<StoreGasWalletPanel />);
+    const note = screen.getByText(/確定を待っている間は消せません/);
+    expect(within(note).queryByRole('link')).toBeNull();
   });
 
   it('消す: 残高があるときは先に戻すよう注意し、確認してから消す・消せなければそう出す', async () => {

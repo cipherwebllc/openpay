@@ -128,6 +128,13 @@ import {
   staleStoreGasTopUps,
 } from '@/lib/storeGasTopUp';
 
+import {
+  STORE_GAS_WITHDRAW_KEY,
+  WITHDRAW_BLOCK_TTL_MS,
+  noteStoreGasWithdraw,
+  pendingStoreGasWithdraws,
+} from '@/lib/storeGasWithdraw';
+
 const DEST = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 
 async function setup() {
@@ -625,6 +632,166 @@ describe('useStoreGasWallet', () => {
     expect(result.current.walletState).toEqual({ state: 'none' });
     expect(result.current.address).toBeNull();
     expect(before).not.toBeNull();
+  });
+
+  // 2026-12 の監査 R2-M-10: 引き出しの状態は画面の state にしか無く、確定待ちの間にリロードする・別のタブを開くと
+  // 鍵を消せた (引き出しが落ちると、残高は鍵と一緒に失われる)。送った引き出しの記録で止める。
+  describe('送った引き出しの記録 (リロードの後・別のタブでも鍵を消させない)', () => {
+    it('確定した引き出しは記録を残さない (消せる)', async () => {
+      const { result } = await setup();
+      const address = result.current.address!;
+      // 引き出しが返った時点 (後の残高の読み直しを待たない) で、記録は片付いている。
+      let left: unknown = null;
+      await act(async () => {
+        await result.current.withdraw(80002, DEST);
+        left = pendingStoreGasWithdraws(address);
+      });
+      expect(left).toEqual([]);
+      expect(result.current.withdrawStatus).toEqual({ phase: 'confirmed', chainId: 80002, hash: TX });
+      expect(pendingStoreGasWithdraws(address)).toEqual([]);
+      await waitFor(() => expect(result.current.removeBlocked).toBe(false));
+    });
+
+    it('取り消された (revert) 引き出しも、結果が出たので記録を残さない', async () => {
+      rpc.receiptStatus = '0x0';
+      const { result } = await setup();
+      await act(async () => {
+        await result.current.withdraw(80002, DEST);
+      });
+      expect(result.current.withdrawStatus).toEqual({ phase: 'reverted', chainId: 80002, hash: TX });
+      expect(pendingStoreGasWithdraws(result.current.address!)).toEqual([]);
+    });
+
+    it('確定を確かめられなかった引き出しは記録に残り、リロードの後 (新しい画面) も消せない → receipt が見えたら消せる', async () => {
+      rpc.receiptStatus = null; // receipt が見つからない → 確定待ちの時間切れ → 不明
+      const first = await setup();
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        let pending: Promise<unknown> = Promise.resolve();
+        act(() => {
+          pending = first.result.current.withdraw(80002, DEST);
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(120_000);
+          await pending;
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+      const address = first.result.current.address!;
+      expect(pendingStoreGasWithdraws(address)).toMatchObject([{ address, chainId: 80002, hash: TX }]);
+      first.unmount();
+
+      // リロード: 画面の state (withdrawStatus) は消えるが、記録が止める。
+      const { result } = renderHook(() => useStoreGasWallet());
+      await waitFor(() => expect(result.current.address).toBe(address));
+      expect(result.current.withdrawStatus).toEqual({ phase: 'idle' });
+      await waitFor(() => expect(result.current.removeBlocked).toBe(true));
+      expect(result.current.pendingWithdraws).toMatchObject([{ chainId: 80002, hash: TX }]);
+      await act(async () => {
+        expect(await result.current.remove()).toBe(false);
+      });
+      expect(window.localStorage.getItem(STORE_GAS_WALLET_STORAGE_KEY)).not.toBeNull();
+
+      // 残高を読み直して receipt が見えたら、残高を読み直してから記録を片付け、消せるようになる。
+      rpc.receiptStatus = '0x1';
+      rpc.calls.length = 0;
+      await act(async () => {
+        await result.current.refresh();
+      });
+      expect(pendingStoreGasWithdraws(address)).toEqual([]);
+      expect(result.current.removeBlocked).toBe(false);
+      const methods = rpc.calls.map((c) => c.method);
+      expect(methods.lastIndexOf('eth_getBalance')).toBeGreaterThan(methods.indexOf('eth_getTransactionReceipt'));
+      await act(async () => {
+        expect(await result.current.remove()).toBe(true);
+      });
+    });
+
+    it('receipt がまだ無い間は、読み直しても記録は残る (消せないまま)', async () => {
+      const { result } = await setup();
+      const address = result.current.address!;
+      rpc.receiptStatus = null;
+      act(() => {
+        noteStoreGasWithdraw({ address, chainId: 80002, hash: TX as `0x${string}`, at: Date.now() });
+      });
+      await waitFor(() => expect(result.current.removeBlocked).toBe(true));
+      await act(async () => {
+        await result.current.refresh();
+      });
+      expect(pendingStoreGasWithdraws(address)).toHaveLength(1);
+      expect(result.current.removeBlocked).toBe(true);
+    });
+
+    it('別のタブが送った直後 (このタブの表示が古い) でも、消す時点で記録を読み直して止める', async () => {
+      const { result } = await setup();
+      const address = result.current.address!;
+      rpc.receiptStatus = null;
+      // 別のタブの書き込み (このタブには storage イベントがまだ届いていない = 表示は「消せる」のまま)。
+      window.localStorage.setItem(
+        STORE_GAS_WITHDRAW_KEY,
+        JSON.stringify({ [`${address.toLowerCase()}:80002`]: { address, chainId: 80002, hash: TX, at: Date.now() } }),
+      );
+      expect(result.current.removeBlocked).toBe(false);
+      await act(async () => {
+        expect(await result.current.remove()).toBe(false);
+      });
+      expect(window.localStorage.getItem(STORE_GAS_WALLET_STORAGE_KEY)).not.toBeNull();
+      // storage イベントが届くと、表示も「消せない」になる。
+      act(() => {
+        window.dispatchEvent(new StorageEvent('storage', { key: STORE_GAS_WITHDRAW_KEY }));
+      });
+      expect(result.current.removeBlocked).toBe(true);
+    });
+
+    it('期限 (30 分) を過ぎた記録は止めない (落ちた取引で、鍵を永久に消せなくしない)', async () => {
+      const { result } = await setup();
+      const address = result.current.address!;
+      rpc.receiptStatus = null;
+      act(() => {
+        noteStoreGasWithdraw({ address, chainId: 80002, hash: TX as `0x${string}`, at: Date.now() - WITHDRAW_BLOCK_TTL_MS - 1 });
+      });
+      expect(result.current.removeBlocked).toBe(false);
+      await act(async () => {
+        expect(await result.current.remove()).toBe(true);
+      });
+    });
+
+    it('開いたままのタブでも、記録の期限が来たら「消せない」が外れる', async () => {
+      const { result } = await setup();
+      const address = result.current.address!;
+      rpc.receiptStatus = null;
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        act(() => {
+          noteStoreGasWithdraw({ address, chainId: 80002, hash: TX as `0x${string}`, at: Date.now() });
+        });
+        expect(result.current.removeBlocked).toBe(true);
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(WITHDRAW_BLOCK_TTL_MS + 2_000);
+        });
+        expect(result.current.removeBlocked).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('記録を保存できなくても、引き出しは続ける (記録は付帯・残りを戻す本体を止めない)', async () => {
+      const { result } = await setup();
+      const realSetItem = Storage.prototype.setItem;
+      const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k: string, v: string) {
+        if (k === STORE_GAS_WITHDRAW_KEY) throw new Error('quota');
+        return realSetItem.call(this, k, v);
+      });
+      try {
+        await act(async () => {
+          await result.current.withdraw(80002, DEST);
+        });
+      } finally {
+        spy.mockRestore();
+      }
+      expect(result.current.withdrawStatus).toEqual({ phase: 'confirmed', chainId: 80002, hash: TX });
+    });
   });
 
   it('消すと鍵も残高表示も消える', async () => {

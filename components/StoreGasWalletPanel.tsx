@@ -212,6 +212,11 @@ export function StoreGasWalletPanel({
       {removeBlocked && (
         <p className="mt-1 text-xs text-slate-500">
           {topUpPending ? t('storeGasWallet.removeBlockedTopUpNote') : t('storeGasWallet.removeBlockedNote')}
+          {/* リロードの後・別のタブでは、下の引き出しの欄に取引が出ない。待っている取引を見られるようにする。 */}
+          {!topUpPending &&
+            g.pendingWithdraws
+              .filter((w) => !('hash' in g.withdrawStatus) || g.withdrawStatus.hash !== w.hash)
+              .map((w) => <span key={w.hash}> {txLink(w.chainId, w.hash)}</span>)}
         </p>
       )}
       {removeFailed && (

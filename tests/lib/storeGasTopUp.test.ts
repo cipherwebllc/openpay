@@ -222,6 +222,35 @@ describe('storeGasTopUp', () => {
 });
 
 // 送った補充の結果の証拠 (receipt・送り手の nonce の消費)。時間の経過だけで「入らなかった」と決めない (A5/G3)。
+describe('storeGasTopUp: 置き換え先がこの補充でない印 (replacedBy)', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('置き換え先の hash と一緒に残し、送り手の追記・置き換えの可能性の印でも失わない', () => {
+    expect(attachStoreGasTopUpHash({ id: 'x', address: A, chainId: 137, from: B, nonce: 3, replacedBy: 'cancelled' }, TX, T0)).toBe(true);
+    expect(liveStoreGasTopUps(A, T0)[0]).toMatchObject({ id: 'x', hash: TX, replacedBy: 'cancelled' });
+    noteStoreGasTopUpSender('x', { from: B, nonce: 4 }, T0);
+    expect(liveStoreGasTopUps(A, T0)[0]).toMatchObject({ nonce: 4, replacedBy: 'cancelled' });
+    markStoreGasTopUpSuspect('x', T0);
+    expect(staleStoreGasTopUps(A, T0)[0]).toMatchObject({ suspect: true, replacedBy: 'cancelled' });
+  });
+
+  it('印なしで残し直すと、前の印は消える (補充のままの置き換えに、前の置き換えの印を持ち越さない)', () => {
+    attachStoreGasTopUpHash({ id: 'x', address: A, chainId: 137, replacedBy: 'replaced' }, TX, T0);
+    attachStoreGasTopUpHash({ id: 'x', address: A, chainId: 137 }, TX, T0);
+    expect(liveStoreGasTopUps(A, T0)[0]?.replacedBy).toBeUndefined();
+  });
+
+  it('形の違う印の記録は捨てる', () => {
+    window.localStorage.setItem(
+      'openpay:store-gas-wallet:topup:v2',
+      JSON.stringify({ x: { id: 'x', address: A, chainId: 137, at: T0, hash: TX, replacedBy: 'success' } }),
+    );
+    expect(liveStoreGasTopUps(A, T0)).toEqual([]);
+  });
+});
+
 describe('resolveStoreGasTopUp', () => {
   const REC = { id: 'r', address: A, chainId: 80002, at: T0, hash: TX } as const;
   function client(o: { receipt?: 'found' | 'down'; count?: number; tx?: { nonce: number } | null }) {

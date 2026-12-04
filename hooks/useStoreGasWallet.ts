@@ -36,6 +36,16 @@ import {
   type StoreGasTopUpRecord,
 } from '@/lib/storeGasTopUp';
 import {
+  STORE_GAS_WITHDRAW_KEY,
+  WITHDRAW_BLOCK_TTL_MS,
+  clearStoreGasWithdraws,
+  finishStoreGasWithdraw,
+  noteStoreGasWithdraw,
+  onStoreGasWithdrawChange,
+  pendingStoreGasWithdraws,
+  type StoreGasWithdrawRecord,
+} from '@/lib/storeGasWithdraw';
+import {
   STORE_GAS_WITHDRAW_GAS,
   createStoreGasWallet,
   loadStoreGasWallet,
@@ -178,6 +188,39 @@ export function useStoreGasWallet() {
     };
   }, [address, staleTick]);
 
+  // 送ったが確定を確かめられていない引き出しの記録 (この端末・タブをまたぐ)。画面の state (withdrawStatus) は
+  // リロードと別のタブには届かないので、記録がある間は鍵を消させない (lib/storeGasWithdraw.ts)。読み直すのは:
+  // 鍵が変わったとき・記録の変化 (同じタブ・別のタブ)・記録の期限 (タイマー)。
+  const [pendingWithdraws, setPendingWithdraws] = useState<StoreGasWithdrawRecord[]>([]);
+  const [withdrawTick, setWithdrawTick] = useState(0);
+  useEffect(() => {
+    if (!address) {
+      setPendingWithdraws([]);
+      return;
+    }
+    const own = address;
+    const update = () => {
+      setPendingWithdraws(pendingStoreGasWithdraws(own));
+      setWithdrawTick((t) => t + 1);
+    };
+    const now = Date.now();
+    const current = pendingStoreGasWithdraws(own, now);
+    setPendingWithdraws(current);
+    // 記録の期限 (30 分) が来たら読み直す (開いたままのタブで「消せない」を残さない)。
+    const edges = current.map((r) => r.at + WITHDRAW_BLOCK_TTL_MS - now);
+    const timer = edges.length > 0 ? setTimeout(update, Math.max(0, Math.min(...edges)) + 1_000) : null;
+    function onStorage(e: StorageEvent) {
+      if (e.key === STORE_GAS_WITHDRAW_KEY || e.key === null) update();
+    }
+    window.addEventListener('storage', onStorage);
+    const offOwn = onStoreGasWithdrawChange(update);
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener('storage', onStorage);
+      offOwn();
+    };
+  }, [address, withdrawTick]);
+
   // 鍵があるときは、ブラウザに消されにくい保存を頼む (作った直後・開いたとき)。結果は画面の案内に使うだけ。
   const [persisted, setPersisted] = useState<boolean | null>(null);
   useEffect(() => {
@@ -265,6 +308,23 @@ export function useStoreGasWallet() {
     if (gen !== walletGenRef.current) return;
     setStaleTopUps(staleStoreGasTopUps(address));
     setStaleTick((t) => t + 1);
+    // 送った引き出しの記録を片付ける (送ったタブを閉じた・リロードした後でも、結果が出たら「消せない」を外す)。
+    // 片付けてよい証拠は自分の hash の receipt だけ (無ければ記録は残り、期限で切れる)。外す前に、そのチェーンの残高を
+    // 読み直す (引き出しが revert して残った残高を、古い値のまま見せて注意なしに消させない)。
+    for (const w of pendingStoreGasWithdraws(address)) {
+      const client = clients.get(w.chainId);
+      if (!client) continue;
+      try {
+        await client.getTransactionReceipt({ hash: w.hash });
+        const [b, g] = await Promise.all([client.getBalance({ address }), client.getGasPrice()]);
+        if (gen !== walletGenRef.current) return;
+        setReads((prev) => ({ ...prev, [w.chainId]: { balance: b, gasPrice: g, readFailed: false } }));
+        await withStoreGasWalletLock(async () => finishStoreGasWithdraw(address, w.chainId, w.hash));
+      } catch {
+        // まだ receipt が無い・読めない。記録は残す (次の読み直しで片付ける・期限で切れる)。
+      }
+    }
+    if (gen !== walletGenRef.current) return;
     // 「不明」の出口: hash があれば receipt で確定/取り消しを確かめる。hash が無い (送信中に切れた) ときは
     // そのチェーンの残高を読めた時点で解除する (残高が残っていれば「消す」の確認で先に戻すよう出る)。
     const unknown = unknownRef.current;
@@ -305,10 +365,12 @@ export function useStoreGasWallet() {
   }, []);
 
   // 送金が確定していない間 (送信中・確定待ち・不明) は消せない (ガス代のトークンが残ったまま鍵を失わないため)。
+  // リロードの後・別のタブでは、送った引き出しの記録で同じに止める。
   const removeBlocked =
     withdrawStatus.phase === 'sending' ||
     withdrawStatus.phase === 'pending' ||
-    withdrawStatus.phase === 'unknown';
+    withdrawStatus.phase === 'unknown' ||
+    pendingWithdraws.length > 0;
 
   /**
    * 鍵を消す。seen = 削除をクリックした時点で画面が警告として見せていた「確かめられていない」補充の記録 (id と状態)。
@@ -341,6 +403,9 @@ export function useStoreGasWallet() {
         return false;
       }
       if (liveStoreGasTopUps(current.info.address).length > 0) return false;
+      // 送った引き出しの確定を確かめられていない間は消さない (このタブの state が古い・別のタブが送った直後でも、
+      // ロックの中で記録を読み直して止める)。
+      if (pendingStoreGasWithdraws(current.info.address).length > 0) return false;
       // 結果を確かめられていない補充は止めないが、消す時点で記録を読み直し、クリック時に見せていた集合に無い・状態の
       // 違うものがあれば消さない (古い state のまま、警告なしに消さない)。消したら、その鍵の記録は片付ける (消した鍵の
       // 注意が残り続けない)。
@@ -350,7 +415,10 @@ export function useStoreGasWallet() {
         return false;
       }
       const ok = removeStoreGasWallet();
-      if (ok) for (const r of stale) finishStoreGasTopUp(r.id);
+      if (ok) {
+        for (const r of stale) finishStoreGasTopUp(r.id);
+        clearStoreGasWithdraws(current.info.address);
+      }
       return ok;
     });
     if (unwarned) {
@@ -437,6 +505,10 @@ export function useStoreGasWallet() {
                 maxFeePerGas: fees.maxFeePerGas,
                 maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
               });
+              // 送った引き出しを記録に残す (鍵のロックの中 = 別のタブの「消す」より先に見える)。保存できなくても
+              // 引き出しは続ける: 記録は鍵の削除を止めるための付帯で、失敗を「残りを戻す」本体に波及させない
+              // (このタブの中は今までどおり state が止める)。
+              noteStoreGasWithdraw({ address, chainId, hash, at: Date.now() });
               return { hash };
             } catch {
               // 送信の途中で切れた等。届いたかどうか分からないので失敗とは言わない。
@@ -462,7 +534,11 @@ export function useStoreGasWallet() {
         } catch {
           final = { phase: 'unknown', chainId, hash };
         }
+        // 結果が出たら記録を片付ける (不明のままなら残す = リロードしても、別のタブでも「消せない」のまま)。
         setWithdrawStatus(final);
+        if (final.phase !== 'unknown') {
+          await withStoreGasWalletLock(async () => finishStoreGasWithdraw(address, chainId, hash));
+        }
         return final;
       } finally {
         inFlight.current = false;
@@ -489,6 +565,7 @@ export function useStoreGasWallet() {
     persisted,
     withdrawStatus,
     removeBlocked,
+    pendingWithdraws,
     staleTopUps,
     refreshStaleTopUps,
     refresh,
