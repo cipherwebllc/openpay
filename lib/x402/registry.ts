@@ -342,9 +342,12 @@ function safeParse<T>(raw: string | null): T | null {
 }
 
 // cap 判定 + 保存 + 両 index 登録を 1 script で原子化する。LLEN(merchant index) >= cap なら -2
-// (作成しない = 並列 POST が cap を擦り抜けるレースを塞ぐ)。それ以外は SET(resource) + LPUSH(discovery
-// index) + LPUSH(merchant index) を実行 (Redis Lua は原子的なので「SET 成功・LPUSH 失敗」の orphan も
-// 起きない)。戻り: 1=作成 / -2=cap 超過。
+// (作成しない = 並列 POST が cap を擦り抜けるレースを塞ぐ)。それ以外は LPUSH(discovery index か公開待ちの LIST) +
+// SET(resource) + SET(claim) + LPUSH(merchant index) を実行。戻り: 1=作成 / -2=cap 超過。
+// ⚠️ 書く順: 失敗しうる命令 (key の型が壊れていると WRONGTYPE) を先に置く。Redis の script は途中で止まっても
+// 書いた分を戻さないので、LIST への LPUSH を record と claim の前に置き、LIST の型が壊れている回は何も書かずに
+// storage で返す (record と claim だけ残り、どちらの LIST にも持ち主の一覧にも無い掲載が URL を塞ぐのを断つ)。
+// merchant index の型は先頭の LLEN が確かめ、SET は型で失敗しない。
 // N-5: KEYS[4] = hidden URL 台帳。台帳に載っている URL は hidden 済 (ARGV[4]) の JSON で作成し、
 // 「DELETE → 同一 URL で再登録」でモデレーション状態を洗い流す経路を塞ぐ。判定と保存を同じ
 // script に閉じるので、削除と再登録を並走させても台帳を跨げない。戻り: 1=作成 / 3=hidden 継承で
@@ -359,9 +362,9 @@ export const CAS_CREATE =
   'local claim=claimAvailable(KEYS[5],ARGV[2]); if claim~=1 then return claim end; ' +
   "local doc=ARGV[1]; local code=1; local list=KEYS[2]; if ARGV[5]=='1' then list=KEYS[7] end; " +
   "if redis.call('EXISTS',KEYS[4])==1 or redis.call('EXISTS',KEYS[6])==1 then doc=ARGV[4]; code=3; list=KEYS[7] end; " +
+  "redis.call('LPUSH',list,ARGV[2]); " +
   "redis.call('SET',KEYS[1],doc); " +
   "redis.call('SET',KEYS[5],ARGV[2]); " +
-  "redis.call('LPUSH',list,ARGV[2]); " +
   "redis.call('LPUSH',KEYS[3],ARGV[2]); return code";
 
 export type CreateResourceResult =
@@ -581,8 +584,12 @@ export const CAS_UPDATE =
   "if ARGV[12]=='' then o.trigger=nil else o.trigger=ARGV[12] end; " +
   'o.updatedAt=tonumber(ARGV[9]); ' +
   'local updated=cjson.encode(o); ' +
+  // 公開待ちの LIST を record の SET より前に読む (CAS_CREATE と同じ「失敗しうる命令を先に」)。LIST の型が壊れている回は
+  // 何も書かずに storage で返す (先に record を hidden で保存して止まると、編集をやり直しても toPending が立たず、
+  // index の窓の外にいる掲載は公開待ちの LIST へ入らない)。
+  "local inPending=false; if toPending then inPending=redis.call('LPOS',KEYS[7],ARGV[14]) end; " +
   "redis.call('SET',KEYS[1],updated); " +
-  "if toPending then if not redis.call('LPOS',KEYS[7],ARGV[14]) then redis.call('LPUSH',KEYS[7],ARGV[14]) end; " +
+  "if toPending then if not inPending then redis.call('LPUSH',KEYS[7],ARGV[14]) end; " +
   "redis.call('LREM',KEYS[6],0,ARGV[14]) end; " +
   "if KEYS[2]~=KEYS[3] then redis.call('SET',KEYS[2],ARGV[14]); " +
   "if KEYS[3]~='' and redis.call('GET',KEYS[3])==ARGV[14] then redis.call('DEL',KEYS[3]) end; end; " +

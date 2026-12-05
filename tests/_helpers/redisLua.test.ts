@@ -216,6 +216,12 @@ describe('fake store: リストコマンド', () => {
     expect(store.lists.has('dst')).toBe(false);
   });
 
+  it('RPOPLPUSH は src が無ければ dst の型を見ずに nil (Redis と同じ順)', () => {
+    call('SET', 's', 'v');
+    expect(call('RPOPLPUSH', 'missing', 's')).toBe(false);
+    expect(store.strings.get('s')).toBe('v');
+  });
+
   it('RPOPLPUSH は src・dst の型が違えば WRONGTYPE で、どちらも動かさない', () => {
     call('SET', 's', 'v');
     call('LPUSH', 'l', 'a');

@@ -165,9 +165,20 @@ describe('応答の形の検査 (違う形は失敗 = null として扱う)', ()
     ['id が文字列でない', [2, 'a', 7]],
     ['n より多い id', [9, 'a', 'b', 'c', 'd', 'e', 'f']],
     ['長さより多い id', [1, 'a', 'b']],
+    // 少ない応答を成功にすると、公開待ちがあるのに 1 件も選ばない回が lastOkAt を進める。
+    ['回した件数が min(n, 長さ) より少ない (長さ 5 で 0 件)', [5]],
+    ['回した件数が min(n, 長さ) より少ない (長さ 3 で 2 件)', [3, 'a', 'b']],
   ])('%s → null', async (_name, value) => {
     holder.reply = value;
     expect(await rotatePendingReverifyIds()).toBeNull();
+  });
+
+  it.each([
+    ['空の LIST (長さ 0 で 0 件)', [0], 0],
+    ['長さが n より短い (長さ 2 で 2 件)', [2, 'a', 'b'], 2],
+  ])('%s → 成功', async (_name, value, count) => {
+    holder.reply = value;
+    expect((await rotatePendingReverifyIds())!.ids).toHaveLength(count as number);
   });
 
   it('KV の失敗 (LIST の key が文字列型 = WRONGTYPE) → null (route が 503 と pending-list を返す)', async () => {

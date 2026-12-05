@@ -430,16 +430,16 @@ export function dispatchRedisCommand(
       requireType('list');
       return store.lists.get(key)?.length ?? 0;
     case 'RPOPLPUSH': {
-      // 末尾を 1 件取って dst の先頭へ (src と dst が同じなら回す)。src が無ければ nil (Lua では false)。src・dst とも
-      // 型が違えば WRONGTYPE (Redis と同じく、どちらも動かさない)。
+      // 末尾を 1 件取って dst の先頭へ (src と dst が同じなら回す)。Redis (lmoveGenericCommand) と同じ順で見る: src の型 →
+      // src が無ければ nil (Lua では false・dst の型は見ない) → dst の型。型が違えば WRONGTYPE で、どちらも動かさない。
       if (args.length !== 2) throw new Error('wrong number of arguments');
       requireType('list');
       const dstKey = args[1];
+      const list = store.lists.get(key);
+      if (!list || list.length === 0) return false;
       if (store.strings.has(dstKey) || store.sets.has(dstKey) || store.zsets.has(dstKey) || store.hashes.has(dstKey)) {
         throw new Error('WRONGTYPE');
       }
-      const list = store.lists.get(key);
-      if (!list || list.length === 0) return false;
       const value = list.pop() as string;
       if (list.length === 0) store.lists.delete(key);
       const dst = store.lists.get(dstKey) ?? [];

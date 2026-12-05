@@ -124,8 +124,9 @@ describe('CAS script の合成', () => {
       REVERIFY_MARK_EVER_PUBLIC,
       "redis.call('SET',KEYS[1],cjson.encode(o)); ",
       "if before and not hidden then redis.call('SET',KEYS[3],ARGV[8]) end; ",
-      REVERIFY_LIST_MOVE,
+      // 台帳は LIST を動かす前 (LIST の型が壊れて止まっても、閾値で隠れた URL の台帳は立つ)。
       REVERIFY_HIDDEN_URL_LEDGER,
+      REVERIFY_LIST_MOVE,
     ].map(at);
     expect(order).toEqual([...order].sort((a, b) => a - b));
     // route が選んだ LIST (ARGV[10]) を読むのは移動の断片だけ。

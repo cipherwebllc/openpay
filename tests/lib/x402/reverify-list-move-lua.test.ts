@@ -33,6 +33,7 @@ vi.mock('@/lib/kv', () => ({
 import {
   createResource,
   deactivateResource,
+  merchantResourcesKey,
   RESOURCES_INDEX,
   RESOURCES_PENDING,
   resourceKey,
@@ -528,6 +529,8 @@ describe('CAS が途中で止まっても、id はどちらかの LIST に残る
     expect(await reverify('a', 'violation_gone', 'index')).toMatchObject({ applied: false, reason: 'storage' });
     expect(stored('a')).toMatchObject({ hidden: true });
     expect(pending()).toEqual(['a', 'w']);
+    // 台帳は LIST を動かす前に書くので、LIST で止まっても立っている。
+    expect(store.strings.has(hiddenUrlLedgerKey(urlOf('a')))).toBe(true);
   });
 
   it('公開する CAS で index が文字列型 → 公開待ちの LIST に残ったまま止まる (record は公開で保存済み・次に見た回に index へ)', async () => {
@@ -552,5 +555,62 @@ describe('CAS が途中で止まっても、id はどちらかの LIST に残る
     expect(await updateResource('a', OWNER, input({ url: NEW_URL }), 2, { pendingIfUrlChanged: true }))
       .toMatchObject({ ok: false, reason: 'storage' });
     expect(pending()).toEqual(['a']);
+  });
+
+  // 失敗しうる命令 (型の違う LIST への LPUSH・LPOS) は record と claim を書く前に置く: 何も書かずに storage で返し、
+  // 直った後のやり直しがふつうに通る。
+  it.each([
+    ['公開待ちで作る登録・公開待ちの LIST が文字列型', RESOURCES_PENDING, { pendingFirstVerification: true }],
+    ['公開で作る登録・index が文字列型', RESOURCES_INDEX, {}],
+  ] as const)('%s → 何も書かずに storage・直した後のやり直しで作れる', async (_name, broken, opts) => {
+    store.strings.set(broken, 'broken');
+    expect(await createResource(input(), 'n', 1, opts)).toMatchObject({ ok: false, reason: 'storage' });
+    expect(store.strings.has(resourceKey('n'))).toBe(false);
+    expect(store.strings.has(resourceUrlClaimKey(urlOf('n')))).toBe(false);
+    expect(store.lists.has(merchantResourcesKey(OWNER))).toBe(false);
+
+    store.strings.delete(broken);
+    expect(await createResource(input(), 'n', 2, opts)).toMatchObject({ ok: true });
+    expect(broken === RESOURCES_PENDING ? pending() : index()).toEqual(['n']);
+    expect(store.lists.get(merchantResourcesKey(OWNER))).toEqual(['n']);
+    expectP3();
+  });
+
+  it('hidden にする編集で公開待ちの LIST が文字列型 → 何も書かずに storage・直した後のやり直しで公開待ちの LIST へ移る', async () => {
+    put('a', 'V');
+    store.lists.set(RESOURCES_INDEX, ['a']);
+    store.strings.set(RESOURCES_PENDING, 'broken');
+    const before = store.strings.get(resourceKey('a'));
+    expect(await updateResource('a', OWNER, input({ url: NEW_URL }), 2, { pendingIfUrlChanged: true }))
+      .toMatchObject({ ok: false, reason: 'storage' });
+    expect(store.strings.get(resourceKey('a'))).toBe(before);
+    expect(store.strings.get(resourceUrlClaimKey(urlOf('a')))).toBe('a');
+    expect(store.strings.has(resourceUrlClaimKey(NEW_URL))).toBe(false);
+    expect(index()).toEqual(['a']);
+
+    store.strings.delete(RESOURCES_PENDING);
+    expect(await updateResource('a', OWNER, input({ url: NEW_URL }), 3, { pendingIfUrlChanged: true }))
+      .toMatchObject({ ok: true });
+    expect(index()).toEqual([]);
+    expect(pending()).toEqual(['a']);
+    expect(stored('a')).toMatchObject({ url: NEW_URL, hidden: true, pendingFirstVerification: true, everPublic: true });
+    expectP3();
+  });
+
+  it('閾値で隠す CAS で公開待ちの LIST が文字列型 → record は hidden・台帳は立つ・index に残り、直した後の 1 回で移る', async () => {
+    put('a', 'V', nearViolation('a'));
+    store.lists.set(RESOURCES_INDEX, ['a']);
+    store.strings.set(RESOURCES_PENDING, 'broken');
+    expect(await reverify('a', 'violation_gone', 'index')).toMatchObject({ applied: false, reason: 'storage' });
+    expect(stored('a')).toMatchObject({ hidden: true, everPublic: true });
+    expect(store.strings.has(hiddenUrlLedgerKey(urlOf('a')))).toBe(true);
+    expect(index()).toEqual(['a']);
+
+    store.strings.delete(RESOURCES_PENDING);
+    expect(await applyExternalReverify('a', urlOf('a'), 'transient', 't', 'run-2', 'neutral', OWNER, 'index'))
+      .toMatchObject({ applied: true });
+    expect(index()).toEqual([]);
+    expect(pending()).toEqual(['a']);
+    expectP3();
   });
 });

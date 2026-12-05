@@ -698,7 +698,9 @@ export async function rotatePendingReverifyIds(
   if (!Array.isArray(value) || value.length < 1) return null;
   const [length, ...ids] = value as unknown[];
   if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0) return null;
-  if (ids.length > Math.min(n, length) || !ids.every((id): id is string => typeof id === 'string')) {
+  // 回した件数はちょうど min(n, 長さ) (script は 1 回の EVAL の中で回すので、少ない応答は形の違う応答)。少ない応答を
+  // 成功にすると、公開待ちがあるのに 1 件も選ばない回が lastOkAt を進める。
+  if (ids.length !== Math.min(Math.max(n, 0), length) || !ids.every((id): id is string => typeof id === 'string')) {
     return null;
   }
   return { length, ids };
@@ -848,7 +850,7 @@ export const REVERIFY_MARK_EVER_PUBLIC =
 // - 入れてから消すので、途中で止まっても id はどちらかの LIST に残る。
 // - index へ入れる位置: 一度も公開されたことのない公開待ち (firstPublic) は先頭、それ以外 (隠す → 戻す) は末尾。
 // - 状態も LIST も変わらない回 (公開中のまま index から・hidden のまま公開待ちから) は LIST のコマンドを使わない。
-// record の保存と claim の確定の後に置く (その前に失敗しても LIST だけが動かない)。
+// record の保存・claim の確定・台帳の後に置く (その前に失敗しても LIST だけが動かない・LIST で止まっても台帳は立っている)。
 // ⚠️ テンプレートリテラルを使わない (REVERIFY_COUNTER_TRANSITION の注意を参照)。
 export const REVERIFY_LIST_MOVE =
   "if hidden then if before~=hidden or ARGV[10]~='pending' then " +
@@ -881,8 +883,10 @@ export const CAS_EXTERNAL_REVERIFY =
   REVERIFY_MARK_EVER_PUBLIC +
   REVERIFY_SAVE +
   "if before and not hidden then redis.call('SET',KEYS[3],ARGV[8]) end; " +
-  REVERIFY_LIST_MOVE +
+  // 台帳は LIST を動かす前に書く (SET は型で失敗しない)。LIST の型が壊れて LIST_MOVE で止まっても、閾値で隠れた URL の
+  // 台帳は main と同じく立つ (立たないと、次の再検証の前に URL を替えられたとき、元の URL がモデレーションの記録を失う)。
   REVERIFY_HIDDEN_URL_LEDGER +
+  REVERIFY_LIST_MOVE +
   'if restoreBlocked then return cjson.encode({failures=failures,authFailures=authFailures,before=before,after=hidden,restoreBlocked=restoreBlocked}) end; ' +
   REVERIFY_TRANSITION_RESULT;
 
