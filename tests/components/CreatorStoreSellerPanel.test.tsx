@@ -73,6 +73,7 @@ type Product = {
   saleActive: boolean;
   usdcEnabled?: true;
   contentAvailable: boolean;
+  handle?: string;
 };
 
 function response(body: unknown, status = 200): Response {
@@ -925,6 +926,15 @@ describe('CreatorStoreSellerPanel', () => {
         screen.getByRole('button', { name: 'コピーしました' }),
       );
       await waitFor(() => expect(execCommand).toHaveBeenCalledWith('copy'));
+
+      // サイトに貼るカードも販売中・提供中の商品だけに出て、リンク先は共有ボタンと同じ URL。
+      expect(screen.getAllByText('サイトに貼るカード')).toHaveLength(1);
+      const details = screen.getByText('サイトに貼るカード').closest('details') as HTMLDetailsElement;
+      details.open = true;
+      fireEvent(details, new Event('toggle'));
+      expect(
+        details.querySelector('[data-embed-card-preview] a')?.getAttribute('href'),
+      ).toBe(`https://test.local/ja/@alice?product=${activeId}`);
     } finally {
       if (previousExecCommand) {
         Object.defineProperty(
@@ -980,6 +990,50 @@ describe('CreatorStoreSellerPanel', () => {
     expect(
       screen.queryByRole('button', { name: 'シェア用リンクをコピー' }),
     ).not.toBeInTheDocument();
+    expect(screen.queryByText('サイトに貼るカード')).not.toBeInTheDocument();
+  });
+
+  it('サイトに貼るカードは USDC 可の商品にだけ USDC の行を出し、掲載先が別の handle の商品には共有もカードも出さない', async () => {
+    const usdcId = 'h_' + 'a'.repeat(32);
+    const jpycId = 'h_' + 'b'.repeat(32);
+    const products: Product[] = [
+      { id: usdcId, payTo: ADDRESS, title: 'USDC 可', priceJpyc: '1000', contentKind: 'url', label: 'pdf', saleActive: true, usdcEnabled: true, contentAvailable: true },
+      { id: jpycId, payTo: ADDRESS, title: 'JPYC だけ', priceJpyc: '100', contentKind: 'url', label: 'pdf', saleActive: true, contentAvailable: true, handle: 'alice' },
+      { id: 'h_' + 'c'.repeat(32), payTo: ADDRESS, title: '別の handle', priceJpyc: '300', contentKind: 'url', label: 'pdf', saleActive: true, contentAvailable: true, handle: 'bob' },
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        url === '/api/store/products'
+          ? response({ ok: true, products, max: 12 })
+          : response({ ok: true, seller: { name: '山田', contact: 'seller@example.com', updatedAt: 1 } }),
+      ),
+    );
+
+    renderPanel('alice');
+
+    expect(await screen.findByText('別の handle')).toBeInTheDocument();
+    expect(screen.getAllByText('サイトに貼るカード')).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'シェア用リンクをコピー' })).toHaveLength(2);
+    const otherItem = screen.getByText('別の handle').closest('li') as HTMLElement;
+    expect(within(otherItem).queryByText('サイトに貼るカード')).not.toBeInTheDocument();
+    expect(within(otherItem).queryByRole('button', { name: 'シェア用リンクをコピー' })).not.toBeInTheDocument();
+
+    const openCard = (title: string) => {
+      const item = screen.getByText(title).closest('li') as HTMLElement;
+      const details = within(item).getByText('サイトに貼るカード').closest('details') as HTMLDetailsElement;
+      details.open = true;
+      fireEvent(details, new Event('toggle'));
+      return item.querySelector('[data-embed-card-preview]') as HTMLElement;
+    };
+    const usdcPreview = openCard('USDC 可');
+    expect(usdcPreview).toHaveTextContent('1,010 JPYC (Polygon)');
+    expect(usdcPreview).toHaveTextContent('USDC (Base) でも購入可');
+    expect(usdcPreview.querySelector('a')?.getAttribute('href')).toBe(`https://test.local/ja/@alice?product=${usdcId}`);
+    const jpycPreview = openCard('JPYC だけ');
+    expect(jpycPreview).toHaveTextContent('101 JPYC (Polygon)');
+    expect(jpycPreview).not.toHaveTextContent('USDC');
+    expect(jpycPreview.querySelector('a')?.getAttribute('href')).toBe(`https://test.local/ja/@alice?product=${jpycId}`);
   });
 });
 
