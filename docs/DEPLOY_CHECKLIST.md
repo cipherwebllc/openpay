@@ -2975,8 +2975,10 @@ PR A/B/C/D の採用、公開文言と第13条の施行日、Amoy E2E、以下�
    Base の USDC の購入 (`store:usdc:intent:<salt>`) も同じ証拠 (finalized・canonical な AuthorizationCanceled・同じ tx に
    AuthorizationUsed なし・保存済みの支払い tx が成功していない) で終端 (`failed_prebroadcast` / `authorization_canceled`) にし、
    `creator_store.usdc_purchase_authorization_canceled` を warn する (2026-12-05・監査 R2-H-02・通知 rule なし・記録用)。
-   取り消しを探すのは、照合の走査で AuthorizationUsed の無かったページだけ。時間予算が足りずに探せなかったページは飛ばして進む
-   ので、そのページの取り消しは走査が同じページへ戻った回にだけ見つかる (それまでは今までどおり「確認中」)。
+   取り消しを探すのは、照合の走査で AuthorizationUsed の無かったページのうち、最後のブロックの時刻が validBefore 以上のページ
+   (支払いは時刻が validBefore より前のブロックにしか載らない = 支払いの log がもう後ろに無いページ)。そのページで探す
+   時間予算が足りない・取り消しの log がまだ finalized でないときは cursor を留めて次の回に探す。時刻が validBefore より前・
+   時刻を読めないページと、読み取りの障害は探さずに進む (それまでは今までどおり「確認中」)。
    hosted の settle は印付きで呼び、買い手の IP の `relay-admission` の枠ではなく `hosted-settle` の枠で数える
    (`lib/x402/hostedSettleRequest.ts`・外から `/api/facilitator/settle` を叩く経路は従来どおり)。
 6. **残余リスク**: hot minter が侵害されると、各定義の cap 内で偽の登録・mint が可能。

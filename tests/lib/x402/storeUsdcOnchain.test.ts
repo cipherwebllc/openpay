@@ -37,6 +37,7 @@ vi.mock('@/lib/kv', () => ({
 import { kvGet } from '@/lib/kv';
 import {
   findStoreUsdcAuthorizationCancel,
+  storeUsdcBlockReachedTime,
   findStoreUsdcAuthorizationTransactions,
   STORE_USDC_ADDRESS,
   storeUsdcBoundedClient,
@@ -411,3 +412,28 @@ describe('Store USDC authorization cancel search', () => {
     expect(await search(cancelClient({ stored: 'reverted' }), STORED_TX)).toEqual({ evidence: EVIDENCE, unfinalized: false });
   });
 });
+
+// 取り消しを探す前の確認: 支払いは block の時刻が validBefore より前のブロックにしか採掘されない (`now < validBefore`)。
+// ページの最後のブロックの時刻が validBefore 以上なら、支払いの log はそのページより後ろに無い。
+describe('Store USDC block time gate', () => {
+  const at = (block: unknown) => {
+    const getBlock = vi.fn(async () => {
+      if (block instanceof Error) throw block;
+      return block;
+    });
+    return { client: { getBlock } as never, getBlock };
+  };
+  it.each([
+    ['時刻が validBefore より後', { number: 2_089n, timestamp: 1_001n }, true],
+    ['時刻が validBefore ちょうど (その時刻のブロックには支払いは載らない)', { number: 2_089n, timestamp: 1_000n }, true],
+    ['時刻が validBefore より前 (後ろのブロックに支払いが載りうる)', { number: 2_089n, timestamp: 999n }, false],
+    ['時刻が無い', { number: 2_089n }, false],
+    ['読み取りの失敗', new Error('rpc'), false],
+  ] as const)('%s → %s', async (_name, block, expected) => {
+    const { client, getBlock } = at(block);
+    expect(await storeUsdcBlockReachedTime({ blockNumber: 2_089n, time: 1_000n, client })).toBe(expected);
+    expect(getBlock).toHaveBeenCalledTimes(1);
+    expect(getBlock).toHaveBeenCalledWith({ blockNumber: 2_089n });
+  });
+});
+

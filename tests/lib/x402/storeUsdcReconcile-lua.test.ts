@@ -34,6 +34,9 @@ vi.mock('@/lib/x402/storeUsdcOnchain', async (importOriginal) => {
         : input),
     findStoreUsdcAuthorizationCancel: (input: Parameters<typeof actual.findStoreUsdcAuthorizationCancel>[0]) =>
       h.cancelSearch ? actual.findStoreUsdcAuthorizationCancel(input) : Promise.resolve({ evidence: null, unfinalized: false }),
+    // 取り消しの探索の前の時刻の確認 (getBlock) も、実物を通すのは「取り消し」の describe だけ (ほかの test の getBlock の回数を変えない)。
+    storeUsdcBlockReachedTime: (input: Parameters<typeof actual.storeUsdcBlockReachedTime>[0]) =>
+      h.cancelSearch ? actual.storeUsdcBlockReachedTime(input) : Promise.resolve(false),
   };
 });
 vi.mock('@/lib/kv', () => ({
@@ -1234,18 +1237,22 @@ describe('USDC reconciliation: 取り消し (cancelAuthorization) の終端 (rea
     usedBlock?: bigint;
     /** 保存済み OLD の receipt: 'missing' = 確かに無い / 'unreadable' = 読めない (一時障害) / 'reverted'。 */
     old?: 'missing' | 'unreadable' | 'reverted';
+    /** この番号以降のブロックの時刻が validBefore 以上 (省略 = 全部のブロックが validBefore 以上)。 */
+    validBeforeBlock?: bigint;
   };
   function cancelChain(nonce: Hex, input: CancelChain = {}) {
     const latest = input.latest ?? 114n;
     const base = chain(nonce, { latest, eventBlock: input.usedBlock ?? 100n });
     const state = { finalized: latest };
+    const validBefore = BigInt((rawIntent() as { claim: { validBefore: string } }).claim.validBefore);
+    const timeOf = (block: bigint) => input.validBeforeBlock !== undefined && block < input.validBeforeBlock ? validBefore - 1n : validBefore;
     const within = (block: bigint | undefined, fromBlock: bigint, toBlock: bigint) =>
       block !== undefined && block >= fromBlock && block <= toBlock;
     const client = {
       ...base,
       getBlock: vi.fn(async (args: { blockTag: 'safe' | 'finalized' } | { blockNumber: bigint }) =>
         'blockNumber' in args
-          ? { number: args.blockNumber, hash: BLOCK_HASH }
+          ? { number: args.blockNumber, hash: BLOCK_HASH, timestamp: timeOf(args.blockNumber) }
           : args.blockTag === 'finalized' ? { number: state.finalized, hash: BLOCK_HASH } : { number: latest }),
       getTransactionReceipt: vi.fn(async ({ hash }: { hash: Hex }) => {
         if (hash === CANCEL_TX) {
@@ -1363,6 +1370,25 @@ describe('USDC reconciliation: 取り消し (cancelAuthorization) の終端 (rea
     await expectSettled();
     expect(cancelLogCalls(getLogs)).toEqual([]);
     expect(logger.warn).not.toHaveBeenCalledWith('creator_store.usdc_purchase_authorization_canceled', expect.anything());
+  });
+
+  // 見積もりを作ったノードが遅れていて、支払いが 2 ページ目に載った購入。1 ページ目の終わりの時刻が validBefore より前の間は
+  // 取り消しを探さない (探す読み取りで 2 ページ目の支払いの採用を遅らせない)。
+  it('1 ページ目の終わりが validBefore より前なら、取り消しを探さずに 2 ページ目の支払いを採る', async () => {
+    const intent = await active();
+    const { client, getLogs } = cancelChain(intent.nonce, { latest: 5_000n, usedBlock: 2_100n, validBeforeBlock: 2_095n });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT, client })).toEqual({ ok: true, state: 'settled' });
+    await expectSettled();
+    expect(cancelLogCalls(getLogs)).toEqual([]);
+  });
+
+  // validBefore より前のページにある取り消しは、その回は探さない。ページの終わりが validBefore を越えたページから探す。
+  it('取り消しを探すのは、ページの終わりの時刻が validBefore 以上になったページから', async () => {
+    const intent = await active();
+    const { client, getLogs } = cancelChain(intent.nonce, { latest: 5_000n, cancelBlock: 2_100n, validBeforeBlock: 2_095n });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT, client })).toEqual({ ok: true, state: 'failed' });
+    expect(cancelLogCalls(getLogs)).toEqual([[2_090n, 4_089n]]);
+    expect(await getStoreUsdcIntent(SALT)).toMatchObject({ state: 'failed_prebroadcast', failureReason: 'authorization_canceled' });
   });
 
   it('支払いが 2 ページ目にある購入: 1 ページ目で取り消しを探して無ければ、2 ページ目の支払いを採る', async () => {

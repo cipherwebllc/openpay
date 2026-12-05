@@ -156,6 +156,25 @@ export async function findStoreUsdcAuthorizationCancel(input: {
   return evidence ? { evidence, unfinalized: false } : { evidence: null, unfinalized };
 }
 
+/**
+ * そのブロックの時刻が time (unix 秒) 以上か。読めない・時刻が無いときは false (= まだ、と扱う)。
+ * 取り消しの探索の前に使う: 支払い (transferWithAuthorization) は block の時刻が validBefore より前のブロックにしか
+ * 採掘されない (FiatToken の `now < validBefore`)。ページの最後のブロックの時刻が validBefore 以上なら、支払いの log は
+ * そのページより後ろには無い。
+ */
+export async function storeUsdcBlockReachedTime(input: {
+  blockNumber: bigint;
+  time: bigint;
+  client?: StoreUsdcPublicClient;
+}): Promise<boolean> {
+  try {
+    const block = await (input.client ?? baseClient()).getBlock({ blockNumber: input.blockNumber });
+    return typeof block.timestamp === 'bigint' && block.timestamp >= input.time;
+  } catch {
+    return false;
+  }
+}
+
 export async function readStoreUsdcAnchorBlock(
   client?: StoreUsdcPublicClient,
 ): Promise<bigint | null> {

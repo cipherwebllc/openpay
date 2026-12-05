@@ -8,7 +8,7 @@ import fixture from '../../fixtures/x402/storeUsdcIntent.json';
 const h = vi.hoisted(() => ({
   reads: new Map<string, (string | null)[]>(),
   kvGet: vi.fn(), kvEval: vi.fn(), warn: vi.fn(),
-  verify: vi.fn(), used: vi.fn(), expired: vi.fn(), anchor: vi.fn(), transactions: vi.fn(), cancel: vi.fn(),
+  verify: vi.fn(), used: vi.fn(), expired: vi.fn(), anchor: vi.fn(), transactions: vi.fn(), cancel: vi.fn(), reached: vi.fn(),
   associate: vi.fn(), select: vi.fn(), release: vi.fn(),
   bounded: vi.fn(), BOUNDED: { bounded: true },
 }));
@@ -21,7 +21,7 @@ vi.mock('@/lib/x402/storeUsdcOnchain', () => ({
   verifyStoreUsdcOnchain: h.verify, readStoreUsdcAuthorizationState: h.used,
   storeUsdcAuthorizationExpiredUnused: h.expired, readStoreUsdcAnchorBlock: h.anchor,
   findStoreUsdcAuthorizationTransactions: h.transactions, storeUsdcBoundedClient: h.bounded,
-  findStoreUsdcAuthorizationCancel: h.cancel,
+  findStoreUsdcAuthorizationCancel: h.cancel, storeUsdcBlockReachedTime: h.reached,
 }));
 
 import {
@@ -30,7 +30,7 @@ import {
   markStoreUsdcIndeterminate, parseStoreUsdcIntent, readSettledStoreUsdcAccess,
   reconcilePendingStoreUsdcPurchases, reconcileStoreUsdcIntent, recordStoreUsdcTransaction,
   storeUsdcAuthorizationHash, storeUsdcIntentKey, storeUsdcNonce, storeUsdcNonceIntentKey,
-  storeUsdcPendingKey, STORE_USDC_INTENT_TTL_SEC, STORE_USDC_RECONCILE_BATCH_SIZE, STORE_USDC_RECONCILE_PAGE_BLOCKS,
+  storeUsdcPendingKey, STORE_USDC_RECONCILE_BATCH_SIZE,
   type QuotedStoreUsdcIntent, type SettledStoreUsdcIntent, type SettlingStoreUsdcIntent,
   type StoreUsdcAuthorizationClaim,
 } from '@/lib/x402/storeUsdcIntent';
@@ -71,6 +71,9 @@ beforeEach(() => {
   h.anchor.mockReset().mockResolvedValue(114n);
   h.transactions.mockReset().mockResolvedValue([]);
   h.cancel.mockReset().mockResolvedValue({ evidence: null, unfinalized: false });
+  // 既定は「ページの最後のブロックの時刻がまだ validBefore より前」= 取り消しを探さない (探索の前と同じ動き)。
+  // 探す側は末尾の「取り消し」の describe が true にする。
+  h.reached.mockReset().mockResolvedValue(false);
   h.associate.mockReset().mockResolvedValue({ ok: true, parentIntentId: quoted.parentIntentId });
   h.select.mockReset().mockResolvedValue({ ok: true, kind: 'claimed' });
   h.release.mockReset().mockResolvedValue(true);
@@ -815,7 +818,7 @@ describe('Store USDC reconciler: 取り消し (cancelAuthorization) の終端 (�
   const MID = `0x${'79'.repeat(32)}` as Hex;
   const NONE = { evidence: null, unfinalized: false };
   const lastWritten = () => JSON.parse(h.kvEval.mock.calls.at(-1)![2][4]) as Record<string, unknown>;
-  beforeEach(() => { h.anchor.mockResolvedValue(50_090n); });
+  beforeEach(() => { h.anchor.mockResolvedValue(50_090n); h.reached.mockResolvedValue(true); });
 
   it('証拠があれば終端にして、cron の列から外し、rail を解き、warn に残す (以後のページは読まない)', async () => {
     h.cancel.mockResolvedValue({ evidence: CANCEL, unfinalized: false });
@@ -921,15 +924,38 @@ describe('Store USDC reconciler: 取り消し (cancelAuthorization) の終端 (�
     expect(h.release).not.toHaveBeenCalled();
   });
 
-  // 取り消しの探索は、後ろのページの読み取りを遅らせる。支払いの採用を遅らせないのは、支払いの log が anchor から始まる
-  // 最初のページにしか無いから: 支払いは validBefore (見積もりの期限 = 作成から STORE_USDC_INTENT_TTL_SEC 以内) までに
-  // しか採掘されない。1 秒に 1 ブロックの速さでも、期限までのブロック数が 1 ページに収まることを固定する (Base は 2 秒)。
-  it('支払いが採掘されうる範囲 (見積もりの期限まで) は、anchor から始まる最初のページに収まる', () => {
-    expect(BigInt(STORE_USDC_INTENT_TTL_SEC)).toBeLessThan(STORE_USDC_RECONCILE_PAGE_BLOCKS);
-    // validBefore は見積もりの期限を越えられない (越える署名は受け付けない)。
-    expect(parseStoreUsdcIntent(JSON.stringify(signed))).not.toBeNull();
-    const late = { ...signed.claim, validBefore: String(Math.floor(quoted.intentExpiresAt / 1000) + 1) };
-    expect(parseStoreUsdcIntent(JSON.stringify({ ...signed, claim: late }))).toBeNull();
+  // 取り消しの探索は、後ろのページの読み取りを遅らせる。支払いの採用を遅らせないよう、探すのは「支払いの log がこの
+  // ページより後ろには無い」と分かってから: 支払いは block の時刻が validBefore より前のブロックにしか採掘されないので、
+  // ページの最後のブロックの時刻が validBefore 以上になったページから探す。
+  it('ページの最後のブロックの時刻が validBefore より前の間は探さずに進み、越えたページから探す (時刻は 1 回確かめたら読まない)', async () => {
+    h.reached.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValue(true);
+    expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'pending' });
+    expect(h.transactions).toHaveBeenCalledTimes(20);
+    // 時刻を読むのは、越えたと分かるページまで (1〜3 ページ目)。4 ページ目以降は読まない。
+    expect(h.reached.mock.calls.map(([input]) => input)).toEqual([
+      { blockNumber: 2_089n, time: BigInt(active.claim.validBefore) },
+      { blockNumber: 4_089n, time: BigInt(active.claim.validBefore) },
+      { blockNumber: 6_089n, time: BigInt(active.claim.validBefore) },
+    ]);
+    // 探すのは 3 ページ目から。
+    expect(h.cancel).toHaveBeenCalledTimes(18);
+    expect((h.cancel.mock.calls[0]![0] as { fromBlock: bigint }).fromBlock).toBe(4_090n);
+    expect(lastWritten()).toMatchObject({ state: 'settling', reconcileFromBlock: '40090' });
+  });
+
+  // 見積もりを作ったノードが遅れていて、支払いが 2 ページ目に載った購入。1 ページ目では探さないので、取り消しの読み取りを
+  // 挟まずに 2 ページ目の使用の log を読む (証拠を返す mock を置いても、1 ページ目では呼ばれない)。
+  it('支払いが後ろのページにありうる間は、取り消しの読み取りを挟まずに次のページの使用の log を読む', async () => {
+    h.reached.mockResolvedValue(false);
+    h.cancel.mockResolvedValue({ evidence: CANCEL, unfinalized: false });
+    h.transactions.mockImplementation(async ({ fromBlock }: { fromBlock: bigint }) => fromBlock === 2_090n ? [TX] : []);
+    h.verify.mockResolvedValue({ ok: false, reason: 'transfer_missing' });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'pending' });
+    expect(h.cancel).not.toHaveBeenCalled();
+    // 時刻を読むのは使用の log を見るまで (1 ページ目だけ)。
+    expect(h.reached).toHaveBeenCalledTimes(1);
+    expect(h.verify).toHaveBeenCalledWith(expect.objectContaining({ txHash: TX }));
+    expect(h.release).not.toHaveBeenCalled();
   });
 
   // cron (deadline 付き): 探す時間が無いページは探さずに進む (cursor の進み方は、この探索の前と同じ)。
@@ -944,8 +970,35 @@ describe('Store USDC reconciler: 取り消し (cancelAuthorization) の終端 (�
       spy.mockRestore();
     }
     expect(h.transactions).toHaveBeenCalledTimes(1);
+    // 時刻を読む予算も無い = 支払いが後ろにありうるかを確かめられないので、留まらずに進む。
+    expect(h.reached).not.toHaveBeenCalled();
     expect(h.cancel).not.toHaveBeenCalled();
     expect(lastWritten()).toMatchObject({ state: 'settling', reconcileFromBlock: '2090' });
+  });
+
+  // 支払いの log がもう後ろに無いと分かったページでは、探す時間が無ければ cursor をそのページに留める (留めても支払いの
+  // 採用は遅れない。進むと、cron は通り過ぎたページへ戻らないので、そのページの取り消しは二度と見つからない)。
+  it('支払いがもう無いページで探す時間予算が足りなければ、cursor をそのページに留めて次の回に探す', async () => {
+    let clock = NOW;
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    h.reached.mockImplementation(async () => { clock += 22_000; return true; });
+    h.cancel.mockResolvedValue({ evidence: CANCEL, unfinalized: false });
+    try {
+      expect(await reconcileStoreUsdcIntent(SALT, { now: NOW, deadline: NOW + 25_000 })).toEqual({ ok: true, state: 'pending' });
+      expect(h.transactions).toHaveBeenCalledTimes(1);
+      expect(h.reached).toHaveBeenCalledTimes(1);
+      expect(h.cancel).not.toHaveBeenCalled();
+      expect(lastWritten()).toMatchObject({ state: 'settling', reconcileFromBlock: '90' });
+      expect(h.release).not.toHaveBeenCalled();
+      // 次の回 (時間がある) は同じページから探して終端にする。
+      h.reached.mockResolvedValue(true);
+      reads(key, lastWritten());
+      clock = NOW + 60_000;
+      expect(await reconcileStoreUsdcIntent(SALT, { now: NOW + 60_000, deadline: clock + 25_000 })).toEqual({ ok: true, state: 'failed' });
+      expect(h.cancel).toHaveBeenCalledWith(expect.objectContaining({ fromBlock: 90n, toBlock: 2_089n }));
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('cron (deadline 付き) の探索は、その時点の残り時間で絞った client を使う', async () => {

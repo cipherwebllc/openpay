@@ -225,7 +225,8 @@ describe.each(['jpyc', 'usdc'] as const)('%s finalized authorization expiry (rea
         : { status: 'reverted', blockNumber: 100n, blockHash: toHex(100n, { size: 32 }), transactionHash: hash, logs: [] });
       h.client.getBlock.mockImplementation(async (args: { blockTag?: string; blockNumber?: bigint }) => args.blockTag === 'finalized'
         ? { number: finalizedBlock, hash: BLOCK_HASH, timestamp: f.validBefore - 100n }
-        : { number: args.blockNumber, hash: args.blockNumber === cancelBlock ? CANCEL_BLOCK_HASH : BLOCK_HASH });
+        // timestamp: USDC rail は、ページの最後のブロックの時刻が validBefore 以上のページでだけ取り消しを探す。
+        : { number: args.blockNumber, hash: args.blockNumber === cancelBlock ? CANCEL_BLOCK_HASH : BLOCK_HASH, timestamp: f.validBefore });
     }
 
     it.each(['signed', 'indeterminate'] as const)('a finalized cancel of a %s purchase terminalizes it before validBefore and frees its rail', async (state) => {

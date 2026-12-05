@@ -53,6 +53,7 @@ import {
 } from '@/lib/x402/storePaymentSnapshot';
 import {
   findStoreUsdcAuthorizationCancel,
+  storeUsdcBlockReachedTime,
   findStoreUsdcAuthorizationTransactions,
   readStoreUsdcAnchorBlock,
   readStoreUsdcAuthorizationState,
@@ -1661,24 +1662,30 @@ async function reconcileStoreUsdcIntentOnce(
     const cursor = intent.reconcileFromBlock ? BigInt(intent.reconcileFromBlock) : anchor;
     // 取り消し (cancelAuthorization) の証拠は、authorizationState が使用済みなのに AuthorizationUsed の無いページで、
     // そのページの走査の直後に探す (追加の読み取り。JPYC の reconcile と同じ形)。取り消しと使用は同じ nonce で両立しない
-    // ので、使用の log を見ている購入 (この回の前のページ・前の回から持ち越した保留候補) では探さない。
-    //   - 証拠が見つかったページで走査を止める ('unavailable' = 以後のページは読まない)。終端にするのは下の 1 か所だけ。
-    //   - 取り消しの log はあるがまだ finalized でないページでも走査を止め、cursor をそのページに留める。cron の 1 回の走査
-    //     (20 ページ = 40,000 ブロック) は Base の 1 日のブロック数より少なく、通り過ぎたページへは cron だけでは戻らない。
-    //     finalized になるまでの間だけで、次の回に同じページから探し直す (reorg で log が消えていれば、そのまま先へ進む)。
-    //   - 時間予算が足りずに探せなかったページ、読み取りの障害、矛盾 (同じ tx に使用の log・保存済みの支払い tx が成功) は
-    //     「証明できない」で、今までどおり先へ進む (cursor の進み方をこの探索の前と同じに保つ。ページに留まると、後ろの
-    //     ページにある支払いの採用まで止まる)。そのページの取り消しは、走査が同じページへ戻った回 (cursor が head に届いて
-    //     anchor へ戻った後・購入者の画面からの照会) にだけ見つかる。
-    // 取り消しの探索は、後ろのページの読み取りを RPC 1 回ぶん遅らせる。支払いの採用は遅らせない: 支払い
-    // (transferWithAuthorization) は validBefore までにしか採掘されず、validBefore は見積もりの期限 (作成から最大
-    // STORE_USDC_INTENT_TTL_SEC = 10 分 ≈ Base の 300 ブロック) を越えない。anchor は作成時の head なので、支払いの log は
-    // anchor から始まる最初のページ (STORE_USDC_RECONCILE_PAGE_BLOCKS = 2,000 ブロック) にしか無く、そのページでは使用の
-    // 走査が取り消しの探索より先に来る (この大小は tests/lib/x402/storeUsdcIntent.test.ts が固定する)。
-    // 「持ち越した保留候補」は回の始めの列で見る (この回の再検証で外れた候補も、使用の log を見た購入として数える)。
-    const cancelScan: { evidence: AuthorizationCancelEvidence | null; usedLogSeen: boolean } = {
+    // ので、使用の log を見ている購入 (この回の前のページ・回の始めに持ち越していた保留候補。この回の再検証で列から
+    // 外れた候補も数える) では探さない。
+    //
+    // 支払いの採用を遅らせない: 探すのは「支払いの log がこのページより後ろには無い」と分かってからにする。支払い
+    // (transferWithAuthorization) は、block の時刻が validBefore より前のブロックにしか採掘されない (FiatToken の
+    // `now < validBefore`)。ページの最後のブロックの時刻が validBefore 以上なら、支払いの log はこのページまでにしか無く、
+    // このページまでは使用の走査が先に済んでいる。ブロックの番号からは決めつけない (anchor は見積もりを作ったノードが
+    // 見ていた高さで、ノードが遅れていれば支払いは 2 ページ目以降にも載りうる)。時刻は進むだけなので、1 回確かめたら
+    // 後ろのページでは読まない。
+    //   - 時刻が validBefore より前・時刻を読めない・読む時間予算が無いページは、探さずに今までどおり先へ進む (cursor の
+    //     進み方をこの探索の前と同じに保つ。後ろのページに支払いがありうる)。
+    //   - それより後ろ (支払いの log がもう無いページ) では、cursor を留めても支払いの採用は遅れない:
+    //       - 証拠が見つかったページで走査を止める ('unavailable' = 以後のページは読まない)。終端にするのは下の 1 か所だけ。
+    //       - 取り消しの log はあるがまだ finalized でないページで走査を止め、次の回に同じページから探し直す (reorg で
+    //         log が消えていれば、そのまま先へ進む)。
+    //       - 探す時間予算が無いページで走査を止め、次の回に同じページから探す。cron の 1 回の走査 (20 ページ = 40,000
+    //         ブロック) は Base の 1 日のブロック数より少なく、通り過ぎたページへは戻らないので、探さずに進むと、その
+    //         ページの取り消しは二度と見つからない。
+    //   - 読み取りの障害と矛盾 (同じ tx に使用の log・保存済みの支払い tx が成功) は「証明できない」で、先へ進む
+    //     (「log が無い」と見分けられない。そのページの取り消しは、走査が同じページへ戻った回にだけ見つかる)。
+    const cancelScan: { evidence: AuthorizationCancelEvidence | null; usedLogSeen: boolean; paymentWindowClosed: boolean } = {
       evidence: null,
       usedLogSeen: (intent.reconcileDeferred ?? []).length > 0,
+      paymentWindowClosed: false,
     };
     const scan = await scanReconcileBlockPages({
       anchor,
@@ -1702,8 +1709,19 @@ async function reconcileStoreUsdcIntentOnce(
         return hashes;
       }
       if (cancelScan.usedLogSeen) return hashes;
+      if (!cancelScan.paymentWindowClosed) {
+        const timeClient = rpcClient();
+        if (timeClient === null) return hashes;
+        const closed = await storeUsdcBlockReachedTime({
+          blockNumber: toBlock,
+          time: BigInt(intent.claim.validBefore),
+          ...clientArg(timeClient),
+        });
+        if (!closed) return hashes;
+        cancelScan.paymentWindowClosed = true;
+      }
       const cancelClient = rpcClient();
-      if (cancelClient === null) return hashes;
+      if (cancelClient === null) return 'unavailable';
       const found = await findStoreUsdcAuthorizationCancel({
         payer: intent.claim.payer,
         nonce: intent.nonce,
