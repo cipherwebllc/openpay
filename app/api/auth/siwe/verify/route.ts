@@ -17,6 +17,7 @@ import { checkClientIpBucketRateLimit } from '@/lib/net/clientRateLimit';
 import {
   sessionCookieName,
   SESSION_TTL_SEC,
+  SIWE_VERIFY_BODY_MAX_BYTES,
   isAllowedSiweDomain,
   isSessionToken,
   isZeroDataVerificationError,
@@ -30,7 +31,6 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const SIWE_VERIFY_BODY_MAX_BYTES = 8 * 1024;
 
 // 鍵の署名 (65 byte の ECDSA) がそのアドレスに戻れば eoa (どのチェーンでも同じ鍵が持ち主)。スマートウォレットの署名
 // (ERC-1271 の持ち主の鍵・6492 / 8010 で包んだ形) は、戻らないか戻せない = contract。7702 で委任した EOA でも、ふつうの

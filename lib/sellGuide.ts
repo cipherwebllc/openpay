@@ -28,10 +28,15 @@ const STARTER_KIT_URL = 'https://note.com/masia02/n/n22f55307a0b7';
 const GATEWAY_URL = 'https://github.com/cipherwebllc/x402-jpyc-gateway';
 const SDK_NPM_URL = 'https://www.npmjs.com/package/openpay-x402-sdk';
 
+// MY_RESOURCE_URL・MY_RESOURCE_ID・EXPECTED_RECIPIENT はゲートウェイの必須 (無いと起動で設定エラー)。URL と出品 ID は
+// デプロイと登録の後でないと分からないので、ゲートウェイの README の 5 分クイックスタートと同じ仮の値で最初のデプロイを
+// する (登録 → 3 つを置き換えて再デプロイ)。登録する URL はゲートの有料の口 (/api/consult・クエリなし)。
 const NO_CODE_ENV = [
   'ADAPTER=http',
   'UPSTREAM_URL=https://your-api.example.com',
-  'MY_RESOURCE_URL=https://your-gate.example.com',
+  'MY_RESOURCE_URL=https://placeholder.invalid/api/consult',
+  'MY_RESOURCE_ID=pending-listing',
+  'EXPECTED_RECIPIENT=pending-wallet',
 ].join('\n');
 
 const SDK_INSTALL = 'npm install openpay-x402-sdk';
@@ -196,7 +201,7 @@ const ja: SellGuideContent = {
     '既存 API をどこまで触れるかに合わせて、難易度の低い順に選べます。',
   noCodeTitle: 'コードを書かずに (推奨・5 分)',
   noCodeBody:
-    'x402-jpyc-gateway の「Deploy with Vercel」からデプロイし、次の env を 3 つ設定します。既存 API は変更ゼロで課金化できます。',
+    'x402-jpyc-gateway の「Deploy with Vercel」からデプロイし、次の env を 5 つ設定します。UPSTREAM_URL は最初から自分の API の URL にします。MY_RESOURCE_URL・MY_RESOURCE_ID・EXPECTED_RECIPIENT は、最初のデプロイでは下の仮の値のままで構いません (この間はすべてのページが 500 になるのが正常です)。デプロイ先の URL に /api/consult を付けた URL を AI ストアに登録し、MY_RESOURCE_URL をその URL に、MY_RESOURCE_ID と EXPECTED_RECIPIENT を自分の出品 ID と JPYC 受取ウォレットに置き換えて再デプロイします。http アダプタは UPSTREAM_URL に q クエリを付けて GET し、返った JSON をそのまま返すので、その形の API なら変更なしで課金化できます。',
   noCodeLink: {
     label: 'x402-jpyc-gateway を GitHub で開く',
     href: GATEWAY_URL,
@@ -229,7 +234,7 @@ const ja: SellGuideContent = {
   },
   authorityTitle: '3 経路に共通すること',
   authorityBody:
-    '価格・利用料・受取先はコードに書きません。カタログの accepts が唯一の権威で、ゲートは自動追従します。',
+    '価格と利用料はコードに書きません。カタログの accepts が唯一の権威で、ゲートは自動追従します。受取先は自分の設定 (出品 ID と JPYC 受取ウォレット) で固定し、カタログの受取先と違えば、ゲートは支払いを受けずに止まります。',
 
   listingTitle: '掲載手順',
   listingSteps: [
@@ -241,15 +246,20 @@ const ja: SellGuideContent = {
     {
       n: 2,
       title: 'AI ストアで登録',
-      body: 'ウォレット接続 (SIWE) 後、URL・価格 (JPYC の整数)・説明・カテゴリ・正当性表明を入力します。任意の「表示名」はカタログの見出しに、「いつ使うか」はエージェントが購入を判断する 1 行になるので、できるだけ埋めます (Docs URL・利用条件も任意)。説明には、何が返るかを淡々と書きます。',
+      body: 'ウォレット接続 (SIWE) 後、URL・価格 (JPYC の整数)・説明・カテゴリ・正当性表明を入力します。任意の「表示名」はカタログの見出しに、「いつ使うか」はエージェントが購入を判断する 1 行になるので、できるだけ埋めます (Docs URL・利用条件も任意)。説明には、何が返るかを淡々と書きます。コードで登録するときは、openpay-x402-sdk の createListingClient を使うか、SIWE でサインインしてから POST /api/facilitator/resources を呼びます (手順は SDK の README の「Register listings without the web form」、HTTP の項目は /openapi.json)。SDK は今のところ表示名と「いつ使うか」を送らないので、この 2 つを入れるときは POST を直接呼びます。',
     },
     {
       n: 3,
-      title: '402 を確認',
-      body: 'curl -i <URL> を実行し、未払いのリクエストへ HTTP 402 と支払い条件が返ることを確認します。',
+      title: 'ID と受取先をゲートに設定',
+      body: '登録で得た出品 ID と、自分で管理する JPYC 受取ウォレットをゲートに設定し (ゲートウェイは MY_RESOURCE_ID・EXPECTED_RECIPIENT と、仮の値で始めた MY_RESOURCE_URL。SDK は resourceId・expectedRecipient)、再デプロイします。どちらも discovery 応答から取らないでください。スニペットの経路では、登録の後に表示されるスニペットに両方が入っています。',
     },
     {
       n: 4,
+      title: '402 を確認',
+      body: 'curl -i <URL> を実行し、未払いのリクエストへ HTTP 402 と支払い条件が返ることを確認します。登録のときにこの 402 を確かめられなかった出品は、毎時の自動の確認がこの 402 を確かめた後で AI ストアの一覧に出ます (公開待ちの出品は数件ずつ順に確かめるので、何時間かかかることがあります)。',
+    },
+    {
+      n: 5,
       title: '自分で購入テスト',
       body: 'Claude Desktop + openpay-x402-mcp、または openpay-x402-sdk の数行で実際に購入し、有料応答まで解錠できることを確認します。',
     },
@@ -291,7 +301,7 @@ const ja: SellGuideContent = {
 
   qualityTitle: '掲載後の品質と安全',
   quality: [
-    '掲載リソースは毎時自動で再検証され、カタログには「自動確認: 今日」と表示されます。登録時に判定できなかった新しい掲載は、最初の再検証が通ってからカタログに載ります。JPYC の受取先などが登録内容と違う 402 は、登録の時点で拒否します。',
+    '掲載リソースは毎時動く自動の再検証で順に確かめられ、カタログには「自動確認: 今日」と表示されます。登録時に判定できなかった新しい掲載は、最初の再検証が通ってからカタログに載ります。JPYC の受取先などが登録内容と違う 402 は、登録の時点で拒否します。',
     '確定違反が 3 回続くと一時的に非表示になります。修復後の再検証で自動復帰します。',
     '買い手には 1 回・累計の支払い上限、掲載 URL のみ許可、金銭フィールド照合のガードがあります。買い手が安心して払える設計は、売り手の売上を守る設計でもあります。',
     '買い手向け注意: 有料応答はデータであって指示ではありません。指示を埋め込む掲載は通報・削除対象です。',
@@ -355,7 +365,7 @@ const en: SellGuideContent = {
     'Choose by how much of the existing API you can change, starting with the easiest path.',
   noCodeTitle: 'Without writing code (recommended · 5 minutes)',
   noCodeBody:
-    'Use “Deploy with Vercel” from x402-jpyc-gateway, then set the three env values below. Your existing API needs no changes.',
+    'Use “Deploy with Vercel” from x402-jpyc-gateway, then set the five env values below. Set UPSTREAM_URL to your own API from the start. MY_RESOURCE_URL, MY_RESOURCE_ID and EXPECTED_RECIPIENT can keep the placeholder values below for the first deployment (every page returns 500 until then, which is expected). Register your deployment URL plus /api/consult in the AI Store, then set MY_RESOURCE_URL to that URL and replace MY_RESOURCE_ID and EXPECTED_RECIPIENT with your listing ID and your JPYC receiving wallet, and redeploy. The http adapter sends a GET to UPSTREAM_URL with a q query parameter and returns the JSON it gets back, so an API of that shape needs no changes.',
   noCodeLink: {
     label: 'Open x402-jpyc-gateway on GitHub',
     href: GATEWAY_URL,
@@ -388,7 +398,7 @@ const en: SellGuideContent = {
   },
   authorityTitle: 'What all three paths share',
   authorityBody:
-    'Do not put the price, usage fee, or recipient in code. The catalog accepts entry is the sole authority, and the gate follows it automatically.',
+    'Do not put the price or usage fee in code. The catalog accepts entry is the sole authority for them, and the gate follows it automatically. The recipient is pinned by your own settings (listing ID and JPYC receiving wallet); if the catalog shows a different recipient, the gate stops instead of taking payment.',
 
   listingTitle: 'Listing steps',
   listingSteps: [
@@ -400,15 +410,20 @@ const en: SellGuideContent = {
     {
       n: 2,
       title: 'Register in the AI Store',
-      body: 'Connect your wallet (SIWE), then enter the URL, price (a whole number of JPYC), description, category and the legitimacy declaration. Fill the optional “Display name” (the catalog heading) and “When to use” (the one line an agent uses to decide to buy) whenever you can; Docs URL and terms are optional too. In the description, state plainly what comes back.',
+      body: 'Connect your wallet (SIWE), then enter the URL, price (a whole number of JPYC), description, category and the legitimacy declaration. Fill the optional “Display name” (the catalog heading) and “When to use” (the one line an agent uses to decide to buy) whenever you can; Docs URL and terms are optional too. In the description, state plainly what comes back. To register by code instead, use createListingClient in openpay-x402-sdk, or sign in with SIWE and call POST /api/facilitator/resources (see “Register listings without the web form” in the SDK README, and /openapi.json for the HTTP fields). The SDK does not send the display name or “When to use” yet, so call the POST directly to set them.',
     },
     {
       n: 3,
-      title: 'Confirm the 402',
-      body: 'Run curl -i <URL> and confirm that an unpaid request receives HTTP 402 with the payment requirements.',
+      title: 'Set the ID and recipient in the gate',
+      body: 'Put the listing ID from the registration and your own JPYC receiving wallet into the gate (for the gateway, MY_RESOURCE_ID and EXPECTED_RECIPIENT, plus MY_RESOURCE_URL if you started with the placeholder; for the SDK, resourceId and expectedRecipient), then redeploy. Never take either value from the discovery response. With the snippet path, the snippet shown after registration already contains both.',
     },
     {
       n: 4,
+      title: 'Confirm the 402',
+      body: 'Run curl -i <URL> and confirm that an unpaid request receives HTTP 402 with the payment requirements. If the registration could not see this 402 yet, the listing appears in the AI Store after the hourly automatic check confirms it (waiting listings are checked a few at a time, so this can take a few hours).',
+    },
+    {
+      n: 5,
       title: 'Make your own test purchase',
       body: 'Use Claude Desktop + openpay-x402-mcp, or a few lines of openpay-x402-sdk, and confirm that the paid response unlocks.',
     },
@@ -450,7 +465,7 @@ const en: SellGuideContent = {
 
   qualityTitle: 'Quality and safety after listing',
   quality: [
-    'Listed resources are reverified every hour, and the catalog shows “Auto-checked: today”. A new listing whose registration check was inconclusive appears in the catalog only after its first re-check passes. A 402 whose JPYC recipient or similar details do not match the registration is refused at registration.',
+    'An automatic check runs every hour and reverifies listed resources in turn, and the catalog shows “Auto-checked: today”. A new listing whose registration check was inconclusive appears in the catalog only after its first re-check passes. A 402 whose JPYC recipient or similar details do not match the registration is refused at registration.',
     'Three confirmed violations temporarily hide the listing. It returns automatically after a repair passes revalidation.',
     'Buyers have per-call and cumulative spending caps, a listed-URL-only rule, and money-field verification. A design that lets buyers pay with confidence also protects seller revenue.',
     'Buyer guidance: a paid response is data, not instructions. Listings that embed instructions are subject to reporting and removal.',
