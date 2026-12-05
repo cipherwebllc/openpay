@@ -632,13 +632,14 @@ export function orderPickupState(order: StoredOrder): OrderPickupState {
 const ORDER_PICKUP_RANK: Record<OrderPickupState, number> = { received: 0, preparing: 1, ready: 2, done: 3 };
 
 /** 注文状況の照会 (GET /api/order/status) が返す 1 件を、受注リスト (新しい順) から選ぶ。無ければ null (= 404)。
- *  - 識別子の無い古い pointer: 今までどおり txHash + chainId の最初の一致。
- *  - 識別子のある pointer: 受付番号 + 保存時刻も一致する注文。同じ txHash の別の注文へは落とさない (監査 R2-H-04)。
- *  - その注文と**同じ結びつけ (bindingDigest) を持つ行**があれば、その中で最も進んだ状態の行を返す。保存の応答が失われて
- *    画面が送り直すと、同じ注文が保存時刻だけ違う 2 行になる。お店がどちらの行を「準備完了」にしても、お客様に届ける
- *    ため (片方の行だけを見ると、もう片方への操作が届かない)。bindingDigest は注文の内容と status token から決まる
- *    検証済みの値なので、同じ値を持つ行は、この token の同じ注文の写しだけ (token を知らない人には作れない)。
- *    結びつけの無い注文 (通常の送金など) は、指した 1 行だけを見る。 */
+ *  1. 起点の行を決める。識別子のある pointer は、受付番号 + 保存時刻も一致する行 (同じ txHash の別の注文へは落とさない・
+ *     監査 R2-H-04)。識別子の無い古い pointer は、今までどおり txHash + chainId の最初の一致。
+ *  2. 起点と**同じ結びつけ (bindingDigest) を持つ行**が、渡されたリストの中にあれば、その中で最も進んだ状態の行を返す
+ *     (同じ状態なら起点)。同じ注文が 2 行に保存されることがある (保存の応答が失われた後の送り直し・昇格の失敗の後の
+ *     再送)。お店がどちらの行を「準備完了」にしても、お客様に届けるため (起点の行だけを見ると、もう片方への操作が
+ *     届かない)。bindingDigest は注文の内容と status token から決まる検証済みの値なので、同じ値を持つ行は、同じ token と
+ *     同じ注文内容に結びついた行だけ (token を知らない人には作れない)。
+ *     結びつけの無い注文 (通常の送金など) は、起点の 1 行だけを見る。 */
 export function selectOrderForStatus(
   orders: readonly StoredOrder[],
   loc: { txHash: string; chainId: number; identity?: OrderIdentity },
@@ -646,8 +647,7 @@ export function selectOrderForStatus(
   const txLower = loc.txHash.toLowerCase();
   const sameTx = orders.filter((o) => o.txHash.toLowerCase() === txLower && o.chainId === loc.chainId);
   const identity = loc.identity;
-  if (identity === undefined) return sameTx[0] ?? null;
-  const target = sameTx.find((o) => orderMatchesIdentity(o, identity));
+  const target = identity === undefined ? sameTx[0] : sameTx.find((o) => orderMatchesIdentity(o, identity));
   if (!target) return null;
   if (target.bindingDigest === undefined) return target;
   let best = target;

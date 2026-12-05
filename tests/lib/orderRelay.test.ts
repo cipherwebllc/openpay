@@ -879,11 +879,19 @@ describe('orderRelay: selectOrderForStatus (注文状況の照会が返す 1 件
   const first = (over: Partial<StoredOrder> = {}) => order({ orderId: 'A1', ts: 100, ...over });
   const second = (over: Partial<StoredOrder> = {}) => order({ orderId: 'A1', ts: 200, ...over });
 
-  it('識別子の無い古い pointer は、txHash + chainId の最初の一致 (同じ結びつけの行が進んでいても見ない)', () => {
-    const rows = [second({ bindingDigest: DIGEST }), first({ bindingDigest: DIGEST, fulfilled: true })];
+  it('識別子の無い古い pointer の起点は、txHash + chainId の最初の一致 (今までどおり)', () => {
+    const rows = [second({ orderId: 'B2' }), first({ fulfilled: true })];
     expect(selectOrderForStatus(rows, loc())).toBe(rows[0]);
     expect(selectOrderForStatus(rows, loc(undefined, 1))).toBeNull();
     expect(selectOrderForStatus([order({ txHash: `0x${'9'.repeat(64)}` })], loc())).toBeNull();
+  });
+
+  it('識別子の無い古い pointer でも、起点と同じ結びつけの行が進んでいれば、その行を返す (更新後の画面は行を 1 件ずつ操作する)', () => {
+    const rows = [second({ bindingDigest: DIGEST }), first({ bindingDigest: DIGEST, ready: true })];
+    expect(selectOrderForStatus(rows, loc())).toBe(rows[1]);
+    // 結びつけが違う行・無い行は見ない (今までどおり最初の一致)。
+    const others = [second({ bindingDigest: DIGEST }), first({ bindingDigest: OTHER_DIGEST, ready: true }), first({ ready: true, ts: 50 })];
+    expect(selectOrderForStatus(others, loc())).toBe(others[0]);
   });
 
   it('txHash は大文字小文字を区別せずに一致させる', () => {

@@ -81,8 +81,9 @@ export async function GET(req: Request): Promise<NextResponse> {
   }
 
   // txHash + chainId 両方一致 (冪等は chainId+txHash モデル・pointer の chainId も照合し KV 不整合に堅牢)。
-  // pointer に識別子 (受付番号 + 保存時刻) があれば、それも一致する注文だけを返す。同じお店・同じ txHash の注文が 2 件
-  // あるとき (監査 R2-H-04) に、もう 1 件の番号と状態を返さない。選び方の全体は selectOrderForStatus。
+  // pointer に識別子 (受付番号 + 保存時刻) があれば、それも一致する行を起点にする。同じお店・同じ txHash の別の注文が
+  // あるとき (監査 R2-H-04) に、その番号と状態を返さない。起点と同じ結びつけの行 (同じ注文が 2 行に保存された場合) は
+  // まとめて見る。選び方の全体は selectOrderForStatus。
   const orders = (list.value ?? []).flatMap((raw) => parseStoredOrder(raw) ?? []);
   const order = selectOrderForStatus(orders, loc);
   // pointer はあるが受注が見つからない (リスト上限で押し出し / TTL 失効 / 識別子の一致なし)。

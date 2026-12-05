@@ -353,8 +353,16 @@ describe('order pickup flow: 同じ注文が 2 行に保存されたとき (同�
       [saves[1], saves[0]].map((s) => [s.ts, s.ts === other.ts]),
     );
 
-    // 指している方の行を、準備完了なしで「受け渡し済み」にする。
-    expect(await post(saves[pointed], { kind: 'fulfill', value: true })).toEqual({ ok: true, updated: 1 });
+    // 同じ行 (指していない方) を「受け渡し済み」にする。操作のたびに結びつけが保たれていないと、ここで届かなくなる。
+    expect(await post(other, { kind: 'fulfill', value: true })).toEqual({ ok: true, updated: 1 });
     expect(await state()).toBe('done');
+    expect(parseStoredOrder(store.lists.get(listKey)![pointed === 1 ? 1 : 0])!.bindingDigest).toBe(DIGEST);
+  });
+
+  it('識別子の無い古い pointer (更新前に保存) と更新後の画面: 先の行だけを操作しても届く', async () => {
+    const saves = [order({ ts: 100, bindingDigest: DIGEST }), order({ ts: 200, bindingDigest: DIGEST })];
+    seed([saves[1], saves[0]]); // pointer = { merchant, chainId, txHash } だけ
+    expect(await post(saves[0], { kind: 'markReady', value: true })).toEqual({ ok: true, updated: 1 });
+    expect(await state()).toBe('ready');
   });
 });

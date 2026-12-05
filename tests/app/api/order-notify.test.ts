@@ -9,7 +9,9 @@ import { resolveDeployment } from '@/lib/tokens';
 import {
   ORDER_DONE_TTL_SEC,
   orderMatchesIdentity,
+  orderIdentityOf,
   parseOrderStatusPointer,
+  selectOrderForStatus,
   parseStoredOrder,
 } from '@/lib/orderRelay';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -52,6 +54,7 @@ const hold = vi.hoisted(() => ({
   claimValue: 'OK' as 'OK' | null, // pending nx クレーム: 'OK'=fresh, null=衝突 (既存マーカーあり)
   usedMarker: 'done' as 'pending' | 'done' | null, // 衝突時に kvGet(usedKey) が返す既存マーカー
   pointerSetFails: false, // true で order:sv: の kvSet が ok:false を返す (ポインタ保存失敗の emulate)
+  saveResponseLost: false, // true で次の受注の保存は KV に入るが、応答は失われる (timeout の emulate・1 回だけ)
   listValues: [] as string[],
   feeUsedKeys: new Set<string>(),
   evalResults: [] as { value: number; replacement?: string }[],
@@ -222,6 +225,10 @@ vi.mock('@/lib/kv', () => ({
     }
     lpushSpy(...a);
     hold.listValues.unshift(a[1] as string);
+    if (hold.saveResponseLost) {
+      hold.saveResponseLost = false;
+      return Promise.resolve({ ok: false, reason: 'timeout' });
+    }
     return Promise.resolve({ ok: true, value: 1 });
   },
   kvLrange: (...a: unknown[]) => {
@@ -251,6 +258,10 @@ vi.mock('@/lib/kv', () => ({
         !hold.feeUsedKeys.has(keys[2]);
       if (claimed) hold.feeUsedKeys.add(keys[1]);
       hold.listValues.unshift(claimed ? args[1] : args[0]);
+      if (hold.saveResponseLost) {
+        hold.saveResponseLost = false;
+        return Promise.resolve({ ok: false, reason: 'timeout' });
+      }
       return Promise.resolve({ ok: true, value: claimed ? 1 : 0 });
     }
     const index = hold.listValues.indexOf(args[0]);
@@ -373,6 +384,7 @@ beforeEach(() => {
   hold.claimValue = 'OK';
   hold.usedMarker = 'done';
   hold.pointerSetFails = false;
+  hold.saveResponseLost = false;
   hold.listValues = [];
   hold.ltrimCalls = [];
   hold.expireCalls = [];
@@ -1392,6 +1404,31 @@ for (const mode of ['free', 'recover'] as const) {
       hold.verify = { ok: true, value: 5000n * JPYC, receiptLogs: f.logs };
       return f;
     }
+    // 保存は KV に入ったが応答が失われると、route は 503 を返し、画面が同じ内容を送り直す。同じ注文が 2 行になる。
+    it('保存の応答が失われた後の送り直し: 同じ結びつけの 2 行になり、先の行だけを準備完了にしても照会に届く', async () => {
+      const f = fixture();
+      hold.saveResponseLost = true;
+      expect((await POST(req(f.body))).status).toBe(503);
+      expect(hold.listValues).toHaveLength(1);
+      expect(setSpy.mock.calls.some((c) => String(c[0]).startsWith('order:sv:'))).toBe(false);
+
+      vi.setSystemTime(Date.now() + 2_000);
+      expect((await POST(req(f.body))).status).toBe(200);
+      const rows = hold.listValues.map((raw) => parseStoredOrder(raw)!);
+      expect(rows).toHaveLength(2);
+      expect(rows[0].ts).toBeGreaterThan(rows[1].ts);
+      expect(rows[0].bindingDigest).toMatch(/^0x[0-9a-f]{64}$/);
+      expect(rows[1].bindingDigest).toBe(rows[0].bindingDigest);
+
+      // ポインタは後から保存した行を指す (先の保存はポインタの前に 503 で終わっている)。
+      const svCall = setSpy.mock.calls.find((c) => String(c[0]).startsWith('order:sv:'));
+      const pointer = parseOrderStatusPointer(svCall![1] as string)!;
+      expect(pointer.identity).toEqual(orderIdentityOf(rows[0]));
+      // お店が先の行 (ホールでは先に並ぶ) だけを準備完了にしても、照会が選ぶ行は ready。
+      const afterStaff = [rows[0], { ...rows[1], ready: true as const }];
+      expect(selectOrderForStatus(afterStaff, pointer)).toBe(afterStaff[1]);
+    });
+
     it('accepts the opening and exact observed POST replay without using the receipt-wide amount', async () => {
       const f = fixture();
       expect((await POST(req(f.body))).status).toBe(200);
