@@ -1317,10 +1317,17 @@ describe('Store USDC reconciler: nonce が別の用途で使い切られた購�
     }
   });
 
+  // 候補の照合に使った client を使い回さず、証明を始める時点の残り時間で作り直した client を使う。
   it('cron (deadline 付き) の証明は、その時点の残り時間で絞った client を使う', async () => {
     h.usedElsewhere.mockResolvedValue({ evidence: USED, retry: false });
+    const clients: unknown[] = [];
+    h.bounded.mockImplementation((budget: { timeoutMs: number; deadlineAt: number }) => { const client = { budget }; clients.push(client); return client; });
     expect(await reconcileStoreUsdcIntent(SALT, { now: NOW, deadline: Date.now() + 25_000 })).toEqual({ ok: true, state: 'failed' });
-    expect(h.usedElsewhere).toHaveBeenCalledWith(expect.objectContaining({ client: h.BOUNDED, txHash: TX }));
+    const verifyClient = (h.verify.mock.calls[0]![0] as { client: unknown }).client;
+    const proofClient = (h.usedElsewhere.mock.calls[0]![0] as { client: unknown }).client;
+    expect(clients).toContain(verifyClient);
+    expect(proofClient).toBe(clients.at(-1));
+    expect(proofClient).not.toBe(verifyClient);
   });
 
   // 進捗を保存できなかった回 (並行の更新に負けた・KV の障害) は、今までどおり pending を返して終わる。証明は始めない

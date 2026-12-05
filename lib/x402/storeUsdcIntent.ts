@@ -1466,13 +1466,9 @@ async function reconcileStoreUsdcIntentOnce(
   if (intent.state === 'failed_prebroadcast') return { ok: true, state: 'failed' };
   if (intent.state === 'quoted') return { ok: true, state: 'pending' };
   const now = input.now ?? Date.now();
-  const retry = async (
-    fromBlock?: bigint,
-    deferred?: readonly Hex[],
-    turn?: StoreUsdcReconcileTurn,
-    usedElsewhere?: Hex | null,
-  ): Promise<ReconcileStoreUsdcResult> => {
-    await reschedule(intent, raw, now, fromBlock, deferred, turn, usedElsewhere);
+  // 次の照合の時刻だけを保存して pending を返す (cursor・保留候補・証明待ちには触らない)。
+  const retry = async (): Promise<ReconcileStoreUsdcResult> => {
+    await reschedule(intent, raw, now);
     return { ok: true, state: 'pending' };
   };
   // deadline 付き (cron) では全 RPC の直前に残り時間を見る (第 7 回レビュー B4 follow-up 2): null = 始めずに進捗を
