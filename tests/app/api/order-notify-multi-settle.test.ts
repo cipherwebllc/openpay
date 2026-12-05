@@ -568,7 +568,28 @@ describe('複数の支払いの receipt: bind で確かめた支払いの注文'
       const { victim } = bundled({ statusToken: token });
       kv.strings.set(TX_KEY, 'done');
       expect(await post(victim.body)).toEqual({ status: 200, json: { ok: true, orderId: 'alice-order' } });
-      expect(JSON.parse(kv.strings.get(`order:sv:${token}`)!)).toEqual({ merchant: MERCHANT, chainId: CHAIN, txHash: BIND_TX });
+      expect(JSON.parse(kv.strings.get(`order:sv:${token}`)!)).toEqual({
+        merchant: MERCHANT, chainId: CHAIN, txHash: BIND_TX, orderId: 'alice-order', ts: orders(MERCHANT)[0].ts,
+      });
+    });
+
+    it('同じ tx・同じ status token の 2 件: ポインタは先に保存した注文の受付番号と保存時刻を指したまま (1 token 1 注文)', async () => {
+      const token = 'q'.repeat(43);
+      const first = payment('alice', { statusToken: token });
+      const second = sameOrderPaidBy(first, '0x4444444444444444444444444444444444444444', `0x${'34'.repeat(32)}`);
+      receipt([...first.logs, ...second.logs]);
+      expect(await post(first.body)).toEqual({ status: 200, json: { ok: true, orderId: 'alice-order' } });
+      const firstTs = orders(MERCHANT)[0].ts;
+      vi.setSystemTime(new Date(Date.now() + 7));
+      expect(await post(second.body)).toEqual({ status: 200, json: { ok: true, orderId: 'alice-order' } });
+      // リストは新しい注文が先頭。2 件は txHash も受付番号も同じで、保存時刻だけが違う。
+      expect(orders(MERCHANT).map((order) => [order.txHash, order.orderId, order.ts])).toEqual([
+        [BIND_TX, 'alice-order', (firstTs as number) + 7],
+        [BIND_TX, 'alice-order', firstTs],
+      ]);
+      expect(JSON.parse(kv.strings.get(`order:sv:${token}`)!)).toEqual({
+        merchant: MERCHANT, chainId: CHAIN, txHash: BIND_TX, orderId: 'alice-order', ts: firstTs,
+      });
     });
   });
 
@@ -963,7 +984,9 @@ describe('複数の支払いの receipt: bind で確かめた支払いの注文'
         { op: 'LTRIM', key: listKeyOf(MERCHANT), args: [0, 199] },
         { op: 'EXPIRE', key: listKeyOf(MERCHANT), args: [72 * 60 * 60] },
       ]);
-      expect(JSON.parse(kv.strings.get(`order:sv:${token}`)!)).toEqual({ merchant: MERCHANT, chainId: CHAIN, txHash: BIND_TX });
+      expect(JSON.parse(kv.strings.get(`order:sv:${token}`)!)).toEqual({
+        merchant: MERCHANT, chainId: CHAIN, txHash: BIND_TX, orderId: 'alice-order', ts: orders(MERCHANT)[0].ts,
+      });
       expect(kv.ttls.get(`order:sv:${token}`)).toBe(72 * 60 * 60);
       expect(await post(victim.body)).toEqual({ status: 200, json: { ok: true, duplicate: true } });
       expect(orders(MERCHANT)).toHaveLength(1);

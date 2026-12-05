@@ -2,7 +2,7 @@
 // (2) **受注閲覧トークン** (x-order-token・enableOrderToken 時)。どちらも `merchant`(受取アドレス)を
 // 解決し、`order:list:<merchant>` のみを読む。トークンは資金鍵なしの店員端末向けで、**閲覧+進捗操作
 // のみ** (送金・受取先変更は不可・このルート以外は受理しない) = 店員の売上スキミングを構造的に防ぐ。
-// GET = 受注一覧 (新しい順)。POST = 該当 txHash の状態更新 (op: fulfill/itemCooked/itemServed/setTable)。
+// GET = 受注一覧 (新しい順)。POST = 該当する注文 (txHash + 受付番号 + 保存時刻) の状態更新 (op: fulfill/itemCooked/itemServed/setTable)。
 // 削除でなくフラグ化し誤操作を復旧可能に。旧 {fulfilled} (base relay) は enableOrderRelay のみ、構造化
 // {op:...} は Phase 3 ゆえ enableOrderFulfillment も要求 (kitchen/hall ルートと同じ二重ゲート)。
 // flag OFF は 404。KV 障害は 503 で正直に返す (黙って空リストにしない)。設計: plans/swift-puzzling-sky.md。
@@ -18,6 +18,7 @@ import {
   parseStoredOrder,
   serializeOrder,
   parseOrderFeedOp,
+  orderMatchesIdentity,
   applyOrderOp,
   ORDER_LIST_MAX,
   type StoredOrder,
@@ -30,7 +31,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 15;
 
-// body 上限 (逐次読みで打ち切る)。受理するのは {txHash, op} / {txHash, fulfilled} の
+// body 上限 (逐次読みで打ち切る)。受理するのは {txHash, orderId, ts, op} / {txHash, orderId, ts, fulfilled} の
 // 小さな進捗更新のみなので十分な余裕を見ても 16KB で足りる。
 const ORDER_FEED_BODY_MAX_BYTES = 16 * 1024;
 
@@ -133,7 +134,13 @@ export async function POST(req: Request): Promise<NextResponse> {
     let order: StoredOrder | null = null;
     for (const raw of res.value ?? []) {
       const p = parseStoredOrder(raw);
-      if (p && p.txHash.toLowerCase() === txLower) {
+      // body に識別子 (受付番号 + 保存時刻) があれば、それも一致する注文にだけ当てる。同じ txHash の注文が 2 件あるとき
+      // (束ねられた取引・監査 R2-H-04) に、もう 1 件へ当てない。識別子の無い body (更新前の画面) は今までどおり最初の一致。
+      if (
+        p &&
+        p.txHash.toLowerCase() === txLower &&
+        (parsedOp.identity === undefined || orderMatchesIdentity(p, parsedOp.identity))
+      ) {
         oldRaw = raw;
         order = p;
         break;

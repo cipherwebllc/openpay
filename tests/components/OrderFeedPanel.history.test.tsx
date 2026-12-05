@@ -463,7 +463,7 @@ describe('OrderFeedPanel — 書き込みがどう失敗しても、受注の画
     await waitFor(() => expect(feedGets.length).toBeGreaterThanOrEqual(2));
     // 「更新」で届いた応答で書き手がもう一度動く (書けなかった注文を試す)。その回を終えてから外す (次のテストへ持ち越さない)。
     await settle();
-    const result = { html, post: JSON.parse(posts[0].body) as { txHash: string; fulfilled: boolean }, feedGets: feedGets.length };
+    const result = { html, post: JSON.parse(posts[0].body) as Record<string, unknown>, feedGets: feedGets.length };
     view.unmount();
     posts.length = 0;
     feedGets.length = 0;
@@ -475,7 +475,7 @@ describe('OrderFeedPanel — 書き込みがどう失敗しても、受注の画
     const result = await runPanel(async () => {
       await waitFor(() => expect(loadHistory()).toHaveLength(2));
     });
-    expect(result.post).toEqual({ txHash: tx(2), fulfilled: true });
+    expect(result.post).toEqual({ txHash: tx(2), orderId: 'N2', ts: T0 - 8_000, fulfilled: true });
     read.mockClear();
     historyHold.appends = 0;
     return result;

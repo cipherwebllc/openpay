@@ -1,7 +1,7 @@
 // 受注フルフィルメントボード (厨房/ホール) を実描画で検証。useSiweSession / useOrderFeed は mock
 // (react-query/fetch を介さず、描画 + op 発火を直接検証)。
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, fireEvent, act } from '@testing-library/react';
+import { screen, fireEvent, act, within } from '@testing-library/react';
 import { renderWithIntl } from '../_helpers/i18n';
 import type { StoredOrder } from '@/lib/orderRelay';
 
@@ -112,6 +112,9 @@ import { OrderFulfillmentBoard } from '@/components/OrderFulfillmentBoard';
 
 const TX = `0x${'a'.repeat(64)}`;
 const TX2 = `0x${'b'.repeat(64)}`;
+// 保存時刻は注文ごとに決まって以後変わらない (画面は txHash + 保存時刻 + 受付番号で注文を指す)。fixture も、作り直す
+// たびに変わらない値にする。
+const FIXTURE_TS = Date.now();
 function order(over: Partial<StoredOrder> = {}): StoredOrder {
   return {
     orderId: 'A1',
@@ -121,7 +124,7 @@ function order(over: Partial<StoredOrder> = {}): StoredOrder {
     txHash: TX,
     chainId: 137,
     from: '',
-    ts: Date.now(), // 既定は「いま」= 経過時間バッジを出さない (個別テストで過去に上書き)
+    ts: FIXTURE_TS, // 既定は「いま」= 経過時間バッジを出さない (個別テストで過去に上書き)
     fulfilled: false,
     ...over,
   };
@@ -161,6 +164,8 @@ describe('OrderFulfillmentBoard', () => {
     fireEvent.click(screen.getByRole('button', { name: /牛丼/ }));
     expect(mutateSpy).toHaveBeenCalledWith({
       txHash: TX,
+      orderId: 'A1',
+      ts: FIXTURE_TS,
       op: { kind: 'itemCooked', index: 0, value: true },
     });
   });
@@ -170,6 +175,8 @@ describe('OrderFulfillmentBoard', () => {
     fireEvent.click(screen.getByRole('button', { name: /牛丼/ }));
     expect(mutateSpy).toHaveBeenCalledWith({
       txHash: TX,
+      orderId: 'A1',
+      ts: FIXTURE_TS,
       op: { kind: 'itemServed', index: 0, value: true },
     });
   });
@@ -208,6 +215,8 @@ describe('OrderFulfillmentBoard', () => {
     fireEvent.click(screen.getByRole('button', { name: /お渡し準備完了/ }));
     expect(mutateSpy).toHaveBeenCalledWith({
       txHash: TX,
+      orderId: 'A1',
+      ts: FIXTURE_TS,
       op: { kind: 'markReady', value: true },
     });
   });
@@ -220,7 +229,7 @@ describe('OrderFulfillmentBoard', () => {
     expect(screen.queryByRole('button', { name: /お渡し準備完了/ })).toBeNull();
     // 通知後は受け渡し (fulfill) へ進む 2 段目。
     fireEvent.click(screen.getByRole('button', { name: '配膳済み' }));
-    expect(mutateSpy).toHaveBeenCalledWith({ txHash: TX, op: { kind: 'fulfill', value: true } });
+    expect(mutateSpy).toHaveBeenCalledWith({ txHash: TX, orderId: 'A1', ts: FIXTURE_TS, op: { kind: 'fulfill', value: true } });
   });
 
   it('ホール + 準備完了通知 OFF → 準備完了ボタン/バッジ無し (従来どおり配膳済みのみ・inert)', () => {
@@ -278,6 +287,8 @@ describe('OrderFulfillmentBoard', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
     expect(mutateSpy).toHaveBeenCalledWith({
       txHash: TX,
+      orderId: 'A1',
+      ts: FIXTURE_TS,
       op: { kind: 'setTable', table: 'B2' },
     });
   });
@@ -358,13 +369,13 @@ describe('OrderFulfillmentBoard', () => {
   it('厨房: 注文単位「調理済み」→ kitchenDone op を発火', () => {
     renderWithIntl(<OrderFulfillmentBoard mode="kitchen" />);
     fireEvent.click(screen.getByRole('button', { name: '調理済み' }));
-    expect(mutateSpy).toHaveBeenCalledWith({ txHash: TX, op: { kind: 'kitchenDone', value: true } });
+    expect(mutateSpy).toHaveBeenCalledWith({ txHash: TX, orderId: 'A1', ts: FIXTURE_TS, op: { kind: 'kitchenDone', value: true } });
   });
 
   it('ホール: 注文単位「配膳済み」→ fulfill op を発火 (配膳済み=対応済み)', () => {
     renderWithIntl(<OrderFulfillmentBoard mode="hall" />);
     fireEvent.click(screen.getByRole('button', { name: '配膳済み' }));
-    expect(mutateSpy).toHaveBeenCalledWith({ txHash: TX, op: { kind: 'fulfill', value: true } });
+    expect(mutateSpy).toHaveBeenCalledWith({ txHash: TX, orderId: 'A1', ts: FIXTURE_TS, op: { kind: 'fulfill', value: true } });
   });
 
   it('厨房: kitchenDone 済みは active から消え「調理済み」折りたたみへ + 未調理に戻す', () => {
@@ -376,7 +387,7 @@ describe('OrderFulfillmentBoard', () => {
     expect(doneCard).toHaveClass('border-slate-200', 'bg-white', 'opacity-70');
     expect(doneCard).not.toHaveClass('bg-red-50/60', 'bg-amber-50/70');
     fireEvent.click(screen.getByRole('button', { name: '未調理に戻す' }));
-    expect(mutateSpy).toHaveBeenCalledWith({ txHash: TX, op: { kind: 'kitchenDone', value: false } });
+    expect(mutateSpy).toHaveBeenCalledWith({ txHash: TX, orderId: 'A1', ts: FIXTURE_TS, op: { kind: 'kitchenDone', value: false } });
   });
 
   it('ホール: fulfilled (配膳済み) は active から消え「配膳済み」折りたたみへ + 未配膳に戻す', () => {
@@ -385,7 +396,7 @@ describe('OrderFulfillmentBoard', () => {
     expect(screen.getByText('未完了の受注はありません。')).toBeInTheDocument(); // active 空
     expect(screen.getByText(/配膳済み \(1\)/)).toBeInTheDocument(); // 折りたたみセクション
     fireEvent.click(screen.getByRole('button', { name: '未配膳に戻す' }));
-    expect(mutateSpy).toHaveBeenCalledWith({ txHash: TX, op: { kind: 'fulfill', value: false } });
+    expect(mutateSpy).toHaveBeenCalledWith({ txHash: TX, orderId: 'A1', ts: FIXTURE_TS, op: { kind: 'fulfill', value: false } });
   });
 
   it('厨房: fulfilled (ホール配膳済み=対応済み) は厨房から完全に消える', () => {
@@ -787,4 +798,69 @@ it.each(['kitchen', 'hall'] as const)('%s: 通常の送金で届いた注文の�
   renderWithIntl(<OrderFulfillmentBoard mode={mode} />);
   expect(screen.getAllByText('通常の送金で支払われた注文です。品物はお客様と確かめてから渡してください。')).toHaveLength(1);
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+// 第三者が複数の支払いを 1 つの取引に束ねると、同じお店に同じ txHash の注文が 2 件届きうる (監査 R2-H-04)。
+// 2 件は txHash が同じで、受付番号か保存時刻のどちらかだけが違うこともある。どちらの組でも 1 件ずつに分かれること。
+describe.each([
+  ['受付番号が同じで保存時刻が違う', { orderId: 'A1', ts: FIXTURE_TS }, { orderId: 'A1', ts: FIXTURE_TS + 5 }],
+  ['保存時刻が同じで受付番号が違う', { orderId: 'A1', ts: FIXTURE_TS }, { orderId: 'A2', ts: FIXTURE_TS }],
+])('OrderFulfillmentBoard: 同じ txHash の注文が 2 件あるとき (%s)', (_label, a, b) => {
+  const first = () => order({ ...a, txHash: TX, table: 'T1' });
+  const second = () => order({ ...b, txHash: TX, table: 'T2' });
+  // カードはテーブル番号で選ぶ (受付番号は 2 件で同じことがある)。
+  const card = (table: string) => screen.getByRole('button', { name: new RegExp(table) }).closest('li') as HTMLElement;
+
+  it('後から届いた 2 件目だけが新着になり、音が鳴る (状態の更新では鳴らし直さない)', () => {
+    soundHold.enabled = true;
+    feedHold.data = [first()];
+    const { rerender } = renderWithIntl(<OrderFulfillmentBoard mode="kitchen" />);
+    chime.play.mockClear();
+
+    feedHold.data = [second(), first()];
+    rerender(<OrderFulfillmentBoard mode="kitchen" />);
+    expect(screen.getAllByText('新着')).toHaveLength(1);
+    expect(within(card('T2')).getByText('新着')).toBeInTheDocument();
+    expect(within(card('T1')).queryByText('新着')).toBeNull();
+    expect(chime.play).toHaveBeenCalledTimes(1);
+
+    // 1 件目の状態が変わっても (保存時刻は変わらない)、新着は増えず、音も鳴らない。
+    feedHold.data = [second(), { ...first(), items: [{ name: '牛丼', qty: 1, price: '500', cooked: true }] }];
+    rerender(<OrderFulfillmentBoard mode="kitchen" />);
+    expect(screen.getAllByText('新着')).toHaveLength(1);
+    expect(chime.play).toHaveBeenCalledTimes(1);
+  });
+
+  it('操作は、押したカードの注文 (txHash + 受付番号 + 保存時刻) を指す', () => {
+    feedHold.data = [second(), first()];
+    renderWithIntl(<OrderFulfillmentBoard mode="kitchen" />);
+    fireEvent.click(within(card('T1')).getByRole('button', { name: '調理済み' }));
+    expect(mutateSpy).toHaveBeenLastCalledWith({ txHash: TX, ...a, op: { kind: 'kitchenDone', value: true } });
+    fireEvent.click(within(card('T2')).getByRole('button', { name: /牛丼/ }));
+    expect(mutateSpy).toHaveBeenLastCalledWith({ txHash: TX, ...b, op: { kind: 'itemCooked', index: 0, value: true } });
+  });
+
+  it('テーブルの編集は、押した 1 枚だけが開き、その注文に保存する', () => {
+    feedHold.data = [second(), first()];
+    renderWithIntl(<OrderFulfillmentBoard mode="kitchen" />);
+    const target = card('T1');
+    fireEvent.click(within(target).getByRole('button', { name: /T1/ }));
+    expect(screen.getAllByLabelText('テーブル番号')).toHaveLength(1);
+    expect(within(target).getByLabelText('テーブル番号')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('テーブル番号'), { target: { value: 'B2' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(mutateSpy).toHaveBeenLastCalledWith({ txHash: TX, ...a, op: { kind: 'setTable', table: 'B2' } });
+  });
+
+  it('2 枚のカードが別の key で描かれる (React の key の重複の警告が出ない)', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      feedHold.data = [second(), first()];
+      renderWithIntl(<OrderFulfillmentBoard mode="kitchen" />);
+      expect(screen.getAllByText(/受付番号 #A/)).toHaveLength(2);
+      expect(errorSpy.mock.calls.filter((args) => String(args[0]).includes('same key'))).toEqual([]);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
 });

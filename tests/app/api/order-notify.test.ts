@@ -6,7 +6,14 @@ import { createHmac } from 'node:crypto';
 import type { FeeReceiptLog } from '@/lib/feeVerify';
 import { bindingFixture, BIND_FORWARDER, BIND_PAYER, bindTransfer } from '../../_helpers/orderBinding';
 import { resolveDeployment } from '@/lib/tokens';
-import { ORDER_DONE_TTL_SEC } from '@/lib/orderRelay';
+import {
+  ORDER_DONE_TTL_SEC,
+  orderMatchesIdentity,
+  orderIdentityOf,
+  parseOrderStatusPointer,
+  selectOrderForStatus,
+  parseStoredOrder,
+} from '@/lib/orderRelay';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const JPYC = 10n ** 18n;
@@ -47,6 +54,7 @@ const hold = vi.hoisted(() => ({
   claimValue: 'OK' as 'OK' | null, // pending nx クレーム: 'OK'=fresh, null=衝突 (既存マーカーあり)
   usedMarker: 'done' as 'pending' | 'done' | null, // 衝突時に kvGet(usedKey) が返す既存マーカー
   pointerSetFails: false, // true で order:sv: の kvSet が ok:false を返す (ポインタ保存失敗の emulate)
+  saveResponseLost: false, // true で次の受注の LPUSH は KV に入るが、応答は失われる (timeout の emulate・1 回だけ)
   listValues: [] as string[],
   feeUsedKeys: new Set<string>(),
   evalResults: [] as { value: number; replacement?: string }[],
@@ -217,6 +225,10 @@ vi.mock('@/lib/kv', () => ({
     }
     lpushSpy(...a);
     hold.listValues.unshift(a[1] as string);
+    if (hold.saveResponseLost) {
+      hold.saveResponseLost = false;
+      return Promise.resolve({ ok: false, reason: 'timeout' });
+    }
     return Promise.resolve({ ok: true, value: 1 });
   },
   kvLrange: (...a: unknown[]) => {
@@ -368,6 +380,7 @@ beforeEach(() => {
   hold.claimValue = 'OK';
   hold.usedMarker = 'done';
   hold.pointerSetFails = false;
+  hold.saveResponseLost = false;
   hold.listValues = [];
   hold.ltrimCalls = [];
   hold.expireCalls = [];
@@ -1270,12 +1283,56 @@ describe('POST /api/order/notify', () => {
     const svCall = setSpy.mock.calls.find((c) => String(c[0]).startsWith('order:sv:'));
     expect(svCall).toBeDefined();
     expect(svCall![0]).toBe(`order:sv:${STATUS_TOKEN}`);
+    // 受付番号と保存時刻は、保存した注文と同じ値 (同じ txHash の注文が 2 件あっても、この注文だけを指す・監査 R2-H-04)。
+    const saved = latestStoredOrder();
+    expect(saved).toMatchObject({ orderId: 'oid-1', ts: Date.now() });
     expect(JSON.parse(svCall![1] as string)).toEqual({
       merchant: MERCHANT,
       chainId: 80002,
       txHash: TXHASH,
+      orderId: saved.orderId,
+      ts: saved.ts,
     });
     expect(svCall![2]).toMatchObject({ nx: true });
+  });
+
+  it('注文の保存とポインタの保存の間に時計が進んでも、ポインタは保存した注文の保存時刻を持つ', async () => {
+    // KV へ書くたびに時計を 1ms 進める (本番では保存の往復のぶん時計が進む)。ポインタを書くときに時刻を取り直すと、
+    // 保存した注文と一致せず、お客様の照会が 404 になる。
+    const tick = () => void vi.setSystemTime(Date.now() + 1);
+    lpushSpy.mockImplementation(tick);
+    evalSpy.mockImplementation(tick);
+    try {
+      const startedAt = Date.now();
+      expect((await POST(req(goodBody({ statusToken: STATUS_TOKEN })))).status).toBe(200);
+      const svCall = setSpy.mock.calls.find((c) => String(c[0]).startsWith('order:sv:'));
+      const pointer = parseOrderStatusPointer(svCall![1] as string);
+      const restored = parseStoredOrder(hold.listValues[0])!;
+      expect(Date.now()).toBeGreaterThan(restored.ts); // 保存の後に時計が進んでいる
+      expect(restored.ts).toBeGreaterThanOrEqual(startedAt);
+      expect(pointer!.identity).toEqual({ orderId: 'oid-1', ts: restored.ts });
+    } finally {
+      lpushSpy.mockReset();
+      evalSpy.mockReset();
+    }
+  });
+
+  it('受付番号を省いた注文 (番号 = 66 文字の txHash) のポインタは、読み戻した注文と同じ 64 文字の番号を持つ', async () => {
+    const res = await POST(req(goodBody({ statusToken: STATUS_TOKEN, orderId: undefined })));
+    expect(res.status).toBe(200);
+    const svCall = setSpy.mock.calls.find((c) => String(c[0]).startsWith('order:sv:'));
+    const pointer = parseOrderStatusPointer(svCall![1] as string);
+    const restored = parseStoredOrder(hold.listValues[0])!;
+    expect(TXHASH).toHaveLength(66);
+    expect(restored.orderId).toBe(TXHASH.slice(0, 64));
+    // 切らずに 66 文字を書くと、ポインタの識別子が読めず (= null)、注文状況が 404 になる。
+    expect(pointer).toEqual({
+      merchant: MERCHANT,
+      chainId: 80002,
+      txHash: TXHASH,
+      identity: { orderId: restored.orderId, ts: restored.ts },
+    });
+    expect(orderMatchesIdentity(restored, pointer!.identity!)).toBe(true);
   });
 
   it('ポインタ保存が KV 失敗 → 受注は 200 (fail-quiet) だが warn で surface (silent failure 防止・LARP #3)', async () => {
@@ -1343,6 +1400,35 @@ for (const mode of ['free', 'recover'] as const) {
       hold.verify = { ok: true, value: 5000n * JPYC, receiptLogs: f.logs };
       return f;
     }
+    // 保存は KV に入ったが応答が失われると、route は 503 を返し、画面が同じ内容を送り直す。同じ注文が 2 行になる。
+    it('保存の応答が失われた後の送り直し: 同じ結びつけの 2 行になり、先の行だけを準備完了にしても照会に届く', async () => {
+      const f = fixture();
+      hold.saveResponseLost = true;
+      expect((await POST(req(f.body))).status).toBe(503);
+      expect(hold.listValues).toHaveLength(1);
+      expect(setSpy.mock.calls.some((c) => String(c[0]).startsWith('order:sv:'))).toBe(false);
+      // 受付中の印 (pending) は戻してある = 同じ支払いをもう一度送れる (この mock の nx は常に成功するので、ここで確かめる)。
+      const claimKeys = setSpy.mock.calls.filter((c) => String(c[0]).startsWith('order:used:')).map((c) => c[0]);
+      expect(claimKeys.length).toBeGreaterThan(0);
+      for (const key of claimKeys) expect(delSpy).toHaveBeenCalledWith(key);
+
+      vi.setSystemTime(Date.now() + 2_000);
+      expect((await POST(req(f.body))).status).toBe(200);
+      const rows = hold.listValues.map((raw) => parseStoredOrder(raw)!);
+      expect(rows).toHaveLength(2);
+      expect(rows[0].ts).toBeGreaterThan(rows[1].ts);
+      expect(rows[0].bindingDigest).toMatch(/^0x[0-9a-f]{64}$/);
+      expect(rows[1].bindingDigest).toBe(rows[0].bindingDigest);
+
+      // ポインタは後から保存した行を指す (先の保存はポインタの前に 503 で終わっている)。
+      const svCall = setSpy.mock.calls.find((c) => String(c[0]).startsWith('order:sv:'));
+      const pointer = parseOrderStatusPointer(svCall![1] as string)!;
+      expect(pointer.identity).toEqual(orderIdentityOf(rows[0]));
+      // お店が先の行 (ホールでは先に並ぶ) だけを準備完了にしても、照会が選ぶ行は ready。
+      const afterStaff = [rows[0], { ...rows[1], ready: true as const }];
+      expect(selectOrderForStatus(afterStaff, pointer)).toBe(afterStaff[1]);
+    });
+
     it('accepts the opening and exact observed POST replay without using the receipt-wide amount', async () => {
       const f = fixture();
       expect((await POST(req(f.body))).status).toBe(200);

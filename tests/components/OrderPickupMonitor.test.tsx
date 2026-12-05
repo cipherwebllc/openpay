@@ -192,3 +192,25 @@ it('A2c customer pickup display remains number-only for unverified orders', () =
   expect(screen.getByRole('listitem')).toHaveTextContent(/^CHECK1$/);
   expect(screen.getByText('CHECK1')).toBeInTheDocument();
 });
+
+// 第三者が複数の支払いを 1 つの取引に束ねると、同じ txHash の注文が 2 件届きうる (監査 R2-H-04)。
+describe('OrderPickupMonitor: 同じ txHash の注文が 2 件あるとき', () => {
+  it('準備中・呼出中のどちらでも 2 件とも表示し、React の key の重複の警告を出さない', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const tx = `0x${'e'.repeat(64)}`;
+      feedHold.data = [
+        order('WAIT01', { txHash: tx, ts: 100 }),
+        order('WAIT02', { txHash: tx, ts: 200 }),
+        order('CALL01', { txHash: tx, ts: 300, ready: true, readyAt: 400 }),
+        order('CALL02', { txHash: tx, ts: 301, ready: true, readyAt: 500 }),
+      ];
+      renderWithIntl(<OrderPickupMonitor />);
+      expect(within(screen.getByRole('region', { name: '準備中' })).getAllByRole('listitem')).toHaveLength(2);
+      expect(within(screen.getByRole('region', { name: '呼出中' })).getAllByRole('listitem')).toHaveLength(2);
+      expect(errorSpy.mock.calls.filter((args) => String(args[0]).includes('same key'))).toEqual([]);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+});

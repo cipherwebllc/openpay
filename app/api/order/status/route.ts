@@ -1,6 +1,6 @@
 // 顧客向け「注文状況」read 専用エンドポイント (お渡し準備完了通知・flag NEXT_PUBLIC_ENABLE_ORDER_PICKUP)。
 // 顧客端末が生成した不可推測の status トークン (?t=) で **自分の 1 注文の coarse な状態だけ** を返す:
-//   token → order:sv:<token> = {merchant,chainId,txHash} を逆引き → 受取アドレスの受注リストから当該
+//   token → order:sv:<token> = {merchant,chainId,txHash,orderId,ts} を逆引き → 受取アドレスの受注リストから当該
 //   txHash を探し orderPickupState を導出。
 // 返却は最小 (state / orderId / pickupAt / readyAt / updatedAt のみ)。items / table / 金額 / 支払元は
 // 返さない = トークンが万一漏れてもプライバシー被害を最小化する。書込・送金は一切しない (read only)。
@@ -19,6 +19,7 @@ import {
   orderListKey,
   parseStoredOrder,
   parseOrderStatusPointer,
+  selectOrderForStatus,
   orderPickupState,
   ORDER_LIST_MAX,
 } from '@/lib/orderRelay';
@@ -70,33 +71,33 @@ export async function GET(req: Request): Promise<NextResponse> {
 
   const loc = parseOrderStatusPointer(ptr.value);
   if (!loc || !isAddress(loc.merchant)) return err('not_found', 404);
-  const txLower = loc.txHash.toLowerCase();
 
   // 受取アドレスの受注リストから当該 txHash を探す。token はその注文固有の秘密ゆえ、顧客は
-  // 自分の 1 注文の状態だけに到達する (他注文/他店舗は読めない)。
+  // 自分の 1 注文の状態だけに到達する (他注文/他店舗は読めない)。例外: 識別子の無い古い pointer (最長 72 時間) は、
+  // 同じお店・同じ txHash に別の注文があると、その注文を返しうる (今までと同じ動き)。
   const list = await kvLrange(orderListKey(loc.merchant), 0, ORDER_LIST_MAX - 1);
   if (!list.ok) {
     logger.warn('order.status.kv_error', { reason: list.reason, op: 'list' });
     return err('kv_error', 503);
   }
 
-  for (const raw of list.value ?? []) {
-    const order = parseStoredOrder(raw);
-    // txHash + chainId 両方一致 (冪等は chainId+txHash モデル・pointer の chainId も照合し KV 不整合に堅牢)。
-    if (order && order.txHash.toLowerCase() === txLower && order.chainId === loc.chainId) {
-      return NextResponse.json(
-        {
-          ok: true,
-          state: orderPickupState(order),
-          orderId: order.orderId,
-          ...(order.pickupAt !== undefined ? { pickupAt: order.pickupAt } : {}),
-          ...(order.readyAt !== undefined ? { readyAt: order.readyAt } : {}),
-          updatedAt: order.ts,
-        },
-        { headers: NO_STORE },
-      );
-    }
-  }
-  // pointer はあるが受注が見つからない (リスト上限で押し出し / TTL 失効)。
-  return err('not_found', 404);
+  // txHash + chainId 両方一致 (冪等は chainId+txHash モデル・pointer の chainId も照合し KV 不整合に堅牢)。
+  // pointer に識別子 (受付番号 + 保存時刻) があれば、それも一致する行を起点にする。同じお店・同じ txHash の別の注文が
+  // あるとき (監査 R2-H-04) に、その番号と状態を返さない。起点と同じ結びつけの行 (同じ注文が 2 行に保存された場合) は
+  // まとめて見る。識別子の無い古い pointer は今までどおり最初の一致。選び方の全体は selectOrderForStatus。
+  const orders = (list.value ?? []).flatMap((raw) => parseStoredOrder(raw) ?? []);
+  const order = selectOrderForStatus(orders, loc);
+  // pointer はあるが受注が見つからない (リスト上限で押し出し / TTL 失効 / 識別子の一致なし)。
+  if (!order) return err('not_found', 404);
+  return NextResponse.json(
+    {
+      ok: true,
+      state: orderPickupState(order),
+      orderId: order.orderId,
+      ...(order.pickupAt !== undefined ? { pickupAt: order.pickupAt } : {}),
+      ...(order.readyAt !== undefined ? { readyAt: order.readyAt } : {}),
+      updatedAt: order.ts,
+    },
+    { headers: NO_STORE },
+  );
 }

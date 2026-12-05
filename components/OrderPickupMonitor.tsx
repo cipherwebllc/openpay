@@ -10,7 +10,7 @@ import { useOrderFeed } from '@/hooks/useOrderFeed';
 import { useSiweSession } from '@/hooks/useSiweSession';
 import { isInvalidOrderTokenError, useOrderStaffToken } from '@/hooks/useOrderStaffToken';
 import { OrderTokenSwitchCard } from '@/components/OrderTokenSwitchCard';
-import type { StoredOrder } from '@/lib/orderRelay';
+import { orderRowKey, type StoredOrder } from '@/lib/orderRelay';
 
 const orderReceivedAt = (order: StoredOrder): number =>
   order.ts > 0 ? order.ts : Number.MAX_SAFE_INTEGER;
@@ -169,7 +169,7 @@ export function OrderPickupMonitor({ initialToken }: { initialToken?: string }) 
             <ul className="mt-6 grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-3">
               {preparingOrders.map((order) => (
                 <li
-                  key={order.txHash}
+                  key={orderRowKey(order)}
                   className="rounded-2xl border border-slate-200 bg-white px-3 py-5 text-center font-mono text-3xl font-bold tracking-wider text-slate-600 shadow-sm"
                 >
                   {order.orderId}
@@ -195,7 +195,7 @@ export function OrderPickupMonitor({ initialToken }: { initialToken?: string }) 
             <ul className="mt-6 grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-4">
               {callingOrders.map((order) => (
                 <li
-                  key={order.txHash}
+                  key={orderRowKey(order)}
                   // 番号は 6 桁固定。vw 基準の clamp はタイル幅 (列数依存) と連動せず中間幅で
                   // はみ出す (実機報告)。列側を auto-fill minmax(14rem) で下限保証し、フォントは
                   // 14rem に必ず収まる固定サイズにする (幅が余れば列数が増える)。

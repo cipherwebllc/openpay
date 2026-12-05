@@ -2,7 +2,7 @@
 
 // 店主の受注画面: 受取ウォレットで SIWE サインインし、自分宛の着金済み注文 (受付番号 + テーブル番号 +
 // 申告明細 + **実着金額**) を ~12s ポーリングで表示する。「対応済み」は削除でなく **フラグ化** し、
-// 「対応済み」セクション + 「未対応に戻す」で誤操作を復旧できる (txHash で対象指定・受付番号は人間向け表示)。
+// 「対応済み」セクション + 「未対応に戻す」で誤操作を復旧できる (対象は txHash + 受付番号 + 保存時刻で指定)。
 // read authz は server 側で厳格に session.address === 受取アドレス (受取ウォレット本人のみ)。
 // react-query を使うため、親 (create ページ) は env.enableOrderRelay でこのパネルの**マウント自体**を
 // ゲートする (OFF の単体テストで QueryClient を要求しない)。設計: plans/swift-puzzling-sky.md。
@@ -24,7 +24,12 @@ import { ShopLivePanel } from '@/components/ShopLivePanel';
 import { OrderOperatorTokenPanel } from '@/components/OrderOperatorTokenPanel';
 import { txExplorerUrl } from '@/lib/chains';
 import { jpycChainLabel } from '@/lib/mobileOrder';
-import { declaredItemsTotalMinor, type StoredOrder } from '@/lib/orderRelay';
+import {
+  declaredItemsTotalMinor,
+  orderFeedTarget,
+  orderRowKey,
+  type StoredOrder,
+} from '@/lib/orderRelay';
 import { ELAPSED_LATE_MIN, ELAPSED_WARN_MIN } from '@/components/OrderCard';
 import { OrderCallSection } from '@/components/OrderCallSection';
 import { isOrderAlertSoundEnabled } from '@/lib/soundPref';
@@ -83,9 +88,10 @@ export function OrderFeedPanel({
   useOrderFeedHistory(feed.data, sessionAddress, feed.dataUpdatedAt);
   const callFeed = useOrderCalls(sessionAddress, isSignedIn, 12_000);
 
-  // 対応済み = 削除でなくフラグ化。対象は txHash で指定 (受付番号は短縮で衝突しうるため)。
+  // 対応済み = 削除でなくフラグ化。対象は txHash + 受付番号 + 保存時刻で指定 (orderFeedTarget)。受付番号だけでは短縮で
+  // 衝突しうる。txHash だけでは、束ねられた取引の 2 件を取り違える。
   const fulfill = useMutation({
-    mutationFn: async (vars: { txHash: string; fulfilled: boolean }) => {
+    mutationFn: async (vars: { txHash: string; orderId: string; ts: number; fulfilled: boolean }) => {
       const res = await fetch('/api/order/feed', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -119,7 +125,7 @@ export function OrderFeedPanel({
       declaredAmount !== null ? groupAmountDigits(formatUnits(declaredAmount, JPYC_DECIMALS)) : null;
     return (
       <li
-        key={o.txHash}
+        key={orderRowKey(o)}
         className={`rounded-2xl border p-4 ${
           done
             ? 'border-slate-200 bg-slate-50 opacity-70'
@@ -228,7 +234,7 @@ export function OrderFeedPanel({
           )}
           <button
             type="button"
-            onClick={() => fulfill.mutate({ txHash: o.txHash, fulfilled: !done })}
+            onClick={() => fulfill.mutate({ ...orderFeedTarget(o), fulfilled: !done })}
             disabled={fulfill.isPending}
             className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-brand hover:text-brand disabled:opacity-50"
           >
