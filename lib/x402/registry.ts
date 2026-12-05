@@ -26,6 +26,7 @@ import {
 } from './hiddenUrlLedger';
 import { isPrivateHost } from './moderation';
 import { normalizeResourceUrl, resourceUrlClaimKey, URL_CLAIM_GUARD } from './resourceUrlClaim.mjs';
+import { checkResourceUrlForm, RESOURCE_URL_MAX_LENGTH } from './resourceUrlForm';
 
 export const RESOURCES_INDEX = 'x402:resources:index';
 export const SETTLEMENTS_INDEX = 'x402:settlements:index';
@@ -120,7 +121,7 @@ export type X402Settlement = {
   createdAt: number;
 };
 
-const MAX_URL = 2048;
+const MAX_URL = RESOURCE_URL_MAX_LENGTH;
 const MAX_DESC = 280;
 const MAX_CATEGORY = 40;
 export const MAX_RESOURCE_TITLE = 60;
@@ -588,10 +589,14 @@ export const CAS_DEACTIVATE_WITH_LEDGER =
 
 export type UpdateResourceResult =
   | { ok: true; resource: X402Resource }
-  | { ok: false; reason: 'not_found' | 'forbidden' | 'url_taken' | 'storage' };
+  | { ok: false; reason: 'not_found' | 'forbidden' | 'url_taken' | 'storage' }
+  // URL を替える編集で、替えた先の書き方が標準の形でない (resourceUrlForm.ts)。canonical = 入れ直せば通る形。
+  | { ok: false; reason: 'url_not_canonical'; canonical?: string };
 
+// editableBy(owner) = 読んだ時点で、owner が編集できる掲載か (merchant が同じ・削除済みでない)。権威は CAS で、これは
+// CAS の前の検査 (URL の書き方) を、CAS が forbidden / not_found を返す掲載に先に当てないために使う。
 async function readResourceClaim(id: string): Promise<
-  | { ok: true; url: string; key: string | null }
+  | { ok: true; url: string; key: string | null; editableBy: (owner: string) => boolean }
   | { ok: false; reason: 'not_found' | 'storage' }
 > {
   const got = await kvGet(resourceKey(id));
@@ -599,13 +604,16 @@ async function readResourceClaim(id: string): Promise<
   if (got.value === null) return { ok: false, reason: 'not_found' };
   const resource = safeParse<X402Resource>(got.value);
   if (!resource || typeof resource.url !== 'string') return { ok: false, reason: 'storage' };
+  const editableBy = (owner: string) =>
+    resource.active !== false &&
+    typeof resource.merchant === 'string' && resource.merchant.toLowerCase() === owner.toLowerCase();
   try {
-    return { ok: true, url: resource.url, key: resourceUrlClaimKey(resource.url) };
+    return { ok: true, url: resource.url, key: resourceUrlClaimKey(resource.url), editableBy };
   } catch {
     // 旧 parser が受理した URL に新 claim を導出できない場合、所有者の修正・削除まで
     // 永久に 503 にしない。存在し得ない旧 claim は操作せず、raw URL の CAS と認可は保つ。
     // WHATWG 等による代替 key は作らない (別 URL の claim を解放する波及を防ぐ)。
-    return { ok: true, url: resource.url, key: null };
+    return { ok: true, url: resource.url, key: null, editableBy };
   }
 }
 
@@ -625,6 +633,14 @@ export async function updateResource(
 ): Promise<UpdateResourceResult> {
   const previous = await readResourceClaim(id);
   if (!previous.ok) return previous;
+  // URL を替えるときだけ、替えた先の書き方を確かめる (今ある掲載の URL を変えない編集は、古い書き方のままでも通す)。
+  // 「替えたか」は保存されている record の URL で決める (route の事前の読取が null でも、ここは通る)。
+  // 他人の掲載と削除済みの掲載には当てない: その応答は今までどおり CAS が決める (forbidden / not_found)。merchant は
+  // 変わらず、削除済みは戻らないので、ここを通らなかった編集が CAS で保存されることは無い。
+  if (previous.url !== input.url && previous.editableBy(owner)) {
+    const form = checkResourceUrlForm(input.url);
+    if (!form.ok) return { ok: false, reason: 'url_not_canonical', ...(form.canonical ? { canonical: form.canonical } : {}) };
+  }
   const cas = await kvEval<number | string>(CAS_UPDATE, [
     resourceKey(id), resourceUrlClaimKey(input.url), previous.key ?? '',
     hiddenUrlLedgerKey(input.url), legacyHiddenUrlLedgerKey(input.url), RESOURCES_INDEX,

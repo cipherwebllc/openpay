@@ -59,11 +59,14 @@ describe('legacy registry claims (real Lua)', () => {
     if (state === 'wrong-type') expect(holder.store!.lists.get(key)).toEqual(['must not GET or SET']);
   });
 
+  // 鍵が同じになる書き方だけの変更は、古い書き方の掲載を標準の形へ直す向きだけが残る (逆向きは updateResource が
+  // url_not_canonical で断る・tests/lib/x402/registry.test.ts)。
   it.each(['absent', 'taken'])('case/default-port PATCH leaves a %s claim untouched', async (state) => {
-    seed('a'); seed('b', B);
+    seed('a', A, 'HTTPS://EXAMPLE.COM:443/api'); seed('b', B);
     const key = resourceUrlClaimKey(URL);
     if (state === 'taken') holder.store!.strings.set(key, 'b');
-    expect(await updateResource('a', A, input('HTTPS://EXAMPLE.COM:443/api'))).toMatchObject({ ok: true });
+    expect(await updateResource('a', A, input())).toMatchObject({ ok: true });
+    expect(stored('a').url).toBe(URL);
     expect(holder.store!.strings.get(key)).toBe(state === 'taken' ? 'b' : undefined);
   });
 

@@ -44,6 +44,8 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
   const [errorSnippet, setErrorSnippet] = useState('');
   // gate_accept_mismatch のときにサーバーが返す不一致の項目名 (payTo / network / asset / forwarder)。
   const [errorMismatch, setErrorMismatch] = useState('');
+  // url_not_canonical のときにサーバーが返す、入れ直せば通る URL の形 (直しようがない書き方では空)。
+  const [errorCanonical, setErrorCanonical] = useState('');
   // error を返した送信が編集 (PATCH) だったか。文言を送信の種類で選ぶ (編集の 422 は「掲載は変わっていない・もう一度保存」、
   // 新規登録の 422 は「もう一度登録」)。送信中も一覧の「編集」は押せるので、今の editId ではなく送信したときの値で持つ。
   const [errorWasEdit, setErrorWasEdit] = useState(false);
@@ -129,7 +131,7 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
   const submitMutation = useMutation({
     mutationFn: async (): Promise<
       | { ok: true; wasEdit: boolean; usdcEnabled: boolean; resource: RegisteredResource; paywallSnippet: string }
-      | { ok: false; wasEdit: boolean; error: string; paywallSnippet: string; mismatch: string }
+      | { ok: false; wasEdit: boolean; error: string; paywallSnippet: string; mismatch: string; canonical: string }
     > => {
       const wasEdit = Boolean(editId);
       const payload = {
@@ -177,6 +179,7 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
           paywallSnippet?: string;
           error?: string;
           mismatch?: string;
+          canonical?: string;
         };
         if (!res.ok || !body.resource) {
           return {
@@ -185,6 +188,7 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
             error: body.error ?? 'error',
             paywallSnippet: body.paywallSnippet ?? '',
             mismatch: body.mismatch ?? '',
+            canonical: typeof body.canonical === 'string' ? body.canonical : '',
           };
         }
         return {
@@ -195,13 +199,14 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
           paywallSnippet: body.paywallSnippet ?? '',
         };
       } catch {
-        return { ok: false, wasEdit, error: 'error', paywallSnippet: '', mismatch: '' };
+        return { ok: false, wasEdit, error: 'error', paywallSnippet: '', mismatch: '', canonical: '' };
       }
     },
     onMutate: () => {
       setError(null);
       setErrorSnippet('');
       setErrorMismatch('');
+      setErrorCanonical('');
       setNotice(null);
       setUsdcReminder(false);
       return { wallet: walletScope.current };
@@ -217,6 +222,7 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
         setError(result.error);
         setErrorSnippet(result.paywallSnippet);
         setErrorMismatch(result.mismatch);
+        setErrorCanonical(result.canonical);
         setErrorWasEdit(result.wasEdit);
         return;
       }
@@ -279,7 +285,7 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
 
   return {
     form, setForm, formOpen, setFormOpen, registrationRef, editId, created, notice, setNotice,
-    usdcReminder, error, errorSnippet, errorMismatch, errorWasEdit, confirmDeleteId, setConfirmDeleteId, snippetOpenId,
+    usdcReminder, error, errorSnippet, errorMismatch, errorCanonical, errorWasEdit, confirmDeleteId, setConfirmDeleteId, snippetOpenId,
     setSnippetOpenId, attested, setAttested, ownedQuery, owned, onEdit, onCancelEdit,
     submitMutation, deleteMutation,
   };
