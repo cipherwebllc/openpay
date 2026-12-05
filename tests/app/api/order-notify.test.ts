@@ -1940,3 +1940,34 @@ describe('ENABLE_ORDER_BIND_ENFORCE の観測の warn (binding_rejected / rate_l
     });
   });
 });
+
+// JSON で書ける値の中には、数に直そうとすると TypeError を投げる object がある。品数がそういう値の品物は、数でない品数
+// ({} や 'abc') と同じく、その品物だけを落として受け付ける (受付中の印を持ったまま 500 で落ちない)。
+describe('POST /api/order/notify: 品数が数に直せない品物', () => {
+  it('その品物だけを落として保存する (ほかの品物・金額・応答は変わらない)', async () => {
+    const res = await POST(
+      req(
+        goodBody({
+          items: [
+            { name: '壊れた品物', qty: { valueOf: 1, toString: 1 }, price: '500' },
+            { name: 'ブレンド', qty: 2, price: '500' },
+          ],
+        }),
+      ),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true });
+    expect(latestStoredOrder().items).toEqual([{ name: 'ブレンド', qty: 2, price: '500' }]);
+  });
+
+  it("数でない品数 ({}) の今までの扱いと同じ結果になる", async () => {
+    const post = async (qty: unknown) => {
+      hold.listValues = [];
+      hold.feeUsedKeys.clear(); // 2 回の受付を同じ状態から始める
+      const res = await POST(req(goodBody({ items: [{ name: 'x', qty, price: '500' }, { name: 'ブレンド', qty: 2, price: '500' }] })));
+      const { ts: _ts, ...saved } = latestStoredOrder();
+      return { status: res.status, body: await res.json(), saved };
+    };
+    expect(await post({ valueOf: 1, toString: 1 })).toEqual(await post({}));
+  });
+});

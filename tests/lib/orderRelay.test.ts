@@ -738,3 +738,79 @@ describe('orderPickupState: items 空 / 境界', () => {
     expect(orderPickupState(order({ ready: true, fulfilled: true, kitchenDone: true }))).toBe('done');
   });
 });
+
+// JSON で書ける値の中には、数や文字列に直そうとすると TypeError を投げる object がある ({"valueOf":1,"toString":1})。
+// 1 つの欄の壊れた値が、受注リスト全体の読み取り (お店の受注の画面・お客様の注文状況) や受付の要求を落とさないこと。
+describe('orderRelay: 数にも文字列にも直せない値で落ちない', () => {
+  const UNCONVERTIBLE = { valueOf: 1, toString: 1 };
+  const HOSTILE: unknown[] = [UNCONVERTIBLE, [UNCONVERTIBLE], { valueOf: null }, [], {}, null, true, 1e400, -1, '', 'x'];
+  const baseRow = () => JSON.parse(serializeOrder(order())) as Record<string, unknown>;
+
+  it('前提: この値を Number() に渡すと TypeError になる', () => {
+    expect(() => Number(UNCONVERTIBLE)).toThrow(TypeError);
+  });
+
+  it('sanitizeOrderItems: qty が直せない品物だけを落とし、ほかの品物は残す (数でない qty と同じ扱い)', () => {
+    expect(
+      sanitizeOrderItems([
+        { name: '壊れた品物', qty: UNCONVERTIBLE, price: '100' },
+        { name: 'ブレンド', qty: 2, price: '500' },
+      ]),
+    ).toEqual([{ name: 'ブレンド', qty: 2, price: '500' }]);
+    expect(sanitizeOrderItems([{ name: 'x', qty: [UNCONVERTIBLE], price: '1' }])).toEqual([]);
+  });
+
+  it('sanitizeOrderItems: 今まで通っていた qty の読み方は変わらない', () => {
+    const qty = (value: unknown) => sanitizeOrderItems([{ name: 'x', qty: value, price: '1' }])[0]?.qty;
+    expect(qty(3)).toBe(3);
+    expect(qty('3')).toBe(3);
+    expect(qty(' 4 ')).toBe(4);
+    expect(qty(2.9)).toBe(2);
+    expect(qty([5])).toBe(5); // Number([5]) = 5 (今までどおり)
+    expect(qty(true)).toBe(1); // Number(true) = 1 (今までどおり)
+    expect(qty({})).toBeUndefined();
+    expect(qty([])).toBeUndefined();
+    expect(qty(null)).toBeUndefined();
+    expect(qty('abc')).toBeUndefined();
+    expect(qty(-1)).toBeUndefined();
+  });
+
+  it('parseStoredOrder: qty が直せない品物のある行は、その品物だけを落として読める', () => {
+    const row = baseRow();
+    row.items = [{ name: '壊れた品物', qty: UNCONVERTIBLE, price: '100' }, { name: 'ブレンド', qty: 2, price: '500' }];
+    expect(parseStoredOrder(JSON.stringify(row))).toMatchObject({
+      orderId: 'oid-1',
+      items: [{ name: 'ブレンド', qty: 2, price: '500' }],
+    });
+  });
+
+  it('parseStoredOrder: どの欄にどの値が入っていても throw しない', () => {
+    const fields = [...Object.keys(baseRow()), 'pickupAt', 'pickupAtRequested', 'customerMemo', 'kitchenDone', 'ready', 'readyAt',
+      'bindingMissing', 'unboundPayment', 'bindingDigest', 'amountMismatch', 'amountUnchecked', 'discount', 'feeUncollected',
+      'feeExpectedAmount', 'feeExpectedAmountAlt'];
+    for (const field of fields) {
+      for (const value of HOSTILE) {
+        const row = { ...baseRow(), feeUncollected: true, ready: true, pickupAt: 5, [field]: value };
+        expect(() => parseStoredOrder(JSON.stringify(row)), `${field} = ${JSON.stringify(value)}`).not.toThrow();
+      }
+    }
+    // 品物の中の各欄も同じ (ほかの欄は正しい値のまま、1 欄ずつ入れ替える)。
+    for (const field of ['name', 'qty', 'price', 'cooked', 'served']) {
+      for (const value of HOSTILE) {
+        const row = { ...baseRow(), items: [{ name: 'x', qty: 1, price: '1', [field]: value }] };
+        expect(() => parseStoredOrder(JSON.stringify(row)), `items.${field} = ${JSON.stringify(value)}`).not.toThrow();
+      }
+    }
+  });
+
+  it('ほかの sanitize / parse も、直せない値で throw しない', () => {
+    for (const value of HOSTILE) {
+      expect(() => sanitizeTable(value)).not.toThrow();
+      expect(() => sanitizeOrderMemo(value)).not.toThrow();
+      expect(() => parseFeeExpectedAmount(value)).not.toThrow();
+      expect(() => parseOrderFeedOp({ txHash: TX, op: { kind: 'itemCooked', index: value, value: true } })).not.toThrow();
+      expect(() => parseOrderFeedOp({ txHash: TX, op: { kind: 'setTable', table: value } })).not.toThrow();
+      expect(() => parseStoredCall(JSON.stringify({ id: value, handle: value, table: value, ts: value, orderId: value, txHash: value }))).not.toThrow();
+    }
+  });
+});

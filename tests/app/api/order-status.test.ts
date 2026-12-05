@@ -286,3 +286,23 @@ describe('GET /api/order/status', () => {
     expect(json.readyAt).toBe(1_700_000_000_000);
   });
 });
+
+// JSON で書ける値の中には、数に直そうとすると TypeError を投げる object がある。受注リストの 1 行の壊れた品数が、
+// お客様の注文状況の照会を落とさないこと (その行が自分の注文の前にあっても後ろにあっても)。
+describe('GET /api/order/status: 品数が数に直せない行があっても落ちない', () => {
+  const BROKEN = JSON.stringify({
+    ...JSON.parse(serializeOrder(order({ txHash: `0x${'b'.repeat(64)}`, orderId: 'broken' }))),
+    items: [{ name: 'x', qty: { valueOf: 1, toString: 1 }, price: '1' }],
+  });
+  const MINE = serializeOrder(order({ ready: true }));
+
+  it.each([
+    ['前', [BROKEN, MINE]],
+    ['後ろ', [MINE, BROKEN]],
+  ])('壊れた行が自分の注文の%sにある: 自分の注文の状態を返す', async (_label, rows) => {
+    hold.list = { ok: true, value: rows };
+    const res = await GET(getReq(TOKEN));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, state: 'ready', orderId: 'oid-1' });
+  });
+});
