@@ -1204,7 +1204,7 @@
     "specsLabel": "仕様",
     "specsHint": "1 行に 1 項目、「ラベル: 値」の形式で。最大 8 行。例) 形式: GLB",
     "demoUrlLabel": "実際に試せる URL",
-    "demoUrlHint": "https のみ。商品ページに「実際に試す」ボタンとして表示されます。",
+    "demoUrlHint": "https のみ。商品ページに「実際に試す」ボタンとして表示されます。無料サンプルや体験版のリンクにも使えます。",
     "usageLegend": "利用条件 (任意)",
     "usageHint": "買う人と AI が、購入前に使い道を判断できます。選ばなかった項目は「記載なし」と表示します。",
     "usageCommercialLabel": "商用利用",
