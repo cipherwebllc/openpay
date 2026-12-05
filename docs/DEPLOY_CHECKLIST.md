@@ -3076,7 +3076,8 @@ PR A/B/C/D の採用、公開文言と第13条の施行日、Amoy E2E、以下�
    終端 (`failed_prebroadcast` / `authorization_used_elsewhere`) にし、`creator_store.usdc_purchase_authorization_used_elsewhere` を
    warn する (2026-12-05・監査 R2-H-02・通知 rule なし・記録用)。証拠は、頼んだ hash の成功した receipt に USDC の
    AuthorizationUsed(payer, nonce) があり Transfer(payer → お店, 見積もりの額) が無い・finalized 以下・正規のブロックと hash が一致・
-   保存済みの支払い tx が成功していない、の全部。finalized 前・読み取りの障害の間は保留候補 (`reconcileDeferred`) に持って毎回確かめる。
+   保存済みの支払い tx が成功していない、の全部。証明は、その回に支払いを採用できなかったときだけ、照合の最後に行う。finalized 前・
+   読み取りの障害の間は保留候補 (`reconcileDeferred`) として持ち、次回以降に確かめ直す (列に空きが無ければ持たない)。
    お店宛てでも額の違う送金は「この購入の支払い」ではないので、同じく終端になる (お店に届いた USDC は OpenPay の記録に載らない)。
    hosted の settle は印付きで呼び、買い手の IP の `relay-admission` の枠ではなく `hosted-settle` の枠で数える
    (`lib/x402/hostedSettleRequest.ts`・外から `/api/facilitator/settle` を叩く経路は従来どおり)。

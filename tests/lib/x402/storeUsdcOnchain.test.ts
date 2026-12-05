@@ -457,6 +457,7 @@ describe('Store USDC block time gate', () => {
 describe('Store USDC authorization used elsewhere (proof)', () => {
   const FINAL_HASH = `0x${'f1'.repeat(32)}` as Hex;
   const STORED = `0x${'5d'.repeat(32)}` as Hex;
+  const UPPER_TX = `0x${'AB'.repeat(32)}` as Hex;
   type Receipt = Awaited<ReturnType<StoreUsdcPublicClient['getTransactionReceipt']>>;
   function chain(input: {
     receipt?: Partial<Receipt> | Error;
@@ -517,8 +518,6 @@ describe('Store USDC authorization used elsewhere (proof)', () => {
   it.each([
     ['Base 以外の chain', {}, { chainId: 84532 }],
     ['revert した receipt', { receipt: { status: 'reverted' as const } }, {}],
-    ['別の tx の receipt (hash が違う)', { receipt: { transactionHash: STORED } }, {}],
-    ['receipt に tx hash が無い', { receipt: { transactionHash: undefined } }, {}],
     ['nonce の使用の log が無い', { receipt: { logs: [transferLog({ to: PAYER })] } }, {}],
     ['別 nonce の使用の log', { receipt: { logs: [authorizationLog({ nonce: OTHER_NONCE })] } }, {}],
     ['別 emitter の使用の log', { receipt: { logs: [authorizationLog({ emitter: OTHER })] } }, {}],
@@ -538,6 +537,13 @@ describe('Store USDC authorization used elsewhere (proof)', () => {
   // いまは証明できないが、待てば証明できうる (呼出側は保留候補にして次の回も確かめる)。
   it.each([
     ['finalized より後のブロック (確定前)', { receipt: { blockNumber: 201n } }],
+    // 頼んだ hash の receipt を読めていない = 読み取りの障害 (証拠にも、手放す理由にもしない)。
+    ['別の tx の receipt (hash が違う)', { receipt: { transactionHash: STORED } }],
+    ['receipt に tx hash が無い', { receipt: { transactionHash: undefined } }],
+    // 同じ高さなのに、receipt のブロックと finalized のブロックの hash が違う (混ざった応答)。番号指定の読み取りが
+    // receipt と同じ hash を返しても、証拠にしない。
+    // (fixture: finalized タグは 200 / FINAL_HASH・番号 200 の読み取りは receipt と同じ BLOCK_HASH を返す)
+    ['finalized と同じ高さで hash が違う receipt', { receipt: { blockNumber: 200n }, stillFinalHash: BLOCK_HASH }],
     ['receipt の読み取りの障害', { receipt: new Error('rpc') }],
     ['finalized タグの読み取りの障害', { finalized: new Error('rpc') }],
     ['finalized タグに番号が無い', { finalized: { number: null, hash: FINAL_HASH } }],
@@ -567,7 +573,8 @@ describe('Store USDC authorization used elsewhere (proof)', () => {
     ['同じ hash の revert', { stored: { status: 'reverted' as const } }, EVIDENCE],
     ['確かに無い receipt', { stored: new TransactionReceiptNotFoundError({ hash: STORED }) }, EVIDENCE],
     ['成功している (矛盾)', { stored: { status: 'success' as const } }, NO],
-    ['別の tx の revert の receipt (hash が違う)', { stored: { status: 'reverted' as const, transactionHash: TX } }, NO],
+    ['別の tx の revert の receipt (hash が違う = 読めていない)', { stored: { status: 'reverted' as const, transactionHash: TX } }, LATER],
+    ['別の tx の成功の receipt (hash が違う = 読めていない)', { stored: { status: 'success' as const, transactionHash: TX } }, LATER],
     ['読めない (一時障害)', { stored: new Error('rpc') }, LATER],
   ])('保存済みの支払い tx が %s', async (_label, input, expected) => {
     const { rpc, getTransactionReceipt } = chain(input);
@@ -575,10 +582,17 @@ describe('Store USDC authorization used elsewhere (proof)', () => {
     expect(getTransactionReceipt.mock.calls.map(([arg]) => arg.hash)).toEqual([TX, STORED]);
   });
 
-  it('保存済みの hash が候補と同じ tx なら、読み直さない (大文字小文字の違いは同じ tx)', async () => {
+  // 保存済みの支払い tx そのものを「支払いが無い証拠」にはしない (大文字小文字の違いは同じ tx)。RPC も読まない。
+  it.each([[UPPER_TX], [UPPER_TX.toLowerCase() as Hex]])('保存済みの hash (%s) が候補と同じ tx なら証拠にしない', async (storedTxHash) => {
     const { rpc, getTransactionReceipt } = chain();
-    expect(await prove(rpc, { storedTxHash: TX.toUpperCase().replace('0X', '0x') as Hex })).toEqual(EVIDENCE);
-    expect(getTransactionReceipt).toHaveBeenCalledTimes(1);
+    expect(await proveStoreUsdcAuthorizationUsedElsewhere({ intent: intent(), txHash: UPPER_TX.toLowerCase() as Hex, storedTxHash, client: rpc })).toEqual(NO);
+    expect(getTransactionReceipt).not.toHaveBeenCalled();
+  });
+
+  it('同じ高さの receipt は、finalized の hash と直接比べる (同じ番号を読み直さない)', async () => {
+    const { rpc, getBlock } = chain({ receipt: { blockNumber: 200n }, finalized: { number: 200n, hash: BLOCK_HASH }, canonicalHash: BLOCK_HASH, stillFinalHash: BLOCK_HASH });
+    expect((await prove(rpc)).evidence).toMatchObject({ blockNumber: '200' });
+    expect(getBlock.mock.calls.map(([arg]) => arg)).toEqual([{ blockTag: 'finalized' }, { blockNumber: 200n }]);
   });
 });
 

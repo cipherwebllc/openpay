@@ -165,7 +165,7 @@ export type StoreUsdcAuthorizationUseEvidence = { blockNumber: string; blockHash
 /**
  * evidence があれば、その署名の nonce は別の用途で使い切られていて、この購入が支払われることは二度と無い。
  * evidence が無いときの retry: true = いまは証明できないが、待てば証明できうる (finalized 前・読み取りの障害)。
- * false = この取引は証拠にならない (nonce の使用の log が無い・送金がある・旧フォーク・保存済みの支払い tx と矛盾)。
+ * false = この取引は証拠にならない (nonce の使用の log が無い・送金がある・revert・旧フォーク・保存済みの支払い tx が成功)。
  */
 export type StoreUsdcAuthorizationUsedElsewhere = {
   evidence: StoreUsdcAuthorizationUseEvidence | null;
@@ -177,6 +177,8 @@ export type StoreUsdcAuthorizationUsedElsewhere = {
 // 支払いは存在しえない (例: 購入者が同じ nonce で自分宛ての別の署名を作って自分で送った)。取り消しの証明
 // (findFinalizedAuthorizationCancel) と同じ基準で確かめる: 頼んだ hash の成功した receipt・finalized 以下・同じ番号の
 // 正規ブロックと hash が一致・finalized の hash の再確認・保存済みの支払い tx が成功していない。safe や確認数では終端にしない。
+// 限界: 別々のノードの応答が混ざり、古い高さの「正規ブロック」として旧フォークの hash が返る場合は見分けられない
+// (取り消しの証明・JPYC の receipt の確定の確認と同じ形の照合。同じ高さの矛盾だけは finalized の hash と直接比べて断つ)。
 export async function proveStoreUsdcAuthorizationUsedElsewhere(input: {
   intent: StoreUsdcOnchainIntent;
   txHash: Hex;
@@ -187,11 +189,16 @@ export async function proveStoreUsdcAuthorizationUsedElsewhere(input: {
   const no = { evidence: null, retry: false } as const;
   const later = { evidence: null, retry: true } as const;
   if (input.intent.chainId !== STORE_USDC_CHAIN_ID) return no;
+  const txHash = input.txHash.toLowerCase();
+  const storedTxHash = input.storedTxHash?.toLowerCase();
+  // 保存済みの支払い tx そのものを、その支払いが無い証拠にはしない (呼出側の走査は保存済みの hash を候補にしない)。
+  if (storedTxHash === txHash) return no;
   try {
     const client = input.client ?? baseClient();
-    const txHash = input.txHash.toLowerCase();
     const receipt = await client.getTransactionReceipt({ hash: input.txHash });
-    if (receipt.status !== 'success' || receipt.transactionHash?.toLowerCase() !== txHash) return no;
+    // 頼んだ hash の receipt を読めていない (別の tx の receipt・hash が無い) のは読み取りの障害 → 次の回に確かめる。
+    if (receipt.transactionHash?.toLowerCase() !== txHash) return later;
+    if (receipt.status !== 'success') return no;
     const events = exactUsdcEvents({
       logs: receipt.logs,
       payer: input.intent.payer,
@@ -202,7 +209,7 @@ export async function proveStoreUsdcAuthorizationUsedElsewhere(input: {
     // nonce の使用の log が無い取引は証拠にならない。見積もりどおりの送金がある取引は支払い (終端にしない)。
     if (!events.authorization || events.transfer) return no;
     const finalized = await client.getBlock({ blockTag: 'finalized' });
-    // hash の無い finalized は使わない (下の再確認が「無い同士の一致」で通ってしまう)。
+    // hash の無い finalized は使わない (下の照合が「無い同士の一致」で通ってしまう)。
     if (typeof finalized.number !== 'bigint' || typeof finalized.hash !== 'string') return later;
     // 確定前 (finalized より後) の使用は判定しない (reorg で消えうる)。
     if (receipt.blockNumber > finalized.number) return later;
@@ -210,15 +217,22 @@ export async function proveStoreUsdcAuthorizationUsedElsewhere(input: {
     if (typeof canonical.hash !== 'string') return later;
     // 旧フォークの receipt (同じ番号の正規ブロックと hash が違う) は証拠にならない。
     if (canonical.hash !== receipt.blockHash) return no;
-    const stillFinal = await client.getBlock({ blockNumber: finalized.number });
-    if (stillFinal.hash !== finalized.hash) return later;
+    if (receipt.blockNumber === finalized.number) {
+      // 同じ高さなら、receipt のブロックは finalized のブロックそのもの。hash が違う応答の組は矛盾 (混ざった応答) なので
+      // 証拠にしない (読み直しは同じ問い合わせになるので省く)。
+      if (receipt.blockHash !== finalized.hash) return later;
+    } else {
+      const stillFinal = await client.getBlock({ blockNumber: finalized.number });
+      if (stillFinal.hash !== finalized.hash) return later;
+    }
     // 保存済みの支払い tx が成功していれば (同じ nonce の使用は 1 つだけ) 矛盾なので証拠にしない。
     // 取り消しの証明と同じく、確かに無い receipt と、同じ hash の revert だけを両立するとみなす。
-    const storedTxHash = input.storedTxHash?.toLowerCase();
-    if (input.storedTxHash && storedTxHash !== txHash) {
+    if (input.storedTxHash) {
       try {
         const stored = await client.getTransactionReceipt({ hash: input.storedTxHash });
-        if (stored.status !== 'reverted' || stored.transactionHash?.toLowerCase() !== storedTxHash) return no;
+        // 別の tx の receipt (hash が違う) は、保存済みの支払い tx を読めていない → 次の回に確かめる。
+        if (stored.transactionHash?.toLowerCase() !== storedTxHash) return later;
+        if (stored.status !== 'reverted') return no;
       } catch (error) {
         if (!(error instanceof TransactionReceiptNotFoundError)) return later;
       }

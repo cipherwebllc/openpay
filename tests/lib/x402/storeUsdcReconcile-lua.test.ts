@@ -284,9 +284,9 @@ describe('USDC reconciliation with real Lua and receipt verification', () => {
   });
 
   // 'canonical': 候補の receipt が旧フォークのブロック → 採らない (未払いを解錠しない)・terminal にもしない。
-  // 'amount' は「nonce の使用の log はあるが、見積もりどおりの送金が無い」形。この fixture の receipt は tx hash を持たず、
-  // finalized タグも hash を返さないので、終端の証明 (監査 R2-H-02 の L-2) は成り立たない = 今までどおり pending。
-  // 証明が成り立つ形は、末尾の「nonce が別の用途で使い切られた購入」の describe が見る。
+  // 'amount' は「nonce の使用の log はあるが、見積もりどおりの送金が無い」形。この fixture の receipt は tx hash を持たない
+  // (= 頼んだ hash の receipt と確かめられない) ので、終端の証明 (監査 R2-H-02 の L-2) は成り立たず pending のまま
+  // (候補は保留候補として持つ)。証明が成り立つ形は、末尾の「nonce が別の用途で使い切られた購入」の describe が見る。
   it.each(['amount', 'nonce', 'emitter', 'finality', 'canonical', 'claimed'] as const)('does not adopt a candidate with invalid %s evidence', async (bad) => {
     const intent = await active(OLD);
     if (bad === 'claimed') h.store!.strings.set(paymentClaimKey(8453, TX), 'r:billing');
@@ -535,7 +535,9 @@ describe('USDC reconciliation with real Lua and receipt verification', () => {
     expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT, client })).toEqual({ ok: true, state: 'pending' });
     expect(await getStoreUsdcIntent(SALT)).toMatchObject({ reconcileFromBlock: '40090' });
     expect(rawIntent().txHash).toBeUndefined();
-    expect(rawIntent().reconcileDeferred).toBeUndefined();
+    // 'amount' (nonce は使われたが、見積もりどおりの送金が無い) は、使い切られたかをまだ証明できない間、保留候補として
+    // 持つ (cursor は今までどおり先へ進む)。旧フォークの候補 ('canonical') は今までどおり手放す。
+    expect(rawIntent().reconcileDeferred).toEqual(bad === 'amount' ? [TX] : undefined);
   });
 
   // Codex 4 回目 P2 (1) の反例: 保存済みの旧 receipt が block 101、safe=100 / latest=101 で、block 101 の正規照合だけが
