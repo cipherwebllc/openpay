@@ -1376,7 +1376,8 @@ describe('USDC reconciliation: 取り消し (cancelAuthorization) の終端 (rea
   // 取り消しを探さない (探す読み取りで 2 ページ目の支払いの採用を遅らせない)。
   it('1 ページ目の終わりが validBefore より前なら、取り消しを探さずに 2 ページ目の支払いを採る', async () => {
     const intent = await active();
-    const { client, getLogs } = cancelChain(intent.nonce, { latest: 5_000n, usedBlock: 2_100n, validBeforeBlock: 2_095n });
+    // 支払いのブロック (2,100) の時刻は validBefore より前 (保存した署名で払える)。1 ページ目の終わり (2,089) も前。
+    const { client, getLogs } = cancelChain(intent.nonce, { latest: 5_000n, usedBlock: 2_100n, validBeforeBlock: 2_101n });
     expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT, client })).toEqual({ ok: true, state: 'settled' });
     await expectSettled();
     expect(cancelLogCalls(getLogs)).toEqual([]);

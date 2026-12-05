@@ -1682,6 +1682,13 @@ async function reconcileStoreUsdcIntentOnce(
     //         ページの取り消しは二度と見つからない。
     //   - 読み取りの障害と矛盾 (同じ tx に使用の log・保存済みの支払い tx が成功) は「証明できない」で、先へ進む
     //     (「log が無い」と見分けられない。そのページの取り消しは、走査が同じページへ戻った回にだけ見つかる)。
+    // 受け入れた限界 (どれも支払いを失わず、採用が次の回になるだけ):
+    //   - 門が見るのは保存した署名の validBefore。payer が同じ nonce で期限の遅い別の署名を作り、自分で払った支払いは、
+    //     門の後ろのページにも載りうる (その支払いの採用は、取り消しの読み取りの時間ぶん遅れうる)。
+    //   - finalized 前の取り消しのページに留まった後、reorg で取り消しが消えて前のページに支払いが入った場合。
+    //   - cron の batch は時間予算を分け合うので、取り消しの読み取りの時間ぶん、後ろの購入の番が次の回になりうる。
+    //   - 最後のブロックの時刻が validBefore より前のページの中で取り消された購入 (見積もりのノードが大きく遅れていた
+    //     ときだけ) は、同じページを読み直しても探さないので「確認中」のまま残る。
     const cancelScan: { evidence: AuthorizationCancelEvidence | null; usedLogSeen: boolean; paymentWindowClosed: boolean } = {
       evidence: null,
       usedLogSeen: (intent.reconcileDeferred ?? []).length > 0,

@@ -1005,6 +1005,8 @@ describe('Store USDC reconciler: 取り消し (cancelAuthorization) の終端 (�
     h.cancel.mockResolvedValue({ evidence: CANCEL, unfinalized: false });
     expect(await reconcileStoreUsdcIntent(SALT, { now: NOW, deadline: Date.now() + 25_000 })).toEqual({ ok: true, state: 'failed' });
     expect(h.cancel).toHaveBeenCalledWith(expect.objectContaining({ client: h.BOUNDED, fromBlock: 90n }));
+    // 探す前の時刻の読み取りも同じ。
+    expect(h.reached).toHaveBeenCalledWith(expect.objectContaining({ client: h.BOUNDED, blockNumber: 2_089n }));
   });
 
   it.each([[-1, { ok: true, state: 'pending' }], [-4, { ok: false, reason: 'storage' }]] as const)(

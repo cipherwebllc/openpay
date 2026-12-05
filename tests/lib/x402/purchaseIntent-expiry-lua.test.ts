@@ -225,8 +225,13 @@ describe.each(['jpyc', 'usdc'] as const)('%s finalized authorization expiry (rea
         : { status: 'reverted', blockNumber: 100n, blockHash: toHex(100n, { size: 32 }), transactionHash: hash, logs: [] });
       h.client.getBlock.mockImplementation(async (args: { blockTag?: string; blockNumber?: bigint }) => args.blockTag === 'finalized'
         ? { number: finalizedBlock, hash: BLOCK_HASH, timestamp: f.validBefore - 100n }
-        // timestamp: USDC rail は、ページの最後のブロックの時刻が validBefore 以上のページでだけ取り消しを探す。
-        : { number: args.blockNumber, hash: args.blockNumber === cancelBlock ? CANCEL_BLOCK_HASH : BLOCK_HASH, timestamp: f.validBefore });
+        // 時刻: finalized までのブロックは validBefore より前、その後ろ (head まで) は validBefore。USDC rail は、ページの最後の
+        // ブロックの時刻が validBefore 以上のページでだけ取り消しを探す (head は finalized より後ろに置く)。
+        : {
+            number: args.blockNumber, hash: args.blockNumber === cancelBlock ? CANCEL_BLOCK_HASH : BLOCK_HASH,
+            timestamp: args.blockNumber! > finalizedBlock ? f.validBefore : f.validBefore - 100n,
+          });
+      h.client.getBlockNumber.mockResolvedValue(finalizedBlock + 100n);
     }
 
     it.each(['signed', 'indeterminate'] as const)('a finalized cancel of a %s purchase terminalizes it before validBefore and frees its rail', async (state) => {
@@ -283,8 +288,7 @@ describe.each(['jpyc', 'usdc'] as const)('%s finalized authorization expiry (rea
 
     // Codex P2-1: 時間予算付き (cron) の照合で AuthorizationUsed の走査が予算を使い切ると、取り消しを探していない
     // ページまで cursor が進み、取り消しを永久に探さなかった。JPYC は取り消しをページの走査の直後に探し、予算が足りず
-    // 探せなかったページを cursor に残す。USDC rail は逆で、探せなかったページを飛ばして進む (cursor の進み方を
-    // 取り消しの探索の前と同じに保つ・tests/lib/x402/storeUsdcIntent.test.ts の「時間予算が足りないページ」)。
+    // 探せなかったページを cursor に残す (USDC rail の同じ場面は tests/lib/x402/storeUsdcIntent.test.ts)。
     it('under the cron budget an unchecked page keeps the cursor and the next run finds the cancel', async () => {
       if (rail === 'usdc') return;
       const f = await setup(rail, 'indeterminate');
