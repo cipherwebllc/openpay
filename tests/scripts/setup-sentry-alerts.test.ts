@@ -535,6 +535,8 @@ describe('setup-sentry-alerts: RULES schema', () => {
       // 出る照合系 (purchase_reconcile_indeterminate / license.reconcile_indeterminate) と同じ 0 に揃える。
       'creator_store.usdc_purchase_deferred_overflow',
       'creator_store.usdc_purchase_finalize_storage_failed',
+      // 予備の照合が 1 回の上限に達した回 (多くて 1 日 1 件)。滞留の有無を確かめる合図なので 1 件目で通知する。
+      'creator_store.usdc_purchase_reconcile_batch_full',
       'license.reconcile_indeterminate',
       // 修復待ち (needs_repair) は自動で再試行されない。送信枠を持ったままなら後続の発行も止まる (第 10 回レビュー B3-1)。
       'license.job_needs_repair',

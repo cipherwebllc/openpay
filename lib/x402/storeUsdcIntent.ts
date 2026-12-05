@@ -1953,10 +1953,11 @@ export async function reconcilePendingStoreUsdcPurchases(input: {
   | 'storage'
 > {
   const now = input.now ?? Date.now();
+  const limit = input.limit ?? STORE_USDC_RECONCILE_BATCH_SIZE;
   const due = await kvEval<string[]>(
     `return redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1], 'LIMIT', '0', ARGV[2])`,
     [PENDING_KEY],
-    [String(now), String(input.limit ?? STORE_USDC_RECONCILE_BATCH_SIZE)],
+    [String(now), String(limit)],
   );
   if (!due.ok || !Array.isArray(due.value)) return 'storage';
   // ZRANGEBYSCORE の member は文字列だけ。kvEval は Redis の値の形 (入れ子の配列を含む) までしか確かめないので、文字列で
@@ -1992,6 +1993,18 @@ export async function reconcilePendingStoreUsdcPurchases(input: {
       summary.storageErrors += 1;
     } else {
       summary[result.state] += 1;
+    }
+  }
+  // 追加のみ (監査 R2-H-02 の残る形): 期限の来た照合待ちが 1 回の batch の上限に達した回を、監視から見えるようにする。
+  // 上限より多く溜まっているかは、この読み取りからは分からない (ちょうど上限の件数でも出る) ので、出たら滞留の有無を
+  // 確かめる。終端にならない記録が上限より多く溜まると、列は「最後に触れてから長いもの」が先なので順番は来るが、
+  // 1 件あたりの間隔が延びる (購入者自身の照会はこの列を通らない)。
+  // 照合を全部終えた後に出す: 記録にかかる時間で、この batch の締切の判定をずらさない。記録の失敗も、集計へ波及させない。
+  if (due.value.length >= limit) {
+    try {
+      logger.warn('creator_store.usdc_purchase_reconcile_batch_full', { limit });
+    } catch {
+      // 記録できなくても、終えた照合の集計は返す (上記の波及を断つ)。
     }
   }
   return summary;

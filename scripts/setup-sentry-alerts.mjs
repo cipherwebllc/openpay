@@ -310,6 +310,17 @@ export const RULES = [
     interval: '1h',
   },
   {
+    name: 'OpenPay: Store USDC の予備の照合が 1 回の上限まで埋まった (creator_store.usdc_purchase_reconcile_batch_full)',
+    description:
+      'Store USDC の日次の予備の照合 (cron store-reconcile) で、期限の来た照合待ちが 1 回の上限 ' +
+      '(STORE_USDC_RECONCILE_BATCH_SIZE = 50 件) に達した。上限より多く溜まっているかはこの記録からは分からないので、' +
+      '1 件目で通知し、照合待ちの滞留の有無を確かめる (終端にならない記録が溜まると、1 件あたりの照合の間隔が延びる・' +
+      '監査 R2-H-02 の残る形)。購入者自身の照会はこの列を通らない。滞留していたら、intent の形を見て終端にする直しを検討する。',
+    eventTags: ['creator_store.usdc_purchase_reconcile_batch_full'],
+    threshold: 0,
+    interval: '1h',
+  },
+  {
     name: 'OpenPay: license NFT worker のジョブの処理が例外で終わった (license.worker_job_failed)',
     // 旧名は「minter の資金不足を含む」と書いていたが、残高不足は job の中で再試行に回り、この warn には出ない (第 10 回レビュー)。
     legacyNames: ['OpenPay: license NFT worker のジョブ失敗 (minter の資金不足を含む)'],
