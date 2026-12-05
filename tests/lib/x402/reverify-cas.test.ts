@@ -54,6 +54,10 @@ import {
   CAS_FIRST_PARTY_REVERIFY,
   REVERIFY_COUNTER_TRANSITION,
   REVERIFY_HIDDEN_URL_LEDGER,
+  REVERIFY_LIST_MOVE,
+  REVERIFY_LIST_STATE,
+  REVERIFY_MARK_EVER_PUBLIC,
+  REVERIFY_PENDING_FIRST_VERIFICATION,
 } from '@/lib/x402/reverify';
 import { resourceKey } from '@/lib/x402/registry';
 import { hiddenUrlLedgerKey } from '@/lib/x402/hiddenUrlLedger';
@@ -99,6 +103,35 @@ describe('CAS script の合成', () => {
     // N-5 の URL 台帳は external 側にだけ足す。
     expect(CAS_EXTERNAL_REVERIFY).toContain(REVERIFY_HIDDEN_URL_LEDGER);
     expect(CAS_FIRST_PARTY_REVERIFY).not.toContain(REVERIFY_HIDDEN_URL_LEDGER);
+  });
+
+  // 監査 R2-H-01 の b: LIST の行き先の 3 つの断片は external にだけ 1 回ずつ、決まった順で入る (順を崩すと、印を外した後の
+  // 状態で初めての公開を決める・保留した公開待ちに everPublic を付ける・保存の前に LIST を動かす)。
+  it('external は LIST の行き先の断片を 1 回ずつ、決まった順で含み、first-party は含まない', () => {
+    const at = (fragment: string) => {
+      expect(CAS_EXTERNAL_REVERIFY.split(fragment), fragment).toHaveLength(2);
+      return CAS_EXTERNAL_REVERIFY.indexOf(fragment);
+    };
+    for (const fragment of [REVERIFY_LIST_STATE, REVERIFY_MARK_EVER_PUBLIC, REVERIFY_LIST_MOVE]) {
+      expect(CAS_FIRST_PARTY_REVERIFY).not.toContain(fragment);
+    }
+    const order = [
+      "o.verification.lastRunId==ARGV[3] then return -4 end; ",
+      REVERIFY_LIST_STATE,
+      REVERIFY_COUNTER_TRANSITION,
+      "restoreBlocked='url_taken' end; end; end; ",
+      REVERIFY_PENDING_FIRST_VERIFICATION,
+      REVERIFY_MARK_EVER_PUBLIC,
+      "redis.call('SET',KEYS[1],cjson.encode(o)); ",
+      "if before and not hidden then redis.call('SET',KEYS[3],ARGV[8]) end; ",
+      // 台帳は LIST を動かす前 (LIST の型が壊れて止まっても、閾値で隠れた URL の台帳は立つ)。
+      REVERIFY_HIDDEN_URL_LEDGER,
+      REVERIFY_LIST_MOVE,
+    ].map(at);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    // route が選んだ LIST (ARGV[10]) を読むのは移動の断片だけ。
+    expect(CAS_EXTERNAL_REVERIFY.split('ARGV[10]')).toHaveLength(3);
+    expect(REVERIFY_LIST_MOVE.split('ARGV[10]')).toHaveLength(3);
   });
 
   // 2026-09-03〜06 実害: Next.js の minifier が `+` 連結中のテンプレートリテラルの `${}` 以降と後続の

@@ -426,7 +426,27 @@ export function dispatchRedisCommand(
       return range(entries, args[1], args[2]).flatMap((entry) => args.length === 4 ? [entry.member, formatScore(entry.score)] : [entry.member]);
     }
     case 'LLEN':
+      // 文字列等の key は Redis と同じく WRONGTYPE (CAS を途中で止める検査が、型の違う LIST で失敗を起こす)。
+      requireType('list');
       return store.lists.get(key)?.length ?? 0;
+    case 'RPOPLPUSH': {
+      // 末尾を 1 件取って dst の先頭へ (src と dst が同じなら回す)。Redis (lmoveGenericCommand) と同じ順で見る: src の型 →
+      // src が無ければ nil (Lua では false・dst の型は見ない) → dst の型。型が違えば WRONGTYPE で、どちらも動かさない。
+      if (args.length !== 2) throw new Error('wrong number of arguments');
+      requireType('list');
+      const dstKey = args[1];
+      const list = store.lists.get(key);
+      if (!list || list.length === 0) return false;
+      if (store.strings.has(dstKey) || store.sets.has(dstKey) || store.zsets.has(dstKey) || store.hashes.has(dstKey)) {
+        throw new Error('WRONGTYPE');
+      }
+      const value = list.pop() as string;
+      if (list.length === 0) store.lists.delete(key);
+      const dst = store.lists.get(dstKey) ?? [];
+      dst.unshift(value);
+      store.lists.set(dstKey, dst);
+      return value;
+    }
     case 'LPOS': {
       // 先頭からの最初の一致位置 (RANK / COUNT / MAXLEN は未対応: 黙って無視して意味を取り違えない)。
       if (args.length !== 2) throw new Error('LPOS: options are not supported by this harness');
@@ -445,12 +465,14 @@ export function dispatchRedisCommand(
       return { ok: 'OK' };
     }
     case 'LPUSH': {
+      requireType('list');
       const list = store.lists.get(key) ?? [];
       for (const value of args.slice(1)) list.unshift(value);
       store.lists.set(key, list);
       return list.length;
     }
     case 'LREM': {
+      requireType('list');
       const list = store.lists.get(key);
       if (!list) return 0;
       const count = Number(args[1]);

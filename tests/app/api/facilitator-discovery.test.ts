@@ -63,9 +63,12 @@ vi.mock('@/lib/kv', () => ({
       // N-5: hidden URL 台帳 (KEYS[4]) に印があれば hidden 済 JSON (ARGV[4]) で作る。
       const inherited = store.kv.has(keys[3]) || store.kv.has(keys[5]);
       store.kv.set(keys[0], inherited ? args[3] : args[0]);
-      const idx = store.lists.get(keys[1]) ?? [];
+      // 監査 R2-H-01 の b: 公開中で作る掲載は index (KEYS[2])・hidden で作る掲載 (ARGV[5]='1' = 公開待ち・台帳の継承) は
+      // 公開待ちの LIST (KEYS[7])。本物の Lua は tests/lib/x402/registry-lua.test.ts。
+      const listKey = inherited || args[4] === '1' ? keys[6] : keys[1];
+      const idx = store.lists.get(listKey) ?? [];
       idx.unshift(args[1]);
-      store.lists.set(keys[1], idx);
+      store.lists.set(listKey, idx);
       merchantList.unshift(args[1]);
       store.lists.set(keys[2], merchantList);
       return { ok: true as const, value: inherited ? 3 : 1 };
@@ -86,9 +89,9 @@ vi.mock('@/lib/kv', () => ({
     }
     if (script.includes('o.url=ARGV[2]')) {
       if (o.active === false) return { ok: true as const, value: -3 }; // 削除済は編集不可
-      // 公開待ちにした CAS だけ discovery index (KEYS[6]) の先頭へ動かす (LREM + LPUSH・本物の Lua は
-      // tests/app/api/facilitator-resource-url-change-lua.test.ts)。
-      let toHead = false;
+      // 公開中の掲載を hidden にした CAS だけ、discovery index (KEYS[6]) から公開待ちの LIST (KEYS[7]) へ移す (監査 R2-H-01 の b・
+      // 本物の Lua は tests/app/api/facilitator-resource-url-change-lua.test.ts)。
+      const wasVisible = o.hidden !== true;
       if (o.url !== args[1]) {
         delete o.verification;
         if (store.kv.has(keys[3]) || store.kv.has(keys[4])) {
@@ -99,9 +102,10 @@ vi.mock('@/lib/kv', () => ({
           // tests/app/api/facilitator-resource-url-change-lua.test.ts)。
           o.hidden = true;
           o.pendingFirstVerification = true;
-          toHead = true;
         }
       }
+      const toPending = wasVisible && o.hidden === true;
+      if (toPending) o.everPublic = true;
       o.url = args[1];
       o.description = args[2];
       o.priceJpyc = args[3];
@@ -118,10 +122,11 @@ vi.mock('@/lib/kv', () => ({
       o.updatedAt = Number(args[8]);
       const enc = JSON.stringify(o);
       store.kv.set(keys[0], enc);
-      if (toHead) {
-        const idx = (store.lists.get(keys[5]) ?? []).filter((x) => x !== args[13]);
-        idx.unshift(args[13]);
-        store.lists.set(keys[5], idx);
+      if (toPending) {
+        const waiting = store.lists.get(keys[6]) ?? [];
+        if (!waiting.includes(args[13])) waiting.unshift(args[13]);
+        store.lists.set(keys[6], waiting);
+        store.lists.set(keys[5], (store.lists.get(keys[5]) ?? []).filter((x) => x !== args[13]));
       }
       return { ok: true as const, value: enc };
     }

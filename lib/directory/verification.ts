@@ -52,6 +52,9 @@ export async function writeDirectoryVerificationSnapshot(
   return saved.ok && saved.value === 'OK';
 }
 
+// 1 件の fetch の timeout (DNS 解決はこの外・再検証の cron は DNS の余裕 1 秒を足した上限で包む = app/api/cron/reverify/route.ts)。
+export const DIRECTORY_PROBE_TIMEOUT_MS = 2_000;
+
 // 三値死活判定。true=到達 (2xx/3xx)・false=**確定消滅のみ** (404/410)・null=判定不能。
 // 401/403/429/5xx/network/timeout は「ソースが死んだ」証拠にならない (Cloudflare 等の bot 保護は
 // probe UA に 403 を返すが人間には生きている) — false に潰すと本番 API が誤情報を配信する
@@ -62,7 +65,7 @@ export async function probeDirectorySource(
 ): Promise<boolean | null> {
   const response = await fetchSsrfSafe(url, {
     ...opts,
-    timeoutMs: opts.timeoutMs ?? 2_000,
+    timeoutMs: opts.timeoutMs ?? DIRECTORY_PROBE_TIMEOUT_MS,
     userAgent: opts.userAgent ?? 'OpenPay-directory-reverify/1.0',
   });
   if (response === null) return null;

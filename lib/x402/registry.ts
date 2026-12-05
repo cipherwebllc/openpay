@@ -4,8 +4,8 @@
 // キー:
 //   x402:resource:<id>            → JSON (1 resource)
 //   x402:resource:urlclaim:<sha256> → active resource id (hidden も保持)
-//   x402:resources:index          → list of resource id (discovery 列挙)
-//   x402:resources:pending        → list of resource id (一度も公開されていない掲載・RESOURCES_PENDING のコメント)
+//   x402:resources:index          → list of resource id (discovery 列挙・公開中の掲載だけ)
+//   x402:resources:pending        → list of resource id (hidden の掲載・公開待ちとモデレーション・RESOURCES_PENDING のコメント)
 //   x402:merchant:<wallet>:resources → list of resource id (owner の一覧)
 //   x402:settlement:<id>          → JSON (1 settlement・会計用)
 //   x402:settlements:index        → list of settlement id
@@ -29,12 +29,14 @@ import { isPrivateHost } from './moderation';
 import { normalizeResourceUrl, resourceUrlClaimKey, URL_CLAIM_GUARD } from './resourceUrlClaim.mjs';
 import { checkResourceUrlForm, RESOURCE_URL_MAX_LENGTH } from './resourceUrlForm';
 
+// 公開中 (active で hidden でない) の掲載の id の LIST。公開の一覧 (listActiveResources) と /api/discovery が先頭 500 件を読む。
+// hidden の掲載は入れない (監査 R2-H-01 の b): hidden で作る・hidden になる掲載は、record を保存する同じ CAS で RESOURCES_PENDING
+// へ入れる。古い版が入れた hidden (切り戻しの間・この変更の前のデータ) は、再検証がその id を見た回に RESOURCES_PENDING へ移す
+// (lib/x402/reverify.ts REVERIFY_LIST_MOVE)。公開するかを決めるのは今までどおり record の hidden (公開の一覧の filter)。
 export const RESOURCES_INDEX = 'x402:resources:index';
-// 一度も公開されたことがない掲載の id の LIST (監査 R2-H-01 の b)。公開の一覧 (listActiveResources) はこれを読まない。
-// 再検証 (lib/x402/reverify.ts) は index と別の枠で読み、最初に公開した回に index へ移す。
-// ⚠️ この版はまだここへ書かない (CAS_CREATE は今までどおり index へ入れる)。読む・移す・削除で消す側だけを先に配り、
-// 書く側は次の変更で切り替える: 書く側を先に (か同時に) 配ると、切り替えの間に動いている古い再検証と古い削除が、
-// ここにしか無い id を見ない (docs/DEPLOY_CHECKLIST.md の「公開待ちの LIST」)。
+// hidden (公開待ち = pendingFirstVerification・モデレーションの hidden) の掲載の id の LIST。公開の一覧はこれを読まない。
+// 再検証 (lib/x402/reverify.ts) は末尾から 5 件ずつ先頭へ回して確かめ (REVERIFY_ROTATE_PENDING)、公開した回に index へ移す
+// (一度も公開されたことのない掲載は index の先頭・戻った掲載は末尾)。長さに上限は無い (1 周は 5 件 / 1 時間)。
 export const RESOURCES_PENDING = 'x402:resources:pending';
 export const SETTLEMENTS_INDEX = 'x402:settlements:index';
 export const MAX_RESOURCES_PER_MERCHANT = 100;
@@ -98,6 +100,12 @@ export type X402Resource = {
   // (getPublicResource) だけはこの印の hidden を返す — 出品者のゲート (SDK / スニペット) は自分の掲載を
   // ID で引いて 402 を作るので、そこで 404 にすると 402 を返せず、再検証の ok に永久に届かない。
   pendingFirstVerification?: true;
+  // 一度でも公開中 (active で hidden でない) だった掲載の印 (true だけを書く・消さない)。hidden から戻るとき、index のどこへ
+  // 入れるかを決める: 印が無い公開待ち (一度も公開されていない) は index の先頭、印がある掲載は末尾 (隠す → 戻すで先頭へ
+  // 割り込めない)。付けるのは V で作った回 (createResource)・V を hidden にする編集 (CAS_UPDATE)・再検証が V を見た回
+  // (REVERIFY_MARK_EVER_PUBLIC)。既存の record には無い (移行なし・再検証が V を見た回に付く)。公開の射影
+  // (discoveryItem.ts) には出ない。
+  everPublic?: true;
   usdc?: X402ResourceUsdc;
 };
 
@@ -334,24 +342,29 @@ function safeParse<T>(raw: string | null): T | null {
 }
 
 // cap 判定 + 保存 + 両 index 登録を 1 script で原子化する。LLEN(merchant index) >= cap なら -2
-// (作成しない = 並列 POST が cap を擦り抜けるレースを塞ぐ)。それ以外は SET(resource) + LPUSH(discovery
-// index) + LPUSH(merchant index) を実行 (Redis Lua は原子的なので「SET 成功・LPUSH 失敗」の orphan も
-// 起きない)。戻り: 1=作成 / -2=cap 超過。
+// (作成しない = 並列 POST が cap を擦り抜けるレースを塞ぐ)。それ以外は LPUSH(discovery index か公開待ちの LIST) +
+// SET(resource) + SET(claim) + LPUSH(merchant index) を実行。戻り: 1=作成 / -2=cap 超過。
+// ⚠️ 書く順: 失敗しうる命令 (key の型が壊れていると WRONGTYPE) を先に置く。Redis の script は途中で止まっても
+// 書いた分を戻さないので、LIST への LPUSH を record と claim の前に置き、LIST の型が壊れている回は何も書かずに
+// storage で返す (record と claim だけ残り、どちらの LIST にも持ち主の一覧にも無い掲載が URL を塞ぐのを断つ)。
+// merchant index の型は先頭の LLEN が確かめ、SET は型で失敗しない。
 // N-5: KEYS[4] = hidden URL 台帳。台帳に載っている URL は hidden 済 (ARGV[4]) の JSON で作成し、
 // 「DELETE → 同一 URL で再登録」でモデレーション状態を洗い流す経路を塞ぐ。判定と保存を同じ
 // script に閉じるので、削除と再登録を並走させても台帳を跨げない。戻り: 1=作成 / 3=hidden 継承で
 // 作成 / -2=cap 超過 / -5=URL 使用中 / -6=claim 先破損 (storage)。KEYS[5] は URL claim、
 // KEYS[6] は移行中の旧 full-URL 台帳 (読取のみ・TTL を延長しない)。
+// 入れる LIST (監査 R2-H-01 の b): 公開中で作る掲載は discovery index (KEYS[2])、hidden で作る掲載 (ARGV[5]='1' = 公開待ち・
+// 台帳の継承 = code 3) は公開待ちの LIST (KEYS[7])。どちらも先頭へ。新しい id なので、すでに入っているかは見ない。
 export const CAS_CREATE =
   URL_CLAIM_GUARD +
   'local cap=tonumber(ARGV[3]); ' +
   "if redis.call('LLEN',KEYS[3])>=cap then return -2 end; " +
   'local claim=claimAvailable(KEYS[5],ARGV[2]); if claim~=1 then return claim end; ' +
-  "local doc=ARGV[1]; local code=1; " +
-  "if redis.call('EXISTS',KEYS[4])==1 or redis.call('EXISTS',KEYS[6])==1 then doc=ARGV[4]; code=3 end; " +
+  "local doc=ARGV[1]; local code=1; local list=KEYS[2]; if ARGV[5]=='1' then list=KEYS[7] end; " +
+  "if redis.call('EXISTS',KEYS[4])==1 or redis.call('EXISTS',KEYS[6])==1 then doc=ARGV[4]; code=3; list=KEYS[7] end; " +
+  "redis.call('LPUSH',list,ARGV[2]); " +
   "redis.call('SET',KEYS[1],doc); " +
   "redis.call('SET',KEYS[5],ARGV[2]); " +
-  "redis.call('LPUSH',KEYS[2],ARGV[2]); " +
   "redis.call('LPUSH',KEYS[3],ARGV[2]); return code";
 
 export type CreateResourceResult =
@@ -391,11 +404,14 @@ export async function createResource(
     createdAt: nowMs,
     updatedAt: nowMs,
   };
-  const resource: X402Resource = opts.pendingFirstVerification
+  // 公開待ちで作るか (hidden + 印・公開待ちの LIST へ)。doc と CAS の ARGV[5] の両方をこの 1 つで決める (食い違わせない)。
+  const isPending = opts.pendingFirstVerification === true;
+  const resource: X402Resource = isPending
     ? { ...base, hidden: true, pendingFirstVerification: true }
-    : base;
+    : { ...base, everPublic: true };
   // 台帳 (モデレーションで隠された URL) を継承する作成は印を付けない: 継承した hidden は本物のモデレーション状態で、
-  // 印の例外 (ID の照会で返す・台帳を立てない) を与えると、削除 → 再登録でその状態を洗い流せる。
+  // 印の例外 (ID の照会で返す・台帳を立てない) を与えると、削除 → 再登録でその状態を洗い流せる。一度も公開されていないので
+  // everPublic も付けない。
   const hiddenResource: X402Resource = { ...base, hidden: true };
   const cas = await kvEval<number>(
     CAS_CREATE,
@@ -406,12 +422,14 @@ export async function createResource(
       hiddenUrlLedgerKey(input.url),
       resourceUrlClaimKey(input.url),
       legacyHiddenUrlLedgerKey(input.url),
+      RESOURCES_PENDING,
     ],
     [
       JSON.stringify(resource),
       id,
       String(MAX_RESOURCES_PER_MERCHANT),
       JSON.stringify(hiddenResource),
+      isPending ? '1' : '',
     ],
   );
   if (!cas.ok) return { ok: false, reason: 'storage' };
@@ -528,12 +546,14 @@ export const CAS_OWNER_GUARD =
 //     (ID の照会で返す・削除で台帳を立てない) を得て、モデレーション状態を洗い流せる。
 //   - 台帳済 URL への変更は従来どおり台帳が勝つ (印なしの hidden)。
 //   - すでに印つきの hidden (公開待ち) はそのまま (印も hidden も残る)。
-// この CAS で公開待ちにしたときだけ、掲載を discovery index (KEYS[6]) の先頭へ動かす (LREM で全部消してから LPUSH = 同じ id は
-// 1 つ・件数は同じ)。再検証 (lib/x402/reverify.ts listExternalReverifyIds) は index の先頭 500 件しか読まないので、位置 500 以降の
-// 掲載が公開待ちになると再検証が永久に届かず、一覧から消えたまま戻らない (PR #1081 の Codex P2)。新規登録の公開待ちは
-// CAS_CREATE の LPUSH で先頭に入るので、同じ位置に置く。先頭へ入れると位置 499 の 1 件が 500 件の外へ出るのは、新規登録
-// 1 件と同じ (今ある 500 件の窓の限界)。動かすのは掲載の record を保存した後 (保存の前に失敗しても index だけが動かない)。
-// KEYS[2/3]=新/旧 claim、KEYS[4/5]=変更先の新/旧 hidden 台帳、KEYS[6]=discovery index、ARGV[13/14]=読取時 URL/id。
+// この CAS で公開中の掲載を hidden にした回 (確かめていない URL への変更 = 公開待ち・台帳済 URL への変更 = モデレーションの
+// hidden) は、掲載を discovery index (KEYS[6]) から公開待ちの LIST (KEYS[7]) へ移す (監査 R2-H-01 の b: index は公開中だけ)。
+// 再検証は公開待ちの LIST を末尾から回すので、index のどこにいた掲載でも再検証が届く (PR #1081 の Codex P2 の窓の問題が無い)。
+// 移すときは「公開待ちの LIST に無ければ先頭へ入れる → index から消す」の順 (途中で止まっても、どちらかの LIST に残る)。
+// 印 everPublic を付ける (一度公開された掲載なので、戻るときは index の末尾)。すでに hidden の掲載の編集は LIST を動かさない。
+// 動かすのは掲載の record を保存した後 (保存の前に失敗しても LIST だけが動かない)。
+// KEYS[2/3]=新/旧 claim、KEYS[4/5]=変更先の新/旧 hidden 台帳、KEYS[6]=discovery index、KEYS[7]=公開待ちの LIST、
+// ARGV[13/14]=読取時 URL/id。
 // 戻り: JSON=成功 / -1=未存在 / -2=malformed / -3=削除済 / -4=URL 競合 / -5=URL 使用中
 // / -6=claim 先破損 / 0=owner 不一致。URL 競合時は無変更で storage (503・再試行可能)。
 export const CAS_UPDATE =
@@ -550,10 +570,11 @@ export const CAS_UPDATE =
   // URL 変更時だけ継承し、同じ URL の価格/説明編集で再検証済の掲載を hidden に戻さない。
   // 継承した hidden はモデレーション状態なので、最初の再検証を待つ印 (pendingFirstVerification) は外す
   // (印の例外 = ID の照会で返す・台帳を立てない、をモデレーション済みの URL に持ち込まない)。
-  'local toHead=false; if o.url~=ARGV[2] then o.verification=nil; ' +
+  'local wasVisible=(o.hidden~=true); if o.url~=ARGV[2] then o.verification=nil; ' +
   "if redis.call('EXISTS',KEYS[4])==1 or redis.call('EXISTS',KEYS[5])==1 then o.hidden=true; o.pendingFirstVerification=nil " +
   // ⚠️ この連結の中でテンプレートリテラルを使わない (lib/x402/reverify.ts REVERIFY_COUNTER_TRANSITION の注意)。
-  "elseif ARGV[15]=='1' and o.hidden~=true then o.hidden=true; o.pendingFirstVerification=true; toHead=true end; end; " +
+  "elseif ARGV[15]=='1' and o.hidden~=true then o.hidden=true; o.pendingFirstVerification=true end; end; " +
+  'local toPending=(wasVisible and o.hidden==true); if toPending then o.everPublic=true end; ' +
   'o.url=ARGV[2]; o.description=ARGV[3]; o.priceJpyc=ARGV[4]; o.category=ARGV[5]; o.payTo=ARGV[6]; ' +
   "if ARGV[7]=='' then o.docsUrl=nil else o.docsUrl=ARGV[7] end; " +
   "if ARGV[8]=='' then o.license=nil else o.license=ARGV[8] end; " +
@@ -563,8 +584,13 @@ export const CAS_UPDATE =
   "if ARGV[12]=='' then o.trigger=nil else o.trigger=ARGV[12] end; " +
   'o.updatedAt=tonumber(ARGV[9]); ' +
   'local updated=cjson.encode(o); ' +
+  // 公開待ちの LIST を record の SET より前に読む (CAS_CREATE と同じ「失敗しうる命令を先に」)。LIST の型が壊れている回は
+  // 何も書かずに storage で返す (先に record を hidden で保存して止まると、編集をやり直しても toPending が立たず、
+  // index の窓の外にいる掲載は公開待ちの LIST へ入らない)。
+  "local inPending=false; if toPending then inPending=redis.call('LPOS',KEYS[7],ARGV[14]) end; " +
   "redis.call('SET',KEYS[1],updated); " +
-  "if toHead then redis.call('LREM',KEYS[6],0,ARGV[14]); redis.call('LPUSH',KEYS[6],ARGV[14]) end; " +
+  "if toPending then if not inPending then redis.call('LPUSH',KEYS[7],ARGV[14]) end; " +
+  "redis.call('LREM',KEYS[6],0,ARGV[14]) end; " +
   "if KEYS[2]~=KEYS[3] then redis.call('SET',KEYS[2],ARGV[14]); " +
   "if KEYS[3]~='' and redis.call('GET',KEYS[3])==ARGV[14] then redis.call('DEL',KEYS[3]) end; end; " +
   'return updated';
@@ -631,7 +657,7 @@ async function readResourceClaim(id: string): Promise<
 // payTo (送金先) を書き換えさせない (認可の要)。owner 確認と書込を CAS で原子化し、KV エラー/破損は
 // not_found ではなく storage に倒す (outage を「未存在」と誤魔化さない)。input は検証済を渡す。
 // opts.pendingIfUrlChanged = 呼び元が input.url で、登録と同じ照合つきの OpenPay の 402 を確かめていない。この更新で URL が
-// 変わるなら、公開中の掲載を hidden + pendingFirstVerification にして、discovery index の先頭へ動かす (URL が変わったかは
+// 変わるなら、公開中の掲載を hidden + pendingFirstVerification にして、discovery index から公開待ちの LIST へ移す (URL が変わったかは
 // CAS が権威の record で判定する・規則は CAS_UPDATE のコメント)。
 export async function updateResource(
   id: string,
@@ -652,7 +678,7 @@ export async function updateResource(
   }
   const cas = await kvEval<number | string>(CAS_UPDATE, [
     resourceKey(id), resourceUrlClaimKey(input.url), previous.key ?? '',
-    hiddenUrlLedgerKey(input.url), legacyHiddenUrlLedgerKey(input.url), RESOURCES_INDEX,
+    hiddenUrlLedgerKey(input.url), legacyHiddenUrlLedgerKey(input.url), RESOURCES_INDEX, RESOURCES_PENDING,
   ], [
     getAddress(owner),
     input.url,
@@ -724,7 +750,8 @@ export async function deactivateResource(
 }
 
 // 公開カタログ (discovery)。active かつ hidden でないもののみ・新しい順 (最初の再検証を待つ新規掲載も hidden なので
-// 出ない)。hidden record は index に残して cron の成功 probe で自動復帰できるようにする。**KV エラーは null**
+// 出ない)。index には公開中の掲載だけを入れる (hidden は公開待ちの LIST・RESOURCES_INDEX のコメント) が、古い版が入れた hidden が
+// 残っていることがあるので、record の hidden で絞る filter は残す (どの版・どの切り戻しでも hidden を公開しない)。**KV エラーは null**
 // (呼び元 discovery は 503 を返し、空カタログと誤認・キャッシュさせない)。
 export async function listActiveResources(): Promise<X402Resource[] | null> {
   const r = await kvLrange(RESOURCES_INDEX, 0, LIST_FETCH_CAP - 1);

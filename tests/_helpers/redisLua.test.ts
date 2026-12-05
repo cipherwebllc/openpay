@@ -194,6 +194,51 @@ describe('fake store: リストコマンド', () => {
     expect(() => call('LPOS', 'l', 'b', 'RANK', '2')).toThrow();
   });
 
+  it('RPOPLPUSH は末尾を 1 件取って dst の先頭へ (同じ key なら回す)', () => {
+    call('LPUSH', 'l', 'c', 'b', 'a');
+    expect(call('RPOPLPUSH', 'l', 'l')).toBe('c');
+    expect(store.lists.get('l')).toEqual(['c', 'a', 'b']);
+    call('LPUSH', 'one', 'x');
+    expect(call('RPOPLPUSH', 'one', 'one')).toBe('x');
+    expect(store.lists.get('one')).toEqual(['x']);
+  });
+
+  it('RPOPLPUSH は別の key へ移し、空になった src は key ごと消える', () => {
+    call('LPUSH', 'src', 'a');
+    call('LPUSH', 'dst', 'z');
+    expect(call('RPOPLPUSH', 'src', 'dst')).toBe('a');
+    expect(store.lists.has('src')).toBe(false);
+    expect(store.lists.get('dst')).toEqual(['a', 'z']);
+  });
+
+  it('RPOPLPUSH は src が無ければ nil (Lua では false) で、dst を作らない', () => {
+    expect(call('RPOPLPUSH', 'missing', 'dst')).toBe(false);
+    expect(store.lists.has('dst')).toBe(false);
+  });
+
+  it('RPOPLPUSH は src が無ければ dst の型を見ずに nil (Redis と同じ順)', () => {
+    call('SET', 's', 'v');
+    expect(call('RPOPLPUSH', 'missing', 's')).toBe(false);
+    expect(store.strings.get('s')).toBe('v');
+  });
+
+  it('RPOPLPUSH は src・dst の型が違えば WRONGTYPE で、どちらも動かさない', () => {
+    call('SET', 's', 'v');
+    call('LPUSH', 'l', 'a');
+    expect(() => call('RPOPLPUSH', 's', 'l')).toThrow('WRONGTYPE');
+    expect(() => call('RPOPLPUSH', 'l', 's')).toThrow('WRONGTYPE');
+    expect(store.lists.get('l')).toEqual(['a']);
+    expect(store.strings.get('s')).toBe('v');
+  });
+
+  it('LLEN・LPUSH・LREM は文字列の key に WRONGTYPE', () => {
+    call('SET', 's', 'v');
+    expect(() => call('LLEN', 's')).toThrow('WRONGTYPE');
+    expect(() => call('LPUSH', 's', 'a')).toThrow('WRONGTYPE');
+    expect(() => call('LREM', 's', '0', 'a')).toThrow('WRONGTYPE');
+    expect(store.strings.get('s')).toBe('v');
+  });
+
   it('LSET は位置の要素だけを置き換え、TTL を保つ。範囲外・未存在は例外で何も書かない', () => {
     call('LPUSH', 'l', 'c', 'b', 'a');
     call('EXPIRE', 'l', '60');

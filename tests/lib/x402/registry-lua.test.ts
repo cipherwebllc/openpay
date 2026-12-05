@@ -68,6 +68,7 @@ import {
   CAS_UPDATE,
   MAX_RESOURCES_PER_MERCHANT,
   RESOURCES_INDEX,
+  RESOURCES_PENDING,
   type X402Resource,
   type X402ResourceInput,
 } from '@/lib/x402/registry';
@@ -427,13 +428,37 @@ describe('script を直接実行したときの戻り値 (Lua → RESP)', () => 
       hiddenUrlLedgerKey('https://a.jp/x'),
       resourceUrlClaimKey('https://a.jp/x'),
       legacyHiddenUrlLedgerKey('https://a.jp/x'),
+      RESOURCES_PENDING,
     ];
-    const argv = ['{"id":"r9"}', 'r9', '2', '{"id":"r9","hidden":true}'];
+    const argv = ['{"id":"r9"}', 'r9', '2', '{"id":"r9","hidden":true}', ''];
     expect(await runRedisLua(CAS_CREATE, keys, argv, store)).toBe(1);
+    // 公開中で作った掲載は index へ (監査 R2-H-01 の b)。
+    expect(store.lists.get(RESOURCES_INDEX)).toEqual(['r9']);
+    expect(store.lists.get(RESOURCES_PENDING)).toBeUndefined();
     store.strings.set(keys[3], '1');
     expect(await runRedisLua(CAS_CREATE, keys, argv, store)).toBe(3);
+    // 台帳を継承した hidden の掲載は公開待ちの LIST へ (index は増えない)。
+    expect(store.lists.get(RESOURCES_INDEX)).toEqual(['r9']);
+    expect(store.lists.get(RESOURCES_PENDING)).toEqual(['r9']);
     // merchant index が cap (2) に達した 3 回目は -2。
     expect(await runRedisLua(CAS_CREATE, keys, argv, store)).toBe(-2);
+  });
+
+  it('CAS_CREATE は ARGV[5]=1 (公開待ち) の掲載を公開待ちの LIST の先頭へ入れる (戻り値は 1 のまま)', async () => {
+    const keys = [
+      resourceKey('p9'),
+      RESOURCES_INDEX,
+      merchantResourcesKey(OWNER),
+      hiddenUrlLedgerKey('https://a.jp/p'),
+      resourceUrlClaimKey('https://a.jp/p'),
+      legacyHiddenUrlLedgerKey('https://a.jp/p'),
+      RESOURCES_PENDING,
+    ];
+    store.lists.set(RESOURCES_PENDING, ['old']);
+    const argv = ['{"id":"p9","hidden":true}', 'p9', '5', '{"id":"p9","hidden":true}', '1'];
+    expect(await runRedisLua(CAS_CREATE, keys, argv, store)).toBe(1);
+    expect(store.lists.get(RESOURCES_PENDING)).toEqual(['p9', 'old']);
+    expect(store.lists.get(RESOURCES_INDEX)).toBeUndefined();
   });
 });
 
