@@ -1953,16 +1953,28 @@ export async function reconcilePendingStoreUsdcPurchases(input: {
   | 'storage'
 > {
   const now = input.now ?? Date.now();
+  const limit = input.limit ?? STORE_USDC_RECONCILE_BATCH_SIZE;
   const due = await kvEval<string[]>(
     `return redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1], 'LIMIT', '0', ARGV[2])`,
     [PENDING_KEY],
-    [String(now), String(input.limit ?? STORE_USDC_RECONCILE_BATCH_SIZE)],
+    [String(now), String(limit)],
   );
   if (!due.ok || !Array.isArray(due.value)) return 'storage';
   // ZRANGEBYSCORE の member は文字列だけ。kvEval は Redis の値の形 (入れ子の配列を含む) までしか確かめないので、文字列で
   // ない要素 ([salt] 等) は INTENT_RE の暗黙の文字列化を通ったあと .toLowerCase で投げ、batch 全体と後続 intent の回復を
   // 止める。反復の前に確かめ、KV 障害と同じ 'storage' にする。
   if (!due.value.every((member) => typeof member === 'string')) return 'storage';
+  // 追加のみ (監査 R2-H-02 の残る形): 期限の来た照合待ちが 1 回の batch の上限に達した = 終端にならない記録が溜まり、
+  // この予備の照合が 1 回で一巡しなくなっている合図。列は「最後に触れてから長いもの」が先なので、どの記録もいずれ順番が
+  // 来るが、1 件あたりの間隔は 溜まった数 / 上限 回に延びる。動きは変えず、監視から見えるようにするだけ (購入者自身の
+  // 照会はこの列を通らない)。記録の失敗を、この batch の照合へ波及させない。
+  if (due.value.length >= limit) {
+    try {
+      logger.warn('creator_store.usdc_purchase_reconcile_batch_full', { limit });
+    } catch {
+      // 記録できなくても照合は続ける (上記の波及を断つ)。
+    }
+  }
   const summary = { checked: 0, settled: 0, failed: 0, pending: 0, storageErrors: 0, deferred: 0 };
   for (const salt of due.value) {
     // 重い 1 件が cron の maxDuration を使い切って後続 intent の回復を止める波及を断つ。残りは due のまま残す。

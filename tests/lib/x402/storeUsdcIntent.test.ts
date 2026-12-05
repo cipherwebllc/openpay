@@ -447,6 +447,60 @@ describe('Store USDC reconciler decisions (no Lua)', () => {
     expect(h.kvEval).toHaveBeenCalledTimes(1);
   });
 
+  // 監査 R2-H-02 の残る形: 終端にならない記録が溜まると、日次の予備の照合が 1 回で一巡しなくなる。動きは変えず、
+  // batch が上限まで埋まった回を監視から見えるようにする。
+  describe('batch が上限まで埋まった回の warn', () => {
+    const FULL = 'creator_store.usdc_purchase_reconcile_batch_full';
+    const members = (count: number) => Array.from({ length: count }, () => SALT);
+    const past = () => Date.now() - 1; // 予算切れ = どの member にも触れずに deferred にする (warn だけを見る)
+
+    it('上限と同じ数の member が返った回に、上限つきで 1 回だけ warn する', async () => {
+      h.kvEval.mockResolvedValueOnce({ ok: true, value: members(3) });
+      expect(await reconcilePendingStoreUsdcPurchases({ now: NOW, limit: 3, deadline: past() })).toMatchObject({ deferred: 3 });
+      expect(h.warn.mock.calls.filter(([event]) => event === FULL)).toEqual([[FULL, { limit: 3 }]]);
+    });
+
+    it('既定の上限 (50 件) でも同じ。ZSET へは同じ上限を渡す', async () => {
+      h.kvEval.mockResolvedValueOnce({ ok: true, value: members(STORE_USDC_RECONCILE_BATCH_SIZE) });
+      await reconcilePendingStoreUsdcPurchases({ now: NOW, deadline: past() });
+      expect(h.kvEval.mock.calls[0][2]).toEqual([String(NOW), String(STORE_USDC_RECONCILE_BATCH_SIZE)]);
+      expect(h.warn).toHaveBeenCalledWith(FULL, { limit: STORE_USDC_RECONCILE_BATCH_SIZE });
+    });
+
+    it('上限より 1 件でも少ない回・0 件の回は warn しない', async () => {
+      for (const count of [0, 2, STORE_USDC_RECONCILE_BATCH_SIZE - 1]) {
+        h.kvEval.mockResolvedValueOnce({ ok: true, value: members(count) });
+        await reconcilePendingStoreUsdcPurchases({ now: NOW, limit: count === 2 ? 3 : undefined, deadline: past() });
+      }
+      expect(h.warn).not.toHaveBeenCalledWith(FULL, expect.anything());
+    });
+
+    it('KV が読めない回・member の形が壊れている回は warn しない (storage を返す)', async () => {
+      h.kvEval.mockResolvedValueOnce({ ok: false });
+      expect(await reconcilePendingStoreUsdcPurchases({ now: NOW, limit: 1 })).toBe('storage');
+      h.kvEval.mockResolvedValueOnce({ ok: true, value: [[SALT]] });
+      expect(await reconcilePendingStoreUsdcPurchases({ now: NOW, limit: 1 })).toBe('storage');
+      expect(h.warn).not.toHaveBeenCalledWith(FULL, expect.anything());
+    });
+
+    it('warn の記録に失敗しても、その回の照合を続ける', async () => {
+      h.warn.mockImplementation(() => { throw new Error('logger down'); });
+      h.kvEval.mockResolvedValueOnce({ ok: true, value: members(2) });
+      expect(await reconcilePendingStoreUsdcPurchases({ now: NOW, limit: 2, deadline: past() })).toEqual({
+        checked: 0, settled: 0, failed: 0, pending: 0, storageErrors: 0, deferred: 2,
+      });
+    });
+
+    it('warn は応答と照合の結果を変えない (上限ちょうどの回と、上限に届かない回で同じ集計)', async () => {
+      const run = async (limit: number) => {
+        h.kvEval.mockReset();
+        h.kvEval.mockResolvedValueOnce({ ok: true, value: ['invalid-salt', 'invalid-salt-2'] }).mockResolvedValue({ ok: true, value: 1 });
+        return reconcilePendingStoreUsdcPurchases({ now: NOW, limit });
+      };
+      expect(await run(2)).toEqual(await run(3));
+    });
+  });
+
   it('quarantines corrupt/not-found members and reports batch storage failures', async () => {
     h.kvEval.mockResolvedValueOnce({ ok: true, value: ['invalid-salt', SALT] }).mockResolvedValueOnce({ ok: true, value: 1 });
     reads(key, null);
