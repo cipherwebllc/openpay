@@ -958,8 +958,8 @@ describe('Store USDC reconciler: 取り消し (cancelAuthorization) の終端 (�
     expect(h.release).not.toHaveBeenCalled();
   });
 
-  // cron (deadline 付き): 探す時間が無いページは探さずに進む (cursor の進み方は、この探索の前と同じ)。
-  it('時間予算が足りないページは探さず、cursor は今までどおり次のページへ進む', async () => {
+  // cron (deadline 付き): 時刻を読む時間も無いページは探さずに進む (cursor の進み方は、この探索の前と同じ)。
+  it('時刻を読む時間予算が無いページは探さず、cursor は今までどおり次のページへ進む', async () => {
     let clock = NOW;
     const spy = vi.spyOn(Date, 'now').mockImplementation(() => clock);
     h.transactions.mockImplementation(async () => { clock += 22_000; return []; });
