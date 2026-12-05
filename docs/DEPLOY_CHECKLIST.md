@@ -965,6 +965,53 @@ glob が minimatch ^11 に移ったのは 14 系から (§7.19 と同じく Sent
   同じ major の中で上げれば修正版 (11.0.8 以降) を取れる (lint の道具の更新として別に行う)
 - サーバーの処理で minimatch / glob を使う変更、外部の文字列を `escape()` に渡す変更 (**その PR で即再評価**)
 
+### 7.22 ✅ RESOLVED: `undici` (GHSA-h5rf-4xrf-76mc)・6.29.2 へ更新 (2026-12-05)
+
+**Root advisory**: [GHSA-h5rf-4xrf-76mc](https://github.com/nodejs/undici/security/advisories/GHSA-h5rf-4xrf-76mc) (CVE-2026-141997・HIGH 7.5)
+— "undici vulnerable to Denial of Service via reachable assertion in the HTTP/1.1 response parser"
+(>=6.26.0 <6.29.2・>=7.26.0 <7.30.4・>=8.3.0 <8.4.1)。応答の本文が読まれずに溜まって parser が止まっている間に相手が接続を閉じると、
+socket の `end` の中で `assert(!this.paused)` に落ちる。promise にも `error` にも乗らない例外なので捕まえられず、Node のプロセスごと終わる。
+回避策は無い (上げるしかない)
+
+**入っていた版**: 6.29.1 (package.json の直接の依存・lockfile に 1 か所)。packages/x402-mcp と tools/lighthouse の lockfile に undici は無い
+
+**再現** (2026-12-05・手元・繋ぐ先は 127.0.0.1 だけ): 入っていた 6.29.1 の `fetch` で、`Connection: close` と 64KiB の本文を送って閉じる応答を、
+本文を読まずに置くと、5 回中 5 回プロセスが exit 1 で終わった (`Parser.finish` の `assert(!this.paused)`)。
+本文を読む・cancel する呼び方ではこの条件で落ちなかったが、順序しだいなので当てにしない
+
+**Reachability for OpenPay** (更新前): ほかの人が URL を選べる取得は全部 `fetchSsrfSafe` (lib/x402/moderation.ts) で、これが npm の undici を使う —
+- AI ストアの登録 (POST・サインインとレート制限の後) と編集 (PATCH): `isFreelyAccessible` は status だけを見て本文を読まない = 条件がそのまま当たる
+- 毎時の再検証 (`/api/cron/reverify`): 掲載 1 件の応答で関数が落ちる。cursor の保存は batch の後なので、落ちた回は cursor が進まず、
+  同じ batch で毎時落ち続ける (storage エラーの quarantine も働かない = 数える前に落ちる)。その batch から先の掲載の再検証が止まる
+- OG 画像 (`/api/og/handle`・公開の GET): アバターの URL は handle の持ち主が選ぶ。Content-Type が画像でなければ本文を読まずに返る
+- Vercel の関数は 1 つのプロセスが複数のリクエストを同時に受けるので、落ちるとそのとき処理中のほかのリクエストも切れる
+  (資金は動かない。送信の途中で切れた決済は、今ある照合の道で確かめ直す)
+
+**本番の痕跡** (2026-12-05): Vercel の runtime log の 7 日分に `ERR_ASSERTION` と `client-h1` は 0 件
+
+**対応**: `undici` を 6.29.1 → 6.29.2 (package.json は `^6.29.2`・lockfile の変更は undici の 1 項目だけ)。
+6.29.2 は 2026-12-04 公開で、公開から 1 日たっていない。§7.20 の「公開から日が浅い版を入れない」の例外にする: 6 系の修正版はこれだけで、
+古い修正版を選べない。入れる前に確かめたこと — 公式レジストリの tarball (lockfile の integrity と registry の値が一致)・install script なし・
+依存なし・npm の provenance あり (GitHub Actions が公開・gitHead `a3b3dd77` = 上流の tag `v6.29.2`)・上流の `v6.29.1...v6.29.2` は
+修正 9 本と版の commit だけ。実物の回帰テスト `tests/lib/undiciPausedParserEnd.test.ts` (子プロセスで上の応答を受けて、落ちないことを見る)
+
+**同時に解消** (6 系に当たるが、OpenPay は使っていない。undici の import は `Agent` と `fetch` だけ・2026-12-05 grep):
+[GHSA-fgj4-8x8v-fqhm](https://github.com/nodejs/undici/security/advisories/GHSA-fgj4-8x8v-fqhm) (redirect の interceptor が TLS の servername を持ち越す・`fetch` は対象外)、
+[GHSA-5p8q-mfqp-v63m](https://github.com/nodejs/undici/security/advisories/GHSA-5p8q-mfqp-v63m) (`EnvHttpProxyAgent`)、
+[GHSA-qfv9-2fjm-5p4m](https://github.com/nodejs/undici/security/advisories/GHSA-qfv9-2fjm-5p4m) (`ProxyAgent`)
+
+**残るもの (Node 本体の fetch)**: 本番は Node 24 系。24.22.1 (`NODE_RUNTIME_MINIMUM`) が同梱する undici は 7.30.1、最新の 24.23.0 は 7.30.2 で、
+どちらも範囲の内 (7 系の修正は 7.30.4。2026-12-05 の時点で、それを同梱した Node 24 はまだ無い)。Node 本体の `fetch` で取りに行く先は
+固定のホストだけ (Upstash・RPC・facilitator・Gelato・Etherscan・Audius・Coinbase・Gemini。2026-12-05 grep)。ENS の解決はサーバーの route から呼ばない。
+固定の相手が落とす応答を返す (または乗っ取られる) ときだけ当たる → Node の更新を待つ。
+packages の MCP と SDK は undici に依存せず、使う人の Node の `fetch` を使う (22 系の 22.23.4 は 6.29.1・26 系の 26.12.1 は 8.12.2 = 範囲の外)。
+悪い出品者の応答で落ちるのは使う人の手元の MCP のプロセスで、起動し直せば戻る
+
+**Reassess triggers**:
+- Node 24 が undici 7.30.4 以降を同梱した版を出す → `NODE_RUNTIME_MINIMUM` の 24 (と 22) を上げて、本番に届いたことを post-deploy-verify で確かめる
+- ほかの人が URL を選べる取得を、Node 本体の `fetch` で足す変更 (**その PR で `fetchSsrfSafe` に寄せる**)
+- undici の次の advisory → 範囲の内の修正版があれば上げる
+
 ### 7.7 CI gate: allowlist 方式 (`scripts/audit-gate.mjs`)
 
 `.github/workflows/ci.yml` の audit step は `node scripts/audit-gate.mjs` を呼ぶ。
