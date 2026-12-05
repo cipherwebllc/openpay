@@ -1,7 +1,7 @@
 'use client';
 
 // 店主の受注フィード共有 hook (OrderFeedPanel / KitchenMonitor / HallBoard 共用)。
-// GET /api/order/feed を react-query でポーリング + POST {txHash, op} で状態更新 (op は orderRelay)。
+// GET /api/order/feed を react-query でポーリング + POST {txHash, orderId, ts, op} で状態更新 (op は orderRelay)。
 // read/write authz は server 側 (session.address === 受取アドレス)。マウントは呼出側が
 // env.enableOrderRelay / enableOrderFulfillment でゲートする (react-query Provider 前提)。
 
@@ -44,7 +44,8 @@ export function useOrderFeed(
     queryFn: () => fetchOrderFeed(token ?? undefined),
   });
   const update = useMutation({
-    mutationFn: async (vars: { txHash: string; op: OrderFeedOp }) => {
+    // 対象は txHash + 受付番号 + 保存時刻で指す (orderFeedTarget)。同じ txHash の注文が 2 件あっても取り違えない。
+    mutationFn: async (vars: { txHash: string; orderId: string; ts: number; op: OrderFeedOp }) => {
       const res = await fetch('/api/order/feed', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(token ? { 'x-order-token': token } : {}) },

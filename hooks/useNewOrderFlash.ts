@@ -6,7 +6,8 @@
 // - subject (フィードのスコープ = 受取アドレス or 受注閲覧トークン) が変わったら検出を初期化
 //   (別店舗/別端末の既存注文を新着扱いしない)。
 // - 音/チャイムは呼出側の責務: 新着を検出したら onNewOrders(fresh) を呼ぶだけ (この hook は鳴らさない)。
-// id は決済単位で安定な txHash を想定 (状態更新では変わらない = 状態トグルで再アラートしない)。
+// id は注文 (呼び出し) 1 件ごとに安定な文字列を想定 (状態更新では変わらない = 状態トグルで再アラートしない)。
+// 受注は orderRowKey (txHash + 保存時刻 + 受付番号): 同じ txHash の 2 件目も新着として検出する。
 // seen は **毎回 現フィード全件 (done 含む)** で作り直す = 対応済み⇄戻すの往復で誤アラートせず、
 // かつ古い id を溜め込まない (メモリ上限=フィード件数)。
 
@@ -15,7 +16,7 @@ import { useEffect, useRef, useState } from 'react';
 const DEFAULT_FLASH_MS = 6_000; // 新着カードの点滅持続
 
 export function useNewOrderFlash(
-  // 現フィード全件の安定 id (txHash)。done 含む全件を渡す (prune の単一情報源)。
+  // 現フィード全件の安定 id。done 含む全件を渡す (prune の単一情報源)。
   ids: string[],
   // 検出主体 (feed のスコープ)。変化で検出を初期化する。
   subject: string | null | undefined,
@@ -51,8 +52,9 @@ export function useNewOrderFlash(
   }, [subject]);
 
   // 新着検出。ids の **内容** 変化 (idsKey) を trigger にする — 毎レンダーの新規配列参照では回さない
-  // (30s 経過タイマー等の再レンダーで無駄に走らせない)。txHash に ',' は現れないので join が安定キー。
-  const idsKey = ids.join(',');
+  // (30s 経過タイマー等の再レンダーで無駄に走らせない)。id には受付番号 (お客様の側が決める文字列) が入りうるので、
+  // 区切り文字に頼らず JSON にする。
+  const idsKey = JSON.stringify(ids);
   useEffect(() => {
     if (!enabled) return;
     const idSet = new Set(ids);

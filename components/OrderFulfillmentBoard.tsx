@@ -21,7 +21,13 @@ import { OrderCard } from '@/components/OrderCard';
 import { isOrderAlertSoundEnabled, setOrderAlertSoundEnabled } from '@/lib/soundPref';
 import { unlockChimeAudio, playNewOrderChime } from '@/lib/successChime';
 import { isInvalidOrderTokenError, useOrderStaffToken } from '@/hooks/useOrderStaffToken';
-import { orderDeadlineKey, type StoredOrder, uncookedItemTotals } from '@/lib/orderRelay';
+import {
+  orderDeadlineKey,
+  orderFeedTarget,
+  orderRowKey,
+  type StoredOrder,
+  uncookedItemTotals,
+} from '@/lib/orderRelay';
 import { OrderCallSection } from '@/components/OrderCallSection';
 import { OrderTokenSwitchCard } from '@/components/OrderTokenSwitchCard';
 
@@ -96,8 +102,8 @@ export function OrderFulfillmentBoard({
   useEffect(() => {
     if (tokenMode && tokenExpired) discardInvalidToken();
   }, [tokenMode, tokenExpired, discardInvalidToken]);
-  // テーブル訂正 (setTable op)。編集中の注文 txHash + 入力ドラフト。
-  const [editTx, setEditTx] = useState<string | null>(null);
+  // テーブル訂正 (setTable op)。編集中の注文 (orderRowKey) + 入力ドラフト。
+  const [editKey, setEditKey] = useState<string | null>(null);
   const [tableDraft, setTableDraft] = useState('');
 
   // 経過時間バッジ用の現在時刻 (30s tick・分単位表示なので粗くて十分)。
@@ -136,7 +142,7 @@ export function OrderFulfillmentBoard({
   }, [soundOn]);
 
   // 新着注文の点滅記帳は useNewOrderFlash に委譲 (初回スナップショットは鳴らさず seen に積む・以降の
-  // 新 txHash を点滅・タイマー掃除・主体変化での初期化)。音/チャイムは **ここに残す**: 新着検出時に
+  // 新しい注文 (orderRowKey) を点滅・タイマー掃除・主体変化での初期化)。音/チャイムは **ここに残す**: 新着検出時に
   // onNewOrders 経由で soundOnRef の最新トグル状態を見て鳴らす。
   // 検出主体 = feed のスコープ (token モードなら token・それ以外は受取アドレス)。signed-in 中は token を
   // 主体にしない: 署名済み端末に別店舗トークンが残り token state が載っても、それで検出をリセットすると
@@ -145,7 +151,7 @@ export function OrderFulfillmentBoard({
   // feed が有効 (SIWE サインイン or token モード) かつ成功スナップショットのみ検出対象。token モードの
   // 店員端末でも新着アラートが要る (= isSignedIn だけで絞らない)。無効/ロード中/エラーでは seed もしない。
   const flashing = useNewOrderFlash(
-    (feed.data ?? []).map((o) => o.txHash),
+    (feed.data ?? []).map(orderRowKey),
     feedSubject,
     {
       enabled: (isSignedIn || tokenMode) && !feed.isLoading && !feed.isError,
@@ -203,7 +209,7 @@ export function OrderFulfillmentBoard({
 
   const toggleItem = (o: StoredOrder, index: number, on: boolean) =>
     update.mutate({
-      txHash: o.txHash,
+      ...orderFeedTarget(o),
       op:
         mode === 'kitchen'
           ? { kind: 'itemCooked', index, value: !on }
@@ -213,13 +219,13 @@ export function OrderFulfillmentBoard({
   // クリックで done 化し折りたたみへ・戻すで復帰。
   const setStationDone = (o: StoredOrder, value: boolean) =>
     update.mutate({
-      txHash: o.txHash,
+      ...orderFeedTarget(o),
       op: mode === 'kitchen' ? { kind: 'kitchenDone', value } : { kind: 'fulfill', value },
     });
   // お渡し準備完了通知 (ホール・flag ENABLE_ORDER_PICKUP)。顧客の /order/status が次のポーリングで
   // 'ready' を検知しチャイム + 「お渡しする準備ができました」を表示する。
   const markReady = (o: StoredOrder, value: boolean) =>
-    update.mutate({ txHash: o.txHash, op: { kind: 'markReady', value } });
+    update.mutate({ ...orderFeedTarget(o), op: { kind: 'markReady', value } });
   const doneSectionLabel = mode === 'kitchen' ? t('cookedSection') : t('servedSection');
 
   // 受注カード。inDone=true は折りたたみ「調理済み/配膳済み」セクション側 (淡色・ボタンは「戻す」)。
@@ -232,35 +238,35 @@ export function OrderFulfillmentBoard({
     const showMarkReady = mode === 'hall' && env.enableOrderPickup && !inDone && !o.ready;
     return (
       <OrderCard
-        key={o.txHash}
+        key={orderRowKey(o)}
         order={o}
         mode={mode}
         inDone={inDone}
-        isNew={!inDone && flashing.has(o.txHash)} // 新着 (点滅) — 折りたたみ側は対象外
+        isNew={!inDone && flashing.has(orderRowKey(o))} // 新着 (点滅) — 折りたたみ側は対象外
         ageMin={elapsedMin(o)} // 受信からの経過分 (null=不明)
         pickupUrgency={pickupUrgencyFor(o)} // 受取予定まで 15 分以内 / 超過 (親の 30s tick で更新)
         hallReady={hallReady}
         showMarkReady={showMarkReady}
         readyToServe={allCooked(o)} // 全品 調理済み (= 配膳準備OK・ホール)
         isPending={update.isPending}
-        isEditingTable={editTx === o.txHash}
+        isEditingTable={editKey === orderRowKey(o)}
         tableDraft={tableDraft}
         onToggleItem={(index, on) => toggleItem(o, index, on)}
         onSetStationDone={(value) => setStationDone(o, value)}
         onMarkReady={(value) => markReady(o, value)}
         onStartEditTable={() => {
-          setEditTx(o.txHash);
+          setEditKey(orderRowKey(o));
           setTableDraft(o.table ?? '');
         }}
         onTableDraftChange={setTableDraft}
         onSaveTable={() => {
           update.mutate({
-            txHash: o.txHash,
+            ...orderFeedTarget(o),
             op: { kind: 'setTable', table: tableDraft.trim() || null },
           });
-          setEditTx(null);
+          setEditKey(null);
         }}
-        onCancelEditTable={() => setEditTx(null)}
+        onCancelEditTable={() => setEditKey(null)}
       />
     );
   };

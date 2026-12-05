@@ -1,5 +1,5 @@
 // 顧客の「注文状況」トークン (client 生成・256-bit 乱数・base64url 43字)。お渡し準備完了通知用。
-// status endpoint (/api/order/status) はこれを不透明キーとして {merchant,chainId,txHash} に紐付ける。
+// status endpoint (/api/order/status) はこれを不透明キーとして {merchant,chainId,txHash,orderId,ts} に紐付ける。
 // 形式は lib/orderToken (店員の閲覧トークンと同型・isOrderTokenLike) に一致させる。決済成功時に
 // CheckoutForm が 1 度だけ生成し、webhook payload (notify がポインタ保存) と完了画面リンクで使う。
 

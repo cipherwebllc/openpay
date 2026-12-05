@@ -277,8 +277,30 @@ describe('OrderFeedPanel', () => {
     fireEvent.click(await screen.findByRole('button', { name: '対応済みにする' }));
     await waitFor(() => expect(postSpy).toHaveBeenCalled());
     const body = JSON.parse((postSpy.mock.calls[0][0] as { body: string }).body);
-    expect(body.txHash).toBe(order.txHash);
-    expect(body.fulfilled).toBe(true);
+    // 対象は txHash + 受付番号 + 保存時刻で指す。
+    expect(body).toEqual({ txHash: order.txHash, orderId: order.orderId, ts: order.ts, fulfilled: true });
+  });
+
+  // 第三者が複数の支払いを 1 つの取引に束ねると、同じ txHash の注文が 2 件届きうる (監査 R2-H-04)。
+  it('同じ txHash の注文が 2 件: 2 件とも表示し、「対応済みにする」は押した方の注文を指す', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const older = { ...order, orderId: 'OLD1', ts: order.ts - 2_000 };
+      const newer = { ...order, orderId: 'NEW1', ts: order.ts - 1_000 };
+      h.orders = [newer, older];
+      render();
+      const buttons = await screen.findAllByRole('button', { name: '対応済みにする' });
+      expect(buttons).toHaveLength(2);
+      const olderCard = screen.getByText(/OLD1/).closest('li') as HTMLElement;
+      fireEvent.click(within(olderCard).getByRole('button', { name: '対応済みにする' }));
+      await waitFor(() => expect(postSpy).toHaveBeenCalled());
+      expect(JSON.parse((postSpy.mock.calls[0][0] as { body: string }).body)).toEqual({
+        txHash: order.txHash, orderId: 'OLD1', ts: older.ts, fulfilled: true,
+      });
+      expect(errorSpy.mock.calls.filter((args) => String(args[0]).includes('same key'))).toEqual([]);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it('対応済みの注文は「対応済み」セクション + 「未対応に戻す」(削除でなく復旧可能)', async () => {

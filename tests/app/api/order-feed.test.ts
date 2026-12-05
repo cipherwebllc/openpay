@@ -554,3 +554,129 @@ describe('/api/order/feed: 品数が数に直せない行があっても落ち�
     expect(await res.json()).toEqual({ ok: true, updated: 1 });
   });
 });
+
+// 第三者が複数の支払いを 1 つの取引に束ねると、同じお店に同じ txHash の注文が 2 件保存されうる (監査 R2-H-04)。
+// リストは LPUSH なので、新しい注文が先頭。
+describe('POST /api/order/feed: 同じ txHash の注文が 2 件あるとき', () => {
+  const OLD = order({ orderId: 'old-1', ts: 1_000, items: [{ name: 'A', qty: 1, price: '100' }] });
+  const NEW = order({ orderId: 'new-1', ts: 2_000, items: [{ name: 'B', qty: 1, price: '100' }] });
+  const OLD_RAW = serializeOrder(OLD);
+  const NEW_RAW = serializeOrder(NEW);
+  const READY = { kind: 'markReady', value: true } as const;
+  const cas = (index = 0) => {
+    const [, , args] = evalSpy.mock.calls[index] as [string, string[], string[]];
+    return { oldRaw: args[0], next: JSON.parse(args[1]) as Record<string, unknown> };
+  };
+
+  beforeEach(() => {
+    hold.lrange = { ok: true, value: [NEW_RAW, OLD_RAW] };
+  });
+
+  it('識別子つきの op は、受付番号と保存時刻が一致する注文にだけ当たる (古い方・新しい方)', async () => {
+    const older = await POST(postReq({ txHash: TX, orderId: 'old-1', ts: 1_000, op: READY }));
+    expect(await older.json()).toEqual({ ok: true, updated: 1 });
+    expect(cas().oldRaw).toBe(OLD_RAW);
+    expect(cas().next).toMatchObject({ orderId: 'old-1', ts: 1_000, ready: true });
+
+    const newer = await POST(postReq({ txHash: TX, orderId: 'new-1', ts: 2_000, op: READY }));
+    expect(await newer.json()).toEqual({ ok: true, updated: 1 });
+    expect(cas(1).oldRaw).toBe(NEW_RAW);
+    expect(cas(1).next).toMatchObject({ orderId: 'new-1', ts: 2_000, ready: true });
+    expect(evalSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['受付番号が同じで保存時刻が違う', { orderId: 'same', ts: 1_000 }, { orderId: 'same', ts: 2_000 }],
+    ['保存時刻が同じで受付番号が違う', { orderId: 'old-1', ts: 1_000 }, { orderId: 'new-1', ts: 1_000 }],
+  ])('%s 2 件でも、古い方への op は古い方にだけ当たる', async (_label, older, newer) => {
+    const olderRaw = serializeOrder(order({ ...older }));
+    hold.lrange = { ok: true, value: [serializeOrder(order({ ...newer })), olderRaw] };
+    const res = await POST(postReq({ txHash: TX, ...older, op: READY }));
+    expect(await res.json()).toEqual({ ok: true, updated: 1 });
+    expect(cas().oldRaw).toBe(olderRaw);
+    expect(cas().next).toMatchObject({ ...older, ready: true });
+    expect(evalSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('旧 {txHash, fulfilled} の形も、識別子があればその注文に当たる', async () => {
+    const res = await POST(postReq({ txHash: TX, orderId: 'old-1', ts: 1_000, fulfilled: true }));
+    expect(await res.json()).toEqual({ ok: true, updated: 1 });
+    expect(cas().oldRaw).toBe(OLD_RAW);
+    expect(cas().next).toMatchObject({ orderId: 'old-1', fulfilled: true });
+  });
+
+  it('識別子の無い body (更新前の画面) は、今までどおり txHash の最初の一致 (新しい方) に当たる', async () => {
+    const res = await POST(postReq({ txHash: TX, op: READY }));
+    expect(await res.json()).toEqual({ ok: true, updated: 1 });
+    expect(cas().oldRaw).toBe(NEW_RAW);
+    const legacy = await POST(postReq({ txHash: TX, fulfilled: true }));
+    expect(await legacy.json()).toEqual({ ok: true, updated: 1 });
+    expect(cas(1).oldRaw).toBe(NEW_RAW);
+  });
+
+  it('識別子の注文がリストに無い → updated:0。同じ txHash の別の注文へは当てない', async () => {
+    hold.lrange = { ok: true, value: [NEW_RAW] };
+    const res = await POST(postReq({ txHash: TX, orderId: 'old-1', ts: 1_000, op: READY }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, updated: 0 });
+    expect(evalSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['受付番号だけ', { orderId: 'old-1' }],
+    ['保存時刻だけ', { ts: 1_000 }],
+    ['保存時刻が文字列', { orderId: 'old-1', ts: '1000' }],
+    ['保存時刻が null', { orderId: 'old-1', ts: null }],
+    ['受付番号が数', { orderId: 7, ts: 1_000 }],
+    ['受付番号が空', { orderId: '', ts: 1_000 }],
+  ])('%s の body は 400 invalid_op (新旧どちらの形でも・リストを読まない)', async (_label, broken) => {
+    for (const body of [{ txHash: TX, ...broken, op: READY }, { txHash: TX, ...broken, fulfilled: true }]) {
+      const res = await POST(postReq(body));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ ok: false, error: 'invalid_op' });
+    }
+    expect(lrangeSpy).not.toHaveBeenCalled();
+    expect(evalSpy).not.toHaveBeenCalled();
+  });
+
+  it('ts の無い古い record も、GET が返した値 (保存時刻 0) をそのまま送れば指せる', async () => {
+    const { ts: _ts, ...withoutTs } = JSON.parse(serializeOrder(order({ orderId: 'no-ts' }))) as Record<string, unknown>;
+    const noTsRaw = JSON.stringify(withoutTs);
+    hold.lrange = { ok: true, value: [NEW_RAW, noTsRaw] };
+    // 画面は GET が返した注文の txHash・受付番号・保存時刻をそのまま送り返す。
+    const listed = (await (await GET(getReq())).json()).orders as StoredOrder[];
+    const target = listed.find((o) => o.orderId === 'no-ts')!;
+    expect(target.ts).toBe(0);
+    const res = await POST(postReq({ txHash: target.txHash, orderId: target.orderId, ts: target.ts, op: READY }));
+    expect(await res.json()).toEqual({ ok: true, updated: 1 });
+    expect(cas().oldRaw).toBe(noTsRaw);
+    expect(cas().next).toMatchObject({ orderId: 'no-ts', ready: true });
+  });
+
+  it('CAS の競合の後、同じ txHash の別の注文が先頭に入っていても、再試行は同じ注文に当たる', async () => {
+    const third = serializeOrder(order({ orderId: 'third', ts: 3_000 }));
+    // 2 回目の read では、対象の注文に別の端末の更新 (kitchenDone) が入り、先頭に 3 件目が増えている。
+    const oldUpdated = serializeOrder({ ...OLD, kitchenDone: true });
+    hold.lrangeQueue = [
+      { ok: true, value: [NEW_RAW, OLD_RAW] },
+      { ok: true, value: [third, NEW_RAW, oldUpdated] },
+    ];
+    hold.evalQueue = [0, 1];
+    const res = await POST(postReq({ txHash: TX, orderId: 'old-1', ts: 1_000, op: READY }));
+    expect(await res.json()).toEqual({ ok: true, updated: 1 });
+    expect(cas(0).oldRaw).toBe(OLD_RAW);
+    expect(cas(1).oldRaw).toBe(oldUpdated);
+    expect(cas(1).next).toMatchObject({ orderId: 'old-1', kitchenDone: true, ready: true });
+  });
+
+  it('CAS の競合の後、対象の注文が消えていたら updated:0 (残った別の注文へは当てない)', async () => {
+    hold.lrangeQueue = [
+      { ok: true, value: [NEW_RAW, OLD_RAW] },
+      { ok: true, value: [NEW_RAW] },
+    ];
+    hold.evalQueue = [0, 1];
+    const res = await POST(postReq({ txHash: TX, orderId: 'old-1', ts: 1_000, op: READY }));
+    expect(await res.json()).toEqual({ ok: true, updated: 0 });
+    expect(evalSpy).toHaveBeenCalledTimes(1);
+  });
+});

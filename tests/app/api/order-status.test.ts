@@ -317,3 +317,141 @@ describe('GET /api/order/status: 品数が数に直せない行があっても�
     expect(await res.json()).toMatchObject({ ok: true, state: 'ready', orderId: 'oid-1' });
   });
 });
+
+// 第三者が複数の支払いを 1 つの取引に束ねると、同じお店に同じ txHash の注文が 2 件保存されうる (監査 R2-H-04)。
+// リストは LPUSH なので、新しい注文が先頭。
+describe('GET /api/order/status: 同じお店・同じ txHash の注文が 2 件あるとき', () => {
+  const OLD = order({ orderId: 'old-1', ts: 1_000, ready: true, readyAt: 1_500, pickupAt: 9_000 });
+  const NEW = order({ orderId: 'new-1', ts: 2_000 });
+  const ptr = (extra: Record<string, unknown>, chainId = 137) =>
+    JSON.stringify({ merchant: MERCHANT, chainId, txHash: TX, ...extra });
+  const read = async () => {
+    const res = await GET(getReq(TOKEN));
+    return { status: res.status, json: await res.json() };
+  };
+
+  beforeEach(() => {
+    hold.list = { ok: true, value: [serializeOrder(NEW), serializeOrder(OLD)] };
+  });
+
+  it('識別子つきの pointer は、受付番号と保存時刻が一致する注文だけを返す', async () => {
+    hold.pointer = { ok: true, value: ptr({ orderId: 'old-1', ts: 1_000 }) };
+    expect(await read()).toEqual({
+      status: 200,
+      json: { ok: true, state: 'ready', orderId: 'old-1', pickupAt: 9_000, readyAt: 1_500, updatedAt: 1_000 },
+    });
+    hold.pointer = { ok: true, value: ptr({ orderId: 'new-1', ts: 2_000 }) };
+    expect(await read()).toEqual({
+      status: 200,
+      json: { ok: true, state: 'received', orderId: 'new-1', updatedAt: 2_000 },
+    });
+  });
+
+  it.each([
+    ['受付番号が同じで保存時刻が違う', { orderId: 'same', ts: 1_000 }, { orderId: 'same', ts: 2_000 }],
+    ['保存時刻が同じで受付番号が違う', { orderId: 'old-1', ts: 1_000 }, { orderId: 'new-1', ts: 1_000 }],
+  ])('%s 2 件も、それぞれの pointer が自分の注文を返す', async (_label, older, newer) => {
+    hold.list = {
+      ok: true,
+      value: [serializeOrder(order({ ...newer })), serializeOrder(order({ ...older, fulfilled: true }))],
+    };
+    hold.pointer = { ok: true, value: ptr(older) };
+    expect((await read()).json).toMatchObject({ state: 'done', orderId: older.orderId, updatedAt: older.ts });
+    hold.pointer = { ok: true, value: ptr(newer) };
+    expect((await read()).json).toMatchObject({ state: 'received', orderId: newer.orderId, updatedAt: newer.ts });
+  });
+
+  it('識別子の注文がリストに無い (押し出し) → 404。同じ txHash の別の注文へは落とさない', async () => {
+    hold.list = { ok: true, value: [serializeOrder(NEW)] };
+    hold.pointer = { ok: true, value: ptr({ orderId: 'old-1', ts: 1_000 }) };
+    expect(await read()).toEqual({ status: 404, json: { ok: false, error: 'not_found' } });
+  });
+
+  it('識別子の無い古い pointer は、今までどおり txHash の最初の一致 (新しい方) を返す', async () => {
+    hold.pointer = { ok: true, value: ptr({}) };
+    expect((await read()).json).toMatchObject({ state: 'received', orderId: 'new-1' });
+  });
+
+  it.each([
+    ['受付番号だけ', { orderId: 'old-1' }],
+    ['保存時刻だけ', { ts: 1_000 }],
+    ['保存時刻が文字列', { orderId: 'old-1', ts: '1000' }],
+    ['保存時刻が null', { orderId: 'old-1', ts: null }],
+    ['受付番号が数', { orderId: 7, ts: 1_000 }],
+    ['受付番号が空', { orderId: '', ts: 1_000 }],
+  ])('%s の pointer は 404 (古い pointer と見なして別の注文を返さない・リストも読まない)', async (_label, broken) => {
+    hold.pointer = { ok: true, value: ptr(broken) };
+    expect(await read()).toEqual({ status: 404, json: { ok: false, error: 'not_found' } });
+    expect(lrangeSpy).not.toHaveBeenCalled();
+  });
+
+  it('保存時刻が 0 の注文 (ts の無い古い record) も、識別子で指せる', async () => {
+    hold.list = { ok: true, value: [serializeOrder(NEW), serializeOrder(order({ orderId: 'zero', ts: 0 }))] };
+    hold.pointer = { ok: true, value: ptr({ orderId: 'zero', ts: 0 }) };
+    expect((await read()).json).toMatchObject({ orderId: 'zero', updatedAt: 0 });
+  });
+
+  it('識別子が一致しても、chainId が違えば 404', async () => {
+    hold.pointer = { ok: true, value: ptr({ orderId: 'old-1', ts: 1_000 }, 999) };
+    expect((await read()).status).toBe(404);
+  });
+});
+
+// 保存の応答が失われて画面が送り直すと、同じ注文が保存時刻だけ違う 2 行になる (束ねられた取引でなくても起きる)。
+// pointer は後から保存した行を指す。お店が先の行を操作しても、お客様に届くこと。
+describe('GET /api/order/status: 同じ注文が 2 行に保存されたとき (同じ結びつけ)', () => {
+  const DIGEST = `0x${'d'.repeat(64)}`;
+  const firstSave = (over: Partial<StoredOrder> = {}) => order({ orderId: 'dup', ts: 1_000, bindingDigest: DIGEST, ...over });
+  const secondSave = (over: Partial<StoredOrder> = {}) => order({ orderId: 'dup', ts: 2_000, bindingDigest: DIGEST, ...over });
+  const point = (ts: number) => {
+    hold.pointer = { ok: true, value: JSON.stringify({ merchant: MERCHANT, chainId: 137, txHash: TX, orderId: 'dup', ts }) };
+  };
+  const read = async () => {
+    const res = await GET(getReq(TOKEN));
+    return { status: res.status, json: await res.json() };
+  };
+
+  it('pointer は後の行・お店が先の行を「準備完了」にする: お客様に ready と時刻が届く', async () => {
+    hold.list = { ok: true, value: [serializeOrder(secondSave()), serializeOrder(firstSave({ ready: true, readyAt: 1_500 }))] };
+    point(2_000);
+    expect(await read()).toEqual({
+      status: 200,
+      json: { ok: true, state: 'ready', orderId: 'dup', readyAt: 1_500, updatedAt: 1_000 },
+    });
+  });
+
+  it('pointer は先の行・お店が後の行を「受け渡し済み」にする: お客様に done が届く', async () => {
+    hold.list = { ok: true, value: [serializeOrder(secondSave({ fulfilled: true })), serializeOrder(firstSave())] };
+    point(1_000);
+    expect((await read()).json).toMatchObject({ state: 'done', orderId: 'dup', updatedAt: 2_000 });
+  });
+
+  it('どちらも操作されていなければ、pointer の指す行の received', async () => {
+    hold.list = { ok: true, value: [serializeOrder(secondSave()), serializeOrder(firstSave())] };
+    point(2_000);
+    expect((await read()).json).toEqual({ ok: true, state: 'received', orderId: 'dup', updatedAt: 2_000 });
+  });
+
+  it('結びつけが違う (または無い) 同じ番号の行が進んでいても、別の注文として扱う', async () => {
+    for (const other of [{ bindingDigest: `0x${'e'.repeat(64)}` }, { bindingDigest: undefined }]) {
+      hold.list = {
+        ok: true,
+        value: [serializeOrder(secondSave()), serializeOrder(firstSave({ ...other, fulfilled: true }))],
+      };
+      point(2_000);
+      expect((await read()).json).toEqual({ ok: true, state: 'received', orderId: 'dup', updatedAt: 2_000 });
+    }
+  });
+
+  it('識別子の無い古い pointer は、今までと同じ先頭の行だけを読む (先の行への操作は届かない = 残る限界)', async () => {
+    hold.list = { ok: true, value: [serializeOrder(secondSave()), serializeOrder(firstSave({ ready: true, readyAt: 1_500 }))] };
+    hold.pointer = { ok: true, value: JSON.stringify({ merchant: MERCHANT, chainId: 137, txHash: TX }) };
+    expect((await read()).json).toEqual({ ok: true, state: 'received', orderId: 'dup', updatedAt: 2_000 });
+  });
+
+  it('pointer の指す行が押し出されていれば、同じ結びつけの行が残っていても 404', async () => {
+    hold.list = { ok: true, value: [serializeOrder(secondSave({ ready: true }))] };
+    point(1_000);
+    expect((await read()).status).toBe(404);
+  });
+});

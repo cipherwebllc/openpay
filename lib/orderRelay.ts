@@ -157,17 +157,66 @@ export function orderUsedAuthKey(chainId: number, token: string, authorizer: str
 }
 
 /** 顧客向け「注文状況」の逆引きポインタ KV キー (status トークン → 受注の所在)。flag ENABLE_ORDER_PICKUP。
- *  token は顧客端末が生成する不可推測の秘密 (43 文字 base64url) = 列挙不可。値は {merchant, chainId, txHash}。
+ *  token は顧客端末が生成する不可推測の秘密 (43 文字 base64url) = 列挙不可。値は {merchant, chainId, txHash, orderId, ts} (orderId + ts = 同じ txHash の注文が 2 件あるときに 1 件を指す識別子)。
  *  これにより顧客は自分の token でのみ自分の 1 注文の状態を読める (受注リストは受取アドレスでスコープ)。 */
 export function orderStatusPointerKey(token: string): string {
   return `order:sv:${token}`;
 }
 
+/** 受注リストの中の 1 件を指す組 (監査 R2-H-04)。第三者が複数の支払いを 1 つの取引に束ねると、同じお店に同じ txHash の
+ *  注文が 2 件保存されうるので、txHash だけでは注文を指せない。保存の形は変えず、record が既に持つ受付番号と保存時刻
+ *  (server が保存の瞬間に決め、以後の操作で変わらない) の組で指す。受付番号も保存時刻 (ミリ秒) も同じ 2 件は区別できない。 */
+export type OrderIdentity = { orderId: string; ts: number };
+
+/** untrusted な object から識別子を読む。両欄とも無い = null (識別子を持たない古い書き手)・両欄とも正しい = 識別子・
+ *  片方だけ / 形が違う = 'invalid'。壊れた値を「古い書き手」と見なすと、txHash の最初の一致 (= 別の注文) へ当たるので
+ *  区別する。ts は parseStoredOrder と同じ基準 (有限の数)。古い record の欠けた ts は 0 に戻るので、0 も識別子に使う。 */
+export function parseOrderIdentity(o: Record<string, unknown>): OrderIdentity | null | 'invalid' {
+  if (o.orderId === undefined && o.ts === undefined) return null;
+  if (
+    typeof o.orderId !== 'string' ||
+    o.orderId.length === 0 ||
+    o.orderId.length > ORDER_ID_MAX ||
+    typeof o.ts !== 'number' ||
+    !Number.isFinite(o.ts)
+  ) {
+    return 'invalid';
+  }
+  return { orderId: o.orderId, ts: o.ts };
+}
+
+/** 保存する (した) 注文の識別子。受付番号は parseStoredOrder が読み戻すときと同じ長さに切る: 番号を省いた注文は
+ *  66 文字の txHash を番号にして保存し、読み戻すと 64 文字になる。切らずに書くと、読み戻した注文と一致しない。 */
+export function orderIdentityOf(order: Pick<StoredOrder, 'orderId' | 'ts'>): OrderIdentity {
+  return { orderId: order.orderId.slice(0, ORDER_ID_MAX), ts: order.ts };
+}
+
+export function orderMatchesIdentity(
+  order: Pick<StoredOrder, 'orderId' | 'ts'>,
+  identity: OrderIdentity,
+): boolean {
+  return order.orderId === identity.orderId && order.ts === identity.ts;
+}
+
+/** 画面の中で注文 1 件を指す文字列 (React の key・編集中の注文・新着の検出)。txHash と ts に ':' は現れないので、
+ *  先頭の 2 つの区切りで一意に分かれる。 */
+export function orderRowKey(order: Pick<StoredOrder, 'txHash' | 'orderId' | 'ts'>): string {
+  return `${order.txHash}:${order.ts}:${order.orderId}`;
+}
+
+/** 受注の操作 (POST /api/order/feed) が対象の注文を指す欄。 */
+export function orderFeedTarget(
+  order: Pick<StoredOrder, 'txHash' | 'orderId' | 'ts'>,
+): { txHash: string } & OrderIdentity {
+  return { txHash: order.txHash, orderId: order.orderId, ts: order.ts };
+}
+
 /** order:sv:<token> の値 (JSON) を検証付きで復元。不正/壊れは null (KV は untrusted 扱い)。
- *  merchant の 0x 妥当性は呼出側 (route・viem) が見る (本 lib は viem 非依存を保つ)。 */
+ *  merchant の 0x 妥当性は呼出側 (route・viem) が見る (本 lib は viem 非依存を保つ)。
+ *  identity が無い = 識別子を持たない古い pointer (最長 72 時間)。片方だけ / 形が違う pointer は null (= 404)。 */
 export function parseOrderStatusPointer(
   raw: string,
-): { merchant: string; chainId: number; txHash: string } | null {
+): { merchant: string; chainId: number; txHash: string; identity?: OrderIdentity } | null {
   let v: unknown;
   try {
     v = JSON.parse(raw);
@@ -185,7 +234,14 @@ export function parseOrderStatusPointer(
   ) {
     return null;
   }
-  return { merchant: o.merchant, chainId: o.chainId, txHash: o.txHash };
+  const identity = parseOrderIdentity(o);
+  if (identity === 'invalid') return null;
+  return {
+    merchant: o.merchant,
+    chainId: o.chainId,
+    txHash: o.txHash,
+    ...(identity ? { identity } : {}),
+  };
 }
 
 const HEX64 = /^0x[0-9a-fA-F]{64}$/;
@@ -457,8 +513,8 @@ export function parseStoredOrder(raw: string): StoredOrder | null {
   return order;
 }
 
-// ── 受注フィードの状態更新オペレーション (Phase 3・/api/order/feed POST)。txHash で対象注文を
-//    指定し、op で何を変えるかを表す。旧 { txHash, fulfilled } も受理 (後方互換)。 ──
+// ── 受注フィードの状態更新オペレーション (Phase 3・/api/order/feed POST)。txHash (+ 受付番号と保存時刻) で
+//    対象注文を指定し、op で何を変えるかを表す。旧 { txHash, fulfilled } も受理 (後方互換)。 ──
 export type OrderFeedOp =
   | { kind: 'fulfill'; value: boolean } // 注文「対応済み」(削除でなくフラグ)
   | { kind: 'itemCooked'; index: number; value: boolean } // 商品別「調理済み」(キッチン)
@@ -472,45 +528,55 @@ function isItemIndex(v: unknown): v is number {
   return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < ORDER_ITEMS_MAX;
 }
 
-/** untrusted な POST body → { txHash, op } | null。新 {op:...} と旧 {fulfilled} の両方を受理。 */
-export function parseOrderFeedOp(body: unknown): { txHash: string; op: OrderFeedOp } | null {
+/** untrusted な POST body → { txHash, op, identity? } | null。新 {op:...} と旧 {fulfilled} の両方を受理。
+ *  identity = body の orderId と ts (どちらの形でも同じ規則)。両方無い = 更新前の画面 (今までどおり txHash だけで指す)・
+ *  片方だけ / 形が違う = null (invalid_op)。 */
+export function parseOrderFeedOp(
+  body: unknown,
+): { txHash: string; op: OrderFeedOp; identity?: OrderIdentity } | null {
   if (!body || typeof body !== 'object') return null;
   const b = body as Record<string, unknown>;
   if (!isTxHashLike(b.txHash)) return null;
-  const txHash = b.txHash;
+  const identity = parseOrderIdentity(b);
+  if (identity === 'invalid') return null;
+  const op = parseOrderFeedOpBody(b);
+  return op ? { txHash: b.txHash, op, ...(identity ? { identity } : {}) } : null;
+}
+
+function parseOrderFeedOpBody(b: Record<string, unknown>): OrderFeedOp | null {
   const raw = b.op;
   // 旧 schema: { txHash, fulfilled? } (op 無し) → fulfill op (既定 true)。
   if (raw === undefined) {
-    return { txHash, op: { kind: 'fulfill', value: b.fulfilled !== false } };
+    return { kind: 'fulfill', value: b.fulfilled !== false };
   }
   if (!raw || typeof raw !== 'object') return null;
   const o = raw as Record<string, unknown>;
   switch (o.kind) {
     case 'fulfill':
       return typeof o.value === 'boolean'
-        ? { txHash, op: { kind: 'fulfill', value: o.value } }
+        ? { kind: 'fulfill', value: o.value }
         : null;
     case 'itemCooked':
       return isItemIndex(o.index) && typeof o.value === 'boolean'
-        ? { txHash, op: { kind: 'itemCooked', index: o.index, value: o.value } }
+        ? { kind: 'itemCooked', index: o.index, value: o.value }
         : null;
     case 'itemServed':
       return isItemIndex(o.index) && typeof o.value === 'boolean'
-        ? { txHash, op: { kind: 'itemServed', index: o.index, value: o.value } }
+        ? { kind: 'itemServed', index: o.index, value: o.value }
         : null;
     case 'kitchenDone':
       return typeof o.value === 'boolean'
-        ? { txHash, op: { kind: 'kitchenDone', value: o.value } }
+        ? { kind: 'kitchenDone', value: o.value }
         : null;
     case 'markReady':
       return typeof o.value === 'boolean'
-        ? { txHash, op: { kind: 'markReady', value: o.value } }
+        ? { kind: 'markReady', value: o.value }
         : null;
     case 'setTable':
       // table は **明示的に string か null のみ** 受理 (未指定/数値等の誤入力で既存テーブルを
       // 黙ってクリアしない)。null は意図的なクリア (テイクアウト化)。
       if (o.table !== null && typeof o.table !== 'string') return null;
-      return { txHash, op: { kind: 'setTable', table: sanitizeTable(o.table) } };
+      return { kind: 'setTable', table: sanitizeTable(o.table) };
     default:
       return null;
   }
@@ -569,4 +635,39 @@ export function orderPickupState(order: StoredOrder): OrderPickupState {
     return 'preparing';
   }
   return 'received';
+}
+
+const ORDER_PICKUP_RANK: Record<OrderPickupState, number> = { received: 0, preparing: 1, ready: 2, done: 3 };
+
+/** 注文状況の照会 (GET /api/order/status) が返す 1 件を、受注リスト (新しい順) から選ぶ。無ければ null (= 404)。
+ *  - 識別子の無い古い pointer (最長 72 時間): 今までと同じ txHash + chainId の最初の一致。下のまとめ読みもしない
+ *    (最初の一致が別の注文のことがあり、その注文の写しの状態まで返すと、今までより悪くなる)。
+ *  - 識別子のある pointer: 受付番号 + 保存時刻も一致する行を起点にする。同じ txHash の別の注文へは落とさない
+ *    (監査 R2-H-04)。起点と**同じ結びつけ (bindingDigest) を持つ行**が渡されたリストの中にあれば、その中で最も
+ *    進んだ状態の行を返す (同じ状態なら起点)。同じ注文が 2 行に保存されることがある (保存の応答が失われた後の
+ *    送り直し・昇格の失敗の後の再送)。お店がどちらの行を「準備完了」にしても、お客様に届けるため (起点の行だけを
+ *    見ると、もう片方への操作が届かない)。bindingDigest は注文の内容と status token から決まる検証済みの値なので、
+ *    同じ値を持つ行は、同じ token と同じ注文内容に結びついた行だけ (token を知らない人には作れない)。
+ *    結びつけの無い注文 (通常の送金など) は、起点の 1 行だけを見る。 */
+export function selectOrderForStatus(
+  orders: readonly StoredOrder[],
+  loc: { txHash: string; chainId: number; identity?: OrderIdentity },
+): StoredOrder | null {
+  const txLower = loc.txHash.toLowerCase();
+  const sameTx = orders.filter((o) => o.txHash.toLowerCase() === txLower && o.chainId === loc.chainId);
+  const identity = loc.identity;
+  if (identity === undefined) return sameTx[0] ?? null;
+  const target = sameTx.find((o) => orderMatchesIdentity(o, identity));
+  if (!target) return null;
+  if (target.bindingDigest === undefined) return target;
+  let best = target;
+  for (const o of sameTx) {
+    if (
+      o.bindingDigest === target.bindingDigest &&
+      ORDER_PICKUP_RANK[orderPickupState(o)] > ORDER_PICKUP_RANK[orderPickupState(best)]
+    ) {
+      best = o;
+    }
+  }
+  return best;
 }

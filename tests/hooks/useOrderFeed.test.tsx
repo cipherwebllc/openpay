@@ -97,13 +97,14 @@ describe('useOrderFeed', () => {
     fetchSpy.mockClear();
 
     const op = { kind: 'fulfill', value: true } as const;
-    result.current.update.mutate({ txHash: TX, op });
+    result.current.update.mutate({ txHash: TX, orderId: 'A1', ts: 1, op });
     await waitFor(() => expect(result.current.update.isSuccess).toBe(true));
 
     const postCall = fetchSpy.mock.calls.find((c) => (c[1] as RequestInit | undefined)?.method === 'POST');
     expect(postCall).toBeTruthy();
     expect(postCall![0]).toBe('/api/order/feed');
-    expect(JSON.parse((postCall![1] as RequestInit).body as string)).toEqual({ txHash: TX, op });
+    // 対象は txHash + 受付番号 + 保存時刻で指す (同じ txHash の注文が 2 件あっても取り違えない)。
+    expect(JSON.parse((postCall![1] as RequestInit).body as string)).toEqual({ txHash: TX, orderId: 'A1', ts: 1, op });
     // onSuccess → invalidateQueries → GET 再取得 (init 無しの呼び出し) が起きる。
     await waitFor(() =>
       expect(fetchSpy.mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === undefined)).toBe(
@@ -118,7 +119,7 @@ describe('useOrderFeed', () => {
     const { result } = renderHook(() => useOrderFeed('0xabc', true, 999_999), { wrapper: wrap(qc) });
     await waitFor(() => expect(result.current.feed.isSuccess).toBe(true));
 
-    result.current.update.mutate({ txHash: TX, op: { kind: 'fulfill', value: true } });
+    result.current.update.mutate({ txHash: TX, orderId: 'A1', ts: 1, op: { kind: 'fulfill', value: true } });
     await waitFor(() => expect(result.current.update.isError).toBe(true));
     expect((result.current.update.error as Error).message).toBe('http_500');
   });
@@ -152,7 +153,7 @@ describe('useOrderFeed', () => {
     const qc = makeClient();
     const { result } = renderHook(() => useOrderFeed(null, false, 999_999, TOKEN), { wrapper: wrap(qc) });
     await waitFor(() => expect(result.current.feed.isSuccess).toBe(true));
-    result.current.update.mutate({ txHash: TX, op: { kind: 'fulfill', value: true } });
+    result.current.update.mutate({ txHash: TX, orderId: 'A1', ts: 1, op: { kind: 'fulfill', value: true } });
     await waitFor(() => expect(result.current.update.isSuccess).toBe(true));
     const postCall = fetchSpy.mock.calls.find((c) => (c[1] as RequestInit | undefined)?.method === 'POST');
     expect((postCall![1] as { headers: Record<string, string> }).headers['x-order-token']).toBe(TOKEN);
