@@ -40,7 +40,7 @@ export type NewsItem = {
 // 表示順を強制しないが、可読性のため宣言時点でも新しい順に並べる。
 export const NEWS_ITEMS: readonly NewsItem[] = [
   {
-    // 2026-12-06 文案 (承認待ち)。「サイトに貼るカード」(出品の画面の商品一覧・販売中の商品ごと)。dwebxr.xyz/arts.html に貼り、
+    // 2026-12-06 user 承認の文案 (「文言 OK」)。「サイトに貼るカード」(出品の画面の商品一覧・販売中の商品ごと)。dwebxr.xyz/arts.html に貼り、
     // スマホと PC の表示と、押すと新しいタブで商品ページが開くことを確かめた範囲だけを書く。
     id: 'store-embed-card-2026-12-06',
     date: '2026-12-06',
