@@ -408,6 +408,20 @@ describe('§3 8〜12: 再検証', () => {
     expectP3();
   });
 
+  // 公開待ちの LIST から読んだ V が、公開中の batch の外で index にもいる (古い版の跡)。この run で隠れると、
+  // 状態が変わったので index から外す (src が pending でも動かす)。状態の変化を見ないと、hidden が index に残る。
+  it('11b V (pending・index の batch の外にもいる跡) の確定違反が閾値 → index から消え、公開待ちの LIST の位置のまま', async () => {
+    put('a', 'V', nearViolation('a'));
+    put('b', 'V');
+    put('w', 'PF');
+    setLists(['b', 'a'], ['w', 'a']);
+    expect(await reverify('a', 'violation_gone', 'pending')).toMatchObject({ applied: true, hiddenBefore: false, hiddenAfter: true });
+    expect(index()).toEqual(['b']);
+    expect(pending()).toEqual(['w', 'a']);
+    expect(stored('a')).toMatchObject({ hidden: true, everPublic: true });
+    expectP3();
+  });
+
   it("11' PF (pending) の確定違反が閾値 → MH (印が外れる)・LIST は動かない・everPublic は付かない", async () => {
     put('a', 'PF', nearViolation('a'));
     put('w', 'PF');
