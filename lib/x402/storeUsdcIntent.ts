@@ -1964,17 +1964,6 @@ export async function reconcilePendingStoreUsdcPurchases(input: {
   // ない要素 ([salt] 等) は INTENT_RE の暗黙の文字列化を通ったあと .toLowerCase で投げ、batch 全体と後続 intent の回復を
   // 止める。反復の前に確かめ、KV 障害と同じ 'storage' にする。
   if (!due.value.every((member) => typeof member === 'string')) return 'storage';
-  // 追加のみ (監査 R2-H-02 の残る形): 期限の来た照合待ちが 1 回の batch の上限に達した = 終端にならない記録が溜まり、
-  // この予備の照合が 1 回で一巡しなくなっている合図。列は「最後に触れてから長いもの」が先なので、どの記録もいずれ順番が
-  // 来るが、1 件あたりの間隔は 溜まった数 / 上限 回に延びる。動きは変えず、監視から見えるようにするだけ (購入者自身の
-  // 照会はこの列を通らない)。記録の失敗を、この batch の照合へ波及させない。
-  if (due.value.length >= limit) {
-    try {
-      logger.warn('creator_store.usdc_purchase_reconcile_batch_full', { limit });
-    } catch {
-      // 記録できなくても照合は続ける (上記の波及を断つ)。
-    }
-  }
   const summary = { checked: 0, settled: 0, failed: 0, pending: 0, storageErrors: 0, deferred: 0 };
   for (const salt of due.value) {
     // 重い 1 件が cron の maxDuration を使い切って後続 intent の回復を止める波及を断つ。残りは due のまま残す。
@@ -2004,6 +1993,18 @@ export async function reconcilePendingStoreUsdcPurchases(input: {
       summary.storageErrors += 1;
     } else {
       summary[result.state] += 1;
+    }
+  }
+  // 追加のみ (監査 R2-H-02 の残る形): 期限の来た照合待ちが 1 回の batch の上限に達した回を、監視から見えるようにする。
+  // 上限より多く溜まっているかは、この読み取りからは分からない (ちょうど上限の件数でも出る) ので、出たら滞留の有無を
+  // 確かめる。終端にならない記録が上限より多く溜まると、列は「最後に触れてから長いもの」が先なので順番は来るが、
+  // 1 件あたりの間隔が延びる (購入者自身の照会はこの列を通らない)。
+  // 照合を全部終えた後に出す: 記録にかかる時間で、この batch の締切の判定をずらさない。記録の失敗も、集計へ波及させない。
+  if (due.value.length >= limit) {
+    try {
+      logger.warn('creator_store.usdc_purchase_reconcile_batch_full', { limit });
+    } catch {
+      // 記録できなくても、終えた照合の集計は返す (上記の波及を断つ)。
     }
   }
   return summary;

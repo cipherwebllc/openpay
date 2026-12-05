@@ -447,8 +447,8 @@ describe('Store USDC reconciler decisions (no Lua)', () => {
     expect(h.kvEval).toHaveBeenCalledTimes(1);
   });
 
-  // 監査 R2-H-02 の残る形: 終端にならない記録が溜まると、日次の予備の照合が 1 回で一巡しなくなる。動きは変えず、
-  // batch が上限まで埋まった回を監視から見えるようにする。
+  // 監査 R2-H-02 の残る形: 終端にならない記録が上限より多く溜まると、日次の予備の照合の 1 件あたりの間隔が延びる。
+  // 動きは変えず、batch が上限に達した回を監視から見えるようにする (出たら滞留の有無を確かめる)。
   describe('batch が上限まで埋まった回の warn', () => {
     const FULL = 'creator_store.usdc_purchase_reconcile_batch_full';
     const members = (count: number) => Array.from({ length: count }, () => SALT);
@@ -489,6 +489,18 @@ describe('Store USDC reconciler decisions (no Lua)', () => {
       expect(await reconcilePendingStoreUsdcPurchases({ now: NOW, limit: 2, deadline: past() })).toEqual({
         checked: 0, settled: 0, failed: 0, pending: 0, storageErrors: 0, deferred: 2,
       });
+    });
+
+    it('warn は、その回の member を全部処理した後に出す (記録にかかる時間で、締切の判定をずらさない)', async () => {
+      // 2 件とも不正な member = それぞれ隔離の kvEval を 1 回ずつ呼ぶ。warn は 3 回の kvEval (読み取り + 隔離 2 回) の後。
+      h.kvEval.mockResolvedValueOnce({ ok: true, value: ['invalid-salt', 'invalid-salt-2'] }).mockResolvedValue({ ok: true, value: 1 });
+      await reconcilePendingStoreUsdcPurchases({ now: NOW, limit: 2 });
+      const fullCall = h.warn.mock.calls.findIndex(([event]) => event === FULL);
+      expect(fullCall).toBeGreaterThanOrEqual(0);
+      expect(h.kvEval).toHaveBeenCalledTimes(3);
+      expect(h.warn.mock.invocationCallOrder[fullCall]).toBeGreaterThan(Math.max(...h.kvEval.mock.invocationCallOrder));
+      // 隔離の warn (member ごと) より後でもある。
+      expect(fullCall).toBe(h.warn.mock.calls.length - 1);
     });
 
     it('warn は応答と照合の結果を変えない (上限ちょうどの回と、上限に届かない回で同じ集計)', async () => {

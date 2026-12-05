@@ -313,9 +313,9 @@ export const RULES = [
     name: 'OpenPay: Store USDC の予備の照合が 1 回の上限まで埋まった (creator_store.usdc_purchase_reconcile_batch_full)',
     description:
       'Store USDC の日次の予備の照合 (cron store-reconcile) で、期限の来た照合待ちが 1 回の上限 ' +
-      '(STORE_USDC_RECONCILE_BATCH_SIZE = 50 件) に達した。終端にならない記録が溜まり、1 件あたりの照合の間隔が延びている合図 ' +
-      '(監査 R2-H-02 の残る形)。購入者自身の照会はこの列を通らない。1 件目で通知し、溜まった intent の形を確かめて、' +
-      '終端にする直しを検討する。',
+      '(STORE_USDC_RECONCILE_BATCH_SIZE = 50 件) に達した。上限より多く溜まっているかはこの記録からは分からないので、' +
+      '1 件目で通知し、照合待ちの滞留の有無を確かめる (終端にならない記録が溜まると、1 件あたりの照合の間隔が延びる・' +
+      '監査 R2-H-02 の残る形)。購入者自身の照会はこの列を通らない。滞留していたら、intent の形を見て終端にする直しを検討する。',
     eventTags: ['creator_store.usdc_purchase_reconcile_batch_full'],
     threshold: 0,
     interval: '1h',
