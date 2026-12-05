@@ -412,10 +412,10 @@ describe('GET /api/order/status: 同じ注文が 2 行に保存されたとき (
     }
   });
 
-  it('識別子の無い古い pointer でも、お店が先の行を「準備完了」にすれば届く', async () => {
+  it('識別子の無い古い pointer は、今までと同じ先頭の行だけを読む (先の行への操作は届かない = 残る限界)', async () => {
     hold.list = { ok: true, value: [serializeOrder(secondSave()), serializeOrder(firstSave({ ready: true, readyAt: 1_500 }))] };
     hold.pointer = { ok: true, value: JSON.stringify({ merchant: MERCHANT, chainId: 137, txHash: TX }) };
-    expect((await read()).json).toEqual({ ok: true, state: 'ready', orderId: 'dup', readyAt: 1_500, updatedAt: 1_000 });
+    expect((await read()).json).toEqual({ ok: true, state: 'received', orderId: 'dup', updatedAt: 2_000 });
   });
 
   it('pointer の指す行が押し出されていれば、同じ結びつけの行が残っていても 404', async () => {

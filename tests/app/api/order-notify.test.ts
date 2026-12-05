@@ -54,7 +54,7 @@ const hold = vi.hoisted(() => ({
   claimValue: 'OK' as 'OK' | null, // pending nx クレーム: 'OK'=fresh, null=衝突 (既存マーカーあり)
   usedMarker: 'done' as 'pending' | 'done' | null, // 衝突時に kvGet(usedKey) が返す既存マーカー
   pointerSetFails: false, // true で order:sv: の kvSet が ok:false を返す (ポインタ保存失敗の emulate)
-  saveResponseLost: false, // true で次の受注の保存は KV に入るが、応答は失われる (timeout の emulate・1 回だけ)
+  saveResponseLost: false, // true で次の受注の LPUSH は KV に入るが、応答は失われる (timeout の emulate・1 回だけ)
   listValues: [] as string[],
   feeUsedKeys: new Set<string>(),
   evalResults: [] as { value: number; replacement?: string }[],
@@ -258,10 +258,6 @@ vi.mock('@/lib/kv', () => ({
         !hold.feeUsedKeys.has(keys[2]);
       if (claimed) hold.feeUsedKeys.add(keys[1]);
       hold.listValues.unshift(claimed ? args[1] : args[0]);
-      if (hold.saveResponseLost) {
-        hold.saveResponseLost = false;
-        return Promise.resolve({ ok: false, reason: 'timeout' });
-      }
       return Promise.resolve({ ok: true, value: claimed ? 1 : 0 });
     }
     const index = hold.listValues.indexOf(args[0]);
@@ -1411,6 +1407,10 @@ for (const mode of ['free', 'recover'] as const) {
       expect((await POST(req(f.body))).status).toBe(503);
       expect(hold.listValues).toHaveLength(1);
       expect(setSpy.mock.calls.some((c) => String(c[0]).startsWith('order:sv:'))).toBe(false);
+      // 受付中の印 (pending) は戻してある = 同じ支払いをもう一度送れる (この mock の nx は常に成功するので、ここで確かめる)。
+      const claimKeys = setSpy.mock.calls.filter((c) => String(c[0]).startsWith('order:used:')).map((c) => c[0]);
+      expect(claimKeys.length).toBeGreaterThan(0);
+      for (const key of claimKeys) expect(delSpy).toHaveBeenCalledWith(key);
 
       vi.setSystemTime(Date.now() + 2_000);
       expect((await POST(req(f.body))).status).toBe(200);

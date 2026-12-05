@@ -73,7 +73,8 @@ export async function GET(req: Request): Promise<NextResponse> {
   if (!loc || !isAddress(loc.merchant)) return err('not_found', 404);
 
   // 受取アドレスの受注リストから当該 txHash を探す。token はその注文固有の秘密ゆえ、顧客は
-  // 自分の 1 注文の状態だけに到達する (他注文/他店舗は読めない)。
+  // 自分の 1 注文の状態だけに到達する (他注文/他店舗は読めない)。例外: 識別子の無い古い pointer (最長 72 時間) は、
+  // 同じお店・同じ txHash に別の注文があると、その注文を返しうる (今までと同じ動き)。
   const list = await kvLrange(orderListKey(loc.merchant), 0, ORDER_LIST_MAX - 1);
   if (!list.ok) {
     logger.warn('order.status.kv_error', { reason: list.reason, op: 'list' });
@@ -83,7 +84,7 @@ export async function GET(req: Request): Promise<NextResponse> {
   // txHash + chainId 両方一致 (冪等は chainId+txHash モデル・pointer の chainId も照合し KV 不整合に堅牢)。
   // pointer に識別子 (受付番号 + 保存時刻) があれば、それも一致する行を起点にする。同じお店・同じ txHash の別の注文が
   // あるとき (監査 R2-H-04) に、その番号と状態を返さない。起点と同じ結びつけの行 (同じ注文が 2 行に保存された場合) は
-  // まとめて見る。選び方の全体は selectOrderForStatus。
+  // まとめて見る。識別子の無い古い pointer は今までどおり最初の一致。選び方の全体は selectOrderForStatus。
   const orders = (list.value ?? []).flatMap((raw) => parseStoredOrder(raw) ?? []);
   const order = selectOrderForStatus(orders, loc);
   // pointer はあるが受注が見つからない (リスト上限で押し出し / TTL 失効 / 識別子の一致なし)。
