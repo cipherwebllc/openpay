@@ -1101,30 +1101,89 @@ describe('Store USDC reconciler: nonce が別の用途で使い切られた購�
     expect(JSON.parse((second[2] as string[])[4]!)).toMatchObject({ state: 'failed_prebroadcast', failureReason: 'authorization_used_elsewhere' });
   });
 
-  // finalized 前・読み取りの障害。保留候補にして次の回も確かめる (cron は通り過ぎたページへ戻らないので、保留しないと
-  // 二度と見つからない)。cursor の進み方は今までと同じ。
-  it('いまは証明できない (retry) 候補は、終端にせず保留候補にして、次の回に証明できたら終端にする', async () => {
+  // finalized 前・読み取りの障害。証明待ち (reconcileUsedElsewhere・1 件) として保存し、次の回の最後にも確かめる (cron は
+  // 通り過ぎたページへ戻らないので、保存しないと二度と見つからない)。保留候補の列・cursor は今までと同じ。
+  it('いまは証明できない (retry) 候補は、終端にせず証明待ちとして保存し、次の回に証明できたら終端にする', async () => {
     h.usedElsewhere.mockResolvedValue({ evidence: null, retry: true });
     expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'pending' });
     const saved = lastWritten();
-    expect(saved).toMatchObject({ state: 'settling', reconcileDeferred: [TX], reconcileFromBlock: '90' });
+    expect(saved).toMatchObject({ state: 'settling', reconcileUsedElsewhere: TX, reconcileFromBlock: '90' });
+    expect(saved).not.toHaveProperty('reconcileDeferred');
+    expect(parseStoreUsdcIntent(JSON.stringify(saved))).toMatchObject({ reconcileUsedElsewhere: TX });
     expect(h.release).not.toHaveBeenCalled();
-    // 次の回: 走査の前に、保留候補として再検証する (使用の log のページをもう読まなくても見つかる)。
+    // 次の回: 使用の log のページをもう読まなくても (走査は空)、証明待ちの hash を確かめる。候補の照合はやり直さない。
     reads(key, saved);
     h.transactions.mockResolvedValue([]);
-    h.usedElsewhere.mockResolvedValue({ evidence: USED, retry: false });
+    h.verify.mockClear();
+    h.usedElsewhere.mockClear().mockResolvedValue({ evidence: USED, retry: false });
     expect(await reconcileStoreUsdcIntent(SALT, { now: NOW + 60_000 })).toEqual({ ok: true, state: 'failed' });
+    expect(h.verify).not.toHaveBeenCalled();
+    expect(h.usedElsewhere).toHaveBeenCalledTimes(1);
+    expect(h.usedElsewhere).toHaveBeenCalledWith(expect.objectContaining({ txHash: TX }));
     expect(lastWritten()).toMatchObject({ state: 'failed_prebroadcast', failureReason: 'authorization_used_elsewhere' });
-    // 終端の record に保留候補の欄が残っていても読める (終端の後は使わない欄)。
+    // 終端の record に証明待ちの欄が残っていても読める (終端の後は使わない欄)。
     expect(parseStoreUsdcIntent(h.kvEval.mock.calls.at(-1)![2][4])).toMatchObject({ state: 'failed_prebroadcast' });
     expect(h.release).toHaveBeenCalledTimes(1);
   });
+
+  it('証明待ちの hash が証拠にならないと分かったら、欄を消す', async () => {
+    reads(key, { ...active, reconcileUsedElsewhere: TX });
+    h.transactions.mockResolvedValue([]);
+    h.usedElsewhere.mockResolvedValue({ evidence: null, retry: false });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'pending' });
+    expect(h.usedElsewhere).toHaveBeenCalledTimes(1);
+    expect(lastWritten()).not.toHaveProperty('reconcileUsedElsewhere');
+  });
+
+  it('証明待ちの hash がまだ証明できなければ、欄を保つ', async () => {
+    reads(key, { ...active, reconcileUsedElsewhere: TX });
+    h.transactions.mockResolvedValue([]);
+    h.usedElsewhere.mockResolvedValue({ evidence: null, retry: true });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'pending' });
+    expect(lastWritten()).toMatchObject({ reconcileUsedElsewhere: TX });
+  });
+
+  // 証明待ちは 1 件だけ。この回に見つけた候補を先に確かめ、どちらも証明できなければ新しい方を残す (正規の使用は 1 つだけ)。
+  it('証明待ちは 1 件: この回に見つけた候補を先に確かめ、新しい方を残す', async () => {
+    reads(key, { ...active, reconcileUsedElsewhere: TX2 });
+    h.usedElsewhere.mockResolvedValue({ evidence: null, retry: true });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'pending' });
+    expect(h.usedElsewhere.mock.calls.map(([arg]) => (arg as { txHash: Hex }).txHash)).toEqual([TX, TX2]);
+    expect(lastWritten()).toMatchObject({ reconcileUsedElsewhere: TX });
+  });
+
+  it('この回の候補が証拠にならず、持ち越した hash が証明できれば終端にする', async () => {
+    reads(key, { ...active, reconcileUsedElsewhere: TX2 });
+    h.usedElsewhere.mockImplementation(async ({ txHash }: { txHash: Hex }) =>
+      (txHash === TX2 ? { evidence: { ...USED, transactionHash: TX2 }, retry: false } : { evidence: null, retry: false }));
+    expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'failed' });
+    expect(h.warn).toHaveBeenCalledWith('creator_store.usdc_purchase_authorization_used_elsewhere', {
+      intentSalt: SALT, usedTransaction: TX2, usedBlock: '100',
+    });
+  });
+
+  it('同じ hash を走査がもう一度見つけた回は、証明を 1 回だけ行う', async () => {
+    reads(key, { ...active, reconcileUsedElsewhere: TX });
+    h.usedElsewhere.mockResolvedValue({ evidence: null, retry: true });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'pending' });
+    expect(h.usedElsewhere).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([['文字列でない', 1], ['tx hash の形でない', '0x12'], ['大文字', `0x${'AB'.repeat(32)}`], ['null', null]])(
+    '証明待ちの欄が壊れた record (%s) は読まない',
+    (_label, value) => {
+      expect(parseStoreUsdcIntent(JSON.stringify({ ...active, reconcileUsedElsewhere: value }))).toBeNull();
+      // 欄は binding に含めない (正しい形なら、欄の有無にかかわらず同じ record として読める)。
+      expect(parseStoreUsdcIntent(JSON.stringify({ ...active, reconcileUsedElsewhere: TX }))).toMatchObject({ bindingHash: active.bindingHash });
+    },
+  );
 
   it('証拠にならない取引 (retry なし) は、今までどおり飛ばして先へ進む', async () => {
     expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'pending' });
     expect(h.usedElsewhere).toHaveBeenCalledTimes(1);
     expect(lastWritten()).toMatchObject({ state: 'settling' });
     expect(lastWritten()).not.toHaveProperty('reconcileDeferred');
+    expect(lastWritten()).not.toHaveProperty('reconcileUsedElsewhere');
     expect(h.release).not.toHaveBeenCalled();
   });
 
@@ -1141,6 +1200,7 @@ describe('Store USDC reconciler: nonce が別の用途で使い切られた購�
     expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'pending' });
     expect(h.usedElsewhere).not.toHaveBeenCalled();
     expect(lastWritten()).not.toHaveProperty('reconcileDeferred');
+    expect(lastWritten()).not.toHaveProperty('reconcileUsedElsewhere');
   });
 
   // 支払い (お店への送金がある) は、証明を呼ばずに今までどおり確定する。
@@ -1162,10 +1222,10 @@ describe('Store USDC reconciler: nonce が別の用途で使い切られた購�
     expect(h.warn.mock.calls.some(([event]) => event === 'creator_store.usdc_purchase_authorization_used_elsewhere')).toBe(false);
   });
 
-  it('保留候補として持っていた回も、走査で見つけた支払いを先に採用する (証明を始めない)', async () => {
-    reads(key, { ...active, reconcileDeferred: [TX] });
+  it('証明待ちを持ち越していた回も、走査で見つけた支払いを先に採用する (証明を始めない)', async () => {
+    reads(key, { ...active, reconcileUsedElsewhere: TX });
     h.transactions.mockResolvedValue([TX2]);
-    h.verify.mockImplementation(async ({ txHash }: { txHash: Hex }) => (txHash === TX ? ELSEWHERE : PAID));
+    h.verify.mockResolvedValue(PAID);
     h.usedElsewhere.mockResolvedValue({ evidence: USED, retry: false });
     expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'settled' });
     expect(h.usedElsewhere).not.toHaveBeenCalled();
@@ -1179,27 +1239,38 @@ describe('Store USDC reconciler: nonce が別の用途で使い切られた購�
     expect(h.verify).toHaveBeenCalledTimes(2);
     expect(h.usedElsewhere).toHaveBeenCalledTimes(1);
     expect(h.usedElsewhere.mock.invocationCallOrder[0]!).toBeGreaterThan(h.verify.mock.invocationCallOrder[1]!);
-    // 読めなかった候補が先、証明待ちの候補が後ろ。
-    expect(lastWritten()).toMatchObject({ reconcileDeferred: [TX2, TX] });
+    // 読めなかった支払いの候補は保留候補の列に、証明待ちは専用の欄に (列には入れない)。
+    expect(lastWritten()).toMatchObject({ reconcileDeferred: [TX2], reconcileUsedElsewhere: TX });
   });
 
-  // 保留候補の列 (上限あり) が埋まっているとき、証明待ちの候補は入れずに手放す (今までの 'skip' と同じ)。支払いの候補の
-  // ための「溢れ」の扱い (cursor をそのページに留める・warn) は起こさない = cursor の進み方は変えない。
-  it('保留候補の列に空きが無ければ、証明待ちの候補は入れず、cursor も今までどおり進める (溢れにしない)', async () => {
-    const stuck = Array.from({ length: STORE_USDC_RECONCILE_MAX_DEFERRED }, (_, i) => `0x${(i + 1).toString(16).padStart(64, '0')}` as Hex);
-    reads(key, { ...active, reconcileDeferred: stuck });
-    h.verify.mockImplementation(async ({ txHash }: { txHash: Hex }) => (txHash === TX ? ELSEWHERE : { ok: false, reason: 'rpc_unavailable' }));
-    h.usedElsewhere.mockResolvedValue({ evidence: null, retry: true });
-    expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'pending' });
-    expect(h.usedElsewhere).toHaveBeenCalledTimes(1);
-    const saved = lastWritten();
-    expect(saved).toMatchObject({ reconcileFromBlock: '90' });
-    expect([...(saved.reconcileDeferred as Hex[])].sort()).toEqual([...stuck].sort());
+  // 支払いの採用を main と同じに保つ: 証明待ちの候補があっても無くても、保留候補の列・交替の印・cursor の保存は同じ。
+  // (比べる相手 = 同じ取引を、合図の無い transfer_missing として飛ばした回 = この直しの前の動き)
+  it.each([
+    ['列が満杯', Array.from({ length: STORE_USDC_RECONCILE_MAX_DEFERRED }, (_, i) => `0x${(i + 1).toString(16).padStart(64, '0')}` as Hex)],
+    ['列に 1 件', [`0x${'01'.padStart(64, '0')}` as Hex]],
+    ['列が空', [] as Hex[]],
+  ])('保留候補の列・交替の印・cursor の保存は、証明待ちの候補があっても変わらない (%s)', async (_label, stuck) => {
+    const start = stuck.length > 0 ? { ...active, reconcileDeferred: stuck } : active;
+    const run = async (verification: unknown) => {
+      reads(key, start);
+      h.kvEval.mockClear();
+      h.transactions.mockResolvedValue([TX]);
+      h.verify.mockImplementation(async ({ txHash }: { txHash: Hex }) => (txHash === TX ? verification : { ok: false, reason: 'rpc_unavailable' }));
+      h.usedElsewhere.mockResolvedValue({ evidence: null, retry: true });
+      expect(await reconcileStoreUsdcIntent(SALT, { now: NOW, deadline: Date.now() + 25_000 })).toEqual({ ok: true, state: 'pending' });
+      return lastWritten();
+    };
+    const before = await run({ ok: false, reason: 'transfer_missing' });
+    const after = await run(ELSEWHERE);
+    expect(before).not.toHaveProperty('reconcileUsedElsewhere');
+    expect(after).toMatchObject({ reconcileUsedElsewhere: TX });
+    const { reconcileUsedElsewhere: _pending, ...rest } = after;
+    expect(rest).toEqual(before);
     expect(h.warn.mock.calls.some(([event]) => event === 'creator_store.usdc_purchase_deferred_overflow')).toBe(false);
   });
 
-  // cron (deadline 付き): 証明の時間が無いときは、証明を始めずに保留候補にする (cursor の進み方は今までと同じ)。
-  it('証明の時間予算が無ければ、証明を始めずに保留候補にする', async () => {
+  // cron (deadline 付き): 証明の時間が無いときは、証明を始めずに証明待ちとして保存する (cursor の進み方は今までと同じ)。
+  it('証明の時間予算が無ければ、証明を始めずに証明待ちとして保存する', async () => {
     let clock = NOW;
     const spy = vi.spyOn(Date, 'now').mockImplementation(() => clock);
     h.verify.mockImplementation(async () => { clock += 23_000; return ELSEWHERE; });
@@ -1207,7 +1278,8 @@ describe('Store USDC reconciler: nonce が別の用途で使い切られた購�
     try {
       expect(await reconcileStoreUsdcIntent(SALT, { now: NOW, deadline: NOW + 25_000 })).toEqual({ ok: true, state: 'pending' });
       expect(h.usedElsewhere).not.toHaveBeenCalled();
-      expect(lastWritten()).toMatchObject({ state: 'settling', reconcileDeferred: [TX] });
+      expect(lastWritten()).toMatchObject({ state: 'settling', reconcileUsedElsewhere: TX });
+      expect(lastWritten()).not.toHaveProperty('reconcileDeferred');
       expect(h.release).not.toHaveBeenCalled();
     } finally {
       spy.mockRestore();

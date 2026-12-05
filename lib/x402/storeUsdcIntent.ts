@@ -189,6 +189,12 @@ type StoreUsdcIntentBase = {
    * reconcile 専用の可変メタで binding に含めない。
    */
   reconcileTurn?: StoreUsdcReconcileTurn;
+  /**
+   * 証明待ち (1 件): 照合で「この購入の nonce の使用の log はあるが、お店への見積もりどおりの送金が無い」と分かり、まだ
+   * 「使い切られた」と証明できていない tx hash (小文字)。reconcile 専用の可変メタで binding に含めない。支払いの採用には
+   * 使わず、保留候補の列 (reconcileDeferred)・交替の印・cursor とは独立に持つ (監査 R2-H-02)。
+   */
+  reconcileUsedElsewhere?: Hex;
 };
 
 /** 予算付きで保留候補がある回の優先順: 'deferred' = 保留候補の再検証を先に / 'scan' = 走査を先に。 */
@@ -276,7 +282,7 @@ function parseReconcileDeferred(value: unknown): Hex[] | null {
 }
 
 function binding(
-  value: Omit<StoreUsdcIntentBase, 'bindingHash' | 'nextReconcileAt' | 'reconcileFromBlock' | 'reconcileDeferred' | 'reconcileTurn'>,
+  value: Omit<StoreUsdcIntentBase, 'bindingHash' | 'nextReconcileAt' | 'reconcileFromBlock' | 'reconcileDeferred' | 'reconcileTurn' | 'reconcileUsedElsewhere'>,
 ): string {
   return canonicalHash(value);
 }
@@ -365,7 +371,9 @@ function parseBase(value: Record<string, unknown>): StoreUsdcIntentBase | null {
     !HASH_RE.test(value.bindingHash) ||
     (value.nextReconcileAt !== undefined && !safeTimestamp(value.nextReconcileAt)) ||
     reconcileDeferred === null ||
-    (value.reconcileTurn !== undefined && value.reconcileTurn !== 'deferred' && value.reconcileTurn !== 'scan')
+    (value.reconcileTurn !== undefined && value.reconcileTurn !== 'deferred' && value.reconcileTurn !== 'scan') ||
+    (value.reconcileUsedElsewhere !== undefined &&
+      (typeof value.reconcileUsedElsewhere !== 'string' || !TX_RE.test(value.reconcileUsedElsewhere)))
   ) {
     return null;
   }
@@ -399,12 +407,14 @@ function parseBase(value: Record<string, unknown>): StoreUsdcIntentBase | null {
     ...(reconcileFromBlock === undefined ? {} : { reconcileFromBlock }),
     ...(reconcileDeferred === undefined ? {} : { reconcileDeferred }),
     ...(value.reconcileTurn === undefined ? {} : { reconcileTurn: value.reconcileTurn as StoreUsdcReconcileTurn }),
+    ...(value.reconcileUsedElsewhere === undefined ? {} : { reconcileUsedElsewhere: value.reconcileUsedElsewhere as Hex }),
   };
   const immutable = { ...base };
   delete immutable.nextReconcileAt;
   delete immutable.reconcileFromBlock;
   delete immutable.reconcileDeferred;
   delete immutable.reconcileTurn;
+  delete immutable.reconcileUsedElsewhere;
   const { bindingHash, ...withoutHash } = immutable;
   if (
     base.contentRef !== hostedContentKey(base.resourceId, base.contentRevision) ||
@@ -1381,6 +1391,7 @@ async function reschedule(
   fromBlock?: bigint,
   deferred?: readonly Hex[],
   turn?: StoreUsdcReconcileTurn,
+  usedElsewhere?: Hex | null,
 ): Promise<void> {
   if (
     intent.state === 'settled' ||
@@ -1405,6 +1416,9 @@ async function reschedule(
       delete next.reconcileTurn;
     }
   }
+  // 証明待ちは証明まで進んだ回だけ更新する (undefined = 今回は触らない・null = 消す)。
+  if (usedElsewhere === null) delete next.reconcileUsedElsewhere;
+  else if (usedElsewhere !== undefined) next.reconcileUsedElsewhere = usedElsewhere;
   const updated = await casIntent({ currentRaw: raw, next });
   if (updated === 'storage') {
     // 再試行時刻の保存失敗を既存の pending 応答の 503 化へ波及させない。
@@ -1454,8 +1468,9 @@ async function reconcileStoreUsdcIntentOnce(
     fromBlock?: bigint,
     deferred?: readonly Hex[],
     turn?: StoreUsdcReconcileTurn,
+    usedElsewhere?: Hex | null,
   ): Promise<ReconcileStoreUsdcResult> => {
-    await reschedule(intent, raw, now, fromBlock, deferred, turn);
+    await reschedule(intent, raw, now, fromBlock, deferred, turn, usedElsewhere);
     return { ok: true, state: 'pending' };
   };
   // deadline 付き (cron) では全 RPC の直前に残り時間を見る (第 7 回レビュー B4 follow-up 2): null = 始めずに進捗を
@@ -1563,7 +1578,8 @@ async function reconcileStoreUsdcIntentOnce(
       if (verification.reason === 'rpc_unavailable') return 'defer';
       // transfer_missing + authorizationUsed = 成功した receipt に、この購入の nonce の使用の log はあるが、お店への
       // 見積もりどおりの送金が無い (例: 購入者が同じ nonce で自分宛ての別の署名を作って自分で送った)。採れない候補なのは
-      // 今までと同じ ('skip')。nonce が使い切られたかの証明は、保留候補の再検証と走査を全部終えた後に行う (下の 4)。
+      // 今までと同じ ('skip' = 保留候補の列にも入れない)。nonce が使い切られたかの証明は、保留候補の再検証と走査を全部
+      // 終えた後に行う (下の 4)。
       if (verification.reason === 'transfer_missing' && verification.authorizationUsed === true) usedElsewhere.push(txHash);
       return 'skip';
     }
@@ -1825,11 +1841,18 @@ async function reconcileStoreUsdcIntentOnce(
   // 4) nonce が別の用途で使い切られた購入の終端 (監査 R2-H-02)。nonce は 1 回しか使えないので、「使用の log はあるが、
   //    お店への見積もりどおりの送金が無い」取引が finalized・canonical なら、この購入が支払われることは二度と無い。証明
   //    できたら終端にする (終端にしないと「確認中」のまま残り、1 日 50 件の cron の先頭を占め続ける)。
-  //    ここまで来るのは、保存済み hash・保留候補・走査のどれからも支払いを採用できなかった回だけ。証明の読み取りを最後に
-  //    置くので、支払いの採用はこの証明で遅れない。いまは証明できない候補 (finalized 前・読み取りの障害・時間予算なし) は、
-  //    保留候補の列に空きがあれば入れて次の回も確かめる (cron は通り過ぎたページへ戻らないので、入れないと二度と
-  //    見つからない)。空きが無ければ今までどおり手放す: 溢れの印 (overflowPageStart) は立てず、cursor の進み方は変えない。
-  for (const txHash of usedElsewhere) {
+  //    支払いの採用は main と同じに保つ: ここまで来るのは、保存済み hash・保留候補・走査のどれからも支払いを採用
+  //    できなかった回だけで、保留候補の列・交替の印・cursor には触らない。足すのは、この回の最後の証明の読み取りと、
+  //    証明待ちの hash 1 件 (reconcileUsedElsewhere) だけ。
+  //    いまは証明できない候補 (finalized 前・読み取りの障害・時間予算なし) は証明待ちとして保存し、次の回の最後にも
+  //    確かめる (cron は通り過ぎたページへ戻らないので、保存しないと二度と見つからない)。証拠にならないと分かった候補は
+  //    手放す。この回に見つけた候補を先に確かめ、証明待ちが複数になったら新しい方を残す (正規の使用は 1 つだけ)。
+  const proofCandidates = [...usedElsewhere];
+  if (intent.reconcileUsedElsewhere && !proofCandidates.includes(intent.reconcileUsedElsewhere)) {
+    proofCandidates.push(intent.reconcileUsedElsewhere);
+  }
+  let unproven: Hex | null = null;
+  for (const txHash of proofCandidates) {
     const proofClient = rpcClient();
     const used = proofClient === null
       ? { evidence: null, retry: true }
@@ -1840,7 +1863,7 @@ async function reconcileStoreUsdcIntentOnce(
           ...clientArg(proofClient),
         });
     if (!used.evidence) {
-      if (used.retry) defer(txHash);
+      if (used.retry) unproven ??= txHash;
       continue;
     }
     const failed = await failExpiredAuthorization(intent, raw, 'authorization_used_elsewhere', now, { dropTxHash: true });
@@ -1859,8 +1882,8 @@ async function reconcileStoreUsdcIntentOnce(
     }
     return { ok: true, state: 'failed' };
   }
-  // cursor (と保留候補・交替の印) を保存して pending を返す。溢れた回は保存の後に 1 回だけ warn を出す。
-  const rescheduled = await retry(scanned.fromBlock, deferred, nextTurn);
+  // cursor (と保留候補・交替の印・証明待ち) を保存して pending を返す。溢れた回は保存の後に 1 回だけ warn を出す。
+  const rescheduled = await retry(scanned.fromBlock, deferred, nextTurn, unproven);
   if (overflowPageStart !== undefined) {
     // 溢れは起き得ない前提の異常 (STORE_USDC_RECONCILE_MAX_DEFERRED の説明) なので人が気づけるよう記録する。
     // 監視の記録の失敗を照合の結果 (保存済みの進捗と pending 応答) や batch の後続 intent へ波及させない。

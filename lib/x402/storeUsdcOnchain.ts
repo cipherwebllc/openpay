@@ -213,15 +213,16 @@ export async function proveStoreUsdcAuthorizationUsedElsewhere(input: {
     if (typeof finalized.number !== 'bigint' || typeof finalized.hash !== 'string') return later;
     // 確定前 (finalized より後) の使用は判定しない (reorg で消えうる)。
     if (receipt.blockNumber > finalized.number) return later;
-    const canonical = await client.getBlock({ blockNumber: receipt.blockNumber });
-    if (typeof canonical.hash !== 'string') return later;
-    // 旧フォークの receipt (同じ番号の正規ブロックと hash が違う) は証拠にならない。
-    if (canonical.hash !== receipt.blockHash) return no;
     if (receipt.blockNumber === finalized.number) {
-      // 同じ高さなら、receipt のブロックは finalized のブロックそのもの。hash が違う応答の組は矛盾 (混ざった応答) なので
-      // 証拠にしない (読み直しは同じ問い合わせになるので省く)。
+      // 同じ高さなら、receipt のブロックは finalized のブロックそのもの (番号で読み直さない)。hash が違う応答の組は、
+      // 旧フォークの receipt か混ざった応答で、ここでは見分けない → 証拠にせず次の回に確かめる (次の回は finalized が
+      // 先へ進み、下の「古い高さ」の照合になる)。
       if (receipt.blockHash !== finalized.hash) return later;
     } else {
+      const canonical = await client.getBlock({ blockNumber: receipt.blockNumber });
+      if (typeof canonical.hash !== 'string') return later;
+      // 旧フォークの receipt (同じ番号の正規ブロックと hash が違う) は証拠にならない。
+      if (canonical.hash !== receipt.blockHash) return no;
       const stillFinal = await client.getBlock({ blockNumber: finalized.number });
       if (stillFinal.hash !== finalized.hash) return later;
     }

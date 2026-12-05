@@ -286,7 +286,7 @@ describe('USDC reconciliation with real Lua and receipt verification', () => {
   // 'canonical': 候補の receipt が旧フォークのブロック → 採らない (未払いを解錠しない)・terminal にもしない。
   // 'amount' は「nonce の使用の log はあるが、見積もりどおりの送金が無い」形。この fixture の receipt は tx hash を持たない
   // (= 頼んだ hash の receipt と確かめられない) ので、終端の証明 (監査 R2-H-02 の L-2) は成り立たず pending のまま
-  // (候補は保留候補として持つ)。証明が成り立つ形は、末尾の「nonce が別の用途で使い切られた購入」の describe が見る。
+  // (hash は証明待ちの欄に持つ)。証明が成り立つ形は、末尾の「nonce が別の用途で使い切られた購入」の describe が見る。
   it.each(['amount', 'nonce', 'emitter', 'finality', 'canonical', 'claimed'] as const)('does not adopt a candidate with invalid %s evidence', async (bad) => {
     const intent = await active(OLD);
     if (bad === 'claimed') h.store!.strings.set(paymentClaimKey(8453, TX), 'r:billing');
@@ -535,9 +535,10 @@ describe('USDC reconciliation with real Lua and receipt verification', () => {
     expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT, client })).toEqual({ ok: true, state: 'pending' });
     expect(await getStoreUsdcIntent(SALT)).toMatchObject({ reconcileFromBlock: '40090' });
     expect(rawIntent().txHash).toBeUndefined();
-    // 'amount' (nonce は使われたが、見積もりどおりの送金が無い) は、使い切られたかをまだ証明できない間、保留候補として
-    // 持つ (cursor は今までどおり先へ進む)。旧フォークの候補 ('canonical') は今までどおり手放す。
-    expect(rawIntent().reconcileDeferred).toEqual(bad === 'amount' ? [TX] : undefined);
+    expect(rawIntent().reconcileDeferred).toBeUndefined();
+    // 'amount' (nonce は使われたが、見積もりどおりの送金が無い) は、使い切られたかをまだ証明できない間、証明待ちの欄に
+    // 持つ (保留候補の列には入れない・cursor は今までどおり先へ進む)。旧フォークの候補 ('canonical') は持たない。
+    expect(rawIntent().reconcileUsedElsewhere).toBe(bad === 'amount' ? TX : undefined);
   });
 
   // Codex 4 回目 P2 (1) の反例: 保存済みの旧 receipt が block 101、safe=100 / latest=101 で、block 101 の正規照合だけが
@@ -1471,15 +1472,18 @@ describe('Store USDC reconciler with real Lua: nonce が別の用途で使い切
     expect(pendingHas()).toBe(false);
   });
 
-  // safe や確認数は満たしていても、finalized より後のブロックでは終端にしない (reorg で消えうる)。保留候補として持ち、
+  // safe や確認数は満たしていても、finalized より後のブロックでは終端にしない (reorg で消えうる)。証明待ちとして持ち、
   // cursor が先へ進んだ後でも、finalized になった回に終端にする。
-  it('finalized 前は終端にせず保留候補にして、finalized になった回に終端にする (cursor が通り過ぎていても)', async () => {
+  it('finalized 前は終端にせず証明待ちにして、finalized になった回に終端にする (cursor が通り過ぎていても)', async () => {
     const intent = await active();
     const { client, state } = usedChain(intent.nonce, { latest: 50_090n, usedBlock: 2_100n, finalized: 2_099n });
     expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT, client })).toEqual({ ok: true, state: 'pending' });
-    expect(rawIntent()).toMatchObject({ state: 'indeterminate', reconcileDeferred: [TX], reconcileFromBlock: '40090' });
+    expect(rawIntent()).toMatchObject({ state: 'indeterminate', reconcileUsedElsewhere: TX, reconcileFromBlock: '40090' });
+    expect(rawIntent().reconcileDeferred).toBeUndefined();
+    expect(await getStoreUsdcIntent(SALT)).toMatchObject({ state: 'indeterminate', reconcileUsedElsewhere: TX });
     expect(pendingHas()).toBe(true);
     expect(releaseActiveStoreRail).not.toHaveBeenCalled();
+    // 次の回は、候補のページ (2,100) を走査しない (cursor は 40,090)。証明待ちの hash から確かめる。
     state.finalized = 2_100n;
     expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT + 60_000, client })).toEqual({ ok: true, state: 'failed' });
     expect(await getStoreUsdcIntent(SALT)).toMatchObject({ state: 'failed_prebroadcast', failureReason: 'authorization_used_elsewhere' });
@@ -1499,11 +1503,12 @@ describe('Store USDC reconciler with real Lua: nonce が別の用途で使い切
     expect(pendingHas()).toBe(false);
   });
 
-  it('保存済みの支払い tx を読めない間は終端にせず、保存済みの hash を保ったまま保留候補にする', async () => {
+  it('保存済みの支払い tx を読めない間は終端にせず、保存済みの hash を保ったまま証明待ちにする', async () => {
     const intent = await active(OLD);
     const { client } = usedChain(intent.nonce);
     expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT, client })).toEqual({ ok: true, state: 'pending' });
-    expect(rawIntent()).toMatchObject({ state: 'indeterminate', txHash: OLD, reconcileDeferred: [TX] });
+    expect(rawIntent()).toMatchObject({ state: 'indeterminate', txHash: OLD, reconcileUsedElsewhere: TX });
+    expect(rawIntent().reconcileDeferred).toBeUndefined();
     expect(pendingHas()).toBe(true);
     expect(releaseActiveStoreRail).not.toHaveBeenCalled();
     expect(vi.mocked(logger.warn).mock.calls.some(([event]) => event === USED_WARN)).toBe(false);
