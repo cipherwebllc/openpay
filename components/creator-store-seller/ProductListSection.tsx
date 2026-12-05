@@ -8,6 +8,7 @@ import Link from 'next/link';
 import { ExternalLink, PackageOpen, Pencil } from 'lucide-react';
 import { env } from '@/lib/env';
 import { storeProductPath } from '@/lib/storeProductLink';
+import { ProductEmbedCard } from './ProductEmbedCard';
 import { ProductShareButton } from './ProductShareButton';
 import { errorCode, errorMessageKey } from './request';
 import type { MutationView, ProductSummary } from './shared';
@@ -81,7 +82,7 @@ export function ProductListSection({
           </p>
         </div>
       ) : (
-        <ul className="mt-4 grid gap-3 md:grid-cols-2">
+        <ul className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
           {products.map((product) => {
             const cannotStart =
               !product.saleActive &&
@@ -89,6 +90,17 @@ export function ProductListSection({
             const toggling =
               toggleSale.isPending &&
               toggleSale.variables?.id === product.id;
+            // 販売中・提供中・公開 handle ありの商品だけの公開ページ URL。共有ボタンとサイトに貼るカードが同じ値を使う。
+            // 掲載先 handle が別の商品は、今の handle のプロフには出ない (app/[locale]/[handle]/page.tsx の scopedHosted)
+            // ので、その商品が開かないリンクを外のサイトへ出さないよう導線を出さない (掲載先の handle の編集中に出る)。
+            const shareUrl =
+              product.saleActive &&
+              product.contentAvailable &&
+              handle &&
+              origin &&
+              (!product.handle || product.handle === handle)
+                ? `${origin}${storeProductPath(handle, product.id, locale)}`
+                : null;
             return (
               <li
                 key={product.id}
@@ -185,12 +197,10 @@ export function ProductListSection({
                       <ExternalLink className="h-3.5 w-3.5" aria-hidden />
                     </a>
                   ) : null}
-                  {product.saleActive &&
-                  product.contentAvailable &&
-                  handle && origin ? (
+                  {shareUrl ? (
                     <ProductShareButton
                       license={env.enableLicenseNftUi && product.productKind === 'license'}
-                      url={`${origin}${storeProductPath(handle, product.id, locale)}`}
+                      url={shareUrl}
                       copyLabel={t('copyShareLink')}
                       copiedLabel={t('shareLinkCopied')}
                     />
@@ -210,6 +220,16 @@ export function ProductListSection({
                   <p className="mt-2 text-xs leading-relaxed text-red-700">
                     {t('contentUnavailableHint')}
                   </p>
+                ) : null}
+                {shareUrl ? (
+                  <ProductEmbedCard
+                    url={shareUrl}
+                    title={product.title}
+                    imageUrl={product.imageUrl}
+                    emoji={product.emoji}
+                    priceJpyc={product.priceJpyc}
+                    usdcEnabled={product.usdcEnabled === true}
+                  />
                 ) : null}
               </li>
             );

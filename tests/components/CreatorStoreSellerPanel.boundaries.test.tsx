@@ -266,17 +266,20 @@ describe('seller extraction DOM and request pins', () => {
   // 採り直した (その選択の要素を除き、英語の氏名の欄の見出しを旧文言に戻すと旧値と一致することを確かめてから)。
   // 2026-12-06 「実際に試せる URL」の説明に「無料サンプルや体験版のリンクにも使えます」の 1 文を足して採り直した
   // (変えたのは messages の demoUrlHint だけ・main の文言では旧値で通る)。
+  // 2026-12-06 販売中の商品に「サイトに貼るカード」の折りたたみを足し、商品一覧の grid の base に grid-cols-1 を足して
+  // empty 以外を採り直した (その折りたたみの <details> を除き、ul の class を旧 class に戻すと 10 個とも旧値と一致することを
+  // 確かめてから)。
   const domHashes: Record<string, string> = {
     'ja/empty': '4d793b6f39ab6c97eca396ef97388b9e2c144ceded5ef9a3098dc4b34000ede3',
-    'ja/list': '4c182a4a0aea583d0edc2969fdab736816838cacfe45508bc238eb3df6579366',
-    'ja/digital-edit': 'b2b0eadce9141fe7fb06e1031208de7e04abaccfcf5584e6023ea4a129803fad',
-    'ja/license-new': '961d11d80c3a3ac3e2ed1c494d7d1631dd1185983022aa8a3805002eb7341917',
-    'ja/license-edit': '4daa5bbe164d66c21c2e9d1a767937da3197732b13cf92a5bd25f2f6c72bf824',
+    'ja/list': 'a7dbe06f4d6bc7ec277704836fab2070531c107b8fb56240067d21312839ec55',
+    'ja/digital-edit': '5a616adf68623142d1fc95fc2dae6eb6bc000a3594bb5802ffcca235a71727b6',
+    'ja/license-new': 'a022c6bcf46e3714a11f413f0d34301caf4621130464e3fd60b0329c5fe5e2ea',
+    'ja/license-edit': '83ffd399218856fd6f2be8e6dcbe6dd6e267566df4a0063e3896f5ed9b08471d',
     'en/empty': 'a1ec978fdff8a0f06f876215be8d282d034a9295b4ebe6a810928565bee3feb0',
-    'en/list': 'd59328dddc57cd2af472ba63763a4e2be25727f6221911adc97f9e9b6e94f968',
-    'en/digital-edit': '4042781d6aaf20175a24190d88da66909dced215545a50d7c44225dbda61f92a',
-    'en/license-new': 'c55ad22fe3715bc90f29ebf31c3e6053ba9111695b0dad8efab8c8aaea0d8f1f',
-    'en/license-edit': '6942da42d537c02d59c876e2cd9d7a28c7a2aebc67e8fd93125d41635b22d543',
+    'en/list': 'ecfd5e949d2bb3a29fa957baee99e8e08fa863896ff6e37f46e7342ceb6c71e5',
+    'en/digital-edit': '3b36a23bf731f408f63d47d5e3bb7d141e4a99e61e50432960eccbf0af3d3c36',
+    'en/license-new': '9bfec950bf07988aa0909f1dc905cc9294f7428c258262d094d8243bd63f278c',
+    'en/license-edit': '33e1c08ed1eee189142899bde1cdfe6f77127aeb2d903a2f5a470193331d5a76',
   };
   it.each((['ja', 'en'] as const).flatMap((locale) => ['empty', 'list', 'digital-edit', 'license-new', 'license-edit'].map((mode) => ({ locale, mode }))))('$locale $mode DOM bytes', async ({ locale, mode }) => {
     state.license = mode !== 'empty';
@@ -503,11 +506,13 @@ describe('seller extraction DOM pins for error states', () => {
   // 2026-12-04 販売者情報の「請求があれば開示する」の選択を足して 4 つとも採り直し (その要素を除き、英語の氏名の欄の見出しを
   // 旧文言に戻すと旧値と一致を確認済み)。
   // 2026-12-06 「実際に試せる URL」の説明の 1 文 (demoUrlHint) で 4 つとも採り直し (main の文言では旧値で通る)。
+  // 2026-12-06 「サイトに貼るカード」の折りたたみと商品一覧の grid-cols-1 で 4 つとも採り直し (その <details> を除き、ul の
+  // class を旧 class に戻すと旧値と一致を確認済み)。
   const domHashes: Record<string, string> = {
-    'ja/errors': 'cd2bb74509dba06d381eac53f213f8c85dead1a2406a4043166133689cb2d54c',
-    'ja/license-invalid': '70de07b6e4893b41ab2ba34640db65c43415bc0f4337b8bf423f7d8a3ead157e',
-    'en/errors': 'a76f92590a4f3baee4fb63ff85980cc4f3cb641faee93e3c69a517a143e6a291',
-    'en/license-invalid': 'a7d12b74e53ad2c969218ebe442d1772a0ec1a1eecc1ed8fae84ff2ad2782e6e',
+    'ja/errors': '655f8fa2522603027f4bd09775bb3dec6866e44d365b568b32790220dfa67117',
+    'ja/license-invalid': 'b5c742455e6e8c359415e76b55862d57071df12210fe4345ff9e151330c3608d',
+    'en/errors': 'cff8470dbc6844060b0e29b255c36d854c347961028cbfc0cdad041763404855',
+    'en/license-invalid': '2508ca1a80de89c19f450fd0c319260c2172d6726c40d00b5f10de1fe1eaf123',
   };
   it.each((['ja', 'en'] as const).flatMap((locale) => ['errors', 'license-invalid'].map((mode) => ({ locale, mode }))))('$locale $mode DOM bytes', async ({ locale, mode }) => {
     state.license = true;
