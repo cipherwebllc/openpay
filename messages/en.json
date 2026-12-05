@@ -1621,7 +1621,7 @@
     "provisioningTitle": "Confirming product delivery",
     "provisioningBody": "Payment is confirmed. We are checking delivery of your product automatically.",
     "notExecutedTitle": "Payment was not executed",
-    "notExecutedBody": "The signed authorization was not submitted on-chain. Review the details and try again only if needed.",
+    "notExecutedBody": "No transfer was completed with the signed authorization for this purchase. Review the details and try again only if needed.",
     "pendingTitle": "Checking payment automatically",
     "pendingBody": "Confirmation is taking longer than expected. Do not pay twice. We are continuing to check automatically.",
     "needsSupportTitle": "Confirmation is taking longer than expected",
