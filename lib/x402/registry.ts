@@ -137,17 +137,17 @@ export type X402Settlement = {
 };
 
 const MAX_URL = RESOURCE_URL_MAX_LENGTH;
-const MAX_DESC = 280;
-const MAX_CATEGORY = 40;
+export const MAX_DESC = 280;
+export const MAX_CATEGORY = 40;
 export const MAX_RESOURCE_TITLE = 60;
 export const MAX_RESOURCE_TRIGGER = 200;
 export const MAX_RESOURCE_DOCS_URL = 512;
 export const MAX_RESOURCE_LICENSE = 60;
 export const MAX_USDC_SERVICE_NAME = 60;
-const MAX_PRICE_DIGITS = 9; // ≤ 999,999,999 JPYC (fat-finger 上限)
+export const MAX_PRICE_DIGITS = 9; // ≤ 999,999,999 JPYC (fat-finger 上限)
 // USD 価格 ("0.005" 形式・$ なし)。整数部 ≤6 桁 (≤ $999,999)・小数 ≤6 桁 (USDC decimals)。
 // vanillaGate.usdPriceToAtomic が受理する形の部分集合 (先頭 $ を許さない = 保存形を一意に)。
-const USDC_PRICE_RE = /^(?:0|[1-9][0-9]{0,5})(?:\.[0-9]{1,6})?$/;
+export const USDC_PRICE_RE = /^(?:0|[1-9][0-9]{0,5})(?:\.[0-9]{1,6})?$/;
 
 export type ParseResourceResult =
   | { ok: true; input: X402ResourceInput }

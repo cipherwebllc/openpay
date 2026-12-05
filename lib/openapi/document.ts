@@ -22,6 +22,11 @@ import { DIRECTORY_OPENAPI_PATHS } from '@/lib/openapi/directory';
 import { DISCOVERY_OPENAPI_PATHS, DISCOVERY_OPENAPI_SCHEMAS } from '@/lib/openapi/discovery';
 import { LICENSE_OPENAPI_PATHS } from '@/lib/openapi/license';
 import {
+  LISTING_OPENAPI_PATHS,
+  LISTING_OPENAPI_SCHEMAS,
+  LISTING_OPENAPI_SECURITY_SCHEMES,
+} from '@/lib/openapi/listing';
+import {
   JPYC_DIRECTORY_MONITOR_OPENAPI_PATHS,
   VANILLA_DIRECTORY_OPENAPI_PATHS,
 } from '@/lib/openapi/monitor';
@@ -73,7 +78,7 @@ export function buildOpenApiDocument(): Record<string, unknown> | null {
       ...(shopsEnabled
         ? [{ name: 'Shops Free' }, { name: 'Shops Paid' }]
         : []),
-      ...(facilitatorEnabled ? [{ name: 'x402 Catalog' }] : []),
+      ...(facilitatorEnabled ? [{ name: 'x402 Catalog' }, { name: 'Seller Listings' }] : []),
       ...(licensesEnabled ? [{ name: 'Licenses' }] : []),
       { name: 'x402 Vanilla (USDC)' },
     ],
@@ -81,6 +86,8 @@ export function buildOpenApiDocument(): Record<string, unknown> | null {
       ...(env.enableWeb3Directory ? OPENAPI_DOCUMENT.paths : {}),
       ...(shopsEnabled ? SHOPS_OPENAPI_PATHS : {}),
       ...(facilitatorEnabled ? DISCOVERY_OPENAPI_PATHS : {}),
+      // 出品者がコードで出品する面 (SIWE → 登録)。route は facilitator の flag で 404 になるので同じ条件で載せる。
+      ...(facilitatorEnabled ? LISTING_OPENAPI_PATHS : {}),
       ...(licensesEnabled ? LICENSE_OPENAPI_PATHS : {}),
       ...VANILLA_OPENAPI_PATHS,
       ...ACTIVITY_OPENAPI_PATHS,
@@ -98,6 +105,7 @@ export function buildOpenApiDocument(): Record<string, unknown> | null {
         ...OPENAPI_DOCUMENT.components.schemas,
         ...SHOPS_OPENAPI_SCHEMAS,
         ...(facilitatorEnabled ? DISCOVERY_OPENAPI_SCHEMAS : {}),
+        ...(facilitatorEnabled ? LISTING_OPENAPI_SCHEMAS : {}),
         ...(licensesEnabled ? { LicenseDescriptor: LICENSE_DESCRIPTOR_SCHEMA, LicenseVerification: LICENSE_VERIFY_SCHEMA } : {}),
       },
       responses: {
@@ -113,6 +121,7 @@ export function buildOpenApiDocument(): Record<string, unknown> | null {
           },
         },
       },
+      ...(facilitatorEnabled ? { securitySchemes: LISTING_OPENAPI_SECURITY_SCHEMES } : {}),
     },
   } as const;
   return document;

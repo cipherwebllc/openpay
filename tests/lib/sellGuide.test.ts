@@ -100,8 +100,8 @@ describe('SELL_GUIDE: ja/en 構造 parity と非空', () => {
     assertLeavesValid(SELL_GUIDE[loc], loc);
   });
 
-  it.each(LOCALES)('%s: 掲載手順は 1 起点の 4 ステップ', (loc) => {
-    expect(SELL_GUIDE[loc].listingSteps).toHaveLength(4);
+  it.each(LOCALES)('%s: 掲載手順は 1 起点の 5 ステップ (登録の後に ID と受取先をゲートに設定する段がある)', (loc) => {
+    expect(SELL_GUIDE[loc].listingSteps).toHaveLength(5);
     SELL_GUIDE[loc].listingSteps.forEach((step, index) => {
       expect(step.n).toBe(index + 1);
     });
@@ -147,6 +147,13 @@ describe('SELL_GUIDE: 主要リンク', () => {
 });
 
 describe('SELL_GUIDE: SDK コードと x402 開示', () => {
+  // ゲートウェイ (x402-jpyc-gateway) は 3 つの設定が欠けると起動で設定エラーになる。以前の表は MY_RESOURCE_URL しか
+  // 載せておらず、表のとおりに設定すると動かなかった (2026-12-06 の英語の入口の確認で発見)。
+  it('ゲートウェイの env の表に、起動に必須の 3 つ (URL・出品 ID・受取先) と http の 2 つがそろっている', () => {
+    const names = SELL_GUIDE.ja.noCodeEnv.split('\n').map((line) => line.split('=')[0]);
+    expect(names).toEqual(['ADAPTER', 'UPSTREAM_URL', 'MY_RESOURCE_URL', 'MY_RESOURCE_ID', 'EXPECTED_RECIPIENT']);
+  });
+
   it('ja/en の env・install・SDK コードは同一', () => {
     expect(SELL_GUIDE.en.noCodeEnv).toBe(SELL_GUIDE.ja.noCodeEnv);
     expect(SELL_GUIDE.en.sdkInstall).toBe(SELL_GUIDE.ja.sdkInstall);

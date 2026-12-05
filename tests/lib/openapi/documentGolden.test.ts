@@ -102,35 +102,38 @@ const PROFILES: Profile[] = [
 // 足したので、facilitator を含む構成 (late-mutation を含む 11 個) を再採取 (差分はその 1 文だけ)。
 // 2026-11-29: JPYC Payment Attestation の 404 の説明に「組み替えで正規のチェーンから外れたと確認できたブロック」を
 // 足したので、attest を含む構成を再採取 (差分はその 1 文だけ)。
+// 2026-12-06: 出品者がコードで出品する面 (SIWE の nonce / verify と POST・GET /api/facilitator/resources)・
+// その schema 3 つ・cookie の securitySchemes・tag「Seller Listings」を facilitator の flag の下に足したので、
+// facilitator を含む構成 (late-mutation を含む 11 個) を再採取。facilitator を含まない構成の hash は変わらないことを確かめた。
 const EXPECTED_SHA256: Record<string, string> = {
   'all-on':
-    'c99127625bd78a9386d284405b1436217a5395978091d6583270368151e18f42',
+    '9dc8151aa7555e39df5d8de7d452ff3a21e6390998282982f21cf8c73d5b11de',
   'all-on+arc':
-    'd038fcd59d7ff681faa1f322e79c5efa525ffe53343ed572789722d7ccfa9e9b',
+    '7279ea70f37d0591c28567fa38366a5c7f6dd74758d1b6b7f879af5283a007a0',
   'all-on+mainnet':
-    '56a336feca210dd82bd347e34cf1d74a24d947e527790bcce0ecfcff759f741e',
+    'cc37fdaad5db1587edeb9f12715df955eeab9d6465cf380e41b03d693265da4d',
   'all-on+mainnet+avalanche+ethereum':
-    '27cef36113d033307e0323e31fcf899305d9ebe440cbe626453353db253eba82',
+    '4a4811ad5f0551aa155bfe533ab809197f48dc558c7e4b9d9a4d4d548ffde18c',
   'all-on+fee':
-    'a9382dbadd925692c7066a3fc8956c738fc01ed13d638b2fcaa8669a148d40f0',
+    '52783083dde72b644aa8949cfd8139f9abd6f56c6739cab2eb3ef54857ea27c3',
   'all-on+default-hello-price':
-    '24c69298c968d9c3195bf9545b11d7f6a823a7d2d6b3e50f62593bdbc0f5492b',
+    'dee34f5a8e6f53abb258a18b62954f4dc7b211541b6e10a67e49586cc10594be',
   'all-on+invalid-hello-price-unlisted':
-    '60ee7c6ecc391cab378172a787a9f6736041dff7b929aefb7d71ab2c3f28ebcd',
+    '68cd3255b71715f0559e382e2243d7dd35f07a6014f5fce0046f693b2f305568',
   'directory-only':
     '260370e3b9694d51ec16e4325c85ab1b7ab04f415ed9513f54d94f57de0f9c3d',
   'facilitator-only':
-    '949d8a0059771e3b6de9af8d3998bce3036d9a891c8f148949d1dec03f0d52dc',
+    'edf17ee75005e9028be4dc1d6d15c4260267b1373154ac2672524576f4890e60',
   'facilitator+shops':
-    'fe85ad59b30648b61b1d42ffb0d5d51d8788df8a607dcfa6d13cd2ef3fb16465',
+    '33c21d5b3897bc9edaffdd540c9f098b07970bae2a9ed3d4f85ab0056dde15af',
   'directory+facilitator':
-    '1a92dc188f2cc8033fb176f0c46b811fd74b6c6846936de7f99ace8861843cb4',
+    'ed26e4042cee16de58a63f113fea5dad2d9c9fdd7de83560f566341af90a081e',
   'license-only':
     '5a23d16b0bd22157c5108164f8dbd18c78e40433a656c804bcb083c13113c5e8',
   'directory+license-child-only':
     '260370e3b9694d51ec16e4325c85ab1b7ab04f415ed9513f54d94f57de0f9c3d',
   'late-mutation':
-    '4eb40801617c32ff4f54fd96283393a9ef21e61fc86ff619346deb497d6ae596',
+    '3de14c7ebbb71303351b564907bee2202b88bb3916f2e302158bb67cc1a4668f',
   'late-facilitator':
     '4fc1bb2defe72596c1c35091fe6d3195b32885e1082ad7b8cc7c8ddfadf0e099',
 };
@@ -154,6 +157,9 @@ const EXPECTED_ALL_ON_PATHS: string[] = [
   '/api/discovery',
   '/api/paid/demo',
   '/api/paid/stores',
+  '/api/auth/siwe/nonce',
+  '/api/auth/siwe/verify',
+  '/api/facilitator/resources',
   '/api/license/metadata/{id}',
   '/api/license/products/{id}',
   '/api/license/verify',
@@ -187,6 +193,9 @@ const EXPECTED_ALL_ON_SCHEMAS: string[] = [
   'ShopsEnvelopeBase',
   'DiscoveryItem',
   'DiscoveryEnvelope',
+  'SellerListingInput',
+  'SellerListing',
+  'SellerListingError',
   'LicenseDescriptor',
   'LicenseVerification',
 ];

@@ -49,6 +49,8 @@ const MAX_SIWE_VALIDITY_MS = 15 * 60 * 1000;
 export const SESSION_TTL_SEC = 60 * 60 * 24 * 7; // 7 日
 /** nonce 有効期間 (署名までの猶予)。 */
 export const NONCE_TTL_SEC = 600; // 10 分
+/** POST /api/auth/siwe/verify の本文の上限。route と /openapi.json の記述 (lib/openapi/listing.ts) が同じ値を使う。 */
+export const SIWE_VERIFY_BODY_MAX_BYTES = 8 * 1024;
 
 export function sessionKey(token: string): string {
   return `siwe:sess:${token}`;
