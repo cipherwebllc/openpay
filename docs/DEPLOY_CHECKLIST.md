@@ -3072,6 +3072,16 @@ PR A/B/C/D の採用、公開文言と第13条の施行日、Amoy E2E、以下�
    時間予算が足りない・取り消しの log がまだ finalized でないときは cursor を留めて次の回に探す。時刻が validBefore より前・
    時刻を読めない・時刻を読む時間予算が無いページと、読み取りの障害は探さずに進む (それまでは今までどおり「確認中」)。最後のブロックの時刻が validBefore より前の
    ページの中で取り消された購入 (見積もりのノードが数分遅れていたときだけ) は、同じページを読み直しても探さないので回収できない。
+   同じ nonce が、お店への見積もりどおりの送金でない取引で使い切られた購入 (例: 購入者が同じ nonce で別の署名を作って自分で送った) も
+   終端 (`failed_prebroadcast` / `authorization_used_elsewhere`) にし、`creator_store.usdc_purchase_authorization_used_elsewhere` を
+   warn する (2026-12-05・監査 R2-H-02・通知 rule なし・記録用)。証拠は、頼んだ hash の成功した receipt に USDC の
+   AuthorizationUsed(payer, nonce) と payer からの Transfer があり Transfer(payer → お店, 見積もりの額) が無い・finalized 以下・
+   正規のブロックと hash が一致・保存済みの支払い tx が成功していない、の全部。証明は、その回に支払いを採用できなかったときだけ、
+   今までどおりの進捗 (cursor・保留候補) を保存した後に行う。finalized 前・
+   読み取りの障害の間は、その hash を証明待ち (`reconcileUsedElsewhere`・1 件) として持ち、次回以降に確かめ直す (支払いの保留候補の列・cursor は変えない)。
+   「この購入の支払い」は、nonce の使用と同じ tx にある、お店への見積もりどおりの送金だけ。お店宛てでも額の違う送金・別の tx での
+   送金は支払いではないので、同じく終端になる (お店に届いた USDC は OpenPay の記録に載らない)。残る形: ほかの購入が採用済みの tx
+   (見積もりどおりの送金がある tx) の中で nonce を使い切った購入は `transaction_consumed` で飛ばすだけで、終端にしない。
    hosted の settle は印付きで呼び、買い手の IP の `relay-admission` の枠ではなく `hosted-settle` の枠で数える
    (`lib/x402/hostedSettleRequest.ts`・外から `/api/facilitator/settle` を叩く経路は従来どおり)。
 6. **残余リスク**: hot minter が侵害されると、各定義の cap 内で偽の登録・mint が可能。

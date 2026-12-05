@@ -284,6 +284,9 @@ describe('USDC reconciliation with real Lua and receipt verification', () => {
   });
 
   // 'canonical': 候補の receipt が旧フォークのブロック → 採らない (未払いを解錠しない)・terminal にもしない。
+  // 'amount' は「nonce の使用の log はあるが、見積もりどおりの送金が無い」形。この fixture の receipt は tx hash を持たない
+  // (= 頼んだ hash の receipt と確かめられない) ので、終端の証明 (監査 R2-H-02 の L-2) は成り立たず pending のまま
+  // (hash は証明待ちの欄に持つ)。証明が成り立つ形は、末尾の「nonce が別の用途で使い切られた購入」の describe が見る。
   it.each(['amount', 'nonce', 'emitter', 'finality', 'canonical', 'claimed'] as const)('does not adopt a candidate with invalid %s evidence', async (bad) => {
     const intent = await active(OLD);
     if (bad === 'claimed') h.store!.strings.set(paymentClaimKey(8453, TX), 'r:billing');
@@ -533,6 +536,9 @@ describe('USDC reconciliation with real Lua and receipt verification', () => {
     expect(await getStoreUsdcIntent(SALT)).toMatchObject({ reconcileFromBlock: '40090' });
     expect(rawIntent().txHash).toBeUndefined();
     expect(rawIntent().reconcileDeferred).toBeUndefined();
+    // 'amount' (nonce は使われたが、見積もりどおりの送金が無い) は、使い切られたかをまだ証明できない間、証明待ちの欄に
+    // 持つ (保留候補の列には入れない・cursor は今までどおり先へ進む)。旧フォークの候補 ('canonical') は持たない。
+    expect(rawIntent().reconcileUsedElsewhere).toBe(bad === 'amount' ? TX : undefined);
   });
 
   // Codex 4 回目 P2 (1) の反例: 保存済みの旧 receipt が block 101、safe=100 / latest=101 で、block 101 の正規照合だけが
@@ -1398,6 +1404,130 @@ describe('USDC reconciliation: 取り消し (cancelAuthorization) の終端 (rea
     expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT, client })).toEqual({ ok: true, state: 'settled' });
     await expectSettled();
     expect(cancelLogCalls(getLogs)).toEqual([[90n, 2_089n]]);
+  });
+});
+
+// 監査 R2-H-02 (L-2): 同じ nonce が、お店への見積もりどおりの送金でない取引で使い切られた購入 (例: 購入者が同じ nonce で
+// 別の署名を作って自分で送った)。nonce は 1 回しか使えないので、その取引が finalized・canonical なら終端にする。
+// verify も証明も実物を通し、CAS・pending の ZSET は本物の Lua で動かす。
+describe('Store USDC reconciler with real Lua: nonce が別の用途で使い切られた購入の終端', () => {
+  type UsedChain = {
+    latest?: bigint;
+    usedBlock?: bigint;
+    /** finalized タグの番号 (省略 = latest)。 */
+    finalized?: bigint;
+    /** 保存済み OLD の receipt: 'missing' = 確かに無い / 'reverted' / 省略 = 読めない (一時障害)。 */
+    old?: 'missing' | 'reverted';
+    /** 候補の receipt を、お店への見積もりどおりの送金がある形 (= 支払い) にする。 */
+    paid?: boolean;
+  };
+  function usedChain(nonce: Hex, input: UsedChain = {}) {
+    const latest = input.latest ?? 114n;
+    // bad: 'amount' = AuthorizationUsed(payer, nonce) はあるが、お店への送金は額が違う (1)。
+    const base = chain(nonce, { latest, eventBlock: input.usedBlock ?? 100n, ...(input.paid ? {} : { bad: 'amount' as const }) });
+    const state = { finalized: input.finalized ?? latest };
+    const client = {
+      ...base,
+      getBlock: vi.fn(async (args: { blockTag: 'safe' | 'finalized' } | { blockNumber: bigint }) =>
+        'blockNumber' in args
+          ? { number: args.blockNumber, hash: BLOCK_HASH }
+          : args.blockTag === 'finalized' ? { number: state.finalized, hash: BLOCK_HASH } : { number: latest }),
+      getTransactionReceipt: vi.fn(async ({ hash }: { hash: Hex }) => {
+        if (hash === OLD && input.old === 'missing') throw new TransactionReceiptNotFoundError({ hash });
+        if (hash === OLD && input.old === 'reverted') {
+          return { status: 'reverted' as const, blockNumber: 95n, blockHash: BLOCK_HASH, transactionHash: OLD, logs: [] };
+        }
+        return { ...(await base.getTransactionReceipt({ hash })), transactionHash: hash };
+      }),
+    };
+    return { client: client as unknown as StoreUsdcPublicClient, receipts: client.getTransactionReceipt, state };
+  }
+  const pendingHas = () => h.store!.zsets.get(storeUsdcPendingKey())?.has(SALT) ?? false;
+  const USED_WARN = 'creator_store.usdc_purchase_authorization_used_elsewhere';
+
+  it('finalized の取引で使い切られていれば終端になり、cron の列から外れ、rail を 1 回解く。以後の照会は RPC なしで failed', async () => {
+    const intent = await active();
+    const { client, receipts } = usedChain(intent.nonce);
+    expect(pendingHas()).toBe(true);
+    expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT, client })).toEqual({ ok: true, state: 'failed' });
+    expect(await getStoreUsdcIntent(SALT)).toMatchObject({
+      state: 'failed_prebroadcast', failureReason: 'authorization_used_elsewhere', failedAt: CHECKED_AT,
+    });
+    expect(pendingHas()).toBe(false);
+    expect(releaseActiveStoreRail).toHaveBeenCalledTimes(1);
+    expect(releaseActiveStoreRail).toHaveBeenCalledWith(expect.objectContaining({ rail: 'usdc', intentSalt: SALT, payer: PAYER }));
+    expect(logger.warn).toHaveBeenCalledWith(USED_WARN, { intentSalt: SALT, usedTransaction: TX, usedBlock: '100' });
+    expect(h.store!.strings.has(`store:own:${PAYER.toLowerCase()}:${ID}`)).toBe(false);
+    receipts.mockClear();
+    expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT + 60_000, client })).toEqual({ ok: true, state: 'failed' });
+    expect(receipts).not.toHaveBeenCalled();
+    expect(releaseActiveStoreRail).toHaveBeenCalledTimes(1);
+  });
+
+  it('署名だけの購入 (signed) も同じ道で終端になる', async () => {
+    const intent = await active(undefined, true);
+    const { client } = usedChain(intent.nonce);
+    expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT, client })).toEqual({ ok: true, state: 'failed' });
+    expect(await getStoreUsdcIntent(SALT)).toMatchObject({ state: 'failed_prebroadcast', failureReason: 'authorization_used_elsewhere' });
+    expect(pendingHas()).toBe(false);
+  });
+
+  // safe や確認数は満たしていても、finalized より後のブロックでは終端にしない (reorg で消えうる)。証明待ちとして持ち、
+  // cursor が先へ進んだ後でも、finalized になった回に終端にする。
+  it('finalized 前は終端にせず証明待ちにして、finalized になった回に終端にする (cursor が通り過ぎていても)', async () => {
+    const intent = await active();
+    const { client, state } = usedChain(intent.nonce, { latest: 50_090n, usedBlock: 2_100n, finalized: 2_099n });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT, client })).toEqual({ ok: true, state: 'pending' });
+    expect(rawIntent()).toMatchObject({ state: 'indeterminate', reconcileUsedElsewhere: TX, reconcileFromBlock: '40090' });
+    expect(rawIntent().reconcileDeferred).toBeUndefined();
+    expect(await getStoreUsdcIntent(SALT)).toMatchObject({ state: 'indeterminate', reconcileUsedElsewhere: TX });
+    expect(pendingHas()).toBe(true);
+    expect(releaseActiveStoreRail).not.toHaveBeenCalled();
+    // 次の回は、候補のページ (2,100) を走査しない (cursor は 40,090)。証明待ちの hash から確かめる。
+    state.finalized = 2_100n;
+    expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT + 60_000, client })).toEqual({ ok: true, state: 'failed' });
+    expect(await getStoreUsdcIntent(SALT)).toMatchObject({ state: 'failed_prebroadcast', failureReason: 'authorization_used_elsewhere' });
+    expect(pendingHas()).toBe(false);
+    expect(releaseActiveStoreRail).toHaveBeenCalledTimes(1);
+  });
+
+  // settle の tx (保存済み OLD) が、先に載った別の用途の使用に負けた場合。revert・確かに無い receipt なら終端にし、
+  // 終端の record からは hash を外す (残すと record が読めなくなる)。
+  it.each(['reverted', 'missing'] as const)('保存済みの支払い tx が %s なら終端にし、record から hash を外す', async (old) => {
+    const intent = await active(OLD);
+    const { client } = usedChain(intent.nonce, { old });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT, client })).toEqual({ ok: true, state: 'failed' });
+    const stored = await getStoreUsdcIntent(SALT);
+    expect(stored).toMatchObject({ state: 'failed_prebroadcast', failureReason: 'authorization_used_elsewhere' });
+    expect(rawIntent().txHash).toBeUndefined();
+    expect(pendingHas()).toBe(false);
+  });
+
+  it('保存済みの支払い tx を読めない間は終端にせず、保存済みの hash を保ったまま証明待ちにする', async () => {
+    const intent = await active(OLD);
+    const { client } = usedChain(intent.nonce);
+    expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT, client })).toEqual({ ok: true, state: 'pending' });
+    expect(rawIntent()).toMatchObject({ state: 'indeterminate', txHash: OLD, reconcileUsedElsewhere: TX });
+    expect(rawIntent().reconcileDeferred).toBeUndefined();
+    expect(pendingHas()).toBe(true);
+    expect(releaseActiveStoreRail).not.toHaveBeenCalled();
+    expect(vi.mocked(logger.warn).mock.calls.some(([event]) => event === USED_WARN)).toBe(false);
+  });
+
+  // お店への見積もりどおりの送金がある取引は支払い。終端の証明へ進まず、今までどおり確定する。
+  it('支払い済みの購入は settled のまま (証明の道を通らない)', async () => {
+    const intent = await active();
+    const { client } = usedChain(intent.nonce, { paid: true });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: CHECKED_AT, client })).toEqual({ ok: true, state: 'settled' });
+    await expectSettled();
+    expect(vi.mocked(logger.warn).mock.calls.some(([event]) => event === USED_WARN)).toBe(false);
+  });
+
+  it('毎日の照合 (batch) は、終端にした購入を failed に数え、次の回は列に無い', async () => {
+    const intent = await active();
+    const { client } = usedChain(intent.nonce);
+    expect(await reconcilePendingStoreUsdcPurchases({ now: CHECKED_AT, client })).toMatchObject({ checked: 1, failed: 1, pending: 0, storageErrors: 0 });
+    expect(await reconcilePendingStoreUsdcPurchases({ now: CHECKED_AT + 60_000, client })).toMatchObject({ checked: 0, failed: 0 });
   });
 });
 

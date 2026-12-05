@@ -6,6 +6,7 @@ import {
   isAddressEqual,
   parseAbi,
   parseEventLogs,
+  TransactionReceiptNotFoundError,
   type Address,
   type Hex,
 } from 'viem';
@@ -53,6 +54,8 @@ export type StoreUsdcPublicClient = {
     blockNumber: bigint;
     /** receipt が属するブロックの hash。confirmed の前に同じ番号の正規ブロックと照合する (B6)。 */
     blockHash: Hex;
+    /** receipt 自身の tx hash (viem は必ず返す)。終端の証明は、頼んだ hash の receipt であることを確かめる。 */
+    transactionHash?: Hex;
     logs: readonly {
       address: Address;
       data: Hex;
@@ -156,6 +159,99 @@ export async function findStoreUsdcAuthorizationCancel(input: {
   return evidence ? { evidence, unfinalized: false } : { evidence: null, unfinalized };
 }
 
+/** finalized・canonical な「nonce は使われたが、お店への見積もりどおりの送金が無い」取引の在りか。 */
+export type StoreUsdcAuthorizationUseEvidence = { blockNumber: string; blockHash: Hex; transactionHash: Hex };
+
+/**
+ * evidence があれば、その署名の nonce は別の用途で使い切られていて、この購入が支払われることは二度と無い。
+ * evidence が無いときの retry: true = いまは証明できないが、待てば証明できうる (finalized 前・読み取りの障害)。
+ * false = この取引は証拠にならない (nonce の使用の log が無い・送金がある・revert・旧フォーク・保存済みの支払い tx が成功)。
+ */
+export type StoreUsdcAuthorizationUsedElsewhere = {
+  evidence: StoreUsdcAuthorizationUseEvidence | null;
+  retry: boolean;
+};
+
+// transferWithAuthorization は「nonce が未使用」を確かめてから印を立てるので、同じ (payer, nonce) の AuthorizationUsed は
+// 正規のチェーンに 1 つしか載らない。その 1 つが finalized で、お店への見積もりどおりの Transfer を伴わないなら、この購入の
+// 支払いは存在しえない (例: 購入者が同じ nonce で自分宛ての別の署名を作って自分で送った)。取り消しの証明
+// (findFinalizedAuthorizationCancel) と同じ基準で確かめる: 頼んだ hash の成功した receipt・finalized 以下・同じ番号の
+// 正規ブロックと hash が一致・finalized の hash の再確認・保存済みの支払い tx が成功していない。safe や確認数では終端にしない。
+// 限界: 別々のノードの応答が混ざり、古い高さの「正規ブロック」として旧フォークの hash が返る場合は見分けられない
+// (取り消しの証明・JPYC の receipt の確定の確認と同じ形の照合。同じ高さの矛盾だけは finalized の hash と直接比べて断つ)。
+export async function proveStoreUsdcAuthorizationUsedElsewhere(input: {
+  intent: StoreUsdcOnchainIntent;
+  txHash: Hex;
+  /** 保存済みの支払い tx (settle の応答で記録した hash)。成功していれば矛盾なので証拠にしない。 */
+  storedTxHash?: Hex;
+  client?: StoreUsdcPublicClient;
+}): Promise<StoreUsdcAuthorizationUsedElsewhere> {
+  const no = { evidence: null, retry: false } as const;
+  const later = { evidence: null, retry: true } as const;
+  if (input.intent.chainId !== STORE_USDC_CHAIN_ID) return no;
+  const txHash = input.txHash.toLowerCase();
+  const storedTxHash = input.storedTxHash?.toLowerCase();
+  // 保存済みの支払い tx そのものを、その支払いが無い証拠にはしない (呼出側の走査は保存済みの hash を候補にしない)。
+  if (storedTxHash === txHash) return no;
+  try {
+    const client = input.client ?? baseClient();
+    const receipt = await client.getTransactionReceipt({ hash: input.txHash });
+    // 頼んだ hash の receipt を読めていない (別の tx の receipt・hash が無い) のは読み取りの障害 → 次の回に確かめる。
+    if (receipt.transactionHash?.toLowerCase() !== txHash) return later;
+    if (receipt.status !== 'success') return no;
+    const events = exactUsdcEvents({
+      logs: receipt.logs,
+      payer: input.intent.payer,
+      merchant: input.intent.merchant,
+      nonce: input.intent.nonce,
+      value: BigInt(input.intent.usdcQuoteAtomic),
+    });
+    // nonce の使用の log が無い取引は証拠にならない。見積もりどおりの送金がある取引は支払い (終端にしない)。
+    if (!events.authorization || events.transfer) return no;
+    // 「見積もりどおりの送金が無い」を、log が欠けた receipt から決めつけない: FiatToken の署名つき送金は、nonce の使用の
+    // log と一緒に payer からの Transfer を必ず出す。payer からの Transfer が 1 つも読めない receipt は、log が欠けている
+    // (読み取りの障害) とみなして次の回に確かめる。
+    if (!events.payerTransfer) return later;
+    const finalized = await client.getBlock({ blockTag: 'finalized' });
+    // hash の無い finalized は使わない (下の照合が「無い同士の一致」で通ってしまう)。
+    if (typeof finalized.number !== 'bigint' || typeof finalized.hash !== 'string') return later;
+    // 確定前 (finalized より後) の使用は判定しない (reorg で消えうる)。
+    if (receipt.blockNumber > finalized.number) return later;
+    if (receipt.blockNumber === finalized.number) {
+      // 同じ高さなら、receipt のブロックは finalized のブロックそのもの (番号で読み直さない)。hash が違う応答の組は、
+      // 旧フォークの receipt か混ざった応答で、ここでは見分けない → 証拠にせず次の回に確かめる (次の回は finalized が
+      // 先へ進み、下の「古い高さ」の照合になる)。
+      if (receipt.blockHash !== finalized.hash) return later;
+    } else {
+      const canonical = await client.getBlock({ blockNumber: receipt.blockNumber });
+      if (typeof canonical.hash !== 'string') return later;
+      // 旧フォークの receipt (同じ番号の正規ブロックと hash が違う) は証拠にならない。
+      if (canonical.hash !== receipt.blockHash) return no;
+      const stillFinal = await client.getBlock({ blockNumber: finalized.number });
+      if (stillFinal.hash !== finalized.hash) return later;
+    }
+    // 保存済みの支払い tx が成功していれば (同じ nonce の使用は 1 つだけ) 矛盾なので証拠にしない。
+    // 取り消しの証明と同じく、確かに無い receipt と、同じ hash の revert だけを両立するとみなす。
+    if (input.storedTxHash) {
+      try {
+        const stored = await client.getTransactionReceipt({ hash: input.storedTxHash });
+        // 別の tx の receipt (hash が違う) は、保存済みの支払い tx を読めていない → 次の回に確かめる。
+        if (stored.transactionHash?.toLowerCase() !== storedTxHash) return later;
+        if (stored.status !== 'reverted') return no;
+      } catch (error) {
+        if (!(error instanceof TransactionReceiptNotFoundError)) return later;
+      }
+    }
+    return {
+      evidence: { blockNumber: receipt.blockNumber.toString(), blockHash: receipt.blockHash, transactionHash: input.txHash },
+      retry: false,
+    };
+  } catch {
+    // RPC の読み取り障害を「使い切られた」と解釈して終端・rail の解放へ波及させない (証明しない = 保持のまま)。
+    return later;
+  }
+}
+
 /**
  * そのブロックの時刻が time (unix 秒) 以上か。読めない・時刻が無いときは false (= まだ、と扱う)。
  * 取り消しの探索の前に使う: 支払い (transferWithAuthorization) は block の時刻が validBefore より前のブロックにしか
@@ -207,6 +303,12 @@ export type StoreUsdcOnchainVerification =
         | 'authorization_missing'
         | 'transaction_consumed'
         | 'rpc_unavailable';
+      /**
+       * transfer_missing のときだけ付く: 同じ receipt に USDC の AuthorizationUsed(payer, nonce) がある (= この購入の nonce が、
+       * お店への見積もりどおりの送金でない取引で使われた)。確定は見ていない — 終端の証明は
+       * proveStoreUsdcAuthorizationUsedElsewhere が別に行う。
+       */
+      authorizationUsed?: true;
     };
 
 function exactUsdcEvents(input: {
@@ -219,7 +321,7 @@ function exactUsdcEvents(input: {
   merchant: Address;
   nonce: Hex;
   value: bigint;
-}): { transfer: boolean; authorization: boolean } {
+}): { transfer: boolean; authorization: boolean; payerTransfer: boolean } {
   const tokenLogs = input.logs.filter((log) =>
     isAddressEqual(log.address, STORE_USDC_ADDRESS),
   );
@@ -247,6 +349,8 @@ function exactUsdcEvents(input: {
         isAddressEqual(args.authorizer, input.payer) &&
         args.nonce.toLowerCase() === input.nonce.toLowerCase(),
     ),
+    // payer からの USDC の送金 (宛先・額は問わない) が 1 つでもあるか。
+    payerTransfer: transfers.some(({ args }) => isAddressEqual(args.from, input.payer)),
   };
 }
 
@@ -315,7 +419,9 @@ export async function verifyStoreUsdcOnchain(input: {
     nonce: input.intent.nonce,
     value: BigInt(input.intent.usdcQuoteAtomic),
   });
-  if (!events.transfer) return { ok: false, reason: 'transfer_missing' };
+  if (!events.transfer) {
+    return { ok: false, reason: 'transfer_missing', ...(events.authorization ? { authorizationUsed: true as const } : {}) };
+  }
   if (!events.authorization) {
     return { ok: false, reason: 'authorization_missing' };
   }

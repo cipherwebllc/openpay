@@ -55,6 +55,7 @@ vi.mock('@/lib/x402/storeUsdcOnchain', () => ({
   findStoreUsdcAuthorizationTransactions: vi.fn(async () => memory.foundTransactions),
   findStoreUsdcAuthorizationCancel: vi.fn(async () => ({ evidence: null, unfinalized: false })),
   storeUsdcBlockReachedTime: vi.fn(async () => false),
+  proveStoreUsdcAuthorizationUsedElsewhere: vi.fn(async () => ({ evidence: null, retry: false })),
 }));
 vi.mock('@/lib/kv', () => ({
   kvGet: vi.fn(async (key: string) => {
