@@ -1288,6 +1288,27 @@ describe('POST /api/order/notify', () => {
     expect(svCall![2]).toMatchObject({ nx: true });
   });
 
+  it('注文の保存とポインタの保存の間に時計が進んでも、ポインタは保存した注文の保存時刻を持つ', async () => {
+    // KV へ書くたびに時計を 1ms 進める (本番では保存の往復のぶん時計が進む)。ポインタを書くときに時刻を取り直すと、
+    // 保存した注文と一致せず、お客様の照会が 404 になる。
+    const tick = () => void vi.setSystemTime(Date.now() + 1);
+    lpushSpy.mockImplementation(tick);
+    evalSpy.mockImplementation(tick);
+    try {
+      const startedAt = Date.now();
+      expect((await POST(req(goodBody({ statusToken: STATUS_TOKEN })))).status).toBe(200);
+      const svCall = setSpy.mock.calls.find((c) => String(c[0]).startsWith('order:sv:'));
+      const pointer = parseOrderStatusPointer(svCall![1] as string);
+      const restored = parseStoredOrder(hold.listValues[0])!;
+      expect(Date.now()).toBeGreaterThan(restored.ts); // 保存の後に時計が進んでいる
+      expect(restored.ts).toBeGreaterThanOrEqual(startedAt);
+      expect(pointer!.identity).toEqual({ orderId: 'oid-1', ts: restored.ts });
+    } finally {
+      lpushSpy.mockReset();
+      evalSpy.mockReset();
+    }
+  });
+
   it('受付番号を省いた注文 (番号 = 66 文字の txHash) のポインタは、読み戻した注文と同じ 64 文字の番号を持つ', async () => {
     const res = await POST(req(goodBody({ statusToken: STATUS_TOKEN, orderId: undefined })));
     expect(res.status).toBe(200);

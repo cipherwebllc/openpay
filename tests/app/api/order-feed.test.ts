@@ -610,12 +610,18 @@ describe('POST /api/order/feed: 同じ txHash の注文が 2 件あるとき', (
     expect(evalSpy).not.toHaveBeenCalled();
   });
 
-  it('保存時刻が 0 の注文 (ts の無い古い record) も、識別子で指せる', async () => {
-    const zeroRaw = serializeOrder(order({ orderId: 'zero', ts: 0 }));
-    hold.lrange = { ok: true, value: [NEW_RAW, zeroRaw] };
-    const res = await POST(postReq({ txHash: TX, orderId: 'zero', ts: 0, op: READY }));
+  it('ts の無い古い record も、GET が返した値 (保存時刻 0) をそのまま送れば指せる', async () => {
+    const { ts: _ts, ...withoutTs } = JSON.parse(serializeOrder(order({ orderId: 'no-ts' }))) as Record<string, unknown>;
+    const noTsRaw = JSON.stringify(withoutTs);
+    hold.lrange = { ok: true, value: [NEW_RAW, noTsRaw] };
+    // 画面は GET が返した注文の txHash・受付番号・保存時刻をそのまま送り返す。
+    const listed = (await (await GET(getReq())).json()).orders as StoredOrder[];
+    const target = listed.find((o) => o.orderId === 'no-ts')!;
+    expect(target.ts).toBe(0);
+    const res = await POST(postReq({ txHash: target.txHash, orderId: target.orderId, ts: target.ts, op: READY }));
     expect(await res.json()).toEqual({ ok: true, updated: 1 });
-    expect(cas().oldRaw).toBe(zeroRaw);
+    expect(cas().oldRaw).toBe(noTsRaw);
+    expect(cas().next).toMatchObject({ orderId: 'no-ts', ready: true });
   });
 
   it('CAS の競合の後、同じ txHash の別の注文が先頭に入っていても、再試行は同じ注文に当たる', async () => {
