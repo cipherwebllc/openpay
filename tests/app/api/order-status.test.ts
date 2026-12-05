@@ -305,4 +305,15 @@ describe('GET /api/order/status: 品数が数に直せない行があっても�
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ ok: true, state: 'ready', orderId: 'oid-1' });
   });
+
+  it('自分の注文の行そのものに壊れた品数があっても、状態を返す', async () => {
+    const mine = JSON.stringify({
+      ...JSON.parse(MINE),
+      items: [{ name: 'x', qty: { valueOf: 1, toString: 1 }, price: '1' }, { name: '水', qty: 1, price: '100', cooked: true }],
+    });
+    hold.list = { ok: true, value: [mine] };
+    const res = await GET(getReq(TOKEN));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, state: 'ready', orderId: 'oid-1' });
+  });
 });
