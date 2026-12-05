@@ -2026,3 +2026,53 @@ describe('ENABLE_ORDER_BIND_ENFORCE の観測の warn (binding_rejected / rate_l
     });
   });
 });
+
+// JSON で書ける値の中には、数に直そうとすると TypeError を投げる object がある。品数がそういう値の品物は、数でない品数
+// ({} や 'abc') と同じく、その品物だけを落として受け付ける。今までは、結びつけのない受付は予期しない例外として 503
+// (logger.error order.notify.unexpected = 1 件目で通知される) になり、結びつけのある受付は 422 だった。
+describe('POST /api/order/notify: 品数が数に直せない品物', () => {
+  it('結びつけのない受付: その品物だけを落として保存し、予期しない例外として記録しない', async () => {
+    const res = await POST(
+      req(
+        goodBody({
+          items: [
+            { name: '壊れた品物', qty: { valueOf: 1, toString: 1 }, price: '500' },
+            { name: 'ブレンド', qty: 2, price: '500' },
+          ],
+        }),
+      ),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true });
+    expect(latestStoredOrder().items).toEqual([{ name: 'ブレンド', qty: 2, price: '500' }]);
+    const { logger } = await import('@/lib/logger');
+    expect(logger.error).not.toHaveBeenCalledWith('order.notify.unexpected', expect.anything());
+  });
+
+  it.each(['free', 'recover'] as const)('結びつけのある受付 (%s): 品物を落とした注文の digest と一致し、その注文を保存する', async (mode) => {
+    hold.forwarder = BIND_FORWARDER;
+    const rawItems = [
+      { name: '壊れた品物', qty: { valueOf: 1, toString: 1 }, price: '500' },
+      { name: 'ブレンド', qty: 2, price: '500' },
+    ];
+    const f = bindingFixture(mode, { ...goodBody({ items: rawItems, statusToken: STATUS_TOKEN }), handle: 'alice', tokenAddress: resolveDeployment('jpyc', 80002)!.address });
+    hold.verify = { ok: true, value: 5000n * JPYC, receiptLogs: f.logs };
+    // 署名した注文 (f.order) には壊れた品物が入っていない。body には、直す前の品物をそのまま載せる。
+    expect(f.order.items).toEqual([{ name: 'ブレンド', qty: 2, price: '500' }]);
+    const res = await POST(req({ ...f.body, items: rawItems }));
+    expect(res.status).toBe(200);
+    expect(latestStoredOrder()).toMatchObject({ items: [{ name: 'ブレンド', qty: 2, price: '500' }] });
+    expect(latestStoredOrder().bindingDigest).toMatch(/^0x[0-9a-f]{64}$/);
+  });
+
+  it("数でない品数 ({}) の今までの扱いと同じ結果になる", async () => {
+    const post = async (qty: unknown) => {
+      hold.listValues = [];
+      hold.feeUsedKeys.clear(); // 2 回の受付を同じ状態から始める
+      const res = await POST(req(goodBody({ items: [{ name: 'x', qty, price: '500' }, { name: 'ブレンド', qty: 2, price: '500' }] })));
+      const { ts: _ts, ...saved } = latestStoredOrder();
+      return { status: res.status, body: await res.json(), saved };
+    };
+    expect(await post({ valueOf: 1, toString: 1 })).toEqual(await post({}));
+  });
+});

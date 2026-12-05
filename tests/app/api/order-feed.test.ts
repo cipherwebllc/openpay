@@ -526,6 +526,35 @@ it('A2c binding marker survives feed read and fulfillment serialization', async 
   expect(JSON.parse(args[1])).toMatchObject({ bindingMissing: true, fulfilled: true });
 });
 
+// JSON で書ける値の中には、数に直そうとすると TypeError を投げる object がある。受注リストの 1 行の壊れた品数が、
+// お店の受注の画面 (GET) と操作 (POST) を一覧ごと落とさないこと。
+describe('/api/order/feed: 品数が数に直せない行があっても落ちない', () => {
+  const OTHER_TX = `0x${'c'.repeat(64)}`;
+  const BROKEN = JSON.stringify({
+    ...JSON.parse(serializeOrder(order({ txHash: OTHER_TX, orderId: 'broken' }))),
+    items: [
+      { name: '壊れた品物', qty: { valueOf: 1, toString: 1 }, price: '1' },
+      { name: '水', qty: 2, price: '100' },
+    ],
+  });
+
+  it('GET: 一覧を返す。壊れた品物だけを落とし、同じ行のほかの品物とほかの行は残す', async () => {
+    hold.lrange = { ok: true, value: [BROKEN, serializeOrder(order({}))] };
+    const res = await GET(getReq());
+    expect(res.status).toBe(200);
+    const orders = (await res.json()).orders as StoredOrder[];
+    expect(orders.map((o) => o.orderId)).toEqual(['broken', order({}).orderId]);
+    expect(orders[0].items).toEqual([{ name: '水', qty: 2, price: '100' }]);
+  });
+
+  it('POST: 壊れた行が先にあっても、後ろの注文を操作できる', async () => {
+    hold.lrange = { ok: true, value: [BROKEN, serializeOrder(order({}))] };
+    const res = await POST(postReq({ txHash: TX, fulfilled: true }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, updated: 1 });
+  });
+});
+
 // 第三者が複数の支払いを 1 つの取引に束ねると、同じお店に同じ txHash の注文が 2 件保存されうる (監査 R2-H-04)。
 // リストは LPUSH なので、新しい注文が先頭。
 describe('POST /api/order/feed: 同じ txHash の注文が 2 件あるとき', () => {

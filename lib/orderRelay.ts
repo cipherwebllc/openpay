@@ -297,7 +297,15 @@ export function sanitizeOrderItems(
     const o = it as Record<string, unknown>;
     const name = typeof o.name === 'string' ? o.name.trim().slice(0, ORDER_ITEM_NAME_MAX) : '';
     if (!name) continue;
-    const qtyNum = typeof o.qty === 'number' ? o.qty : Number(o.qty);
+    // Number() は、数にも文字列にも直せない object ({"valueOf":1,"toString":1} など・JSON で書ける) で TypeError を投げる。
+    // 1 つの品物の壊れた qty が、受注リスト全体の読み取り (お店の受注の画面・お客様の注文状況) と受付の要求を落とす
+    // 波及を断つ: 数でない qty ({} や 'abc') と同じく、その品物だけを落とす。今まで読めていた qty の読み方は変えない。
+    let qtyNum: number;
+    try {
+      qtyNum = typeof o.qty === 'number' ? o.qty : Number(o.qty);
+    } catch {
+      qtyNum = NaN;
+    }
     const qty =
       Number.isFinite(qtyNum) && qtyNum > 0
         ? Math.min(Math.floor(qtyNum), ORDER_ITEM_QTY_MAX)

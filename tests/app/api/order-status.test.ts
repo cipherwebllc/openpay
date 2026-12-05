@@ -287,6 +287,37 @@ describe('GET /api/order/status', () => {
   });
 });
 
+// JSON で書ける値の中には、数に直そうとすると TypeError を投げる object がある。受注リストの 1 行の壊れた品数が、
+// お客様の注文状況の照会を落とさないこと (その行が自分の注文の前にあっても後ろにあっても)。
+describe('GET /api/order/status: 品数が数に直せない行があっても落ちない', () => {
+  const BROKEN = JSON.stringify({
+    ...JSON.parse(serializeOrder(order({ txHash: `0x${'b'.repeat(64)}`, orderId: 'broken' }))),
+    items: [{ name: 'x', qty: { valueOf: 1, toString: 1 }, price: '1' }],
+  });
+  const MINE = serializeOrder(order({ ready: true }));
+
+  it.each([
+    ['前', [BROKEN, MINE]],
+    ['後ろ', [MINE, BROKEN]],
+  ])('壊れた行が自分の注文の%sにある: 自分の注文の状態を返す', async (_label, rows) => {
+    hold.list = { ok: true, value: rows };
+    const res = await GET(getReq(TOKEN));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, state: 'ready', orderId: 'oid-1' });
+  });
+
+  it('自分の注文の行そのものに壊れた品数があっても、状態を返す', async () => {
+    const mine = JSON.stringify({
+      ...JSON.parse(MINE),
+      items: [{ name: 'x', qty: { valueOf: 1, toString: 1 }, price: '1' }, { name: '水', qty: 1, price: '100', cooked: true }],
+    });
+    hold.list = { ok: true, value: [mine] };
+    const res = await GET(getReq(TOKEN));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, state: 'ready', orderId: 'oid-1' });
+  });
+});
+
 // 第三者が複数の支払いを 1 つの取引に束ねると、同じお店に同じ txHash の注文が 2 件保存されうる (監査 R2-H-04)。
 // リストは LPUSH なので、新しい注文が先頭。
 describe('GET /api/order/status: 同じお店・同じ txHash の注文が 2 件あるとき', () => {
