@@ -6,7 +6,10 @@ import {
   REVERIFY_IDENTITY_HEADER,
   REVERIFY_USER_AGENTS,
   reverifyUserAgent,
+  selectPendingReverifyBatch,
   selectReverifyBatch,
+  REVERIFY_BATCH_LIMIT,
+  REVERIFY_PENDING_BATCH_LIMIT,
   sendReverifyAlert,
   transitionVerification,
   utcHourRunId,
@@ -552,6 +555,40 @@ describe('cloaking (auth block) detection', () => {
       lookup: lookupPublic,
     });
     expect(probe.authClass).toBe('neutral');
+  });
+});
+
+describe('selectPendingReverifyBatch (公開待ちの LIST から選ぶ)', () => {
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => `p${i}`);
+
+  it('空・上限 0・不正な時刻は何も選ばない', () => {
+    expect(selectPendingReverifyBatch([], [], 7)).toEqual([]);
+    expect(selectPendingReverifyBatch(ids(3), [], 7, 0)).toEqual([]);
+    expect(selectPendingReverifyBatch(ids(3), [], -1)).toEqual([]);
+    expect(selectPendingReverifyBatch(ids(3), [], Number.NaN)).toEqual([]);
+    expect(selectPendingReverifyBatch(ids(3), [], 1.5)).toEqual([]);
+  });
+
+  it('上限より少なければ全部を 1 回ずつ (始点だけ時刻で回る)', () => {
+    expect(selectPendingReverifyBatch(ids(3), [], 0)).toEqual(['p0', 'p1', 'p2']);
+    expect(selectPendingReverifyBatch(ids(3), [], 1)).toEqual(['p2', 'p0', 'p1']);
+  });
+
+  it('上限より多ければ上限の件数・始点は (時刻 × 上限) を件数で割った余り', () => {
+    expect(REVERIFY_PENDING_BATCH_LIMIT).toBe(5);
+    expect(selectPendingReverifyBatch(ids(12), [], 0)).toEqual(['p0', 'p1', 'p2', 'p3', 'p4']);
+    expect(selectPendingReverifyBatch(ids(12), [], 1)).toEqual(['p5', 'p6', 'p7', 'p8', 'p9']);
+    expect(selectPendingReverifyBatch(ids(12), [], 2)).toEqual(['p10', 'p11', 'p0', 'p1', 'p2']);
+    expect(selectPendingReverifyBatch(ids(500), [], 100)).toEqual(['p0', 'p1', 'p2', 'p3', 'p4']);
+  });
+
+  it('index にある id と重複は外してから数える', () => {
+    expect(selectPendingReverifyBatch(['a', 'b', 'a', 'c', 'd'], ['b', 'zzz'], 0)).toEqual(['a', 'c', 'd']);
+    expect(selectPendingReverifyBatch(['a', 'b'], ['a', 'b'], 0)).toEqual([]);
+  });
+
+  it('公開待ちの枠は、全体の枠 (25) より小さい', () => {
+    expect(REVERIFY_PENDING_BATCH_LIMIT).toBeLessThan(REVERIFY_BATCH_LIMIT);
   });
 });
 

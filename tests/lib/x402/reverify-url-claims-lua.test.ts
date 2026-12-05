@@ -22,6 +22,7 @@ vi.mock('@/lib/x402/reverify', async (importOriginal) => ({
   readReverifyCursor: async () => holder.cursor,
   writeReverifyCursor: async (cursor: ReverifyCursor) => { holder.cursor = cursor; return true; },
   listExternalReverifyIds: async () => holder.ids,
+  listPendingReverifyIds: async () => [],
   probeForReverifyDetailed: async () => ({ verdict: 'ok_402_openpay', authClass: 'clear' }),
 }));
 

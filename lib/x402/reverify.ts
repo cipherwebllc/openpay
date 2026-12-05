@@ -11,6 +11,7 @@ import {
 } from '@/lib/x402/moderation';
 import {
   RESOURCES_INDEX,
+  RESOURCES_PENDING,
   resourceKey,
   type X402Resource,
   type X402Verification,
@@ -126,6 +127,9 @@ export function kvFailureDetail(failure: {
 export const REVERIFY_CURSOR_KEY = 'reverify:cursor';
 export const REVERIFY_LOCK_KEY = 'reverify:lock';
 export const REVERIFY_BATCH_LIMIT = 25;
+// 1 回の run で、公開待ちの LIST (RESOURCES_PENDING) から選ぶ件数の上限。選んだ分だけ、公開中の掲載 (index と公式) の
+// 枠を減らす (合計は REVERIFY_BATCH_LIMIT のまま)。公開待ちが 0 件なら、公開中の枠は今までどおり 25。
+export const REVERIFY_PENDING_BATCH_LIMIT = 5;
 export const REVERIFY_CONCURRENCY = 5;
 // hidden の閾値は client component (出品者向けの「要対応」表示) とも共有するため
 // server 依存を持たない ./reverifyThresholds に置き、ここから再 export する。
@@ -527,6 +531,33 @@ export async function listExternalReverifyIds(): Promise<string[] | null> {
   return listed.ok ? listed.value : null;
 }
 
+// 公開待ちの LIST の先頭 (新しい順)。index と同じ幅だけ読む: これより後ろの公開待ちには再検証が届かない
+// (index の 500 件の窓と同じ限界)。record は読まない (id だけ)。
+export async function listPendingReverifyIds(): Promise<string[] | null> {
+  const listed = await kvLrange(RESOURCES_PENDING, 0, REVERIFY_INDEX_CAP - 1);
+  return listed.ok ? listed.value : null;
+}
+
+// 公開待ちの LIST から、この run で確かめる id を選ぶ。
+// - index (この run で読んだ窓) にもある id は外す: そちらの枠で確かめる (同じ run で 2 回 probe しない)。
+// - 始点は時刻から決める (1 時間ごとに limit 件ずつ進む)。保存する cursor の形を変えず、公開中の掲載の巡回
+//   (cursor.offset) を公開待ちの量から切り離すため。run が抜けた時間の分は、次の周まで回ってこない。
+export function selectPendingReverifyBatch(
+  pendingIds: readonly string[],
+  indexIds: readonly string[],
+  hourIndex: number,
+  limit = REVERIFY_PENDING_BATCH_LIMIT,
+): string[] {
+  const inIndex = new Set(indexIds);
+  const unique = [...new Set(pendingIds)].filter((id) => !inIndex.has(id));
+  // 空のほかは、呼び手 (定数の上限と時計) からは来ない値。来たときに NaN の添字で undefined の id を対象にしないよう、
+  // 何も選ばない側へ倒す (公開中の枠はその分だけ今までどおり 25 になる)。
+  if (unique.length === 0 || limit <= 0 || !Number.isSafeInteger(hourIndex) || hourIndex < 0) return [];
+  const count = Math.min(limit, unique.length);
+  const start = (hourIndex * limit) % unique.length;
+  return Array.from({ length: count }, (_, i) => unique[(start + i) % unique.length]);
+}
+
 export async function readExternalReverifyTarget(
   id: string,
 ): Promise<
@@ -631,6 +662,17 @@ export const REVERIFY_PENDING_FIRST_VERIFICATION =
 export const REVERIFY_MATCHED_PAY_TO_GUARD =
   "if ARGV[9]~='' and o.payTo~=ARGV[9] then return -5 end; ";
 
+// 公開待ちの LIST (KEYS[4]) にいる掲載を、初めて公開した回に discovery index (KEYS[5]) の先頭へ移す。
+// - 条件は claim の判定の後の「hidden が解けた」(before and not hidden) だけ。ok でも claim の競合・障害で保留された回
+//   (restoreBlocked)、違反・締め出しの閾値で印だけ外れた回は移さない (LIST の所属は印ではなく、公開したかで決める)。
+// - 公開待ちの LIST から消えた数が 1 以上のときだけ index へ入れる。index にいる掲載 (一度公開してから hidden になった・
+//   この変更の前からいる公開待ち) の復帰では 0 なので、index の順位は動かない。
+// - index へ入れる前に同じ id を消す (切り戻し等で両方の LIST に入っていても、index に 2 つ並べない)。
+// - record の保存と claim の確定の後に置く (その前に失敗しても LIST だけが動かない)。
+export const REVERIFY_PROMOTE_PENDING =
+  "if before and not hidden then if redis.call('LREM',KEYS[4],0,ARGV[8])>0 then " +
+  "redis.call('LREM',KEYS[5],0,ARGV[8]); redis.call('LPUSH',KEYS[5],ARGV[8]) end; end; ";
+
 export const CAS_EXTERNAL_REVERIFY =
   "local c=redis.call('GET',KEYS[1]); if not c then return -1 end; " +
   'local ok,o=pcall(cjson.decode,c); if not ok or type(o)~=\'table\' then return -2 end; ' +
@@ -649,6 +691,7 @@ export const CAS_EXTERNAL_REVERIFY =
   REVERIFY_PENDING_FIRST_VERIFICATION +
   REVERIFY_SAVE +
   "if before and not hidden then redis.call('SET',KEYS[3],ARGV[8]) end; " +
+  REVERIFY_PROMOTE_PENDING +
   REVERIFY_HIDDEN_URL_LEDGER +
   'if restoreBlocked then return cjson.encode({failures=failures,authFailures=authFailures,before=before,after=hidden,restoreBlocked=restoreBlocked}) end; ' +
   REVERIFY_TRANSITION_RESULT;
@@ -749,7 +792,7 @@ export async function applyExternalReverify(
   }
   const applied = await kvEval<number | string>(
     CAS_EXTERNAL_REVERIFY,
-    [resourceKey(id), hiddenUrlLedgerKey(probedUrl), claimKey],
+    [resourceKey(id), hiddenUrlLedgerKey(probedUrl), claimKey, RESOURCES_PENDING, RESOURCES_INDEX],
     [
       probedUrl,
       checkedAt,

@@ -6,6 +6,11 @@ import type { ReverifyCursor } from '@/lib/x402/reverify';
 const io = vi.hoisted(() => ({
   cursor: { offset: 0 } as ReverifyCursor | null,
   externalIds: ['r0'] as string[] | null,
+  pendingIds: [] as string[] | null,
+  // record の読取が失敗する id (null なら targetStorageError が全部の id に効く)。
+  failIds: null as Set<string> | null,
+  // この run で record を読んだ id (読んだ順ではなく、選ばれた対象の集合として使う)。
+  read: [] as string[],
   writes: [] as ReverifyCursor[],
   writeOk: true,
   targetStorageError: true,
@@ -44,11 +49,14 @@ vi.mock('@/lib/x402/reverify', async (importOriginal) => {
       return io.writeOk;
     },
     listExternalReverifyIds: async () => io.externalIds,
+    listPendingReverifyIds: async () => io.pendingIds,
     // storage エラー枝: record 取得が失敗し続ける 1 件を再現する。
-    readExternalReverifyTarget: async () =>
-      io.targetStorageError
+    readExternalReverifyTarget: async (id: string) => {
+      io.read.push(id);
+      return (io.failIds ? io.failIds.has(id) : io.targetStorageError)
         ? { ok: false as const, detail: 'http_error 500 ERR simulated' }
-        : { ok: true as const, resource: null },
+        : { ok: true as const, resource: null };
+    },
     probeForReverifyDetailed: async () => ({
       verdict: 'ok_402_openpay' as const,
       authClass: 'clear' as const,
@@ -69,6 +77,10 @@ function request(token?: string): Request {
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.resetModules();
+  vi.useRealTimers();
+  io.pendingIds = [];
+  io.failIds = null;
+  io.read = [];
 });
 
 describe('GET /api/cron/reverify auth', () => {
@@ -288,5 +300,152 @@ describe('GET /api/cron/reverify lastOkAt (storage エラーの無かった最�
       storageErrorStreak: 1,
       lastOkAt: PREVIOUS,
     });
+  });
+});
+
+// 監査 R2-H-01 の b: 公開待ちの LIST (一度も公開されていない掲載) は、公開中の掲載 (index と公式) と別の枠で選ぶ。
+describe('GET /api/cron/reverify 公開待ちの LIST の枠', () => {
+  const INDEX = Array.from({ length: 40 }, (_, i) => `r${i}`);
+  const HOUR = 3_600_000;
+
+  beforeEach(() => {
+    io.cursor = { offset: 0, storageErrorStreak: 0 };
+    io.externalIds = [...INDEX];
+    io.pendingIds = [];
+    io.failIds = new Set();
+    io.read = [];
+    io.writes = [];
+    io.writeOk = true;
+    io.directoryWriteOk = true;
+    logs.warn = [];
+    vi.stubEnv('CRON_SECRET', 'secret');
+    vi.stubEnv('ALERT_WEBHOOK_URL', '');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(100 * HOUR));
+  });
+
+  it('公開待ちが 0 件なら、公開中の選び方と cursor は今までと同じ (25 件・次は 25)', async () => {
+    const route = await load();
+    expect((await route.GET(request('secret'))).status).toBe(200);
+    expect(io.read).toEqual(INDEX.slice(0, 25));
+    expect(io.writes.at(-1)).toMatchObject({ offset: 25 });
+  });
+
+  it('公開待ちが 3 件なら、3 件ぜんぶと公開中 22 件 (合計 25・公開中の cursor は 22 進む)', async () => {
+    io.pendingIds = ['p0', 'p1', 'p2'];
+    const route = await load();
+    expect((await route.GET(request('secret'))).status).toBe(200);
+    expect(io.read).toHaveLength(25);
+    expect([...io.read].sort()).toEqual([...INDEX.slice(0, 22), 'p0', 'p1', 'p2'].sort());
+    expect(io.writes.at(-1)).toMatchObject({ offset: 22 });
+  });
+
+  it.each([5, 6, 500])('公開待ちが %i 件でも、選ぶのは 5 件まで・公開中は 20 件 (合計 25)', async (count) => {
+    io.pendingIds = Array.from({ length: count }, (_, i) => `p${i}`);
+    const route = await load();
+    expect((await route.GET(request('secret'))).status).toBe(200);
+    expect(io.read).toHaveLength(25);
+    expect(io.read.filter((id) => id.startsWith('r'))).toEqual(INDEX.slice(0, 20));
+    expect(io.read.filter((id) => id.startsWith('p'))).toHaveLength(5);
+    expect(io.writes.at(-1)).toMatchObject({ offset: 20 });
+  });
+
+  it('公開待ちの始点は 1 時間ごとに 5 件ずつ進み、偏らずに回る (12 件なら 12 時間で 5 回ずつ・保存する cursor に公開待ちの位置は持たない)', async () => {
+    io.pendingIds = Array.from({ length: 12 }, (_, i) => `p${i}`);
+    const route = await load();
+    const seen: string[][] = [];
+    for (let hour = 0; hour < 12; hour += 1) {
+      vi.setSystemTime(new Date((100 + hour) * HOUR + 60_000));
+      io.read = [];
+      io.cursor = { offset: 0 };
+      expect((await route.GET(request('secret'))).status).toBe(200);
+      seen.push(io.read.filter((id) => id.startsWith('p')));
+    }
+    // 100 時間目の始点 = (100 × 5) mod 12 = 8。
+    expect(seen[0]).toEqual(['p8', 'p9', 'p10', 'p11', 'p0']);
+    expect(seen[1]).toEqual(['p1', 'p2', 'p3', 'p4', 'p5']);
+    // 12 時間 (= 60 件分) で、12 件それぞれがちょうど 5 回。
+    const counts = new Map<string, number>();
+    for (const id of seen.flat()) counts.set(id, (counts.get(id) ?? 0) + 1);
+    expect([...counts.values()]).toEqual(Array.from({ length: 12 }, () => 5));
+    expect(io.writes.every((cursor) => Object.keys(cursor).every((key) => !key.toLowerCase().includes('pending')))).toBe(true);
+  });
+
+  it('index にもある id は公開待ちの枠で選ばない (同じ run で 2 回確かめない)', async () => {
+    io.externalIds = ['r0', 'r1'];
+    io.pendingIds = ['r1', 'p0', 'r0'];
+    const route = await load();
+    expect((await route.GET(request('secret'))).status).toBe(200);
+    expect([...io.read].sort()).toEqual(['p0', 'r0', 'r1']);
+  });
+
+  it('公開待ちの LIST だけが読めない回は、公開中の 25 件を今までどおり確かめて cursor を進め、503 と warn に出す (lastOkAt は進めない)', async () => {
+    const PREVIOUS = '2026-10-30T00:00:00.000Z';
+    io.cursor = { offset: 0, storageErrorStreak: 0, lastOkAt: PREVIOUS };
+    io.pendingIds = null;
+    const route = await load();
+
+    const response = await route.GET(request('secret'));
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({
+      error: 'storage_unavailable',
+      storageFailures: [{ target: 'pending-list', stage: 'read', detail: null }],
+    });
+    expect(io.read).toEqual(INDEX.slice(0, 25));
+    const written = io.writes.at(-1) as ReverifyCursor;
+    expect(written.offset).toBe(25);
+    expect(written.storageErrorStreak).toBeUndefined();
+    expect(written.lastOkAt).toBe(PREVIOUS);
+    expect(logs.warn.map(([event]) => event)).toEqual(['x402.reverify.storage_error']);
+  });
+
+  it('index の LIST が読めない回は、今までどおり何も確かめずに 503 (cursor も書かない)', async () => {
+    io.externalIds = null;
+    io.pendingIds = ['p0'];
+    const route = await load();
+    const response = await route.GET(request('secret'));
+    expect(response.status).toBe(503);
+    expect(io.read).toEqual([]);
+    expect(io.writes).toEqual([]);
+  });
+
+  it('公開待ちの 1 件だけの storage エラーは 503 と warn に出すが、公開中の cursor は進め、連続失敗に数えない (lastOkAt は進めない)', async () => {
+    const PREVIOUS = '2026-10-30T00:00:00.000Z';
+    io.cursor = { offset: 0, storageErrorStreak: 0, lastOkAt: PREVIOUS };
+    io.pendingIds = ['p0'];
+    io.failIds = new Set(['p0']);
+    const route = await load();
+
+    for (let i = 0; i < 4; i += 1) {
+      const response = await route.GET(request('secret'));
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({
+        storageFailures: [{ target: 'external:p0', stage: 'read' }],
+      });
+      const written = io.writes.at(-1) as ReverifyCursor;
+      expect(written.offset).toBe((24 * (i + 1)) % 40);
+      expect(written.storageErrorStreak).toBeUndefined();
+      expect(written.lastOkAt).toBe(PREVIOUS);
+      io.cursor = written;
+    }
+    expect(logs.warn.map(([event]) => event)).toEqual(Array.from({ length: 4 }, () => 'x402.reverify.storage_error'));
+  });
+
+  it('公開中の 1 件の storage エラーは今までどおり (cursor を据え置き、3 回目で quarantine)', async () => {
+    io.pendingIds = ['p0'];
+    io.failIds = new Set(['r3']);
+    const route = await load();
+
+    expect((await route.GET(request('secret'))).status).toBe(503);
+    expect(io.writes.at(-1)).toMatchObject({ offset: 0, storageErrorStreak: 1 });
+    io.cursor = io.writes.at(-1) ?? null;
+    expect((await route.GET(request('secret'))).status).toBe(503);
+    expect(io.writes.at(-1)).toMatchObject({ offset: 0, storageErrorStreak: 2 });
+    io.cursor = io.writes.at(-1) ?? null;
+    expect((await route.GET(request('secret'))).status).toBe(503);
+    expect(io.writes.at(-1)).toMatchObject({ offset: 24 });
+    expect((io.writes.at(-1) as ReverifyCursor).storageErrorStreak).toBeUndefined();
+    expect(logs.warn.map(([event]) => event)).toContain('x402.reverify.cursor_quarantined');
   });
 });
