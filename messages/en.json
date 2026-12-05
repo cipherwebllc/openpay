@@ -1204,7 +1204,7 @@
     "specsLabel": "Specifications",
     "specsHint": "One item per line in “Label: Value” format. Up to 8 rows. Example: Format: GLB",
     "demoUrlLabel": "Demo URL",
-    "demoUrlHint": "HTTPS only. Shown as a “Try it out” button on the product page.",
+    "demoUrlHint": "HTTPS only. Shown as a “Try it out” button on the product page. You can also link a free sample or trial version.",
     "usageLegend": "Usage terms (optional)",
     "usageHint": "Buyers and AI agents can check what the product may be used for before buying. Items you leave unselected are shown as “Not stated”.",
     "usageCommercialLabel": "Commercial use",
