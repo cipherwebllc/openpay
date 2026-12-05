@@ -50,17 +50,22 @@ export type AuthorizationCancelClient = {
  * 読めない・揃わない・確定前 (finalized より後)・同じ tx に AuthorizationUsed / Settled がある・保存済みの支払い tx が
  * 成功している (または読めない) ときは null (= 証拠にしない)。null は「取り消されていない」ではなく「証明できない」。
  * finalized を渡すとき (license の observe) は、呼出側がその hash を canonical と確認済みであること。
+ * forwarder を省くと、forwarder の Settled の検査をしない (forwarder を通さず token へ直接 transferWithAuthorization する
+ * rail = Store の Base USDC 用。同じ tx の AuthorizationUsed の検査は token の log なので、省いても残る)。
+ * onUnfinalizedLog は、取り消しの log はあるがまだ finalized でない (= いまは証明できないが、待てば証明できうる) ときにだけ
+ * 呼ぶ。ほかの null (log が無い・読めない・矛盾) では呼ばない。
  */
 export async function findFinalizedAuthorizationCancel(input: {
   client: AuthorizationCancelClient;
   token: Address;
-  forwarder: Address;
+  forwarder?: Address;
   payer: Address;
   nonce: Hex;
   fromBlock: bigint;
   toBlock: bigint;
   finalized?: { number: bigint; hash: Hex };
   txHash?: Hex;
+  onUnfinalizedLog?: () => void;
 }): Promise<AuthorizationCancelEvidence | null> {
   try {
     if (input.fromBlock > input.toBlock) return null;
@@ -71,8 +76,10 @@ export async function findFinalizedAuthorizationCancel(input: {
       fromBlock: input.fromBlock,
       toBlock: input.toBlock,
     });
+    // 頼んだ範囲の外の log は使わない (範囲の外の「確定前」で、確定済みのページに呼出側を留めない)。
     const log = logs.find((l) =>
       l.removed !== true && typeof l.blockNumber === 'bigint' &&
+      l.blockNumber >= input.fromBlock && l.blockNumber <= input.toBlock &&
       typeof l.blockHash === 'string' && HASH_RE.test(l.blockHash) &&
       typeof l.transactionHash === 'string' && HASH_RE.test(l.transactionHash));
     if (!log || log.blockNumber === null || log.blockHash === null || log.transactionHash === null) return null;
@@ -83,7 +90,10 @@ export async function findFinalizedAuthorizationCancel(input: {
       finalized = { number: block.number, hash: block.hash };
     }
     // 確定前 (finalized より後) の取り消しは判定しない (reorg で消えうる)。
-    if (log.blockNumber > finalized.number) return null;
+    if (log.blockNumber > finalized.number) {
+      input.onUnfinalizedLog?.();
+      return null;
+    }
     const receipt = await input.client.getTransactionReceipt({ hash: log.transactionHash });
     if (
       receipt.status !== 'success' || receipt.transactionHash !== log.transactionHash ||
@@ -95,9 +105,10 @@ export async function findFinalizedAuthorizationCancel(input: {
     if (!parseEventLogs({ abi: [AUTHORIZATION_CANCELED_EVENT], logs: tokenLogs, strict: true }).some(matches)) return null;
     // 同じ tx で使用・決済が起きていれば取り消しではない (両立しないので、出たら RPC の応答を信じない)。
     if (parseEventLogs({ abi: [AUTHORIZATION_USED_EVENT], logs: tokenLogs, strict: true }).some(matches)) return null;
-    if (parseEventLogs({
+    const forwarder = input.forwarder;
+    if (forwarder && parseEventLogs({
       abi: [FORWARDER_SETTLED_EVENT],
-      logs: receipt.logs.filter((l) => isAddressEqual(l.address, input.forwarder)),
+      logs: receipt.logs.filter((l) => isAddressEqual(l.address, forwarder)),
       strict: true,
     }).some(({ args }) => isAddressEqual(args.from, input.payer) && args.nonce === input.nonce)) return null;
     // log の block が canonical であること (別 fork のノードの応答で在庫を戻さない)。
@@ -112,7 +123,8 @@ export async function findFinalizedAuthorizationCancel(input: {
     if (input.txHash) {
       try {
         const stored = await input.client.getTransactionReceipt({ hash: input.txHash });
-        if (stored.status !== 'reverted') return null;
+        // 別の tx の receipt (hash が違う) を、保存済みの支払い tx の revert の証拠にしない。
+        if (stored.status !== 'reverted' || stored.transactionHash !== input.txHash) return null;
       } catch (error) {
         if (!(error instanceof TransactionReceiptNotFoundError)) return null;
       }

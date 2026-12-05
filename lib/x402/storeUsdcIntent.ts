@@ -35,6 +35,7 @@ import {
   PURCHASE_INTENT_VERSION,
   PURCHASE_REVISION_POLICY,
 } from '@/lib/x402/purchaseIntent';
+import type { AuthorizationCancelEvidence } from '@/lib/x402/authorizationCancel';
 import { rpcCallOptions } from '@/lib/x402/reconcileBudget';
 import { scanReconcileBlockPages } from '@/lib/x402/reconcilePaging';
 import {
@@ -51,6 +52,8 @@ import {
   type StoreUsdcPaymentSnapshot,
 } from '@/lib/x402/storePaymentSnapshot';
 import {
+  findStoreUsdcAuthorizationCancel,
+  storeUsdcBlockReachedTime,
   findStoreUsdcAuthorizationTransactions,
   readStoreUsdcAnchorBlock,
   readStoreUsdcAuthorizationState,
@@ -908,11 +911,15 @@ export async function recordStoreUsdcTransaction(input: {
 
 // Reconciler-only transition: unlike a prebroadcast rejection, finalized unused
 // expiry proves that even a recorded/replacement transaction cannot settle.
+// 取り消し (finalized・canonical な AuthorizationCanceled) の終端にも使う。取り消された nonce は二度と使えないので、
+// 期限を待たずに終端にしてよい。そのときは dropTxHash で保存済みの hash を外す: 保存 schema は failed の txHash を
+// 期限切れ未使用の証明のときだけ許す (parseStoreUsdcIntent)。残すと record が読めなくなる。
 async function failExpiredAuthorization(
   intent: SignedStoreUsdcIntent | SettlingStoreUsdcIntent | IndeterminateStoreUsdcIntent,
   raw: string,
   reason: string,
   now: number,
+  options: { dropTxHash?: true } = {},
 ): Promise<'updated' | 'conflict' | 'storage'> {
   const failed: FailedStoreUsdcIntent = {
     ...intent,
@@ -920,6 +927,7 @@ async function failExpiredAuthorization(
     failedAt: now,
     failureReason: reason,
   };
+  if (options.dropTxHash) delete failed.txHash;
   const result = await casIntent({
     currentRaw: raw,
     next: failed,
@@ -1652,6 +1660,41 @@ async function reconcileStoreUsdcIntentOnce(
     if (latest === null) return {};
     const anchor = BigInt(intent.anchorBlock);
     const cursor = intent.reconcileFromBlock ? BigInt(intent.reconcileFromBlock) : anchor;
+    // 取り消し (cancelAuthorization) の証拠は、authorizationState が使用済みなのに AuthorizationUsed の無いページで、
+    // そのページの走査の直後に探す (追加の読み取り。JPYC の reconcile と同じ形)。取り消しと使用は同じ nonce で両立しない
+    // ので、使用の log を見ている購入 (この回の前のページ・回の始めに持ち越していた保留候補。この回の再検証で列から
+    // 外れた候補も数える) では探さない。
+    //
+    // 支払いの採用を遅らせない: 探すのは「支払いの log がこのページより後ろには無い」と分かってからにする。支払い
+    // (transferWithAuthorization) は、block の時刻が validBefore より前のブロックにしか採掘されない (FiatToken の
+    // `now < validBefore`)。ページの最後のブロックの時刻が validBefore 以上なら、支払いの log はこのページまでにしか無く、
+    // このページまでは使用の走査が先に済んでいる。ブロックの番号からは決めつけない (anchor は見積もりを作ったノードが
+    // 見ていた高さで、ノードが遅れていれば支払いは 2 ページ目以降にも載りうる)。時刻は進むだけなので、1 回確かめたら
+    // 後ろのページでは読まない。
+    //   - 時刻が validBefore より前・時刻を読めない・読む時間予算が無いページは、探さずに今までどおり先へ進む (cursor の
+    //     進み方をこの探索の前と同じに保つ。後ろのページに支払いがありうる)。
+    //   - それより後ろ (支払いの log がもう無いページ) では、cursor を留めても支払いの採用は遅れない:
+    //       - 証拠が見つかったページで走査を止める ('unavailable' = 以後のページは読まない)。終端にするのは下の 1 か所だけ。
+    //       - 取り消しの log はあるがまだ finalized でないページで走査を止め、次の回に同じページから探し直す (reorg で
+    //         log が消えていれば、そのまま先へ進む)。
+    //       - 探す時間予算が無いページで走査を止め、次の回に同じページから探す。cron の 1 回の走査 (20 ページ = 40,000
+    //         ブロック) は Base の 1 日のブロック数より少なく、通り過ぎたページへは戻らないので、探さずに進むと、その
+    //         ページの取り消しは二度と見つからない。
+    //   - 読み取りの障害と矛盾 (同じ tx に使用の log・保存済みの支払い tx が成功) は「証明できない」で、先へ進む
+    //     (「log が無い」と見分けられない。そのページの取り消しは、走査が同じページへ戻った回にだけ見つかる)。
+    // 受け入れた限界 (どれも支払い済みを failed にはしない。1・3 つ目は採用が遅れるだけ。2 つ目は cursor がそのページへ
+    // 戻る回 (購入者の照会など) まで採れない = cron だけでは戻らない。4 つ目は「確認中」のまま残る):
+    //   - 門が見るのは保存した署名の validBefore。payer が同じ nonce で期限の遅い別の署名を作り、自分で払った支払いは、
+    //     門の後ろのページにも載りうる (その支払いの採用は、取り消しの読み取りの時間ぶん遅れうる)。
+    //   - finalized 前の取り消しのページに留まった後、reorg で取り消しが消えて前のページに支払いが入った場合。
+    //   - cron の batch は時間予算を分け合うので、取り消しの読み取りの時間ぶん、後ろの購入の番が次の回になりうる。
+    //   - 最後のブロックの時刻が validBefore より前のページの中で取り消された購入 (見積もりのノードが大きく遅れていた
+    //     ときだけ) は、同じページを読み直しても探さないので「確認中」のまま残る。
+    const cancelScan: { evidence: AuthorizationCancelEvidence | null; usedLogSeen: boolean; paymentWindowClosed: boolean } = {
+      evidence: null,
+      usedLogSeen: (intent.reconcileDeferred ?? []).length > 0,
+      paymentWindowClosed: false,
+    };
     const scan = await scanReconcileBlockPages({
       anchor,
       fromBlock: cursor,
@@ -1659,14 +1702,45 @@ async function reconcileStoreUsdcIntentOnce(
       pageBlocks: STORE_USDC_RECONCILE_PAGE_BLOCKS,
       maxPages: STORE_USDC_RECONCILE_MAX_PAGES,
       ...(input.deadline === undefined ? {} : { pageBudget: () => rpcCallOptions(input.deadline) ?? null }),
-    }, (fromBlock, toBlock, options) => findStoreUsdcAuthorizationTransactions({
-      payer: intent.claim.payer,
-      nonce: intent.nonce,
-      fromBlock,
-      toBlock,
-      ...(input.client ? { client: input.client } : {}),
-      ...(options ? { budget: options } : {}),
-    }));
+    }, async (fromBlock, toBlock, options) => {
+      const hashes = await findStoreUsdcAuthorizationTransactions({
+        payer: intent.claim.payer,
+        nonce: intent.nonce,
+        fromBlock,
+        toBlock,
+        ...(input.client ? { client: input.client } : {}),
+        ...(options ? { budget: options } : {}),
+      });
+      if (hashes === 'unavailable') return hashes;
+      if (hashes.length > 0) {
+        cancelScan.usedLogSeen = true;
+        return hashes;
+      }
+      if (cancelScan.usedLogSeen) return hashes;
+      if (!cancelScan.paymentWindowClosed) {
+        const timeClient = rpcClient();
+        if (timeClient === null) return hashes;
+        const closed = await storeUsdcBlockReachedTime({
+          blockNumber: toBlock,
+          time: BigInt(intent.claim.validBefore),
+          ...clientArg(timeClient),
+        });
+        if (!closed) return hashes;
+        cancelScan.paymentWindowClosed = true;
+      }
+      const cancelClient = rpcClient();
+      if (cancelClient === null) return 'unavailable';
+      const found = await findStoreUsdcAuthorizationCancel({
+        payer: intent.claim.payer,
+        nonce: intent.nonce,
+        fromBlock,
+        toBlock,
+        ...(intent.txHash ? { txHash: intent.txHash } : {}),
+        ...clientArg(cancelClient),
+      });
+      cancelScan.evidence = found.evidence;
+      return found.evidence || found.unfinalized ? 'unavailable' : hashes;
+    });
     // 途中ページの RPC 障害/timeout では、取得済みページの候補を照合してから失敗したページの先頭 (nextFromBlock) を
     // cursor に保存する (未検証の候補を飛ばさず、同じ範囲での停滞もしない・B4 follow-up 2)。
     for (const [txHash, candidatePageStart] of scan.candidates) {
@@ -1684,6 +1758,27 @@ async function reconcileStoreUsdcIntentOnce(
         continue;
       }
       return resolved;
+    }
+    // finalized・canonical な AuthorizationCanceled があるときだけ終端にする。証拠を探すのは AuthorizationUsed を見ていない
+    // 間だけ (上の走査) なので、証拠があるなら、この回に一致する支払いの候補は無い。取り消しと使用は同じ nonce で両立しない
+    // ので、支払い済みを未払いにしない。
+    if (cancelScan.evidence) {
+      const evidence = cancelScan.evidence;
+      const failed = await failExpiredAuthorization(intent, raw, 'authorization_canceled', now, { dropTxHash: true });
+      if (failed === 'storage') return { ok: false, reason: 'storage' };
+      // 並行の更新に負けた回は終端にしない (この回の cursor も保存しない。保存は負けた raw との比較で、どうせ通らない)。
+      if (failed === 'conflict') return { ok: true, state: 'pending' };
+      // 監視の記録の失敗を、保存済みの終端 (failed の応答・rail の解放) へ波及させない。
+      try {
+        logger.warn('creator_store.usdc_purchase_authorization_canceled', {
+          intentSalt: intent.intentSalt,
+          cancelTransaction: evidence.transactionHash,
+          cancelBlock: evidence.blockNumber,
+        });
+      } catch {
+        // 記録できなくても終端の結果は返す (上記の波及を断つ)。
+      }
+      return { ok: true, state: 'failed' };
     }
     // 採用できる候補が無ければ cursor を前進させ (溢れた候補があればそのページに留め)、保留候補は次回も再検証する。
     return { fromBlock: overflowPageStart ?? scan.nextFromBlock };

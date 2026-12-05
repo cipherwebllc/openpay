@@ -50,6 +50,7 @@ import {
   getStoreUsdcIntent, markStoreUsdcIndeterminate, reconcileStoreUsdcIntent,
   recordStoreUsdcTransaction, storeUsdcAuthorizationHash, storeUsdcIntentKey,
 } from '@/lib/x402/storeUsdcIntent';
+import { STORE_USDC_ADDRESS } from '@/lib/x402/storeUsdcOnchain';
 import { associateStoreRailIntent, claimStoreRailSelection, railParentArchiveKey } from '@/lib/x402/storeRailSelection';
 import { buildForwarderNonce } from '@/lib/relay/forwarderIntent';
 import { AUTHORIZATION_CANCELED_EVENT } from '@/lib/x402/authorizationCancel';
@@ -205,13 +206,15 @@ describe.each(['jpyc', 'usdc'] as const)('%s finalized authorization expiry (rea
   // 取り消しは authorizationState を true にするので照合が AuthorizationUsed を永久に探し続け、JPYC rail の lock と
   // pending が残り続けた。2026-10-12 の user 承認で、finalized・canonical な AuthorizationCanceled があり一致する
   // Settled / AuthorizationUsed が無いときは JPYC の購入を終端 (authorization_canceled) にして rail を解放する。
-  // USDC rail (ライセンスを扱わない) の照合は今回変えていないので従来どおり pending。
+  // 2026-12-05 (user 承認・監査 R2-H-02): USDC rail (Base の USDC) も同じ証拠で終端にする (取り消した署名の購入が
+  // 「確認中」のまま残り、cron の先頭を占めたため)。USDC は forwarder を通さないので Settled の検査は無く、同じ tx の
+  // AuthorizationUsed の検査は残る。終端の応答は rail ごとの形 (JPYC: failed_prebroadcast・USDC: failed)。
   describe('cancelAuthorization', () => {
     const CANCEL_TX = toHex(901n, { size: 32 });
     const CANCEL_BLOCK_HASH = toHex(400n, { size: 32 });
     function cancelOnChain(f: Awaited<ReturnType<typeof setup>>, cancelBlock = 400n, finalizedBlock = 500n) {
       const topics = encodeEventTopics({ abi: [AUTHORIZATION_CANCELED_EVENT], eventName: 'AuthorizationCanceled', args: { authorizer: PAYER, nonce: f.nonce } }) as Hex[];
-      const token = rail === 'jpyc' ? JPYC_V3_ASSET.address : getAddress('0x41E94Eb019C0762f9Bfcf9Fb1E58725BfB0e7582');
+      const token = rail === 'jpyc' ? JPYC_V3_ASSET.address : STORE_USDC_ADDRESS;
       const log = { address: token, topics, data: '0x' as Hex, blockNumber: cancelBlock, blockHash: CANCEL_BLOCK_HASH, transactionHash: CANCEL_TX, transactionIndex: 0, logIndex: 0, removed: false };
       // 取り消し後は latest・finalized とも authorizationState が true。AuthorizationUsed の log は無い。
       h.client.readContract.mockResolvedValue(true);
@@ -222,20 +225,21 @@ describe.each(['jpyc', 'usdc'] as const)('%s finalized authorization expiry (rea
         : { status: 'reverted', blockNumber: 100n, blockHash: toHex(100n, { size: 32 }), transactionHash: hash, logs: [] });
       h.client.getBlock.mockImplementation(async (args: { blockTag?: string; blockNumber?: bigint }) => args.blockTag === 'finalized'
         ? { number: finalizedBlock, hash: BLOCK_HASH, timestamp: f.validBefore - 100n }
-        : { number: args.blockNumber, hash: args.blockNumber === cancelBlock ? CANCEL_BLOCK_HASH : BLOCK_HASH });
+        // 時刻: finalized までのブロックは validBefore より前、その後ろ (head まで) は validBefore。USDC rail は、ページの最後の
+        // ブロックの時刻が validBefore 以上のページでだけ取り消しを探す (head は finalized より後ろに置く)。
+        : {
+            number: args.blockNumber, hash: args.blockNumber === cancelBlock ? CANCEL_BLOCK_HASH : BLOCK_HASH,
+            timestamp: args.blockNumber! > finalizedBlock ? f.validBefore : f.validBefore - 100n,
+          });
+      h.client.getBlockNumber.mockResolvedValue(finalizedBlock + 100n);
     }
 
-    it.each(['signed', 'indeterminate'] as const)('a finalized cancel of a %s purchase terminalizes JPYC before validBefore and frees its rail', async (state) => {
+    it.each(['signed', 'indeterminate'] as const)('a finalized cancel of a %s purchase terminalizes it before validBefore and frees its rail', async (state) => {
       const f = await setup(rail, state);
       cancelOnChain(f);
       const result = await f.reconcile(Number(f.validBefore - 200n) * 1000);
-      if (rail === 'usdc') {
-        expect(result).toEqual({ ok: true, state: 'pending' });
-        expect(h.store!.strings.has(f.activeKey)).toBe(true);
-        expect(h.store!.zsets.get(f.pendingKey)?.has(SALT)).toBe(true);
-        return;
-      }
-      expect(result).toEqual({ ok: true, state: 'failed_prebroadcast' });
+      const terminal = { ok: true, state: rail === 'jpyc' ? 'failed_prebroadcast' : 'failed' };
+      expect(result).toEqual(terminal);
       const stored = await f.read();
       expect(stored).toMatchObject({ state: 'failed_prebroadcast', failureReason: 'authorization_canceled' });
       expect(stored).not.toHaveProperty('txHash');
@@ -244,8 +248,23 @@ describe.each(['jpyc', 'usdc'] as const)('%s finalized authorization expiry (rea
       expect(h.store!.strings.has(railParentArchiveKey(f.parentId))).toBe(true);
       // 終端の再照合は RPC を呼ばない。
       h.client.readContract.mockClear();
-      expect(await f.reconcile()).toEqual({ ok: true, state: 'failed_prebroadcast' });
+      expect(await f.reconcile()).toEqual(terminal);
       expect(h.client.readContract).not.toHaveBeenCalled();
+    });
+
+    // USDC の token でない contract が出した同じ形の event は証拠にしない (探す先も receipt の照合も Base の USDC だけ)。
+    it('a cancel event emitted by another contract is no evidence', async () => {
+      const f = await setup(rail, 'indeterminate');
+      cancelOnChain(f);
+      const receipt = h.client.getTransactionReceipt.getMockImplementation()!;
+      h.client.getTransactionReceipt.mockImplementation(async (args: { hash: Hex }) => {
+        const found = await receipt(args);
+        return args.hash === CANCEL_TX ? { ...found, logs: found.logs.map((log: { address: Hex }) => ({ ...log, address: FORWARDER })) } : found;
+      });
+      expect(await f.reconcile(Number(f.validBefore - 200n) * 1000)).toEqual({ ok: true, state: 'pending' });
+      expect(await f.read()).toMatchObject({ state: 'indeterminate', txHash: TX });
+      expect(h.store!.strings.has(f.activeKey)).toBe(true);
+      expect(h.store!.zsets.get(f.pendingKey)?.has(SALT)).toBe(true);
     });
 
     it.each(['not-finalized', 'used-log', 'stored-tx-succeeded'] as const)('%s keeps the payment pending and locked', async (scenario) => {
@@ -269,7 +288,7 @@ describe.each(['jpyc', 'usdc'] as const)('%s finalized authorization expiry (rea
 
     // Codex P2-1: 時間予算付き (cron) の照合で AuthorizationUsed の走査が予算を使い切ると、取り消しを探していない
     // ページまで cursor が進み、取り消しを永久に探さなかった。JPYC は取り消しをページの走査の直後に探し、予算が足りず
-    // 探せなかったページを cursor に残す (USDC rail の照合は変えていない)。
+    // 探せなかったページを cursor に残す (USDC rail の同じ場面は tests/lib/x402/storeUsdcIntent.test.ts)。
     it('under the cron budget an unchecked page keeps the cursor and the next run finds the cancel', async () => {
       if (rail === 'usdc') return;
       const f = await setup(rail, 'indeterminate');
@@ -306,8 +325,10 @@ describe.each(['jpyc', 'usdc'] as const)('%s finalized authorization expiry (rea
         return logs(args);
       });
       const result = await f.reconcile(Number(f.validBefore - 200n) * 1000);
-      expect(result).not.toMatchObject({ state: 'failed_prebroadcast' });
-      expect(await f.read()).toMatchObject({ state: 'indeterminate', txHash: rail === 'jpyc' ? REPLACEMENT : TX });
+      // USDC の終端の応答は 'failed' なので、rail ごとの形で「終端でない」を固定する。
+      if (rail === 'usdc') expect(result).toEqual({ ok: true, state: 'pending' });
+      else expect(result).not.toMatchObject({ state: 'failed_prebroadcast' });
+      expect(await f.read()).toMatchObject({ state: 'indeterminate', txHash: REPLACEMENT });
       expect(h.store!.strings.has(f.activeKey)).toBe(true);
       expect(h.store!.zsets.get(f.pendingKey)?.has(SALT)).toBe(true);
     });
