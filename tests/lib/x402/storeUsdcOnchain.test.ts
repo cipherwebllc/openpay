@@ -4,6 +4,7 @@ import {
   encodeEventTopics,
   getAddress,
   parseAbi,
+  TransactionReceiptNotFoundError,
   type Address,
   type Hex,
 } from 'viem';
@@ -37,6 +38,7 @@ vi.mock('@/lib/kv', () => ({
 import { kvGet } from '@/lib/kv';
 import {
   findStoreUsdcAuthorizationCancel,
+  proveStoreUsdcAuthorizationUsedElsewhere,
   storeUsdcBlockReachedTime,
   findStoreUsdcAuthorizationTransactions,
   STORE_USDC_ADDRESS,
@@ -209,6 +211,19 @@ describe('Store USDC on-chain entitlement gate', () => {
         txHash: TX,
         client: client({ logs: [badTransfer, authorizationLog()] }),
       }),
+      // authorizationUsed: 同じ receipt に、この購入の nonce の使用の log がある (終端の証明へ進む合図・確定は見ていない)。
+    ).resolves.toEqual({ ok: false, reason: 'transfer_missing', authorizationUsed: true });
+  });
+
+  // nonce の使用の log が無い receipt には合図を付けない (終端の証明へ進まない)。
+  it.each([
+    ['log が 1 つも無い', []],
+    ['別 nonce の使用だけ', [authorizationLog({ nonce: OTHER_NONCE })]],
+    ['別 emitter の使用だけ', [authorizationLog({ emitter: OTHER })]],
+    ['別 authorizer の使用だけ', [authorizationLog({ authorizer: OTHER })]],
+  ])('条件3: Transfer が無く、%s receipt は合図なしの transfer_missing', async (_label, logs) => {
+    await expect(
+      verifyStoreUsdcOnchain({ intent: intent(), txHash: TX, client: client({ logs }) }),
     ).resolves.toEqual({ ok: false, reason: 'transfer_missing' });
   });
 
@@ -434,6 +449,136 @@ describe('Store USDC block time gate', () => {
     expect(await storeUsdcBlockReachedTime({ blockNumber: 2_089n, time: 1_000n, client })).toBe(expected);
     expect(getBlock).toHaveBeenCalledTimes(1);
     expect(getBlock).toHaveBeenCalledWith({ blockNumber: 2_089n });
+  });
+});
+
+// 監査 R2-H-02 (L-2): 同じ (payer, nonce) が、お店への見積もりどおりの送金でない取引で使い切られたことの証明。
+// nonce の使用は正規のチェーンに 1 つだけなので、それが finalized なら、この購入が支払われることは二度と無い。
+describe('Store USDC authorization used elsewhere (proof)', () => {
+  const FINAL_HASH = `0x${'f1'.repeat(32)}` as Hex;
+  const STORED = `0x${'5d'.repeat(32)}` as Hex;
+  type Receipt = Awaited<ReturnType<StoreUsdcPublicClient['getTransactionReceipt']>>;
+  function chain(input: {
+    receipt?: Partial<Receipt> | Error;
+    /** finalized タグの応答 (既定 = 番号 200・hash あり)。 */
+    finalized?: { number: bigint | null; hash?: Hex | null } | Error;
+    canonicalHash?: Hex | null | Error;
+    stillFinalHash?: Hex | null;
+    stored?: Partial<Receipt> | Error;
+  } = {}) {
+    const getTransactionReceipt = vi.fn(async ({ hash }: { hash: Hex }) => {
+      const source = hash === STORED ? input.stored : input.receipt;
+      if (source instanceof Error) throw source;
+      return {
+        status: 'success' as const, blockNumber: 100n, blockHash: BLOCK_HASH, transactionHash: hash,
+        // 既定: nonce の使用の log はあるが、お店への送金は無い (自分宛ての送金)。
+        logs: [transferLog({ to: PAYER }), authorizationLog()],
+        ...source,
+      } as Receipt;
+    });
+    const getBlock = vi.fn(async (args: { blockTag: 'safe' | 'finalized' } | { blockNumber: bigint }) => {
+      if ('blockTag' in args) {
+        if (input.finalized instanceof Error) throw input.finalized;
+        return input.finalized ?? { number: 200n, hash: FINAL_HASH };
+      }
+      if (args.blockNumber === 200n) return { number: 200n, hash: input.stillFinalHash === undefined ? FINAL_HASH : input.stillFinalHash };
+      if (input.canonicalHash instanceof Error) throw input.canonicalHash;
+      return { number: args.blockNumber, hash: input.canonicalHash === undefined ? BLOCK_HASH : input.canonicalHash };
+    });
+    const rpc = {
+      getTransactionReceipt, getBlock,
+      getBlockNumber: vi.fn(async () => 300n), readContract: vi.fn(async () => true), getLogs: vi.fn(async () => []),
+    } as unknown as StoreUsdcPublicClient;
+    return { rpc, getTransactionReceipt, getBlock };
+  }
+  const prove = (rpc: StoreUsdcPublicClient, over: { storedTxHash?: Hex; chainId?: number } = {}) =>
+    proveStoreUsdcAuthorizationUsedElsewhere({
+      intent: intent(over.chainId ? { chainId: over.chainId } : {}), txHash: TX, client: rpc,
+      ...(over.storedTxHash ? { storedTxHash: over.storedTxHash } : {}),
+    });
+  const EVIDENCE = { evidence: { blockNumber: '100', blockHash: BLOCK_HASH, transactionHash: TX }, retry: false };
+  const NO = { evidence: null, retry: false };
+  const LATER = { evidence: null, retry: true };
+
+  it('finalized・canonical で、nonce の使用の log があり、お店への送金が無ければ証拠 (finalized タグで確かめる)', async () => {
+    const { rpc, getBlock, getTransactionReceipt } = chain();
+    expect(await prove(rpc)).toEqual(EVIDENCE);
+    expect(getTransactionReceipt.mock.calls.map(([arg]) => arg.hash)).toEqual([TX]);
+    // finalized タグ → receipt のブロックの正規の hash → finalized の hash の再確認。safe や確認数は使わない。
+    expect(getBlock.mock.calls.map(([arg]) => arg)).toEqual([{ blockTag: 'finalized' }, { blockNumber: 100n }, { blockNumber: 200n }]);
+  });
+
+  it('receipt のブロックが finalized ちょうどでも証拠', async () => {
+    const { rpc } = chain({ receipt: { blockNumber: 200n }, canonicalHash: BLOCK_HASH, stillFinalHash: BLOCK_HASH, finalized: { number: 200n, hash: BLOCK_HASH } });
+    expect(await prove(rpc)).toEqual({ evidence: { blockNumber: '200', blockHash: BLOCK_HASH, transactionHash: TX }, retry: false });
+  });
+
+  // 証拠にならない取引 (待っても変わらない)。
+  it.each([
+    ['Base 以外の chain', {}, { chainId: 84532 }],
+    ['revert した receipt', { receipt: { status: 'reverted' as const } }, {}],
+    ['別の tx の receipt (hash が違う)', { receipt: { transactionHash: STORED } }, {}],
+    ['receipt に tx hash が無い', { receipt: { transactionHash: undefined } }, {}],
+    ['nonce の使用の log が無い', { receipt: { logs: [transferLog({ to: PAYER })] } }, {}],
+    ['別 nonce の使用の log', { receipt: { logs: [authorizationLog({ nonce: OTHER_NONCE })] } }, {}],
+    ['別 emitter の使用の log', { receipt: { logs: [authorizationLog({ emitter: OTHER })] } }, {}],
+    ['お店への見積もりどおりの送金がある (= 支払い)', { receipt: { logs: [transferLog(), authorizationLog()] } }, {}],
+    ['旧フォークの receipt (正規のブロックと hash が違う)', { canonicalHash: FINAL_HASH }, {}],
+  ])('証拠にしない (retry なし): %s', async (_label, input, over) => {
+    const { rpc } = chain(input);
+    expect(await prove(rpc, over)).toEqual(NO);
+  });
+
+  it('Base 以外の chain は RPC を読まない', async () => {
+    const { rpc, getTransactionReceipt } = chain();
+    expect(await prove(rpc, { chainId: 84532 })).toEqual(NO);
+    expect(getTransactionReceipt).not.toHaveBeenCalled();
+  });
+
+  // いまは証明できないが、待てば証明できうる (呼出側は保留候補にして次の回も確かめる)。
+  it.each([
+    ['finalized より後のブロック (確定前)', { receipt: { blockNumber: 201n } }],
+    ['receipt の読み取りの障害', { receipt: new Error('rpc') }],
+    ['finalized タグの読み取りの障害', { finalized: new Error('rpc') }],
+    ['finalized タグに番号が無い', { finalized: { number: null, hash: FINAL_HASH } }],
+    ['finalized タグに hash が無い', { finalized: { number: 200n } }],
+    // 読み直したブロックにも hash が無い RPC: 「無い同士の一致」で確定とみなさない。
+    ['finalized タグにも、読み直したブロックにも hash が無い', { finalized: { number: 200n, hash: null }, stillFinalHash: null }],
+    ['正規のブロックの読み取りの障害', { canonicalHash: new Error('rpc') }],
+    ['正規のブロックに hash が無い', { canonicalHash: null }],
+    ['finalized の hash が読み直したら変わっていた', { stillFinalHash: BLOCK_HASH }],
+  ])('証拠にしない (retry あり): %s', async (_label, input) => {
+    const { rpc } = chain(input);
+    expect(await prove(rpc)).toEqual(LATER);
+  });
+
+  // 額だけ違うお店への送金も「見積もりどおりの送金が無い」(この購入の支払いではない)。
+  it.each([
+    ['額違いのお店への送金', [transferLog({ value: 1n }), authorizationLog()]],
+    ['送金の log が無い (0 USDC でも log は出るが、形として)', [authorizationLog()]],
+    ['別 token の同じ形の送金', [transferLog({ emitter: OTHER }), authorizationLog()]],
+  ])('証拠にする: %s', async (_label, logs) => {
+    const { rpc } = chain({ receipt: { logs } });
+    expect(await prove(rpc)).toEqual(EVIDENCE);
+  });
+
+  // 保存済みの支払い tx (settle の応答で記録した hash)。同じ nonce の使用は 1 つだけなので、成功していれば矛盾。
+  it.each([
+    ['同じ hash の revert', { stored: { status: 'reverted' as const } }, EVIDENCE],
+    ['確かに無い receipt', { stored: new TransactionReceiptNotFoundError({ hash: STORED }) }, EVIDENCE],
+    ['成功している (矛盾)', { stored: { status: 'success' as const } }, NO],
+    ['別の tx の revert の receipt (hash が違う)', { stored: { status: 'reverted' as const, transactionHash: TX } }, NO],
+    ['読めない (一時障害)', { stored: new Error('rpc') }, LATER],
+  ])('保存済みの支払い tx が %s', async (_label, input, expected) => {
+    const { rpc, getTransactionReceipt } = chain(input);
+    expect(await prove(rpc, { storedTxHash: STORED })).toEqual(expected);
+    expect(getTransactionReceipt.mock.calls.map(([arg]) => arg.hash)).toEqual([TX, STORED]);
+  });
+
+  it('保存済みの hash が候補と同じ tx なら、読み直さない (大文字小文字の違いは同じ tx)', async () => {
+    const { rpc, getTransactionReceipt } = chain();
+    expect(await prove(rpc, { storedTxHash: TX.toUpperCase().replace('0X', '0x') as Hex })).toEqual(EVIDENCE);
+    expect(getTransactionReceipt).toHaveBeenCalledTimes(1);
   });
 });
 
