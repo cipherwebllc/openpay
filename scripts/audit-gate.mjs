@@ -151,6 +151,18 @@ const ALLOWED_ADVISORIES = {
       'サーバーの処理で glob を使う変更・next.config に sourcemaps.ignore を足す変更 (その PR で即再評価)',
     ],
   },
+  'GHSA-c6wh-w8c3-cv3g': {
+    pkg: 'glob',
+    summary: 'glob: absolute ignore pattern silently bypassed when root/cwd path contains braces (<=14.0.5)',
+    chain: '@sentry/nextjs → @sentry/bundler-plugins → glob@13.0.7',
+    reason:
+      'GHSA-qxr8-q827-836c (§7.19) と同じ到達性 = ビルド時のみ: app/api・lib・hooks・components・packages・scripts に glob の import はゼロで、glob に ignore を渡すのは Sentry の bundler plugin が next build でアップロードするソースマップを集めるときだけ。成立の条件は glob の root / cwd のパスに波かっこが入ること。ignore を渡す呼出は root も cwd も渡さないので cwd は build の作業ディレクトリ (Vercel・CI・手元のリポジトリの場所) で、外から決められず、波かっこも入らない。成立しても、外れるのは Sentry が「アップロードしない」と決めた Next.js の枠組みの chunk とマニフェストの除外だけで、行き先は OpenPay 自身の Sentry project。修正版 14.0.6 は qxr8 と同じ版で、@sentry/bundler-plugins の依存範囲 (^13.0.6) の外。',
+    docRef: 'docs/DEPLOY_CHECKLIST.md §7.19',
+    reviewTriggers: [
+      'GHSA-qxr8-q827-836c と同じ: glob>=14.0.6 を取れる版へ移ったら lockfile を更新し、audit で消えたら allowlist 削除',
+      'サーバーの処理で glob を使う変更・利用者が決めるパスを glob の root / cwd に渡す変更 (その PR で即再評価)',
+    ],
+  },
   'GHSA-g3hv-75wg-m249': {
     pkg: 'minimatch',
     summary: 'minimatch: potential denial of service via globparts amplification (>=7.0.0 <11.0.1)',

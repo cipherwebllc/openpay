@@ -857,7 +857,7 @@ lint-staged@16.4.0 → picomatch@4.0.4、vite@7.3.7・vitest@5.0.3 → picomatch
 - サーバーやブラウザの処理で外部入力の glob パターンを picomatch / micromatch / anymatch に渡す変更、next-intl の extract の導入、
   next.config に `images.remotePatterns` / `localPatterns` を足す変更 (extglob を書かない・**その PR で即再評価**)
 
-### 7.19 MODERATE: `glob` (GHSA-qxr8-q827-836c)・修正版は依存の範囲の外 (2026-12-01)
+### 7.19 MODERATE: `glob` (GHSA-qxr8-q827-836c・GHSA-c6wh-w8c3-cv3g)・修正版は依存の範囲の外 (2026-12-01・12-05 追記)
 
 **Root advisory**:
 - [GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c): glob の `ignore` のパターンに、`pattern` には掛かる
@@ -888,6 +888,20 @@ glob の依存も minimatch 10 → 11・path-scurry 2 → 3 に変わる。外�
 - 10 系で glob>=14.0.6 を取れる版が出る、または @sentry/nextjs 11.11.0 以降 (bundler-plugins が glob ^14.0.3) へ移る → lockfile を更新し、
   `npm audit` で qxr8 が消えたら allowlist から外す
 - サーバーの処理で glob を使う変更、next.config に `sourcemaps.ignore` を足す変更 (**その PR で即再評価**)
+
+**追記 (2026-12-05): [GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g) (CVE-2026-144291・MODERATE・glob <=14.0.5・修正版 14.0.6)**
+
+- 中身: glob の `root` / `cwd` のパスに波かっこ (`{` `}`) が入っていると、絶対パスの `ignore` のパターンがそのパスに一致しなくなり、
+  除外したはずのファイルが結果に入る。きっかけは `ignore` のパターンではなく **パス** の側 (利用者が決める名前をパスに使う処理で届く)
+- OpenPay では成立しない (2026-12-05 確認): glob を呼ぶのは上と同じ Sentry の bundler plugin だけで、`ignore` を渡す呼出は
+  `root` も `cwd` も渡さない (`build-plugin-manager.js` の `globFiles(globAssets, { ignore })`。`root` を渡す rollup 用の呼出は
+  `ignore` を渡さず、next build では通らない)。`cwd` は build の作業ディレクトリ (Vercel・CI の runner・
+  手元のリポジトリの場所) で、外から決められず、波かっこも入らない
+- 成立したとしても、外れるのは Sentry が「アップロードしない」と決めた Next.js の枠組みの chunk とマニフェストの除外だけで、
+  行き先は OpenPay 自身の Sentry project。本番のサーバー・利用者の端末・資金・秘密の値には届かない
+- 修正版は qxr8 と同じ 14.0.6 で、同じ理由 (Sentry 10 の宣言範囲 ^13.0.6 の外) で今は取れない → qxr8 と一緒に外れる
+  accepted risk (2026-12-05・PR の merge で user が承認)
+- 追加の reassess trigger: 利用者が決めるパスを glob の `root` / `cwd` に渡す変更 (**その PR で即再評価**)
 
 ### 7.20 ✅ RESOLVED: `ws` (GHSA-37g9-w4hg-h9qr)・override で修正版へ (2026-12-02)
 
@@ -981,6 +995,7 @@ allowlist 追加 / 削除は本 §7 の update と必ず同期させること (=
 | GHSA-mjw6-4jj6-33hc | stream-json | MODERATE | §7.13 |
 | GHSA-mrhx-c7xc-m3w5 | zod | HIGH | §7.15 |
 | GHSA-qxr8-q827-836c | glob | MODERATE | §7.19 |
+| GHSA-c6wh-w8c3-cv3g | glob | MODERATE | §7.19 |
 | GHSA-g3hv-75wg-m249 | minimatch | MODERATE | §7.16 |
 | GHSA-c859-jr93-m5j4 | minimatch | MODERATE | §7.21 |
 
