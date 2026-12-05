@@ -1,6 +1,6 @@
 // 顧客向け「注文状況」read 専用エンドポイント (お渡し準備完了通知・flag NEXT_PUBLIC_ENABLE_ORDER_PICKUP)。
 // 顧客端末が生成した不可推測の status トークン (?t=) で **自分の 1 注文の coarse な状態だけ** を返す:
-//   token → order:sv:<token> = {merchant,chainId,txHash} を逆引き → 受取アドレスの受注リストから当該
+//   token → order:sv:<token> = {merchant,chainId,txHash,orderId,ts} を逆引き → 受取アドレスの受注リストから当該
 //   txHash を探し orderPickupState を導出。
 // 返却は最小 (state / orderId / pickupAt / readyAt / updatedAt のみ)。items / table / 金額 / 支払元は
 // 返さない = トークンが万一漏れてもプライバシー被害を最小化する。書込・送金は一切しない (read only)。
@@ -19,6 +19,7 @@ import {
   orderListKey,
   parseStoredOrder,
   parseOrderStatusPointer,
+  orderMatchesIdentity,
   orderPickupState,
   ORDER_LIST_MAX,
 } from '@/lib/orderRelay';
@@ -83,7 +84,15 @@ export async function GET(req: Request): Promise<NextResponse> {
   for (const raw of list.value ?? []) {
     const order = parseStoredOrder(raw);
     // txHash + chainId 両方一致 (冪等は chainId+txHash モデル・pointer の chainId も照合し KV 不整合に堅牢)。
-    if (order && order.txHash.toLowerCase() === txLower && order.chainId === loc.chainId) {
+    // pointer に識別子 (受付番号 + 保存時刻) があれば、それも一致する注文だけを返す。同じお店・同じ txHash の注文が 2 件
+    // あるとき (束ねられた取引・監査 R2-H-04) に、もう 1 件の番号と状態を返さない。一致が無ければ下の 404 (別の注文へは
+    // 落とさない)。識別子の無い古い pointer は今までどおり最初の一致。
+    if (
+      order &&
+      order.txHash.toLowerCase() === txLower &&
+      order.chainId === loc.chainId &&
+      (loc.identity === undefined || orderMatchesIdentity(order, loc.identity))
+    ) {
       return NextResponse.json(
         {
           ok: true,

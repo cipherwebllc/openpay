@@ -18,6 +18,11 @@ import {
   applyOrderOp,
   orderPickupState,
   parseOrderStatusPointer,
+  parseOrderIdentity,
+  orderIdentityOf,
+  orderMatchesIdentity,
+  orderRowKey,
+  orderFeedTarget,
   ORDER_ITEMS_MAX,
   ORDER_ITEM_QTY_MAX,
   ORDER_ITEM_NAME_MAX,
@@ -736,5 +741,128 @@ describe('orderPickupState: items 空 / 境界', () => {
   });
   it('ready + fulfilled 同時 → done (fulfilled が最優先)', () => {
     expect(orderPickupState(order({ ready: true, fulfilled: true, kitchenDone: true }))).toBe('done');
+  });
+});
+
+// 同じお店・同じ txHash の注文が 2 件保存されうる (束ねられた取引・監査 R2-H-04)。注文は受付番号 + 保存時刻の組で指す。
+describe('orderRelay: 注文の識別子 (受付番号 + 保存時刻)', () => {
+  it('parseOrderIdentity: 両欄とも無い = null (古い書き手)・両欄とも正しい = 識別子', () => {
+    expect(parseOrderIdentity({})).toBeNull();
+    expect(parseOrderIdentity({ txHash: TX })).toBeNull();
+    expect(parseOrderIdentity({ orderId: 'A-001', ts: 1_700_000_000_000 })).toEqual({ orderId: 'A-001', ts: 1_700_000_000_000 });
+    // 古い record の欠けた ts は 0 に戻る。0 も識別子として読む (有無を truthy で判定しない)。
+    expect(parseOrderIdentity({ orderId: 'A-001', ts: 0 })).toEqual({ orderId: 'A-001', ts: 0 });
+    expect(parseOrderIdentity({ orderId: 'x'.repeat(64), ts: 1.5 })).toEqual({ orderId: 'x'.repeat(64), ts: 1.5 });
+  });
+
+  it.each([
+    ['受付番号だけ', { orderId: 'A-001' }],
+    ['保存時刻だけ', { ts: 1 }],
+    ['保存時刻が文字列', { orderId: 'A-001', ts: '1' }],
+    ['保存時刻が null', { orderId: 'A-001', ts: null }],
+    ['保存時刻が有限でない', { orderId: 'A-001', ts: Number.POSITIVE_INFINITY }],
+    ['保存時刻が NaN', { orderId: 'A-001', ts: Number.NaN }],
+    ['受付番号が数', { orderId: 7, ts: 1 }],
+    ['受付番号が null', { orderId: null, ts: 1 }],
+    ['受付番号が空', { orderId: '', ts: 1 }],
+    ['受付番号が 65 文字', { orderId: 'x'.repeat(65), ts: 1 }],
+  ])("parseOrderIdentity: %s は 'invalid' (古い書き手と見なさない)", (_label, value) => {
+    expect(parseOrderIdentity(value as Record<string, unknown>)).toBe('invalid');
+  });
+
+  it('orderIdentityOf: 受付番号を、読み戻したときと同じ長さに切る (番号を省いた注文は 66 文字の txHash が番号)', () => {
+    const saved = { orderId: TX, ts: 1_700_000_000_000 };
+    expect(TX).toHaveLength(66);
+    const identity = orderIdentityOf(saved);
+    expect(identity).toEqual({ orderId: TX.slice(0, 64), ts: 1_700_000_000_000 });
+    // 保存した record を読み戻した注文と一致し、識別子として読める。
+    const restored = parseStoredOrder(serializeOrder({ ...order(), ...saved }))!;
+    expect(orderMatchesIdentity(restored, identity)).toBe(true);
+    expect(parseOrderIdentity({ ...identity })).toEqual(identity);
+    expect(orderIdentityOf({ orderId: 'A-001', ts: 5 })).toEqual({ orderId: 'A-001', ts: 5 });
+  });
+
+  it('orderMatchesIdentity: 受付番号と保存時刻の両方が一致するときだけ true', () => {
+    const row = { orderId: 'A-001', ts: 10 };
+    expect(orderMatchesIdentity(row, { orderId: 'A-001', ts: 10 })).toBe(true);
+    expect(orderMatchesIdentity(row, { orderId: 'A-001', ts: 11 })).toBe(false);
+    expect(orderMatchesIdentity(row, { orderId: 'A-002', ts: 10 })).toBe(false);
+  });
+
+  it('op を当てても識別子は変わらない (parse → apply → serialize の往復)', () => {
+    const stored = parseStoredOrder(serializeOrder({ ...order(), orderId: 'A-001', ts: 1_700_000_000_123 }))!;
+    const before = orderIdentityOf(stored);
+    for (const op of [
+      { kind: 'fulfill', value: true },
+      { kind: 'kitchenDone', value: true },
+      { kind: 'markReady', value: true },
+      { kind: 'setTable', table: 'B2' },
+      { kind: 'itemCooked', index: 0, value: true },
+      { kind: 'itemServed', index: 0, value: true },
+    ] as const) {
+      const next = parseStoredOrder(serializeOrder(applyOrderOp(stored, op, 1_800_000_000_000)))!;
+      expect(orderIdentityOf(next)).toEqual(before);
+    }
+  });
+
+  it('orderRowKey / orderFeedTarget: 同じ txHash の 2 件を別の値にする', () => {
+    const a = { txHash: TX, orderId: 'A-001', ts: 10 };
+    const b = { txHash: TX, orderId: 'A-001', ts: 11 };
+    const c = { txHash: TX, orderId: 'A-002', ts: 10 };
+    expect(new Set([a, b, c].map(orderRowKey)).size).toBe(3);
+    expect(orderRowKey(a)).toBe(`${TX}:10:A-001`);
+    // 受付番号に ':' があっても、txHash と ts の後ろなので別の注文とぶつからない。
+    expect(orderRowKey({ txHash: TX, orderId: '1:A', ts: 1 })).not.toBe(orderRowKey({ txHash: TX, orderId: 'A', ts: 11 }));
+    expect(orderFeedTarget({ ...order(), ...a })).toEqual({ txHash: TX, orderId: 'A-001', ts: 10 });
+  });
+
+  it('parseOrderStatusPointer: 識別子つきは identity を返し、片方だけ・形が違うものは null', () => {
+    const base = { merchant: '0xabc', chainId: 137, txHash: TX };
+    expect(parseOrderStatusPointer(JSON.stringify({ ...base, orderId: 'A-001', ts: 10 }))).toEqual({
+      ...base,
+      identity: { orderId: 'A-001', ts: 10 },
+    });
+    expect(parseOrderStatusPointer(JSON.stringify({ ...base, orderId: 'A-001', ts: 0 }))).toEqual({
+      ...base,
+      identity: { orderId: 'A-001', ts: 0 },
+    });
+    // 識別子の無い古い pointer は identity の欄そのものが無い。
+    expect(parseOrderStatusPointer(JSON.stringify(base))).toEqual(base);
+    for (const broken of [{ orderId: 'A-001' }, { ts: 10 }, { orderId: 'A-001', ts: '10' }, { orderId: 'A-001', ts: null }, { orderId: '', ts: 10 }, { orderId: 'x'.repeat(65), ts: 10 }]) {
+      expect(parseOrderStatusPointer(JSON.stringify({ ...base, ...broken }))).toBeNull();
+    }
+  });
+
+  it('parseOrderFeedOp: 新旧どちらの形でも、body の受付番号 + 保存時刻を identity として返す', () => {
+    const identity = { orderId: 'A-001', ts: 10 };
+    expect(parseOrderFeedOp({ txHash: TX, ...identity, op: { kind: 'markReady', value: true } })).toEqual({
+      txHash: TX,
+      op: { kind: 'markReady', value: true },
+      identity,
+    });
+    expect(parseOrderFeedOp({ txHash: TX, ...identity, fulfilled: false })).toEqual({
+      txHash: TX,
+      op: { kind: 'fulfill', value: false },
+      identity,
+    });
+    expect(parseOrderFeedOp({ txHash: TX, ...identity })).toEqual({ txHash: TX, op: { kind: 'fulfill', value: true }, identity });
+    // 識別子の無い body (更新前の画面) は identity の欄そのものが無い。
+    expect(parseOrderFeedOp({ txHash: TX, op: { kind: 'markReady', value: true } })).toEqual({
+      txHash: TX,
+      op: { kind: 'markReady', value: true },
+    });
+    expect(parseOrderFeedOp({ txHash: TX, fulfilled: true })).toEqual({ txHash: TX, op: { kind: 'fulfill', value: true } });
+  });
+
+  it.each([
+    ['受付番号だけ', { orderId: 'A-001' }],
+    ['保存時刻だけ', { ts: 10 }],
+    ['保存時刻が文字列', { orderId: 'A-001', ts: '10' }],
+    ['受付番号が空', { orderId: '', ts: 10 }],
+    ['受付番号が 65 文字', { orderId: 'x'.repeat(65), ts: 10 }],
+  ])('parseOrderFeedOp: %s の body は、新旧どちらの形でも null (別の注文へ当てない)', (_label, broken) => {
+    expect(parseOrderFeedOp({ txHash: TX, ...broken, op: { kind: 'markReady', value: true } })).toBeNull();
+    expect(parseOrderFeedOp({ txHash: TX, ...broken, fulfilled: true })).toBeNull();
+    expect(parseOrderFeedOp({ txHash: TX, ...broken })).toBeNull();
   });
 });

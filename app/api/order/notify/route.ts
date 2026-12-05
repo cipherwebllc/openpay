@@ -42,6 +42,7 @@ import {
   orderUsedKey,
   orderUsedAuthKey,
   orderStatusPointerKey,
+  orderIdentityOf,
   parseStoredOrder,
   serializeOrder,
   sanitizeOrderItems,
@@ -929,7 +930,7 @@ export async function POST(req: Request): Promise<NextResponse> {
       await kvExpire(key, ORDER_LIST_TTL_SEC); // LTRIM は TTL を更新しないので毎回張り直す
 
       // 顧客向け「注文状況」の逆引きポインタ (flag ENABLE_ORDER_PICKUP)。顧客端末が生成した不可推測の
-      // status トークン (43 文字 base64url) → 受注の所在 {merchant, chainId, txHash} を保存し、顧客が
+      // status トークン (43 文字 base64url) → 受注の所在 {merchant, chainId, txHash, orderId, ts} を保存し、顧客が
       // /api/order/status?t=<token> で **自分の 1 注文の状態だけ** を読めるようにする (token は秘密=列挙不可)。
       // 受注本体は上で保存済 = ここは付帯処理。失敗しても受注/決済は成立するため握り (fail-quiet)、
       // nx で重複保存を避ける (1 token 1 注文)。flag OFF / token 無し / 不正形式では何もしない (inert)。
@@ -937,7 +938,9 @@ export async function POST(req: Request): Promise<NextResponse> {
       if (env.enableOrderPickup && isOrderTokenLike(statusToken)) {
         const ptr = await kvSet(
           orderStatusPointerKey(statusToken),
-          JSON.stringify({ merchant, chainId, txHash }),
+          // 受付番号と保存時刻も書く: 同じお店・同じ txHash の注文が 2 件あるとき (束ねられた取引・監査 R2-H-04) に、
+          // /api/order/status がこの注文だけを返すため。受注の保存には触れない。
+          JSON.stringify({ merchant, chainId, txHash, ...orderIdentityOf(order) }),
           { ttlSec: ORDER_LIST_TTL_SEC, nx: true },
         );
         // 付帯処理ゆえ受注/決済は止めない (fail-quiet) が、失敗は黙殺しない: ポインタ未保存だと顧客の

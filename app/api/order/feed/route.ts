@@ -18,6 +18,7 @@ import {
   parseStoredOrder,
   serializeOrder,
   parseOrderFeedOp,
+  orderMatchesIdentity,
   applyOrderOp,
   ORDER_LIST_MAX,
   type StoredOrder,
@@ -133,7 +134,13 @@ export async function POST(req: Request): Promise<NextResponse> {
     let order: StoredOrder | null = null;
     for (const raw of res.value ?? []) {
       const p = parseStoredOrder(raw);
-      if (p && p.txHash.toLowerCase() === txLower) {
+      // body に識別子 (受付番号 + 保存時刻) があれば、それも一致する注文にだけ当てる。同じ txHash の注文が 2 件あるとき
+      // (束ねられた取引・監査 R2-H-04) に、もう 1 件へ当てない。識別子の無い body (更新前の画面) は今までどおり最初の一致。
+      if (
+        p &&
+        p.txHash.toLowerCase() === txLower &&
+        (parsedOp.identity === undefined || orderMatchesIdentity(p, parsedOp.identity))
+      ) {
         oldRaw = raw;
         order = p;
         break;

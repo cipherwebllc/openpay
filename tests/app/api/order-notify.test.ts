@@ -6,7 +6,12 @@ import { createHmac } from 'node:crypto';
 import type { FeeReceiptLog } from '@/lib/feeVerify';
 import { bindingFixture, BIND_FORWARDER, BIND_PAYER, bindTransfer } from '../../_helpers/orderBinding';
 import { resolveDeployment } from '@/lib/tokens';
-import { ORDER_DONE_TTL_SEC } from '@/lib/orderRelay';
+import {
+  ORDER_DONE_TTL_SEC,
+  orderMatchesIdentity,
+  parseOrderStatusPointer,
+  parseStoredOrder,
+} from '@/lib/orderRelay';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const JPYC = 10n ** 18n;
@@ -1270,12 +1275,35 @@ describe('POST /api/order/notify', () => {
     const svCall = setSpy.mock.calls.find((c) => String(c[0]).startsWith('order:sv:'));
     expect(svCall).toBeDefined();
     expect(svCall![0]).toBe(`order:sv:${STATUS_TOKEN}`);
+    // 受付番号と保存時刻は、保存した注文と同じ値 (同じ txHash の注文が 2 件あっても、この注文だけを指す・監査 R2-H-04)。
+    const saved = latestStoredOrder();
+    expect(saved).toMatchObject({ orderId: 'oid-1', ts: Date.now() });
     expect(JSON.parse(svCall![1] as string)).toEqual({
       merchant: MERCHANT,
       chainId: 80002,
       txHash: TXHASH,
+      orderId: saved.orderId,
+      ts: saved.ts,
     });
     expect(svCall![2]).toMatchObject({ nx: true });
+  });
+
+  it('受付番号を省いた注文 (番号 = 66 文字の txHash) のポインタは、読み戻した注文と同じ 64 文字の番号を持つ', async () => {
+    const res = await POST(req(goodBody({ statusToken: STATUS_TOKEN, orderId: undefined })));
+    expect(res.status).toBe(200);
+    const svCall = setSpy.mock.calls.find((c) => String(c[0]).startsWith('order:sv:'));
+    const pointer = parseOrderStatusPointer(svCall![1] as string);
+    const restored = parseStoredOrder(hold.listValues[0])!;
+    expect(TXHASH).toHaveLength(66);
+    expect(restored.orderId).toBe(TXHASH.slice(0, 64));
+    // 切らずに 66 文字を書くと、ポインタの識別子が読めず (= null)、注文状況が 404 になる。
+    expect(pointer).toEqual({
+      merchant: MERCHANT,
+      chainId: 80002,
+      txHash: TXHASH,
+      identity: { orderId: restored.orderId, ts: restored.ts },
+    });
+    expect(orderMatchesIdentity(restored, pointer!.identity!)).toBe(true);
   });
 
   it('ポインタ保存が KV 失敗 → 受注は 200 (fail-quiet) だが warn で surface (silent failure 防止・LARP #3)', async () => {

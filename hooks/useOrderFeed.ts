@@ -44,7 +44,8 @@ export function useOrderFeed(
     queryFn: () => fetchOrderFeed(token ?? undefined),
   });
   const update = useMutation({
-    mutationFn: async (vars: { txHash: string; op: OrderFeedOp }) => {
+    // 対象は txHash + 受付番号 + 保存時刻で指す (orderFeedTarget)。同じ txHash の注文が 2 件あっても取り違えない。
+    mutationFn: async (vars: { txHash: string; orderId: string; ts: number; op: OrderFeedOp }) => {
       const res = await fetch('/api/order/feed', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(token ? { 'x-order-token': token } : {}) },
