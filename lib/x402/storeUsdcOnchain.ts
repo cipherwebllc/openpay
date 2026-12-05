@@ -208,6 +208,10 @@ export async function proveStoreUsdcAuthorizationUsedElsewhere(input: {
     });
     // nonce の使用の log が無い取引は証拠にならない。見積もりどおりの送金がある取引は支払い (終端にしない)。
     if (!events.authorization || events.transfer) return no;
+    // 「見積もりどおりの送金が無い」を、log が欠けた receipt から決めつけない: FiatToken の署名つき送金は、nonce の使用の
+    // log と一緒に payer からの Transfer を必ず出す。payer からの Transfer が 1 つも読めない receipt は、log が欠けている
+    // (読み取りの障害) とみなして次の回に確かめる。
+    if (!events.payerTransfer) return later;
     const finalized = await client.getBlock({ blockTag: 'finalized' });
     // hash の無い finalized は使わない (下の照合が「無い同士の一致」で通ってしまう)。
     if (typeof finalized.number !== 'bigint' || typeof finalized.hash !== 'string') return later;
@@ -317,7 +321,7 @@ function exactUsdcEvents(input: {
   merchant: Address;
   nonce: Hex;
   value: bigint;
-}): { transfer: boolean; authorization: boolean } {
+}): { transfer: boolean; authorization: boolean; payerTransfer: boolean } {
   const tokenLogs = input.logs.filter((log) =>
     isAddressEqual(log.address, STORE_USDC_ADDRESS),
   );
@@ -345,6 +349,8 @@ function exactUsdcEvents(input: {
         isAddressEqual(args.authorizer, input.payer) &&
         args.nonce.toLowerCase() === input.nonce.toLowerCase(),
     ),
+    // payer からの USDC の送金 (宛先・額は問わない) が 1 つでもあるか。
+    payerTransfer: transfers.some(({ args }) => isAddressEqual(args.from, input.payer)),
   };
 }
 

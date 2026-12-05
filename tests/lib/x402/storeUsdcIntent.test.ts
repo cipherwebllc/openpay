@@ -76,6 +76,8 @@ beforeEach(() => {
   // 探す側は末尾の「取り消し」の describe が true にする。
   h.reached.mockReset().mockResolvedValue(false);
   h.usedElsewhere.mockReset().mockResolvedValue({ evidence: null, retry: false });
+  // warn の実装 (記録の失敗を仕込むテスト) を次のテストへ持ち越さない。
+  h.warn.mockReset();
   h.associate.mockReset().mockResolvedValue({ ok: true, parentIntentId: quoted.parentIntentId });
   h.select.mockReset().mockResolvedValue({ ok: true, kind: 'claimed' });
   h.release.mockReset().mockResolvedValue(true);
@@ -1061,13 +1063,21 @@ describe('Store USDC reconciler: nonce が別の用途で使い切られた購�
     expect(h.usedElsewhere).toHaveBeenCalledTimes(1);
     // 保存済みの hash が無い購入では storedTxHash を渡さない。
     expect(h.usedElsewhere).toHaveBeenCalledWith({ intent: { ...active, payer: active.claim.payer }, txHash: TX });
-    expect(h.kvEval).toHaveBeenCalledTimes(1);
-    const args = h.kvEval.mock.calls[0]![2] as string[];
-    expect(args[3]).toBe(JSON.stringify(active));
+    // 1 回目 = 今までどおりの進捗の保存 (+ 証明待ちの hash)。証明は、その保存の後に始める。
+    expect(h.kvEval).toHaveBeenCalledTimes(2);
+    const progress = h.kvEval.mock.calls[0]![2] as string[];
+    expect(progress[3]).toBe(JSON.stringify(active));
+    expect(progress[5]).toBe('0');
+    expect(JSON.parse(progress[4]!)).toMatchObject({ state: 'settling', reconcileFromBlock: '90', reconcileUsedElsewhere: TX, nextReconcileAt: NOW + 30_000 });
+    expect(h.usedElsewhere.mock.invocationCallOrder[0]!).toBeGreaterThan(h.kvEval.mock.invocationCallOrder[0]!);
+    // 2 回目 = 終端の CAS。保存した進捗の record と比べ、pending の ZSET から外す。
+    const args = h.kvEval.mock.calls[1]![2] as string[];
+    expect(args[3]).toBe(progress[4]);
     expect(lastWritten()).toMatchObject({ state: 'failed_prebroadcast', failureReason: 'authorization_used_elsewhere', failedAt: NOW });
-    // pending の ZSET から外す。
     expect(args[5]).toBe('1');
     expect(parseStoreUsdcIntent(args[4])).toMatchObject({ state: 'failed_prebroadcast', failureReason: 'authorization_used_elsewhere' });
+    // 終端の record = 保存した進捗の record に、終端の欄を足したもの (進捗を巻き戻さない)。
+    expect(JSON.parse(args[4]!)).toEqual({ ...JSON.parse(progress[4]!), state: 'failed_prebroadcast', failedAt: NOW, failureReason: 'authorization_used_elsewhere' });
     expect(h.release).toHaveBeenCalledTimes(1);
     expect(h.release).toHaveBeenCalledWith(expect.objectContaining({ rail: 'usdc', intentSalt: SALT, authorizationHash: active.authorizationHash }));
     expect(h.warn).toHaveBeenCalledWith('creator_store.usdc_purchase_authorization_used_elsewhere', {
@@ -1094,11 +1104,14 @@ describe('Store USDC reconciler: nonce が別の用途で使い切られた購�
     reads(key, signed);
     h.usedElsewhere.mockResolvedValue({ evidence: USED, retry: false });
     expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'failed' });
-    expect(h.kvEval).toHaveBeenCalledTimes(2);
-    const [first, second] = h.kvEval.mock.calls as unknown as [unknown[], unknown[]];
-    // 終端の CAS は、直前に保存した indeterminate の record と比べる (古い signed の raw で比べない)。
-    expect((second[2] as string[])[3]).toBe((first[2] as string[])[4]);
-    expect(JSON.parse((second[2] as string[])[4]!)).toMatchObject({ state: 'failed_prebroadcast', failureReason: 'authorization_used_elsewhere' });
+    // indeterminate → 進捗の保存 → 終端。どの CAS も、直前に保存した record と比べる (古い raw で比べない)。
+    expect(h.kvEval).toHaveBeenCalledTimes(3);
+    const [first, second, third] = h.kvEval.mock.calls.map((call) => call[2] as string[]) as [string[], string[], string[]];
+    expect(JSON.parse(first[4]!)).toMatchObject({ state: 'indeterminate' });
+    expect(second[3]).toBe(first[4]);
+    expect(JSON.parse(second[4]!)).toMatchObject({ state: 'indeterminate', reconcileUsedElsewhere: TX });
+    expect(third[3]).toBe(second[4]);
+    expect(JSON.parse(third[4]!)).toMatchObject({ state: 'failed_prebroadcast', failureReason: 'authorization_used_elsewhere' });
   });
 
   // finalized 前・読み取りの障害。証明待ち (reconcileUsedElsewhere・1 件) として保存し、次の回の最後にも確かめる (cron は
@@ -1110,6 +1123,8 @@ describe('Store USDC reconciler: nonce が別の用途で使い切られた購�
     expect(saved).toMatchObject({ state: 'settling', reconcileUsedElsewhere: TX, reconcileFromBlock: '90' });
     expect(saved).not.toHaveProperty('reconcileDeferred');
     expect(parseStoreUsdcIntent(JSON.stringify(saved))).toMatchObject({ reconcileUsedElsewhere: TX });
+    // 書き込みは進捗の保存の 1 回だけ (証明待ちが変わらなければ書き直さない)。
+    expect(h.kvEval).toHaveBeenCalledTimes(1);
     expect(h.release).not.toHaveBeenCalled();
     // 次の回: 使用の log のページをもう読まなくても (走査は空)、証明待ちの hash を確かめる。候補の照合はやり直さない。
     reads(key, saved);
@@ -1122,7 +1137,7 @@ describe('Store USDC reconciler: nonce が別の用途で使い切られた購�
     expect(h.usedElsewhere).toHaveBeenCalledWith(expect.objectContaining({ txHash: TX }));
     expect(lastWritten()).toMatchObject({ state: 'failed_prebroadcast', failureReason: 'authorization_used_elsewhere' });
     // 終端の record に証明待ちの欄が残っていても読める (終端の後は使わない欄)。
-    expect(parseStoreUsdcIntent(h.kvEval.mock.calls.at(-1)![2][4])).toMatchObject({ state: 'failed_prebroadcast' });
+    expect(parseStoreUsdcIntent(h.kvEval.mock.calls.at(-1)![2][4])).toMatchObject({ state: 'failed_prebroadcast', reconcileUsedElsewhere: TX });
     expect(h.release).toHaveBeenCalledTimes(1);
   });
 
@@ -1152,6 +1167,15 @@ describe('Store USDC reconciler: nonce が別の用途で使い切られた購�
     expect(lastWritten()).toMatchObject({ reconcileUsedElsewhere: TX });
   });
 
+  it('この回の候補が証拠にならず、持ち越した hash がまだ証明できなければ、証明待ちを持ち越した hash に替える', async () => {
+    reads(key, { ...active, reconcileUsedElsewhere: TX2 });
+    h.usedElsewhere.mockImplementation(async ({ txHash }: { txHash: Hex }) => ({ evidence: null, retry: txHash === TX2 }));
+    expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'pending' });
+    expect(h.kvEval).toHaveBeenCalledTimes(2);
+    expect(JSON.parse((h.kvEval.mock.calls[0]![2] as string[])[4]!)).toMatchObject({ reconcileUsedElsewhere: TX });
+    expect(lastWritten()).toMatchObject({ reconcileUsedElsewhere: TX2 });
+  });
+
   it('この回の候補が証拠にならず、持ち越した hash が証明できれば終端にする', async () => {
     reads(key, { ...active, reconcileUsedElsewhere: TX2 });
     h.usedElsewhere.mockImplementation(async ({ txHash }: { txHash: Hex }) =>
@@ -1178,9 +1202,16 @@ describe('Store USDC reconciler: nonce が別の用途で使い切られた購�
     },
   );
 
-  it('証拠にならない取引 (retry なし) は、今までどおり飛ばして先へ進む', async () => {
+  it('証拠にならない取引 (retry なし) は、今までどおり飛ばして先へ進む (保存した証明待ちは消す)', async () => {
     expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'pending' });
     expect(h.usedElsewhere).toHaveBeenCalledTimes(1);
+    // 進捗の保存 (証明待ちつき) → 証明 → 証明待ちを消す保存。消す保存は、保存した進捗の record と比べ、ほかの欄は変えない。
+    expect(h.kvEval).toHaveBeenCalledTimes(2);
+    const [progress, cleared] = h.kvEval.mock.calls.map((call) => call[2] as string[]) as [string[], string[]];
+    expect(cleared[3]).toBe(progress[4]);
+    const { reconcileUsedElsewhere: _pending, ...rest } = JSON.parse(progress[4]!) as Record<string, unknown>;
+    expect(_pending).toBe(TX);
+    expect(JSON.parse(cleared[4]!)).toEqual(rest);
     expect(lastWritten()).toMatchObject({ state: 'settling' });
     expect(lastWritten()).not.toHaveProperty('reconcileDeferred');
     expect(lastWritten()).not.toHaveProperty('reconcileUsedElsewhere');
@@ -1292,18 +1323,47 @@ describe('Store USDC reconciler: nonce が別の用途で使い切られた購�
     expect(h.usedElsewhere).toHaveBeenCalledWith(expect.objectContaining({ client: h.BOUNDED, txHash: TX }));
   });
 
+  // 進捗を保存できなかった回 (並行の更新に負けた・KV の障害) は、今までどおり pending を返して終わる。証明は始めない
+  // (終端の CAS に使う record が無い)。
+  it.each([-1, -4])('進捗の保存が通らなければ (%s)、証明を始めずに今までどおり pending を返す', async (code) => {
+    h.usedElsewhere.mockResolvedValue({ evidence: USED, retry: false });
+    h.kvEval.mockResolvedValue({ ok: true, value: code });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'pending' });
+    expect(h.kvEval).toHaveBeenCalledTimes(1);
+    expect(h.usedElsewhere).not.toHaveBeenCalled();
+    expect(h.release).not.toHaveBeenCalled();
+  });
+
   it.each([[-1, { ok: true, state: 'pending' }], [-4, { ok: false, reason: 'storage' }]] as const)(
     '終端の CAS が通らなければ (%s) 終端にせず、rail も解かない',
     async (code, expected) => {
       h.usedElsewhere.mockResolvedValue({ evidence: USED, retry: false });
-      h.kvEval.mockResolvedValue({ ok: true, value: code });
+      h.kvEval.mockResolvedValueOnce({ ok: true, value: 1 }).mockResolvedValue({ ok: true, value: code });
       expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual(expected);
-      // 終端の CAS の 1 回だけ (負けた raw で cursor を保存し直さない)。
-      expect(h.kvEval).toHaveBeenCalledTimes(1);
+      // 進捗の保存と、終端の CAS の 2 回だけ (負けた後に保存し直さない)。証明待ちは進捗の保存に載っている。
+      expect(h.kvEval).toHaveBeenCalledTimes(2);
+      expect(JSON.parse((h.kvEval.mock.calls[0]![2] as string[])[4]!)).toMatchObject({ reconcileUsedElsewhere: TX });
       expect(h.release).not.toHaveBeenCalled();
       expect(h.warn).not.toHaveBeenCalledWith('creator_store.usdc_purchase_authorization_used_elsewhere', expect.anything());
     },
   );
+
+  // 証明待ちを直す保存 (証拠にならないと分かった hash を消す) が通らなくても、今までどおり pending を返す。
+  it.each([-1, -4])('証明待ちを消す保存が通らなくても (%s) pending を返す', async (code) => {
+    h.kvEval.mockResolvedValueOnce({ ok: true, value: 1 }).mockResolvedValue({ ok: true, value: code });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'pending' });
+    expect(h.kvEval).toHaveBeenCalledTimes(2);
+  });
+
+  // RPC の壊れた応答 (tx hash の形でない) は証明の候補にしない: 証明待ちの欄に保存すると record が読めなくなる。
+  it('形の違う hash は証明の候補にせず、証明待ちにも保存しない', async () => {
+    h.transactions.mockResolvedValue(['0x12' as Hex]);
+    h.usedElsewhere.mockResolvedValue({ evidence: null, retry: true });
+    expect(await reconcileStoreUsdcIntent(SALT, { now: NOW })).toEqual({ ok: true, state: 'pending' });
+    expect(h.usedElsewhere).not.toHaveBeenCalled();
+    expect(lastWritten()).not.toHaveProperty('reconcileUsedElsewhere');
+    expect(parseStoreUsdcIntent(JSON.stringify(lastWritten()))).not.toBeNull();
+  });
 
   it('warn の記録に失敗しても、保存済みの終端の結果を返す', async () => {
     h.usedElsewhere.mockResolvedValue({ evidence: USED, retry: false });

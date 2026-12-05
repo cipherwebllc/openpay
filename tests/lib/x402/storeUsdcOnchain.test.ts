@@ -564,11 +564,23 @@ describe('Store USDC authorization used elsewhere (proof)', () => {
   // 額だけ違うお店への送金も「見積もりどおりの送金が無い」(この購入の支払いではない)。
   it.each([
     ['額違いのお店への送金', [transferLog({ value: 1n }), authorizationLog()]],
-    ['送金の log が無い (0 USDC でも log は出るが、形として)', [authorizationLog()]],
-    ['別 token の同じ形の送金', [transferLog({ emitter: OTHER }), authorizationLog()]],
+    ['自分宛ての送金と、別 token の同じ形の送金', [transferLog({ to: PAYER }), transferLog({ emitter: OTHER }), authorizationLog()]],
+    ['0 USDC の送金', [transferLog({ to: PAYER, value: 0n }), authorizationLog()]],
   ])('証拠にする: %s', async (_label, logs) => {
     const { rpc } = chain({ receipt: { logs } });
     expect(await prove(rpc)).toEqual(EVIDENCE);
+  });
+
+  // 「見積もりどおりの送金が無い」を、log が欠けた receipt から決めつけない。FiatToken の署名つき送金は nonce の使用の log と
+  // 一緒に payer からの Transfer を必ず出すので、それが 1 つも読めない receipt は読み取りの障害として次の回に確かめる。
+  it.each([
+    ['送金の log が 1 つも無い', [authorizationLog()]],
+    ['別 token の同じ形の送金だけ', [transferLog({ emitter: OTHER }), authorizationLog()]],
+    ['payer 以外からの USDC の送金だけ', [transferLog({ from: OTHER, to: PAYER }), authorizationLog()]],
+  ])('payer からの送金の log が読めない receipt (%s) は、証拠にせず次の回に確かめる', async (_label, logs) => {
+    const { rpc, getBlock } = chain({ receipt: { logs } });
+    expect(await prove(rpc)).toEqual(LATER);
+    expect(getBlock).not.toHaveBeenCalled();
   });
 
   // 保存済みの支払い tx (settle の応答で記録した hash)。同じ nonce の使用は 1 つだけなので、成功していれば矛盾。
