@@ -526,6 +526,9 @@ describe('Store USDC authorization used elsewhere (proof)', () => {
     ['別 emitter の使用の log', { receipt: { logs: [authorizationLog({ emitter: OTHER })] } }, {}],
     ['お店への見積もりどおりの送金がある (= 支払い)', { receipt: { logs: [transferLog(), authorizationLog()] } }, {}],
     ['旧フォークの receipt (正規のブロックと hash が違う)', { canonicalHash: FINAL_HASH }, {}],
+    // 同じ tx に、nonce の自分宛ての使用と、別の署名によるお店への見積もりどおりの送金が同居 (multicall)。照合はこの tx を
+    // 支払いとして扱うので、証拠にしない。
+    ['自分宛ての使用と、お店への見積もりどおりの送金が同じ tx にある', { receipt: { logs: [transferLog({ to: PAYER }), authorizationLog(), transferLog()] } }, {}],
   ])('証拠にしない (retry なし): %s', async (_label, input, over) => {
     const { rpc } = chain(input);
     expect(await prove(rpc, over)).toEqual(NO);

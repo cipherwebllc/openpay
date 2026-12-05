@@ -923,7 +923,8 @@ export async function recordStoreUsdcTransaction(input: {
 // Reconciler-only transition: unlike a prebroadcast rejection, finalized unused
 // expiry proves that even a recorded/replacement transaction cannot settle.
 // 取り消し (finalized・canonical な AuthorizationCanceled) と、nonce が別の用途で使い切られた場合 (finalized・canonical な
-// AuthorizationUsed で、お店への送金が無い) の終端にも使う。その nonce は二度と使えないので、期限を待たずに終端にしてよい。そのときは dropTxHash で保存済みの hash を外す: 保存 schema は failed の txHash を
+// AuthorizationUsed で、同じ tx にお店への見積もりどおりの送金が無い) の終端にも使う。その nonce は二度と使えないので、
+// 期限を待たずに終端にしてよい。そのときは dropTxHash で保存済みの hash を外す: 保存 schema は failed の txHash を
 // 期限切れ未使用の証明のときだけ許す (parseStoreUsdcIntent)。残すと record が読めなくなる。
 async function failExpiredAuthorization(
   intent: SignedStoreUsdcIntent | SettlingStoreUsdcIntent | IndeterminateStoreUsdcIntent,
@@ -1538,11 +1539,11 @@ async function reconcileStoreUsdcIntentOnce(
     raw = JSON.stringify(consumed);
   }
 
-  // 保留候補の作業用の列 (この回で読み取った確定前の候補を足し、結論が出た候補を外す)。retry に渡して保存する。
+  // 保留候補の作業用の列 (この回で読み取った確定前の候補を足し、結論が出た候補を外す)。回の最後の進捗の保存に載せる。
   const deferred: Hex[] = [...(intent.reconcileDeferred ?? [])];
   // この回で照合済みの hash (保存 hash・保留候補・走査の候補)。同じ回に走査で再び見つかっても読み直さない。
   const verified = new Set<Hex>();
-  // この回の照合で「nonce の使用の log はあるが、お店への見積もりどおりの送金が無い」と分かった候補 (下の 4 で証明する)。
+  // この回の照合で「nonce の使用の log はあるが、お店への見積もりどおりの送金が無い」と分かった候補 (下の 5 で証明する)。
   const usedElsewhere: Hex[] = [];
   const defer = (txHash: Hex): boolean => {
     if (deferred.includes(txHash)) return true;
@@ -1577,7 +1578,7 @@ async function reconcileStoreUsdcIntentOnce(
       // transfer_missing + authorizationUsed = 成功した receipt に、この購入の nonce の使用の log はあるが、お店への
       // 見積もりどおりの送金が無い (例: 購入者が同じ nonce で自分宛ての別の署名を作って自分で送った)。採れない候補なのは
       // 今までと同じ ('skip' = 保留候補の列にも入れない)。nonce が使い切られたかの証明は、保留候補の再検証と走査を全部
-      // 終えた後に行う (下の 4)。
+      // 終え、進捗を保存した後に行う (下の 5)。
       // 形の違う hash (RPC の壊れた応答) は候補にしない: 証明待ちの欄に保存すると、record が読めなくなる (corrupt)。
       if (verification.reason === 'transfer_missing' && verification.authorizationUsed === true && TX_RE.test(txHash)) {
         usedElsewhere.push(txHash);

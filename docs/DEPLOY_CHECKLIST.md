@@ -3079,7 +3079,9 @@ PR A/B/C/D の採用、公開文言と第13条の施行日、Amoy E2E、以下�
    正規のブロックと hash が一致・保存済みの支払い tx が成功していない、の全部。証明は、その回に支払いを採用できなかったときだけ、
    今までどおりの進捗 (cursor・保留候補) を保存した後に行う。finalized 前・
    読み取りの障害の間は、その hash を証明待ち (`reconcileUsedElsewhere`・1 件) として持ち、次回以降に確かめ直す (支払いの保留候補の列・cursor は変えない)。
-   お店宛てでも額の違う送金は「この購入の支払い」ではないので、同じく終端になる (お店に届いた USDC は OpenPay の記録に載らない)。
+   「この購入の支払い」は、nonce の使用と同じ tx にある、お店への見積もりどおりの送金だけ。お店宛てでも額の違う送金・別の tx での
+   送金は支払いではないので、同じく終端になる (お店に届いた USDC は OpenPay の記録に載らない)。残る形: ほかの購入が採用済みの tx
+   (見積もりどおりの送金がある tx) の中で nonce を使い切った購入は `transaction_consumed` で飛ばすだけで、終端にしない。
    hosted の settle は印付きで呼び、買い手の IP の `relay-admission` の枠ではなく `hosted-settle` の枠で数える
    (`lib/x402/hostedSettleRequest.ts`・外から `/api/facilitator/settle` を叩く経路は従来どおり)。
 6. **残余リスク**: hot minter が侵害されると、各定義の cap 内で偽の登録・mint が可能。
