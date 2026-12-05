@@ -1,15 +1,28 @@
 import { describe, expect, it, vi } from 'vitest';
+import { DIRECTORY_PROBE_TIMEOUT_MS } from '@/lib/directory/verification';
 import {
+  countStartedPublic,
+  mapWithDeadline,
+  nextReverifyOffset,
+  orderReverifyTargets,
+  planPendingTargets,
   probeForReverifyDetailed,
   REVERIFY_AUTH_HIDE_THRESHOLD,
+  REVERIFY_CONCURRENCY,
+  REVERIFY_DIRECTORY_BUDGET_MS,
+  REVERIFY_DIRECTORY_PROBE_CAP_MS,
   REVERIFY_IDENTIFYING_USER_AGENT,
   REVERIFY_IDENTITY_HEADER,
+  REVERIFY_PROBE_CAP_MS,
+  REVERIFY_RUN_SOFT_LIMIT_MS,
+  REVERIFY_TARGET_MARGIN_MS,
   REVERIFY_USER_AGENTS,
+  reverifyProbeDeadlineMs,
   reverifyUserAgent,
-  selectPendingReverifyBatch,
   selectReverifyBatch,
   REVERIFY_BATCH_LIMIT,
   REVERIFY_PENDING_BATCH_LIMIT,
+  withCap,
   sendReverifyAlert,
   transitionVerification,
   utcHourRunId,
@@ -558,37 +571,154 @@ describe('cloaking (auth block) detection', () => {
   });
 });
 
-describe('selectPendingReverifyBatch (公開待ちの LIST から選ぶ)', () => {
-  const ids = (n: number) => Array.from({ length: n }, (_, i) => `p${i}`);
+describe('公開待ちの LIST の枠と並び (監査 R2-H-01 の b)', () => {
+  const ext = (id: string) => ({ kind: 'external' as const, id });
 
-  it('空・上限 0・不正な時刻は何も選ばない', () => {
-    expect(selectPendingReverifyBatch([], [], 7)).toEqual([]);
-    expect(selectPendingReverifyBatch(ids(3), [], 7, 0)).toEqual([]);
-    expect(selectPendingReverifyBatch(ids(3), [], -1)).toEqual([]);
-    expect(selectPendingReverifyBatch(ids(3), [], Number.NaN)).toEqual([]);
-    expect(selectPendingReverifyBatch(ids(3), [], 1.5)).toEqual([]);
-  });
-
-  it('上限より少なければ全部を 1 回ずつ (始点だけ時刻で回る)', () => {
-    expect(selectPendingReverifyBatch(ids(3), [], 0)).toEqual(['p0', 'p1', 'p2']);
-    expect(selectPendingReverifyBatch(ids(3), [], 1)).toEqual(['p2', 'p0', 'p1']);
-  });
-
-  it('上限より多ければ上限の件数・始点は (時刻 × 上限) を件数で割った余り', () => {
+  it('枠は 5 で、同時実行の数以下 (回した公開待ちは全部、最初の波に入る)・全体の枠より小さい', () => {
     expect(REVERIFY_PENDING_BATCH_LIMIT).toBe(5);
-    expect(selectPendingReverifyBatch(ids(12), [], 0)).toEqual(['p0', 'p1', 'p2', 'p3', 'p4']);
-    expect(selectPendingReverifyBatch(ids(12), [], 1)).toEqual(['p5', 'p6', 'p7', 'p8', 'p9']);
-    expect(selectPendingReverifyBatch(ids(12), [], 2)).toEqual(['p10', 'p11', 'p0', 'p1', 'p2']);
-    expect(selectPendingReverifyBatch(ids(500), [], 100)).toEqual(['p0', 'p1', 'p2', 'p3', 'p4']);
-  });
-
-  it('index にある id と重複は外してから数える', () => {
-    expect(selectPendingReverifyBatch(['a', 'b', 'a', 'c', 'd'], ['b', 'zzz'], 0)).toEqual(['a', 'c', 'd']);
-    expect(selectPendingReverifyBatch(['a', 'b'], ['a', 'b'], 0)).toEqual([]);
-  });
-
-  it('公開待ちの枠は、全体の枠 (25) より小さい', () => {
+    expect(REVERIFY_PENDING_BATCH_LIMIT).toBeLessThanOrEqual(REVERIFY_CONCURRENCY);
     expect(REVERIFY_PENDING_BATCH_LIMIT).toBeLessThan(REVERIFY_BATCH_LIMIT);
+  });
+
+  it('planPendingTargets: 回した id の重複を外し、index の窓にもいる id を重なりに分ける', () => {
+    expect(planPendingTargets([], ['r0'])).toEqual({ pendingIds: [], overlapIds: [] });
+    expect(planPendingTargets(['p1', 'r0', 'p1', 'p0'], ['r0', 'r1'])).toEqual({
+      pendingIds: ['p1', 'p0'],
+      overlapIds: ['r0'],
+    });
+  });
+
+  it('orderReverifyTargets: 公開待ちが先・公開中は後。重なりは batch の中なら公開中の位置で both、外なら公開待ちの枠で both', () => {
+    const ordered = orderReverifyTargets(
+      { pendingIds: ['p0', 'p1'], overlapIds: ['r1', 'r9'] },
+      [ext('r0'), ext('r1'), { kind: 'first-party', path: '/a' }],
+    );
+    expect(ordered).toEqual([
+      { target: ext('p0'), pool: 'pending', source: 'pending' },
+      { target: ext('p1'), pool: 'pending', source: 'pending' },
+      { target: ext('r9'), pool: 'pending', source: 'both' },
+      { target: ext('r0'), pool: 'public', source: 'index' },
+      { target: ext('r1'), pool: 'public', source: 'both' },
+      { target: { kind: 'first-party', path: '/a' }, pool: 'public', source: 'index' },
+    ]);
+  });
+
+  it.each([
+    [0, 0, 0], [0, 5, 5], [0, 20, 20],
+    [2, 0, 0], [2, 2, 0], [2, 10, 8],
+    [5, 5, 0], [5, 10, 5], [5, 3, 0],
+  ])('countStartedPublic: 公開待ち %i 件・始めた %i 件 → 公開中 %i 件', (pending, started, expected) => {
+    expect(countStartedPublic(started, pending)).toBe(expected);
+  });
+
+  it('nextReverifyOffset: 始めた公開中の直後・件数 0 は 0', () => {
+    expect(nextReverifyOffset(0, 0, 0)).toBe(0);
+    expect(nextReverifyOffset(3, 40, 0)).toBe(3);
+    expect(nextReverifyOffset(30, 40, 15)).toBe(5);
+    expect(nextReverifyOffset(0, 14, 14)).toBe(0);
+  });
+
+  it('selectReverifyBatch: start と total を返す・選ばない回 (limit 0) は cursor を巻き戻さない', () => {
+    const external = Array.from({ length: 10 }, (_, i) => `r${i}`);
+    expect(selectReverifyBatch(external, [], { offset: 13 }, 4)).toMatchObject({
+      start: 3, total: 10, nextOffset: 7,
+    });
+    expect(selectReverifyBatch(external, [], { offset: 13 }, 0)).toEqual({
+      targets: [], start: 3, total: 10, nextOffset: 3,
+    });
+    expect(selectReverifyBatch([], [], { offset: 13 }, 4)).toEqual({
+      targets: [], start: 0, total: 0, nextOffset: 0,
+    });
+  });
+});
+
+describe('締め切りと上限 (監査 R2-H-01 の b)', () => {
+  it('probe を始める締め切りは 38 秒 (directory の日は 23 秒)・1 対象の最悪は 12 秒', () => {
+    expect(REVERIFY_PROBE_CAP_MS + REVERIFY_TARGET_MARGIN_MS).toBe(12_000);
+    expect(reverifyProbeDeadlineMs(false)).toBe(38_000);
+    expect(reverifyProbeDeadlineMs(true)).toBe(23_000);
+    // 締め切りぎりぎりに始めた 1 対象が終わってから、directory の予算が外への fetch を終える時刻に収まる。
+    expect(reverifyProbeDeadlineMs(true) + 12_000 + REVERIFY_DIRECTORY_BUDGET_MS).toBe(REVERIFY_RUN_SOFT_LIMIT_MS);
+    expect(REVERIFY_RUN_SOFT_LIMIT_MS).toBeLessThanOrEqual(60_000 - 10_000);
+  });
+
+  it('directory の 1 件の上限 = fetch の timeout + DNS の余裕 1 秒', () => {
+    expect(REVERIFY_DIRECTORY_PROBE_CAP_MS).toBe(DIRECTORY_PROBE_TIMEOUT_MS + 1_000);
+  });
+
+  it('mapWithDeadline: 始めてよくない対象から後ろは始めず、始めた分は先頭から連続 (穴を作らない)', async () => {
+    const values = [0, 1, 2, 3, 4, 5, 6];
+    const seen: number[] = [];
+    const { results, started } = await mapWithDeadline(
+      values,
+      3,
+      async (value) => {
+        seen.push(value);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        return value * 10;
+      },
+      (value) => value < 4,
+    );
+    expect(started).toBe(4);
+    expect(results).toEqual([0, 10, 20, 30]);
+    expect([...seen].sort()).toEqual([0, 1, 2, 3]);
+  });
+
+  it('mapWithDeadline: 判定は対象ごと (先頭の対象は時刻によらず始め、後ろだけ止める)', async () => {
+    let now = 0;
+    const { started } = await mapWithDeadline(
+      ['pending', 'pending', 'public', 'public'],
+      1,
+      async () => {
+        now += 100;
+      },
+      (pool) => pool === 'pending' || now < 50,
+    );
+    expect(started).toBe(2);
+  });
+
+  it('mapWithDeadline: 空の配列は何も呼ばない', async () => {
+    const fn = vi.fn();
+    expect(await mapWithDeadline([], 5, fn, () => true)).toEqual({ results: [], started: 0 });
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it('withCap: 上限の前に解決すればその値・timer を残さない', async () => {
+    vi.useFakeTimers();
+    try {
+      const value = withCap(Promise.resolve('ok'), 1_000, () => 'capped');
+      await expect(value).resolves.toBe('ok');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('withCap: 上限を過ぎたら onTimeout の値・元の Promise が後で reject しても unhandledRejection にしない', async () => {
+    vi.useFakeTimers();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      let reject: (reason: unknown) => void = () => {};
+      const slow = new Promise<string>((_, r) => {
+        reject = r;
+      });
+      const value = withCap(slow, 1_000, () => 'capped');
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(value).resolves.toBe('capped');
+      reject(new Error('late'));
+      vi.useRealTimers();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      vi.useRealTimers();
+    }
+  });
+
+  it('withCap: 上限の前に reject したら、そのまま reject する (握りつぶさない)', async () => {
+    await expect(withCap(Promise.reject(new Error('boom')), 1_000, () => 'capped')).rejects.toThrow('boom');
   });
 });
 

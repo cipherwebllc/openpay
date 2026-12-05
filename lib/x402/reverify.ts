@@ -81,6 +81,18 @@ export type ReverifyTarget =
   | { kind: 'external'; id: string }
   | { kind: 'first-party'; path: string };
 
+// 再検証の対象をどの LIST から選んだか (CAS_EXTERNAL_REVERIFY の ARGV[10])。'both' = 両方の LIST にいた (古い版の跡)。
+// 公式 (first-party) の対象は LIST に無いので 'index' (CAS に渡さない)。
+export type ReverifyListSource = 'index' | 'pending' | 'both';
+
+// run の中の 1 対象。pool = どの枠で選んだか ('pending' = 公開待ちの LIST を回した分・締め切りで切らない / 'public' =
+// 公開中 (index の窓 + 公式)・cursor で巡回し、締め切りで切られうる)。
+export type ScheduledReverifyTarget = {
+  target: ReverifyTarget;
+  pool: 'public' | 'pending';
+  source: ReverifyListSource;
+};
+
 export type ReverifyApplyResult =
   | {
       applied: true;
@@ -127,10 +139,24 @@ export function kvFailureDetail(failure: {
 export const REVERIFY_CURSOR_KEY = 'reverify:cursor';
 export const REVERIFY_LOCK_KEY = 'reverify:lock';
 export const REVERIFY_BATCH_LIMIT = 25;
-// 1 回の run で、公開待ちの LIST (RESOURCES_PENDING) から選ぶ件数の上限。選んだ分だけ、公開中の掲載 (index と公式) の
+// 1 回の run で、公開待ちの LIST (RESOURCES_PENDING) の末尾から回す件数の上限。回した分だけ、公開中の掲載 (index と公式) の
 // 枠を減らす (合計は REVERIFY_BATCH_LIMIT のまま)。公開待ちが 0 件なら、公開中の枠は今までどおり 25。
+// ⚠️ REVERIFY_CONCURRENCY 以下に保つ (テストで固定): 回した分は対象の配列の先頭 = 同時実行の最初の波に全部入る。
 export const REVERIFY_PENDING_BATCH_LIMIT = 5;
 export const REVERIFY_CONCURRENCY = 5;
+// 1 件の probe の上限 (fetch の timeout 10 秒 + DNS の余裕 1 秒)。fetch の timeout は DNS の解決の外 (moderation.ts) なので、
+// 遅い DNS が run を関数の 60 秒の外へ押し出さないよう、route がこの上限で包む (withCap)。切れたら fetch の失敗と同じ transient。
+export const REVERIFY_PROBE_CAP_MS = 11_000;
+// 1 対象の KV の往復 (読取と CAS) の余裕。1 対象の最悪 = REVERIFY_PROBE_CAP_MS + これ = 12 秒。
+export const REVERIFY_TARGET_MARGIN_MS = 1_000;
+// 外への fetch を終える時刻 (run の開始から)。残りの 10 秒は snapshot・cursor・警報・lock の解放。
+export const REVERIFY_RUN_SOFT_LIMIT_MS = 50_000;
+// directory の検査の全体の予算。1 件は REVERIFY_DIRECTORY_PROBE_CAP_MS で切り、始めるのは開始から
+// REVERIFY_DIRECTORY_BUDGET_MS − REVERIFY_DIRECTORY_PROBE_CAP_MS まで (件数によらず 15 秒で終わる)。
+export const REVERIFY_DIRECTORY_BUDGET_MS = 15_000;
+// directory の 1 件の上限 (fetch の timeout 2 秒 = lib/directory/verification.ts DIRECTORY_PROBE_TIMEOUT_MS + DNS の余裕 1 秒)。
+// ここで import しない (directory の module を差し替える既存のテストの mock に波及させない)。関係はテストで固定する。
+export const REVERIFY_DIRECTORY_PROBE_CAP_MS = 3_000;
 // hidden の閾値は client component (出品者向けの「要対応」表示) とも共有するため
 // server 依存を持たない ./reverifyThresholds に置き、ここから再 export する。
 export { REVERIFY_AUTH_HIDE_THRESHOLD, REVERIFY_HIDE_THRESHOLD };
@@ -448,29 +474,120 @@ export function transitionVerification(
   };
 }
 
+// 公開中の掲載 (index の窓 + 公式) から、cursor の位置から limit 件を選ぶ。start / total は、締め切りで途中までしか始めなかった
+// run の cursor を nextReverifyOffset で決めるために返す (nextOffset は全部始めたときの値)。
 export function selectReverifyBatch(
   externalIds: readonly string[],
   firstPartyPaths: readonly string[],
   cursor: ReverifyCursor,
   limit = REVERIFY_BATCH_LIMIT,
-): { targets: ReverifyTarget[]; nextOffset: number } {
+): { targets: ReverifyTarget[]; nextOffset: number; start: number; total: number } {
   const uniqueIds = [...new Set(externalIds)];
   const uniquePaths = [...new Set(firstPartyPaths)];
   const all: ReverifyTarget[] = [
     ...uniqueIds.map((id) => ({ kind: 'external' as const, id })),
     ...uniquePaths.map((path) => ({ kind: 'first-party' as const, path })),
   ];
-  if (all.length === 0 || limit <= 0) return { targets: [], nextOffset: 0 };
+  const total = all.length;
+  if (total === 0) return { targets: [], nextOffset: 0, start: 0, total: 0 };
 
   const start = Number.isSafeInteger(cursor.offset)
-    ? ((cursor.offset % all.length) + all.length) % all.length
+    ? ((cursor.offset % total) + total) % total
     : 0;
-  const count = Math.min(limit, all.length);
+  // 選ばない回は cursor を動かさない (0 に巻き戻さない)。route は 20 以上しか渡さないので本番では来ない。
+  if (limit <= 0) return { targets: [], nextOffset: start, start, total };
+  const count = Math.min(limit, total);
   const targets = Array.from(
     { length: count },
-    (_, i) => all[(start + i) % all.length],
+    (_, i) => all[(start + i) % total],
   );
-  return { targets, nextOffset: (start + count) % all.length };
+  return { targets, nextOffset: (start + count) % total, start, total };
+}
+
+// 公開中の cursor の次の位置。startedPublic = この run で probe を始めた公開中の数 (締め切りで切られた分は含まない =
+// 次の run の最初に確かめる)。
+export function nextReverifyOffset(start: number, total: number, startedPublic: number): number {
+  return total <= 0 ? 0 : (start + startedPublic) % total;
+}
+
+// 公開待ちの LIST を回して得た id を、この run の pending の対象と、index の窓にもいる id (重なり・古い版の跡) に分ける。
+// 重なりは route が source 'both' で 1 回だけ確かめる (公開中の batch に入っていればその位置で、入っていなければ pending の枠で)。
+export function planPendingTargets(
+  rotatedIds: readonly string[],
+  indexWindowIds: readonly string[],
+): { pendingIds: string[]; overlapIds: string[] } {
+  const inIndex = new Set(indexWindowIds);
+  const unique = [...new Set(rotatedIds)];
+  return {
+    pendingIds: unique.filter((id) => !inIndex.has(id)),
+    overlapIds: unique.filter((id) => inIndex.has(id)),
+  };
+}
+
+// 確かめる順 = pending の枠 → 公開中。pending の枠 (REVERIFY_PENDING_BATCH_LIMIT 件まで) を配列の先頭に置くので、同時実行の
+// 最初の波に全部入り、締め切りで切られるのは公開中だけ (切られた公開中は cursor で次の run の最初に回る。切られた pending は
+// 1 周待つので、先に始める)。重なり (両方の LIST にいる id) は、公開中の batch に入っていればその位置で source 'both'
+// (cursor の連続を守る)、入っていなければ pending の枠で source 'both'。
+export function orderReverifyTargets(
+  plan: { pendingIds: readonly string[]; overlapIds: readonly string[] },
+  publicTargets: readonly ReverifyTarget[],
+): ScheduledReverifyTarget[] {
+  const overlap = new Set(plan.overlapIds);
+  const inBatch = new Set(
+    publicTargets.flatMap((target) => (target.kind === 'external' ? [target.id] : [])),
+  );
+  const pending: ScheduledReverifyTarget[] = [
+    ...plan.pendingIds.map((id) => ({
+      target: { kind: 'external' as const, id },
+      pool: 'pending' as const,
+      source: 'pending' as const,
+    })),
+    ...plan.overlapIds
+      .filter((id) => !inBatch.has(id))
+      .map((id) => ({
+        target: { kind: 'external' as const, id },
+        pool: 'pending' as const,
+        source: 'both' as const,
+      })),
+  ];
+  const publicPart: ScheduledReverifyTarget[] = publicTargets.map((target) => ({
+    target,
+    pool: 'public' as const,
+    source: target.kind === 'external' && overlap.has(target.id) ? ('both' as const) : ('index' as const),
+  }));
+  return [...pending, ...publicPart];
+}
+
+// 始めた k 件のうち公開中の数。pending の枠は配列の先頭に連続していて締め切りで切られないので、始めた分から pending の数を
+// 引けば公開中の数になる。
+export function countStartedPublic(started: number, pendingCount: number): number {
+  return Math.max(started - pendingCount, 0);
+}
+
+// 公開中の probe を始める締め切り (run の開始からの ms)。1 対象の最悪 (probe の上限 + KV の余裕) が
+// REVERIFY_RUN_SOFT_LIMIT_MS までに終わり、directory の検査をする日はその予算も残す = 38 秒 / 23 秒。
+export function reverifyProbeDeadlineMs(directoryDue: boolean): number {
+  return (
+    REVERIFY_RUN_SOFT_LIMIT_MS -
+    (REVERIFY_PROBE_CAP_MS + REVERIFY_TARGET_MARGIN_MS) -
+    (directoryDue ? REVERIFY_DIRECTORY_BUDGET_MS : 0)
+  );
+}
+
+// 遅い外部 (DNS の解決が fetch の timeout の外) が run を関数の上限の外へ押し出すのを断つための上限。ms を過ぎたら
+// onTimeout() の値で解決する。元の Promise は止めない (fetch は自分の timeout で終わる)。timeout の後で元の Promise が遅れて
+// reject しても unhandledRejection にならない (Promise.race が元の Promise に reject の handler を付けている・テストで固定)。
+// timer は必ず消す (勝った回に run を待たせない)。
+export async function withCap<T>(promise: Promise<T>, ms: number, onTimeout: () => T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(onTimeout()), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function mapWithConcurrency<T, R>(
@@ -492,6 +609,37 @@ export async function mapWithConcurrency<T, R>(
     Array.from({ length: Math.min(Math.max(1, concurrency), values.length) }, worker),
   );
   return results;
+}
+
+// mapWithConcurrency に「始めてよいか」の判定を足したもの。canStart が false を返したら、その対象と、それより後ろの対象は
+// 始めない (始めたのは必ず配列の先頭から連続 = started 件)。判定と添字の取得は同じ同期の区間で行う (worker の間で同じ
+// 添字を 2 度取らない・穴を作らない)。results は始めた分だけ (添字の順)。
+export async function mapWithDeadline<T, R>(
+  values: readonly T[],
+  concurrency: number,
+  fn: (value: T, index: number) => Promise<R>,
+  canStart: (value: T, index: number) => boolean,
+): Promise<{ results: R[]; started: number }> {
+  const results = new Array<R>(values.length);
+  let next = 0;
+  let stopped = false;
+  const worker = async () => {
+    for (;;) {
+      if (stopped || next >= values.length) return;
+      if (!canStart(values[next], next)) {
+        stopped = true;
+        return;
+      }
+      const index = next++;
+      results[index] = await fn(values[index], index);
+    }
+  };
+  if (values.length > 0) {
+    await Promise.all(
+      Array.from({ length: Math.min(Math.max(1, concurrency), values.length) }, worker),
+    );
+  }
+  return { results: results.slice(0, next), started: next };
 }
 
 export function firstPartyVerificationKey(path: string): string {
@@ -531,31 +679,52 @@ export async function listExternalReverifyIds(): Promise<string[] | null> {
   return listed.ok ? listed.value : null;
 }
 
-// 公開待ちの LIST の先頭 (新しい順)。index と同じ幅だけ読む: これより後ろの公開待ちには再検証が届かない
-// (index の 500 件の窓と同じ限界)。record は読まない (id だけ)。
-export async function listPendingReverifyIds(): Promise<string[] | null> {
-  const listed = await kvLrange(RESOURCES_PENDING, 0, REVERIFY_INDEX_CAP - 1);
-  return listed.ok ? listed.value : null;
+// 公開待ちの LIST の末尾から min(n, 長さ) 件を 1 件ずつ先頭へ回し、長さと回した id を返す (返る順 = いちばん長く待った id が先)。
+// RPOPLPUSH は 1 件ごとに原子的: 途中で止まっても id は LIST から消えない (LRANGE + LTRIM + LPUSH の形は止まると id を失う)。
+// 末尾から取るので、ほかの掲載の作成・編集 (先頭へ入る)・削除で、自分の順番は後ろへ下がらない。
+// ⚠️ テンプレートリテラルを使わない (REVERIFY_COUNTER_TRANSITION の注意を参照)。
+export const REVERIFY_ROTATE_PENDING =
+  "local n=tonumber(ARGV[1]); local len=redis.call('LLEN',KEYS[1]); local out={len}; " +
+  'if not n or n<1 then return out end; if n>len then n=len end; ' +
+  "for i=1,n do out[i+1]=redis.call('RPOPLPUSH',KEYS[1],KEYS[1]) end; return out";
+
+// この run で確かめる公開待ちの id を回す。KV の失敗・形の違う応答は null (route は公開中だけを続け、503 と warn に出す)。
+export async function rotatePendingReverifyIds(
+  n = REVERIFY_PENDING_BATCH_LIMIT,
+): Promise<{ length: number; ids: string[] } | null> {
+  const got = await kvEval<unknown>(REVERIFY_ROTATE_PENDING, [RESOURCES_PENDING], [String(n)]);
+  if (!got.ok) return null;
+  const value = got.value;
+  if (!Array.isArray(value) || value.length < 1) return null;
+  const [length, ...ids] = value as unknown[];
+  if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0) return null;
+  if (ids.length > Math.min(n, length) || !ids.every((id): id is string => typeof id === 'string')) {
+    return null;
+  }
+  return { length, ids };
 }
 
-// 公開待ちの LIST から、この run で確かめる id を選ぶ。
-// - index (この run で読んだ窓) にもある id は外す: そちらの枠で確かめる (同じ run で 2 回 probe しない)。
-// - 始点は時刻から決める (1 時間ごとに limit 件ずつ進む)。保存する cursor の形を変えず、公開中の掲載の巡回
-//   (cursor.offset) を公開待ちの量から切り離すため。run が抜けた時間の分は、次の周まで回ってこない。
-export function selectPendingReverifyBatch(
-  pendingIds: readonly string[],
-  indexIds: readonly string[],
-  hourIndex: number,
-  limit = REVERIFY_PENDING_BATCH_LIMIT,
-): string[] {
-  const inIndex = new Set(indexIds);
-  const unique = [...new Set(pendingIds)].filter((id) => !inIndex.has(id));
-  // 空のほかは、呼び手 (定数の上限と時計) からは来ない値。来たときに NaN の添字で undefined の id を対象にしないよう、
-  // 何も選ばない側へ倒す (公開中の枠はその分だけ今までどおり 25 になる)。
-  if (unique.length === 0 || limit <= 0 || !Number.isSafeInteger(hourIndex) || hourIndex < 0) return [];
-  const count = Math.min(limit, unique.length);
-  const start = (hourIndex * limit) % unique.length;
-  return Array.from({ length: count }, (_, i) => unique[(start + i) % unique.length]);
+// 削除済み・record なしの id を両方の LIST から消す (KEYS[1]=record・[2]=公開待ちの LIST・[3]=index・ARGV[1]=id)。
+// 掟 13: 削除済みの id が公開待ちの枠を使い続けるのを断つ (#1253 より前の版の削除・バックアップからの復元で残る)。消すのは
+// record が無いか、table に decode できて active が false のときだけ ("123"・"null" も decode できるので type を見る)。
+// 壊れた record・active の record は残す (確かでないものを消さない)。戻り: 1=消した / 0=消さない。
+// ⚠️ テンプレートリテラルを使わない (REVERIFY_COUNTER_TRANSITION の注意を参照)。
+export const REVERIFY_DROP_DEAD_PENDING =
+  "local c=redis.call('GET',KEYS[1]); if c then local ok,o=pcall(cjson.decode,c); " +
+  "if not ok or type(o)~='table' or o.active~=false then return 0 end; end; " +
+  "redis.call('LREM',KEYS[2],0,ARGV[1]); redis.call('LREM',KEYS[3],0,ARGV[1]); return 1";
+
+export async function dropDeadReverifyId(
+  id: string,
+): Promise<{ ok: true; dropped: boolean } | { ok: false; detail: string }> {
+  const got = await kvEval<number>(
+    REVERIFY_DROP_DEAD_PENDING,
+    [resourceKey(id), RESOURCES_PENDING, RESOURCES_INDEX],
+    [id],
+  );
+  if (!got.ok) return { ok: false, detail: kvFailureDetail(got) };
+  if (got.value !== 0 && got.value !== 1) return { ok: false, detail: 'unexpected result' };
+  return { ok: true, dropped: got.value === 1 };
 }
 
 export async function readExternalReverifyTarget(
@@ -662,23 +831,43 @@ export const REVERIFY_PENDING_FIRST_VERIFICATION =
 export const REVERIFY_MATCHED_PAY_TO_GUARD =
   "if ARGV[9]~='' and o.payTo~=ARGV[9] then return -5 end; ";
 
-// 公開待ちの LIST (KEYS[4]) にいる掲載を、初めて公開した回に discovery index (KEYS[5]) の先頭へ移す。
-// - 条件は claim の判定の後の「hidden が解けた」(before and not hidden) だけ。ok でも claim の競合・障害で保留された回
-//   (restoreBlocked)、違反・締め出しの閾値で印だけ外れた回は移さない (LIST の所属は印ではなく、公開したかで決める)。
-// - 公開待ちの LIST から消えた数が 1 以上のときだけ index へ入れる。index にいる掲載 (一度公開してから hidden になった・
-//   この変更の前からいる公開待ち) の復帰では 0 なので、index の順位は動かない。
-// - index へ入れる前に同じ id を消す (切り戻し等で両方の LIST に入っていても、index に 2 つ並べない)。
-// - record の保存と claim の確定の後に置く (その前に失敗しても LIST だけが動かない)。
-export const REVERIFY_PROMOTE_PENDING =
-  "if before and not hidden then if redis.call('LREM',KEYS[4],0,ARGV[8])>0 then " +
-  "redis.call('LREM',KEYS[5],0,ARGV[8]); redis.call('LPUSH',KEYS[5],ARGV[8]) end; end; ";
+// LIST の行き先を決める前の状態 (監査 R2-H-01 の b)。一度も公開されたことのない公開待ちか (印を外す断片より前に読む)。
+// ⚠️ テンプレートリテラルを使わない (REVERIFY_COUNTER_TRANSITION の注意を参照)。
+export const REVERIFY_LIST_STATE =
+  "local firstPublic=(o.pendingFirstVerification==true and o.everPublic~=true); ";
 
+// 一度でも公開中だった掲載の印 (everPublic)。CAS の前か後が公開中なら付ける (claim の判定の後に置く: claim の競合・障害で
+// 公開を保留した公開待ちには付けない = 次の ok が初めての公開として index の先頭に入れる)。消さない。
+export const REVERIFY_MARK_EVER_PUBLIC =
+  'if (not before) or (not hidden) then o.everPublic=true end; ';
+
+// 掲載をあるべき LIST へ移す (hidden → 公開待ちの LIST (KEYS[4])・公開中 → discovery index (KEYS[5])・ARGV[10] = route が
+// 選んだ LIST 'index' / 'pending' / 'both')。規則は 1 つ: 状態が変わった回か、選んだ LIST があるべき LIST と違う回だけ、
+// 「あるべき LIST に無ければ入れる → 違う LIST から消す」。
+// - すでにあるべき LIST にいれば位置を動かさない (probe の間の編集で LIST が動いていても・index にいた旧データの hidden の復帰も)。
+// - 入れてから消すので、途中で止まっても id はどちらかの LIST に残る。
+// - index へ入れる位置: 一度も公開されたことのない公開待ち (firstPublic) は先頭、それ以外 (隠す → 戻す) は末尾。
+// - 状態も LIST も変わらない回 (公開中のまま index から・hidden のまま公開待ちから) は LIST のコマンドを使わない。
+// record の保存と claim の確定の後に置く (その前に失敗しても LIST だけが動かない)。
+// ⚠️ テンプレートリテラルを使わない (REVERIFY_COUNTER_TRANSITION の注意を参照)。
+export const REVERIFY_LIST_MOVE =
+  "if hidden then if before~=hidden or ARGV[10]~='pending' then " +
+  "if not redis.call('LPOS',KEYS[4],ARGV[8]) then redis.call('LPUSH',KEYS[4],ARGV[8]) end; " +
+  "redis.call('LREM',KEYS[5],0,ARGV[8]) end; " +
+  "elseif before~=hidden or ARGV[10]~='index' then " +
+  "if not redis.call('LPOS',KEYS[5],ARGV[8]) then " +
+  "if firstPublic then redis.call('LPUSH',KEYS[5],ARGV[8]) else redis.call('RPUSH',KEYS[5],ARGV[8]) end; end; " +
+  "redis.call('LREM',KEYS[4],0,ARGV[8]) end; ";
+
+// KEYS = [record, hidden URL 台帳, URL claim, 公開待ちの LIST, discovery index]。
+// ARGV = [probedUrl, checkedAt, runId, verdictClass, authClass, 台帳の値, 台帳の TTL, id, 照合の受取先, source]。
 export const CAS_EXTERNAL_REVERIFY =
   "local c=redis.call('GET',KEYS[1]); if not c then return -1 end; " +
   'local ok,o=pcall(cjson.decode,c); if not ok or type(o)~=\'table\' then return -2 end; ' +
   'if o.active~=true then return 0 end; if o.url~=ARGV[1] then return -3 end; ' +
   REVERIFY_MATCHED_PAY_TO_GUARD +
   'if type(o.verification)==\'table\' and o.verification.lastRunId==ARGV[3] then return -4 end; ' +
+  REVERIFY_LIST_STATE +
   REVERIFY_COUNTER_TRANSITION +
   // claim は実際の hidden 解除だけに適用する。競合・壊れた claim・WRONGTYPE が
   // ok の失敗カウンタリセットに波及し、孤立した失敗を連続失敗扱いすることを防ぐ。
@@ -689,9 +878,10 @@ export const CAS_EXTERNAL_REVERIFY =
   "if not checked or claim~=1 then hidden=true; o.hidden=true; restoreBlocked='storage'; " +
   "if checked and claim==-5 then restoreBlocked='url_taken' end; end; end; " +
   REVERIFY_PENDING_FIRST_VERIFICATION +
+  REVERIFY_MARK_EVER_PUBLIC +
   REVERIFY_SAVE +
   "if before and not hidden then redis.call('SET',KEYS[3],ARGV[8]) end; " +
-  REVERIFY_PROMOTE_PENDING +
+  REVERIFY_LIST_MOVE +
   REVERIFY_HIDDEN_URL_LEDGER +
   'if restoreBlocked then return cjson.encode({failures=failures,authFailures=authFailures,before=before,after=hidden,restoreBlocked=restoreBlocked}) end; ' +
   REVERIFY_TRANSITION_RESULT;
@@ -773,6 +963,7 @@ function parseApplyResult(value: unknown): ReverifyApplyResult {
 
 // matchedPayTo = probe の照合に使った受取先 (probeForPendingFirstVerification / probeForReverifyDetailed に渡した掲載の
 // payTo・cron は外部の掲載すべてで渡す)。省略すると CAS は payTo を確かめない。
+// source = この対象を選んだ LIST (REVERIFY_LIST_MOVE の ARGV[10])。
 export async function applyExternalReverify(
   id: string,
   probedUrl: string,
@@ -781,6 +972,7 @@ export async function applyExternalReverify(
   runId: string,
   authClass: ReverifyAuthClass = 'neutral',
   matchedPayTo?: string,
+  source: ReverifyListSource = 'index',
 ): Promise<ReverifyApplyResult> {
   let claimKey: string;
   try {
@@ -803,6 +995,7 @@ export async function applyExternalReverify(
       String(HIDDEN_URL_LEDGER_TTL_SEC),
       id,
       matchedPayTo ?? '',
+      source,
     ],
   );
   return applied.ok

@@ -188,7 +188,7 @@ describe('公開中の掲載', () => {
     expect(stored()).toMatchObject({ hidden: false, verification: { failures: 1, lastRunId: runIdOf(10) } });
     expect(stored().verification).not.toHaveProperty('lastOkAt');
     expect(externalCasArgs(run)).toEqual([
-      [urlOf('a'), hourIso(10), runIdOf(10), 'violation', 'clear', expect.any(String), expect.any(String), 'a', SELLER],
+      [urlOf('a'), hourIso(10), runIdOf(10), 'violation', 'clear', expect.any(String), expect.any(String), 'a', SELLER, 'index'],
     ]);
     expect(run.warns).toEqual([[ENFORCE_EVENT, {
       runId: runIdOf(10), target: 'external:a', host: 'a.seller.example', mismatch: 'payTo',
@@ -244,7 +244,7 @@ describe('公開中の掲載', () => {
     expect(run.body).toMatchObject({ checked: 2, ok: 2, violations: 0, transient: 0 });
     expect(stored()).toMatchObject({ hidden: false, verification: { failures: 0, lastOkAt: hourIso(10) } });
     expect(externalCasArgs(run)).toEqual([
-      [urlOf('a'), hourIso(10), runIdOf(10), 'ok', 'clear', expect.any(String), expect.any(String), 'a', SELLER],
+      [urlOf('a'), hourIso(10), runIdOf(10), 'ok', 'clear', expect.any(String), expect.any(String), 'a', SELLER, 'index'],
     ]);
     expect(run.warns).toEqual([]);
     expect(run.alerts).toEqual([]);
@@ -312,7 +312,7 @@ describe('公開待ちの掲載 (#957 のまま)', () => {
     expect(run.warns).toEqual([[PENDING_EVENT, { runId: runIdOf(10), target: 'external:a', mismatch: 'payTo' }]]);
     expect(stored()).toMatchObject({ ...PENDING, verification: { failures: 0 } });
     expect(externalCasArgs(run)).toEqual([
-      [urlOf('a'), hourIso(10), runIdOf(10), 'transient', 'clear', expect.any(String), expect.any(String), 'a', SELLER],
+      [urlOf('a'), hourIso(10), runIdOf(10), 'transient', 'clear', expect.any(String), expect.any(String), 'a', SELLER, 'index'],
     ]);
   });
 

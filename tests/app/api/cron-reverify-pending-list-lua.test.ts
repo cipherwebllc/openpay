@@ -1,9 +1,9 @@
 // @vitest-environment node
-// 監査 R2-H-01 の b (第 1 段 = 読む・移す・消す側): 公開待ちの LIST (x402:resources:pending) にしか無い掲載を、毎時の
-// 再検証が別の枠で確かめ、初めて公開した回に discovery index の先頭へ移す。削除は両方の LIST から消す。
-// この版の登録 (CAS_CREATE) はまだ公開待ちの LIST へ書かないので、ここでは次の版の登録が作る形 (hidden + 印・公開待ちの
-// LIST だけ) を直接置く。本物の route・本物の probe の解釈・本物の照合・本物の Lua (CAS_EXTERNAL_REVERIFY /
-// CAS_DEACTIVATE_WITH_LEDGER) で確かめる。差し替えるのは KV の土台 (wasmoon のエミュレータ)・SSRF-safe fetch・lock と cursor だけ。
+// 監査 R2-H-01 の b: 公開待ちの LIST (x402:resources:pending・hidden の掲載) を、毎時の再検証が末尾から 5 件ずつ回して別の枠で
+// 確かめ、初めて公開した回に discovery index の先頭へ移す。登録と編集は hidden の掲載を公開待ちの LIST へ入れる。削除は両方の
+// LIST から消す。本物の route・本物の probe の解釈・本物の照合・本物の Lua (CAS_CREATE / CAS_UPDATE / CAS_EXTERNAL_REVERIFY /
+// REVERIFY_ROTATE_PENDING / CAS_DEACTIVATE_WITH_LEDGER) で確かめる。差し替えるのは KV の土台 (wasmoon のエミュレータ)・
+// SSRF-safe fetch・lock と cursor だけ。
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeRedisLuaEngine, createFakeRedisStore, runRedisLua, type FakeRedisStore } from '../../_helpers/redisLua';
 import type { ReverifyCursor } from '@/lib/x402/reverify';
@@ -16,6 +16,10 @@ const holder = vi.hoisted(() => ({
   lrange: [] as Array<[string, number, number]>,
   // LRANGE が失敗する鍵。
   lrangeFail: new Set<string>(),
+  // kvEval に渡った script と KEYS (回した回数を数える)。
+  evals: [] as Array<{ script: string; keys: string[] }>,
+  // 失敗させる script (KV の失敗として返す)。
+  evalFail: null as string | null,
   warn: vi.fn(),
 }));
 vi.mock('@/lib/kv', () => ({
@@ -26,9 +30,16 @@ vi.mock('@/lib/kv', () => ({
     if (holder.lrangeFail.has(key)) return { ok: false, reason: 'http_error', status: 500 };
     return { ok: true, value: (holder.store!.lists.get(key) ?? []).slice(start, stop + 1) };
   },
-  kvEval: async (script: string, keys: string[], args: string[]) => ({
-    ok: true, value: await runRedisLua(script, keys, args, holder.store!),
-  }),
+  kvEval: async (script: string, keys: string[], args: string[]) => {
+    holder.evals.push({ script, keys });
+    if (script === holder.evalFail) return { ok: false, reason: 'http_error', status: 500 };
+    try {
+      return { ok: true, value: await runRedisLua(script, keys, args, holder.store!) };
+    } catch (error) {
+      // Lua の誤り (WRONGTYPE 等) は、本物の kvEval と同じく KV の失敗として返す。
+      return { ok: false, reason: 'http_error', status: 400, detail: String(error) };
+    }
+  },
 }));
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: holder.warn, error: vi.fn() } }));
 vi.mock('@/lib/x402/firstParty', async (importOriginal) => ({
@@ -47,7 +58,9 @@ vi.mock('@/lib/x402/reverify', async (importOriginal) => ({
   writeReverifyCursor: async (cursor: ReverifyCursor) => { holder.cursor = cursor; return true; },
 }));
 
-import { applyExternalReverify, REVERIFY_HIDE_THRESHOLD, utcDateId } from '@/lib/x402/reverify';
+import {
+  applyExternalReverify, REVERIFY_HIDE_THRESHOLD, REVERIFY_ROTATE_PENDING, utcDateId,
+} from '@/lib/x402/reverify';
 import {
   createResource, deactivateResource, listActiveResources, merchantResourcesKey, RESOURCES_INDEX, RESOURCES_PENDING,
   resourceKey, updateResource,
@@ -91,7 +104,7 @@ function seedPublic(id: string) {
   holder.store!.lists.set(RESOURCES_INDEX, [id, ...(holder.store!.lists.get(RESOURCES_INDEX) ?? [])]);
   holder.store!.strings.set(resourceUrlClaimKey(urlOf(id)), id);
 }
-// 次の版の登録が作る形: hidden + 印・公開待ちの LIST だけ (index には無い)・claim は登録のときに取っている。
+// 登録が作る公開待ちの形: hidden + 印・公開待ちの LIST だけ (index には無い)・claim は登録のときに取っている。
 function seedPending(id: string, overrides: Record<string, unknown> = {}) {
   put(id, { hidden: true, pendingFirstVerification: true, ...overrides });
   holder.store!.lists.set(RESOURCES_PENDING, [id, ...(holder.store!.lists.get(RESOURCES_PENDING) ?? [])]);
@@ -118,6 +131,8 @@ beforeEach(() => {
   holder.store = createFakeRedisStore();
   holder.lrange = [];
   holder.lrangeFail = new Set();
+  holder.evals = [];
+  holder.evalFail = null;
   holder.warn.mockClear();
   // 既定: どの URL も、掲載の受取先の 402 を返す。
   holder.fetch = async (url) => gate402(url, SELLER);
@@ -155,12 +170,15 @@ describe('公開待ちの LIST にしか無い掲載の再検証', () => {
     expect(holder.lrange.map(([key]) => key)).toEqual([RESOURCES_INDEX]);
   });
 
-  it('1 回の再検証で公開待ちの LIST を読むのは 1 回だけ・先頭の 500 件 (0〜499)', async () => {
+  it('1 回の再検証で公開待ちの LIST を回すのは 1 回だけ (LRANGE では読まない = 500 件の窓が無い)', async () => {
     seedPublic('old1');
     seedPending('new');
     holder.lrange = [];
     await runAt('2026-12-05T01:00:00.000Z');
-    expect(holder.lrange.filter(([key]) => key === RESOURCES_PENDING)).toEqual([[RESOURCES_PENDING, 0, 499]]);
+    expect(holder.lrange.filter(([key]) => key === RESOURCES_PENDING)).toEqual([]);
+    expect(holder.evals.filter(({ script }) => script === REVERIFY_ROTATE_PENDING)).toEqual([
+      { script: REVERIFY_ROTATE_PENDING, keys: [RESOURCES_PENDING] },
+    ]);
   });
 
   it('他人の受取先の 402 では公開されず、公開待ちの LIST に残る (index へ入らない)', async () => {
@@ -243,12 +261,12 @@ describe('公開待ちの LIST にしか無い掲載の再検証', () => {
     expect(index()).toEqual([]);
   });
 
-  it('公開待ちの LIST の LRANGE だけが失敗した回は、公開中の掲載を確かめて 503 と pending-list を返す (公開待ちは次の回)', async () => {
+  it('公開待ちの LIST を回せなかった回は、公開中の掲載を確かめて 503 と pending-list を返す (公開待ちは次の回)', async () => {
     put('moderated', { hidden: true });
     holder.store!.lists.set(RESOURCES_INDEX, ['moderated']);
     holder.store!.strings.set(resourceUrlClaimKey(urlOf('moderated')), 'moderated');
     seedPending('new');
-    holder.lrangeFail = new Set([RESOURCES_PENDING]);
+    holder.evalFail = REVERIFY_ROTATE_PENDING;
     vi.setSystemTime(new Date('2026-12-05T01:00:00.000Z'));
     holder.cursor = { offset: 0, directoryDate: utcDateId(new Date('2026-12-05T01:00:00.000Z')) };
 
@@ -260,43 +278,59 @@ describe('公開待ちの LIST にしか無い掲載の再検証', () => {
     });
     expect(stored('moderated')).toMatchObject({ hidden: false });
     expect(stored('new')).toMatchObject({ hidden: true, pendingFirstVerification: true });
+    // index にいたモデレーションの hidden が戻った回は、index のそのまま (公開待ちの LIST に触れない)。
     expect(pending()).toEqual(['new']);
+    expect(index()).toEqual(['moderated']);
 
-    // LIST が読めるようになった次の回に、公開待ちも確かめる。
-    holder.lrangeFail = new Set();
+    // 回せるようになった次の回に、公開待ちも確かめる。
+    holder.evalFail = null;
     await runAt('2026-12-05T02:00:00.000Z');
     expect(stored('new')).toMatchObject({ hidden: false });
     expect(index()).toEqual(['new', 'moderated']);
+    expect(pending()).toEqual([]);
   });
 });
 
-// この版の登録と編集は、公開待ちの LIST へ書かない (読む・移す・消す側だけを先に配る)。書く側を切り替える変更が、
-// ここを意図して書き換える。
-describe('この版の登録と編集は公開待ちの LIST へ書かない', () => {
+// 登録と編集は、hidden の掲載を公開待ちの LIST へ入れる (index は公開中だけ)。
+describe('登録と編集は hidden の掲載を公開待ちの LIST へ入れる', () => {
   const body = (url: string) => ({
     merchant: SELLER, url, description: 'paid', priceJpyc: '1', category: 'api' as const, payTo: SELLER,
   });
 
-  it('公開で作る登録も、公開待ちで作る登録も、index の先頭へ入る', async () => {
-    expect(await createResource(body(urlOf('pub')), 'pub', 1)).toMatchObject({ ok: true });
-    expect(await createResource(body(urlOf('wait')), 'wait', 2, { pendingFirstVerification: true }))
-      .toMatchObject({ ok: true, resource: { hidden: true, pendingFirstVerification: true } });
+  it('公開で作る登録は index の先頭 (everPublic つき)・公開待ちで作る登録は公開待ちの LIST の先頭 (everPublic なし)', async () => {
+    expect(await createResource(body(urlOf('pub')), 'pub', 1)).toMatchObject({ ok: true, resource: { everPublic: true } });
+    const wait = await createResource(body(urlOf('wait')), 'wait', 2, { pendingFirstVerification: true });
+    expect(wait).toMatchObject({ ok: true, resource: { hidden: true, pendingFirstVerification: true } });
+    expect(wait.ok && wait.resource).not.toHaveProperty('everPublic');
 
-    expect(index()).toEqual(['wait', 'pub']);
-    expect(pending()).toEqual([]);
+    expect(index()).toEqual(['pub']);
+    expect(pending()).toEqual(['wait']);
+    expect(stored('pub')).toMatchObject({ everPublic: true });
+    expect(stored('wait')).not.toHaveProperty('everPublic');
   });
 
-  it('確かめていない URL への編集で公開待ちになった掲載も、index の先頭へ動くだけ', async () => {
+  it('確かめていない URL への編集で公開待ちになった掲載は、index から公開待ちの LIST の先頭へ移る (everPublic が付く)', async () => {
     seedPublic('a');
     seedPublic('b');
+    seedPending('w');
     expect(index()).toEqual(['b', 'a']);
 
     expect(await updateResource('a', SELLER, body('https://seller.example/api/a-moved'), 5, { pendingIfUrlChanged: true }))
       .toMatchObject({ ok: true });
 
-    expect(stored('a')).toMatchObject({ hidden: true, pendingFirstVerification: true });
-    expect(index()).toEqual(['a', 'b']);
-    expect(pending()).toEqual([]);
+    expect(stored('a')).toMatchObject({ hidden: true, pendingFirstVerification: true, everPublic: true });
+    expect(index()).toEqual(['b']);
+    expect(pending()).toEqual(['a', 'w']);
+  });
+
+  it('すでに hidden の掲載の編集は LIST を動かさない', async () => {
+    seedPending('w1');
+    seedPending('w2');
+    expect(await updateResource('w1', SELLER, body('https://seller.example/api/w1-moved'), 5, { pendingIfUrlChanged: true }))
+      .toMatchObject({ ok: true });
+    expect(pending()).toEqual(['w2', 'w1']);
+    expect(index()).toEqual([]);
+    expect(stored('w1')).not.toHaveProperty('everPublic');
   });
 });
 
@@ -344,9 +378,10 @@ describe('両方の LIST に同じ id がある (切り戻しの後など)', () 
     expect(fetched.filter((url) => url === urlOf('both'))).toHaveLength(1);
     expect(summary).toMatchObject({ checked: 2, restored: 1 });
     expect(index().filter((id) => id === 'both')).toHaveLength(1);
-    expect(index()).toEqual(['both', 'old1']);
+    // すでに index にいるので位置は動かさない (先頭へ割り込まない)。公開待ちの LIST からは消える。
+    expect(index()).toEqual(['old1', 'both']);
     expect(pending()).toEqual([]);
-    expect(await publicIds()).toEqual(['both', 'old1']);
+    expect(await publicIds()).toEqual(['old1', 'both']);
   });
 });
 

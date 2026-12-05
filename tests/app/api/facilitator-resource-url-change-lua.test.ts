@@ -74,7 +74,8 @@ vi.mock('@/lib/x402/reverify', async (importOriginal) => ({
 
 import { utcDateId } from '@/lib/x402/reverify';
 import {
-  createResource, getPublicResource, listActiveResources, listResourcesForMerchant, RESOURCES_INDEX, resourceKey,
+  createResource, getPublicResource, listActiveResources, listResourcesForMerchant, RESOURCES_INDEX, RESOURCES_PENDING,
+  resourceKey,
   updateResource,
 } from '@/lib/x402/registry';
 import { registrationAcceptExpectation } from '@/lib/x402/registrationGateMatch';
@@ -400,15 +401,16 @@ describe('編集で公開待ちになった掲載の再検証 (新規登録の�
   });
 });
 
-// PR #1081 の Codex P2: 再検証は index (x402:resources:index) の先頭 500 件 (位置 0〜499) だけを読み、cursor はその中を回る。
-// 新規登録の公開待ちは CAS_CREATE の LPUSH で必ず先頭に入るが、編集は掲載の位置を動かさないので、位置 500 以降の掲載が
-// URL を替えて公開待ちになると、再検証が永久に届かず一覧から消えたまま (dual-rail の USDC の中継も 404 のまま) になる。
-// 公開待ちにした CAS の中で、新規登録と同じく index の先頭へ動かす。index の ほかの id は record の無い id で、再検証は
-// 読むだけで probe しない (HTTP の境界に出るのは掲載 'a' だけ)。
-describe('公開待ちにした編集は index の先頭へ動き、位置によらず次の巡回で再検証が届く (新規登録と同じ)', () => {
+// PR #1081 の Codex P2: 再検証は index (x402:resources:index) の先頭 500 件 (位置 0〜499) だけを読む。位置 500 以降の掲載が URL を
+// 替えて公開待ちになると、再検証が永久に届かず一覧から消えたまま (dual-rail の USDC の中継も 404 のまま) になる。
+// 監査 R2-H-01 の b: 公開待ちにした CAS の中で、掲載を index から公開待ちの LIST へ移す。公開待ちの LIST は末尾から回して
+// 確かめる (500 件の窓が無い) ので、index のどこにいた掲載でも次の巡回で再検証が届く。index の ほかの id は record の無い id で、
+// 再検証は読むだけで probe しない (HTTP の境界に出るのは掲載 'a' だけ)。
+describe('公開待ちにした編集は index から公開待ちの LIST へ移り、位置によらず次の巡回で再検証が届く', () => {
   const fillers = (from: number, count: number) =>
     Array.from({ length: count }, (_, i) => `f${String(from + i).padStart(3, '0')}`);
   const index = () => [...(holder.store!.lists.get(RESOURCES_INDEX) ?? [])];
+  const pending = () => [...(holder.store!.lists.get(RESOURCES_PENDING) ?? [])];
   // 掲載 'a' を index の位置 at に置く (前に at 件・後ろに after 件)。
   function placeAt(at: number, after = 10) {
     holder.store!.lists.set(RESOURCES_INDEX, [...fillers(0, at), 'a', ...fillers(at, after)]);
@@ -431,40 +433,51 @@ describe('公開待ちにした編集は index の先頭へ動き、位置によ
     return null;
   }
 
-  it('位置 500 以降の公開中の掲載を確かめられない URL へ替える → 先頭へ動き、巡回のうちに照合つきの ok で公開に戻る', async () => {
+  it('位置 500 以降の公開中の掲載を確かめられない URL へ替える → 公開待ちの LIST へ移り、次の巡回で照合つきの ok で公開に戻る', async () => {
     await seedLive();
     placeAt(510);
     const before = index();
-    // cursor は先頭より後ろから始める (先頭に届くには 1 度折り返す)。500 件 / 25 件 = 20 回で 1 周。
     holder.cursor = { offset: 137 };
     expect((await patch({ url: NEW_URL }, status(404))).status).toBe(200);
-    expect(stored()).toMatchObject({ url: NEW_URL, hidden: true, pendingFirstVerification: true });
+    expect(stored()).toMatchObject({ url: NEW_URL, hidden: true, pendingFirstVerification: true, everPublic: true });
+    expect(index()).toEqual(before.filter((id) => id !== 'a'));
+    expect(pending()).toEqual(['a']);
 
     const restoredAt = await reverifyUntilRestored('2026-11-12T10:00:00.000Z', 40, gate402(SELLER));
     expect(holder.fetched).toContain(NEW_URL);
-    expect(restoredAt).not.toBeNull();
-    expect(restoredAt!).toBeLessThanOrEqual(20);
+    // 公開待ちの LIST は位置によらず回るので、最初の run で届く。
+    expect(restoredAt).toBe(1);
     expect(stored()).toMatchObject({ url: NEW_URL, hidden: false, verification: { failures: 0, probedUrl: NEW_URL } });
     expect(stored()).not.toHaveProperty('pendingFirstVerification');
-    expect(await publicIds()).toEqual(['a']);
 
-    // 先頭へ動いただけ (同じ id は 1 つ・件数は同じ)。読まれる 500 件から外れたのは、位置 499 にあった 1 件だけ
-    // (新規登録 1 件の LPUSH と同じ)。
-    expect(index()).toEqual(['a', ...before.filter((id) => id !== 'a')]);
-    expect(index().filter((id) => id === 'a')).toHaveLength(1);
-    expect(index().slice(0, 500)).toEqual(['a', ...before.slice(0, 499)]);
+    // 一度公開された掲載 (everPublic) なので、index の末尾へ戻る (隠す → 戻すで先頭へ割り込まない)。同じ id は 1 つ。
+    // 末尾が 500 件の窓の外なら公開の一覧には出ない (受け入れた限界 L1・この掲載は編集の前から窓の外にいた)。
+    expect(index()).toEqual([...before.filter((id) => id !== 'a'), 'a']);
+    expect(pending()).toEqual([]);
   });
 
-  it('読まれる 500 件の中にある掲載を公開待ちにしても、500 件の顔ぶれは変わらない (並びだけ変わる)', async () => {
+  it('読まれる 500 件の中にある掲載を公開待ちにすると、index から抜けて公開待ちの LIST に入る (ほかの id の並びは変わらない)', async () => {
     await seedLive();
     placeAt(40, 600);
     const before = index();
     expect((await patch({ url: NEW_URL }, status(404))).status).toBe(200);
-    expect(index()).toEqual(['a', ...before.filter((id) => id !== 'a')]);
-    expect(new Set(index().slice(0, 500))).toEqual(new Set(before.slice(0, 500)));
+    expect(index()).toEqual(before.filter((id) => id !== 'a'));
+    expect(pending()).toEqual(['a']);
   });
 
-  // 動かすのは「この CAS で公開待ちにした」ときだけ。
+  it('台帳にある URL への変更 (公開中 → モデレーションの hidden) も、index から公開待ちの LIST へ移る', async () => {
+    await seedLive();
+    placeAt(40);
+    const before = index();
+    holder.store!.strings.set(hiddenUrlLedgerKey(NEW_URL), '1');
+    expect((await patch({ url: NEW_URL }, status(404))).status).toBe(200);
+    expect(stored()).toMatchObject({ url: NEW_URL, hidden: true, everPublic: true });
+    expect(stored()).not.toHaveProperty('pendingFirstVerification');
+    expect(index()).toEqual(before.filter((id) => id !== 'a'));
+    expect(pending()).toEqual(['a']);
+  });
+
+  // 動かすのは「この CAS で公開中の掲載を hidden にした」ときだけ。
   it.each([
     ['URL を替えない編集 (確かめられない probe)', async () => patch({ description: 'paid v2' }, status(404))],
     ['照合が通った URL 変更', async () => patch({ url: NEW_URL }, gate402(SELLER))],
@@ -477,16 +490,13 @@ describe('公開待ちにした編集は index の先頭へ動き、位置によ
       holder.store!.strings.set(resourceKey('a'), JSON.stringify({ ...stored(), hidden: true, pendingFirstVerification: true }));
       return patch({ url: NEW_URL }, status(404));
     }],
-    ['台帳にある URL への変更', async () => {
-      holder.store!.strings.set(hiddenUrlLedgerKey(NEW_URL), '1');
-      return patch({ url: NEW_URL }, status(404));
-    }],
-  ] as const)('%s では index を触らない', async (_name, edit) => {
+  ] as const)('%s では LIST を触らない', async (_name, edit) => {
     await seedLive();
     placeAt(510);
     const before = index();
     await edit();
     expect(index()).toEqual(before);
+    expect(pending()).toEqual([]);
   });
 });
 

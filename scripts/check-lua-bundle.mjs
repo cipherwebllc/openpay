@@ -57,23 +57,41 @@ const EXPECTED = [
   "if hidden and o.pendingFirstVerification~=true then redis.call('SET',KEYS[2],ARGV[6],'EX',ARGV[7]) end; ",
   // registry.ts CAS_CREATE (台帳がある URL は hidden の doc = ARGV[4] で作る。印を付けないのは JS 側の
   // createResource が ARGV[4] を印なしで組むため = Lua の連結ではないので tests/lib/x402/registry-moderation-lua.test.ts が検査)
-  "redis.call('EXISTS',KEYS[6])==1 then doc=ARGV[4]; code=3 end; redis.call('SET',KEYS[1],doc); ",
+  "redis.call('EXISTS',KEYS[6])==1 then doc=ARGV[4]; code=3; list=KEYS[7] end; redis.call('SET',KEYS[1],doc); ",
+  // registry.ts CAS_CREATE (監査 R2-H-01 の b: 公開中で作る掲載だけ index・hidden で作る掲載は公開待ちの LIST)。落ちると、
+  // hidden の掲載が index の窓を埋める / 公開中の掲載が公開待ちの LIST に入る。
+  "local doc=ARGV[1]; local code=1; local list=KEYS[2]; if ARGV[5]=='1' then list=KEYS[7] end; ",
+  "redis.call('LPUSH',list,ARGV[2]); redis.call('LPUSH',KEYS[3],ARGV[2]); return code",
   // registry.ts CAS_UPDATE (台帳済 URL への PATCH で印を外す・確かめていない URL への PATCH は公開中の掲載だけ hidden + 印に
   // する = 第 10 回レビュー B3-3)。`and o.hidden~=true` が落ちると、モデレーションで隠された掲載が URL を替えるだけで印を得る。
   "redis.call('EXISTS',KEYS[5])==1 then o.hidden=true; o.pendingFirstVerification=nil " +
-    "elseif ARGV[15]=='1' and o.hidden~=true then o.hidden=true; o.pendingFirstVerification=true; toHead=true end; end; " +
-    'o.url=ARGV[2]; ',
-  // registry.ts CAS_UPDATE (公開待ちにした掲載を、保存の後で discovery index の先頭へ動かす・PR #1081 の Codex P2)。落ちると、
-  // 再検証が読む先頭 500 件の外の掲載が、公開待ちのまま永久に戻らない。
-  "redis.call('SET',KEYS[1],updated); if toHead then redis.call('LREM',KEYS[6],0,ARGV[14]); " +
-    "redis.call('LPUSH',KEYS[6],ARGV[14]) end; ",
+    "elseif ARGV[15]=='1' and o.hidden~=true then o.hidden=true; o.pendingFirstVerification=true end; end; " +
+    'local toPending=(wasVisible and o.hidden==true); if toPending then o.everPublic=true end; o.url=ARGV[2]; ',
+  // registry.ts CAS_UPDATE (公開中の掲載を hidden にした編集は、保存の後で index から公開待ちの LIST へ移す・監査 R2-H-01 の b)。
+  // 落ちると、hidden になった掲載が index の窓に残る (公開はされないが窓を埋める) / 公開待ちの LIST に入らず再検証の枠に届かない。
+  "redis.call('SET',KEYS[1],updated); if toPending then if not redis.call('LPOS',KEYS[7],ARGV[14]) then " +
+    "redis.call('LPUSH',KEYS[7],ARGV[14]) end; redis.call('LREM',KEYS[6],0,ARGV[14]) end; ",
   // registry.ts CAS_DEACTIVATE_WITH_LEDGER (印つきの削除は台帳を書かない)
   "if o.url~=ARGV[5] then return -4 end; if o.hidden==true and o.pendingFirstVerification~=true then " +
     "redis.call('SET',KEYS[3],ARGV[3],'EX',ARGV[4]) end; ",
-  // reverify.ts REVERIFY_PROMOTE_PENDING (公開待ちの LIST の掲載を、初めて公開した回に index の先頭へ移す)。落ちると、
-  // 公開待ちの LIST にしか無い掲載が、公開されても一覧 (index) に入らない。
-  "if before and not hidden then if redis.call('LREM',KEYS[4],0,ARGV[8])>0 then " +
-    "redis.call('LREM',KEYS[5],0,ARGV[8]); redis.call('LPUSH',KEYS[5],ARGV[8]) end; end; ",
+  // reverify.ts REVERIFY_LIST_STATE / REVERIFY_MARK_EVER_PUBLIC / REVERIFY_LIST_MOVE (監査 R2-H-01 の b: 掲載をあるべき LIST へ
+  // 移す・一度も公開されていない掲載だけ index の先頭)。落ちると、公開した掲載が一覧 (index) に入らない / hidden になった掲載が
+  // index に残る / 隠す → 戻すで先頭へ割り込める。
+  "local firstPublic=(o.pendingFirstVerification==true and o.everPublic~=true); ",
+  'if (not before) or (not hidden) then o.everPublic=true end; ',
+  "if hidden then if before~=hidden or ARGV[10]~='pending' then " +
+    "if not redis.call('LPOS',KEYS[4],ARGV[8]) then redis.call('LPUSH',KEYS[4],ARGV[8]) end; " +
+    "redis.call('LREM',KEYS[5],0,ARGV[8]) end; " +
+    "elseif before~=hidden or ARGV[10]~='index' then " +
+    "if not redis.call('LPOS',KEYS[5],ARGV[8]) then " +
+    "if firstPublic then redis.call('LPUSH',KEYS[5],ARGV[8]) else redis.call('RPUSH',KEYS[5],ARGV[8]) end; end; " +
+    "redis.call('LREM',KEYS[4],0,ARGV[8]) end; ",
+  // reverify.ts REVERIFY_ROTATE_PENDING (公開待ちの LIST を末尾から 1 件ずつ先頭へ回す)。落ちると、再検証が公開待ちを選べない。
+  "for i=1,n do out[i+1]=redis.call('RPOPLPUSH',KEYS[1],KEYS[1]) end; return out",
+  // reverify.ts REVERIFY_DROP_DEAD_PENDING (削除済み・record なしの id だけを両方の LIST から消す)。`type(o)~='table'` が落ちると
+  // "123" のような record を削除済みと読む。
+  "if not ok or type(o)~='table' or o.active~=false then return 0 end; end; " +
+    "redis.call('LREM',KEYS[2],0,ARGV[1]); redis.call('LREM',KEYS[3],0,ARGV[1]); return 1",
   // reverify.ts REVERIFY_MATCHED_PAY_TO_GUARD (E-3: 照合に使った受取先が probe の間に編集されたら結果を捨てる)。
   // 落ちると、payTo だけの PATCH の前に始まった probe の ok が、確かめていない新しい受取先のまま掲載を公開する。
   "if ARGV[9]~='' and o.payTo~=ARGV[9] then return -5 end; ",
@@ -126,11 +144,24 @@ const COMPOSED = [
   },
   {
     // reverify.ts CAS_EXTERNAL_REVERIFY: LIST の移動は、record の保存と claim の確定の直後 (その前に失敗しても LIST だけが動かない)。
-    name: '再検証の CAS が claim の確定の後で公開待ちの LIST から index へ移す',
+    name: '再検証の CAS が claim の確定の後で掲載をあるべき LIST へ移す',
     after: "if before and not hidden then redis.call('SET',KEYS[3],ARGV[8]) end; ",
     expected:
-      "if before and not hidden then if redis.call('LREM',KEYS[4],0,ARGV[8])>0 then " +
-      "redis.call('LREM',KEYS[5],0,ARGV[8]); redis.call('LPUSH',KEYS[5],ARGV[8]) end; end; ",
+      "if hidden then if before~=hidden or ARGV[10]~='pending' then " +
+      "if not redis.call('LPOS',KEYS[4],ARGV[8]) then redis.call('LPUSH',KEYS[4],ARGV[8]) end; " +
+      "redis.call('LREM',KEYS[5],0,ARGV[8]) end; " +
+      "elseif before~=hidden or ARGV[10]~='index' then " +
+      "if not redis.call('LPOS',KEYS[5],ARGV[8]) then " +
+      "if firstPublic then redis.call('LPUSH',KEYS[5],ARGV[8]) else redis.call('RPUSH',KEYS[5],ARGV[8]) end; end; " +
+      "redis.call('LREM',KEYS[4],0,ARGV[8]) end; ",
+  },
+  {
+    // reverify.ts CAS_EXTERNAL_REVERIFY: 「初めての公開か」は lastRunId の検査の直後・カウンタの遷移 (と印の解除) の前に読む。
+    // 印を外した後に読むと、初めての公開が index の末尾になる。
+    name: '再検証の CAS がカウンタの遷移の前に初めての公開かを読む',
+    // (公式の CAS にも同じ lastRunId の検査があるので、外部の CAS だけにある受取先の検査から続けて指す)
+    after: "o.payTo~=ARGV[9] then return -5 end; if type(o.verification)=='table' and o.verification.lastRunId==ARGV[3] then return -4 end; ",
+    expected: "local firstPublic=(o.pendingFirstVerification==true and o.everPublic~=true); ",
   },
 ];
 // 文が連結された壊れ方 (数字の直後に空白なしで if/local/return が続く)。

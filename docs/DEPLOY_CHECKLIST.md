@@ -2477,36 +2477,50 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
 - 負荷: `/api/discovery` は §11.6 load-test mix に含む (`x402-discovery` シナリオ)。discovery は edge キャッシュ
   (`Cache-Control: s-maxage=10, stale-while-revalidate=30`) + `resolveIds` 有界並列 (同時 25) のため、
   カタログ増でも 1 リクエスト当たりの KV ファンアウトは有界。
-- **公開待ちの LIST (`x402:resources:pending`・2026-12 の監査 R2-H-01 の b)**。一度も公開されていない掲載の id を、公開の
-  一覧が読む `x402:resources:index` と別の LIST に置くための仕組み。**2 回に分けて配る**:
-  1. **読む・移す・消す側 (この版)**: 毎時の再検証が両方の LIST を読む (公開待ちは 1 回に 5 件まで・その分だけ公開中の枠
-     25 を減らす・公開待ちが 0 件なら今までと同じ)。公開待ちの LIST の掲載を初めて公開した回に、同じ CAS の中で index の
-     先頭へ移す。削除は両方の LIST から消す。**登録はまだ index へ入れる** ので、この版だけでは LIST は空のまま。
-  2. **書く側 (次の変更)**: 公開待ちで作る登録を `x402:resources:pending` へ入れる。
-  - **順を守る理由**: 書く側を先に (か同時に) 配ると、切り替えの間に動いている古い再検証は公開待ちの LIST を読まず、古い
-    削除はそこから消さない = そこにしか無い掲載が公開されず、削除済みの id が残る。
-  - **古いデプロイを呼べる間も同じ** (Skew Protection・`x-deployment-id` / `?dpl=`): 2 を配った後に 1 の版の登録を呼べると、
-    公開待ちが index の先頭へ入る (この仕組みが塞ぐ埋め立てそのもの)。1 より前の版の削除を呼べると、公開待ちの LIST に id が
-    残る。**2 を配る前に Skew Protection Threshold が 1 の版以降であることを確かめ、2 を配ったら Threshold を 2 の版にする。**
-  - **切り戻し**: 2 を戻すときは 1 の版へ戻す (1 より前へは戻さない)。LIST に残った掲載は 1 の版の再検証が公開し、削除も
-    できる。LIST の中身をスクリプトで index へ移さない (公開の一覧の窓を埋め直すことになる)。
-  - **1 より前へ戻してしまったとき** (別の障害の Instant Rollback など): 公開待ちの LIST にしか無い掲載は再検証されず、
-    公開されない → 1 以降の版へ進めれば、次の再検証から確かめる。その間に古い版で削除された掲載は、LIST に id が残り
-    (再検証は削除済みを飛ばすので LIST からは消えない)、公開待ちの枠を使い続ける → 持ち主がもう一度 DELETE すれば消える
-    (削除済みへの再 DELETE は両方の LIST から消す)。古い版の再検証が公開した掲載 (両方の LIST にいた id) も LIST に残る
-    (こちらは害が小さい: 毎回 index の側で確かめるので、公開待ちの枠は使わない)。
-  - 公開待ちの 1 件の storage エラーと、公開待ちの LIST の読取の失敗 (`storageFailures` の `pending-list`) は、応答の
-    503 と warn `x402.reverify.storage_error` に出るが、公開中の巡回 (`reverify:cursor` の `offset`・
-    `storageErrorStreak`) は止めない (LIST が読めない回は、公開待ちを選ばずに公開中だけを確かめる)。`lastOkAt` は進まない
-    ので、失敗が続くと鮮度の検査 (本番設定の検証) と予備の workflow が赤になる。公開待ちの対象には quarantine が無い
-    (5 件以下なら毎回同じ対象を確かめるので、ずっと storage エラーになる 1 件があると毎時 503 が続く)。
-  - **2 を配った後に増える warn** (1 の間は LIST が空なので出ない): 公開待ちは 5 件以下なら毎時ぜんぶ確かめるので、届かない・
-    照合が合わない公開待ちがあると `x402.reverify.pending_gate_mismatch` と警報 (`ALERT_WEBHOOK_URL`) が毎時出る (今は
-    index の 1 周に 1 回)。
-  - **公開待ちの巡回の限界 (2 を配る前に決める)**: 読むのは LIST の先頭 500 件まで (それより後ろは、前が公開されるか
-    削除されるまで確かめない・切り戻した後も同じ)。始点は時刻から決めるので、LIST の件数と順が変わらなければ
-    `ceil(件数 / 5)` 回で全件を確かめるが、件数が回ごとに増減すると、同じ掲載が続けて枠から外れることがある
-    (時刻に合わせて登録と削除を繰り返せば、特定の掲載を外し続けられる)。5 件以下なら毎回ぜんぶ確かめる。
+- **公開待ちの LIST (`x402:resources:pending`・2026-12 の監査 R2-H-01 の b)**。公開の一覧が読む `x402:resources:index` には
+  **公開中の掲載だけ**を置き、hidden の掲載 (公開待ち・モデレーションの hidden・台帳の継承) の id は `x402:resources:pending`
+  に置く。判定不能の URL を大量に登録して index の先頭 500 件を埋め、公開中の掲載を一覧から押し出す経路を断つ。設計と
+  状態遷移表は `plans/x402-index-public-only.md` (ローカル)。2 回に分けて配った: 第 1 段 = 読む・移す・消す側 (#1253)、
+  第 2 段 = 書く側と巡回の締め切り (この版)。
+  - **どちらの LIST か**: 公開で作る登録は index の先頭・公開待ちで作る登録と台帳を継いだ登録は公開待ちの LIST の先頭。編集
+    で公開中の掲載が hidden になった回 (確かめていない URL への変更・台帳済 URL への変更) は、同じ CAS の中で公開待ちの
+    LIST の先頭へ移す。毎時の再検証は、状態が変わった回か、読んだ LIST があるべき LIST と違う回だけ、「あるべき LIST に
+    無ければ入れる → 違う LIST から消す」(入れてから消すので、途中で止まっても id はどちらかの LIST に残る)。index へ入れる
+    位置は、一度も公開されたことのない公開待ちは先頭・一度公開された掲載 (record の `everPublic: true`) は末尾 (隠す → 戻すで
+    先頭へ割り込まない)。削除は両方の LIST から消す。公開の一覧は今までどおり record の hidden でも絞る (LIST の場所だけで
+    公開は決まらない)。
+  - **巡回**: 毎時の再検証は公開待ちの LIST の末尾から 5 件を先頭へ回して (RPOPLPUSH・`REVERIFY_ROTATE_PENDING`) 確かめる。
+    500 件の窓は無く、M 件なら `ceil(M / 5)` 回で全件に届く (100 件で 20 時間・500 件で 100 時間)。回している間に登録や
+    公開で LIST が変わっても、飛ばされる id は無い。公開待ちを確かめた分だけ公開中の枠 25 を減らす (公開待ちが 0 件なら
+    今までと同じ)。index の窓にもいる id (古い版の跡) は 1 回だけ確かめ、どちらかの LIST に直す (warn
+    `x402.reverify.list_overlap`)。公開待ちの LIST にいる削除済み・record なしの id は、その回に両方の LIST から消す。
+  - **締め切り (run の開始から)**: probe 1 件は DNS 込みで 11 秒で切る (返らなければ fetch の失敗と同じ transient = 照合も
+    閾値も動かさない)。確かめる順は公開待ち → 公開中で、公開待ちの 5 件は必ず始める。公開中の probe を始めるのは 38 秒まで
+    (directory の日は 23 秒まで)。切った公開中は cursor で次の run の最初に回す (cursor は始めた公開中の直後へ進む)。
+    directory の検査は 1 件 3 秒・全体 15 秒で、始めるのは「経過 + 15 秒 ≤ 50 秒」のときだけ。15 秒で終わらなかった回は
+    snapshot を保存せず次の時間にやり直す (`summary.directory` は全部 0・`ran: false`・503 にしない・warn
+    `x402.reverify.directory_incomplete`)。公開中を切った回・directory を飛ばした回は warn `x402.reverify.deadline_cut`。
+    応答に `pending: { length, selected }` (LIST の長さと、この回に公開待ちの枠で確かめた数) と `deadline: { cutPublic,
+    directorySkipped, directoryIncomplete }` が出る (503 の応答にも)。
+  - **storage エラー**: 公開待ちの 1 件の失敗・LIST を回せなかった回 (`storageFailures` の `pending-list`)・削除済みの掃除の
+    失敗 (`stage: 'cleanup'`) は、応答の 503 と warn `x402.reverify.storage_error` に出るが、公開中の巡回 (`reverify:cursor`
+    の `offset`・`storageErrorStreak`) は止めない。`lastOkAt` は進まないので、続けば鮮度の検査と予備の workflow が赤になる。
+    公開待ちの対象には quarantine が無い (5 件以下なら毎回同じ対象を確かめるので、ずっと失敗する 1 件があると毎時 503 が
+    続く)。届かない・照合が合わない公開待ちがあると `x402.reverify.pending_gate_mismatch` と警報 (`ALERT_WEBHOOK_URL`) も
+    毎時出る (5 件以下のとき)。
+  - **配るとき (Skew Protection・`x-deployment-id` / `?dpl=`)**: merge の前に Threshold が #1253 (87c700f2) 以降であることを
+    確かめる (それより前の版の削除は公開待ちの LIST から消さない)。デプロイしたら Threshold をこの版にする (それまで #1253 の
+    版の登録・編集を呼べると、hidden を index の先頭へ入れられる)。cron は `CRON_SECRET` が要るので、古い版の再検証は外から
+    呼べない。
+  - **データの移行は無い**: 古い版が index に入れた hidden は、再検証がその掲載を見た回に公開待ちの LIST へ移す (ok なら
+    index の位置のまま公開)。`everPublic` は再検証が公開中の掲載を見た回に付く。スクリプトで LIST を書き換えない。
+  - **切り戻し**: Instant Rollback は**直前の本番 (#1253 以降) へ**。#1253 より前へは戻さない (公開待ちの LIST を読まない版
+    では、そこにしか無い掲載が確かめられず、削除済みの id も残る)。Threshold を戻した先にする。LIST・record・cursor は手で
+    触らない (戻した間に index へ入った hidden は、進め直した後の再検証が移す)。#1253 の版の再検証は公開待ちの LIST の先頭
+    500 件までしか読まないので、切り戻しが長引くなら LIST の長さ (応答の `pending.length`) を見て判断する。
+  - **残る限界**: 本物の 402 を返す公開中の掲載を大量に作る埋め立ては閉じない。公開待ちの LIST の長さに上限は無い (応答の
+    `pending.length` で見る)。どちらの LIST にも無い公開中の掲載 (古い版の CAS が途中で止まった跡) は自動では戻らない (持ち主の
+    削除 → 再登録)。
 - **再検証で掲載の見え方が変わった回 (warn `x402.reverify.visibility_changed`・2026-11-09)**。毎時の再検証
   (`/api/cron/reverify`) で、掲載が公開から hidden になった回・hidden から公開に戻った回・公開待ちが最初の確認を通って公開に
   進んだ回に、対象ごとに warn を 1 件出す (外部の掲載と first-party の両方)。本番の logger は warn 以上しか出さず、集計
@@ -2577,10 +2591,9 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
       (公開待ち) になる = 一覧から消え、毎時の再検証が照合の合う 402 を確かめた回に戻る (上の表の「公開待ち」の行と同じ扱い・
       ID の照会 `/api/discovery/{id}` は返るので出品者のゲートは動く・dual-rail の USDC の中継は hidden の間 404)。
       すでに hidden の掲載 (モデレーション・台帳の継承) には印を付けない (URL を替えるだけで復帰の条件が緩まない)。
-      公開待ちにした PATCH は、同じ CAS の中で掲載を `x402:resources:index` の先頭へ動かす (新規登録の LPUSH と同じ位置・
-      同じ id は 1 つ)。再検証は index の先頭 500 件 (`REVERIFY_INDEX_CAP`) しか読まないので、位置 500 以降のまま公開待ちに
-      すると永久に戻らないため。公開に戻った後の一覧の並びは、新規登録と同じく第三者の検証済みの先頭になる。先頭へ入れると
-      位置 499 の 1 件が 500 件の外へ出る (新規登録 1 件と同じ・500 件の窓の今ある限界: 外の掲載は一覧にも再検証にも出ない)。
+      公開待ちにした PATCH は、同じ CAS の中で掲載を `x402:resources:index` から公開待ちの LIST (`x402:resources:pending`) の
+      先頭へ移す (上の「公開待ちの LIST」)。公開待ちの LIST は位置によらず巡回が届くので、index のどこにいた掲載でも次の
+      巡回で確かめる。戻った後は一度公開された掲載なので index の末尾に入る。
     - 他 facilitator の 402 → 従来どおり 422 `gate_not_openpay`。
     これで、閾値の前に別の URL へ PATCH し続けて確認をやり直させ、照合を通っていない URL を公開のまま指し続ける経路は
     閉じる。URL を変えない PATCH (説明・価格・`payTo` だけ) は従来どおり照合しない: 出品者のゲートは掲載の `payTo` を読んで
@@ -2686,7 +2699,9 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
   402 challenge の計測を 1/10 抽出。reverify は UA 交代 (1 時間単位) と連動するため毎時のまま (2026-10-30 から主は Vercel Cron の毎時)。
 - 1 回あたりの目安: レート制限の判定 3〜4 (多くの API は分・日の 2 窓で 6〜8)・funnel 3〜4・`/api/discovery` の miss は
   index 1 + 掲載数ぶんの GET + 2・license-mint (修復なし) 約 4・同 (修復あり) 約 28・reverify は 1 run 約 7 + 4×対象数
-  (対象 11 で約 51・同じ UTC 時の 2 回目は約 7 + 対象数)。2026-10-12 から license-mint は
+  (対象 11 で約 51・同じ UTC 時の 2 回目は約 7 + 対象数) に、公開待ちの LIST を回す EVAL 1 + LLEN 1 + 回した件数 (最大 5) が
+  足される (2026-12 の監査 R2-H-01 の b・公開待ちが 0 件なら +1)。公開待ちが 5 件以上滞っても 1 run は約 95 を超えない
+  (公開中 14 件のとき・設計の見込み・開発用 Upstash の実測は PR の本文)。2026-10-12 から license-mint は
   押さえの掃除と滞留の監視 (`lib/license/holdSweep.ts`) に 1 run 3 (押さえ・決済待ちが空のとき・EVAL 1 + ZCARD 2) を足す
   (96 run/日で約 290/日)。押さえが 1 件でもある run は ZRANGEBYSCORE と ZCOUNT の 2 (照合の窓を過ぎた古い押さえが
   あれば見本の 1) と、範囲に入った押さえ (最大 20) の GET が増える。期限切れの押さえを照合した run だけ、照合

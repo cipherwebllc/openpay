@@ -2,11 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReverifyCursor } from '@/lib/x402/reverify';
 
 // cron の IO (KV / probe / directory) だけを差し替え、cursor 前進の判断を検証する。
-// 純関数 (selectReverifyBatch / mapWithConcurrency / utc*) は本物を使う。
+// 純関数 (selectReverifyBatch / mapWithDeadline / orderReverifyTargets / utc*) は本物を使う。
 const io = vi.hoisted(() => ({
   cursor: { offset: 0 } as ReverifyCursor | null,
   externalIds: ['r0'] as string[] | null,
+  // 公開待ちの LIST (先頭 = LPUSH 側)。null = rotation が失敗する。rotation の mock は本物の Lua と同じく、末尾から 1 件ずつ
+  // 先頭へ回す。
   pendingIds: [] as string[] | null,
+  rotations: 0,
+  // 削除済みの掃除 (dropDeadReverifyId) を呼んだ id。
+  dropped: [] as string[],
   // record の読取が失敗する id (null なら targetStorageError が全部の id に効く)。
   failIds: null as Set<string> | null,
   // この run で record を読んだ id (読んだ順ではなく、選ばれた対象の集合として使う)。
@@ -49,7 +54,22 @@ vi.mock('@/lib/x402/reverify', async (importOriginal) => {
       return io.writeOk;
     },
     listExternalReverifyIds: async () => io.externalIds,
-    listPendingReverifyIds: async () => io.pendingIds,
+    rotatePendingReverifyIds: async (n: number) => {
+      io.rotations += 1;
+      if (io.pendingIds === null) return null;
+      const length = io.pendingIds.length;
+      const ids: string[] = [];
+      for (let i = 0; i < Math.min(n, length); i += 1) {
+        const id = io.pendingIds.pop() as string;
+        io.pendingIds.unshift(id);
+        ids.push(id);
+      }
+      return { length, ids };
+    },
+    dropDeadReverifyId: async (id: string) => {
+      io.dropped.push(id);
+      return { ok: true as const, dropped: true };
+    },
     // storage エラー枝: record 取得が失敗し続ける 1 件を再現する。
     readExternalReverifyTarget: async (id: string) => {
       io.read.push(id);
@@ -79,6 +99,8 @@ afterEach(() => {
   vi.resetModules();
   vi.useRealTimers();
   io.pendingIds = [];
+  io.rotations = 0;
+  io.dropped = [];
   io.failIds = null;
   io.read = [];
 });
@@ -303,15 +325,17 @@ describe('GET /api/cron/reverify lastOkAt (storage エラーの無かった最�
   });
 });
 
-// 監査 R2-H-01 の b: 公開待ちの LIST (一度も公開されていない掲載) は、公開中の掲載 (index と公式) と別の枠で選ぶ。
+// 監査 R2-H-01 の b: 公開待ちの LIST (hidden の掲載) は、末尾から 5 件ずつ先頭へ回して、公開中の掲載 (index と公式) と別の枠で
+// 確かめる。
 describe('GET /api/cron/reverify 公開待ちの LIST の枠', () => {
   const INDEX = Array.from({ length: 40 }, (_, i) => `r${i}`);
-  const HOUR = 3_600_000;
 
   beforeEach(() => {
     io.cursor = { offset: 0, storageErrorStreak: 0 };
     io.externalIds = [...INDEX];
     io.pendingIds = [];
+    io.rotations = 0;
+    io.dropped = [];
     io.failIds = new Set();
     io.read = [];
     io.writes = [];
@@ -320,63 +344,80 @@ describe('GET /api/cron/reverify 公開待ちの LIST の枠', () => {
     logs.warn = [];
     vi.stubEnv('CRON_SECRET', 'secret');
     vi.stubEnv('ALERT_WEBHOOK_URL', '');
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date(100 * HOUR));
   });
 
   it('公開待ちが 0 件なら、公開中の選び方と cursor は今までと同じ (25 件・次は 25)', async () => {
     const route = await load();
-    expect((await route.GET(request('secret'))).status).toBe(200);
+    const response = await route.GET(request('secret'));
+    expect(response.status).toBe(200);
     expect(io.read).toEqual(INDEX.slice(0, 25));
     expect(io.writes.at(-1)).toMatchObject({ offset: 25 });
+    expect(await response.json()).toMatchObject({
+      pending: { length: 0, selected: 0 },
+      deadline: { cutPublic: 0, directorySkipped: false, directoryIncomplete: false },
+    });
   });
 
-  it('公開待ちが 3 件なら、3 件ぜんぶと公開中 22 件 (合計 25・公開中の cursor は 22 進む)', async () => {
+  it('公開待ちが 3 件なら、3 件ぜんぶと公開中 22 件 (合計 25・公開中の cursor は 22 進む)・公開待ちを先に確かめる', async () => {
     io.pendingIds = ['p0', 'p1', 'p2'];
     const route = await load();
-    expect((await route.GET(request('secret'))).status).toBe(200);
+    const response = await route.GET(request('secret'));
+    expect(response.status).toBe(200);
     expect(io.read).toHaveLength(25);
-    expect([...io.read].sort()).toEqual([...INDEX.slice(0, 22), 'p0', 'p1', 'p2'].sort());
+    // 末尾 (いちばん長く待った id) から回した順に、公開中より先に始める。
+    expect(io.read.slice(0, 3)).toEqual(['p2', 'p1', 'p0']);
+    expect(io.read.slice(3)).toEqual(INDEX.slice(0, 22));
     expect(io.writes.at(-1)).toMatchObject({ offset: 22 });
+    expect(await response.json()).toMatchObject({ pending: { length: 3, selected: 3 } });
   });
 
   it.each([5, 6, 500])('公開待ちが %i 件でも、選ぶのは 5 件まで・公開中は 20 件 (合計 25)', async (count) => {
     io.pendingIds = Array.from({ length: count }, (_, i) => `p${i}`);
     const route = await load();
-    expect((await route.GET(request('secret'))).status).toBe(200);
+    const response = await route.GET(request('secret'));
+    expect(response.status).toBe(200);
     expect(io.read).toHaveLength(25);
     expect(io.read.filter((id) => id.startsWith('r'))).toEqual(INDEX.slice(0, 20));
     expect(io.read.filter((id) => id.startsWith('p'))).toHaveLength(5);
     expect(io.writes.at(-1)).toMatchObject({ offset: 20 });
+    expect(await response.json()).toMatchObject({ pending: { length: count, selected: 5 } });
   });
 
-  it('公開待ちの始点は 1 時間ごとに 5 件ずつ進み、偏らずに回る (12 件なら 12 時間で 5 回ずつ・保存する cursor に公開待ちの位置は持たない)', async () => {
+  it('公開待ちは末尾から 5 件ずつ回り、偏らずに回る (12 件なら 12 run で 5 回ずつ・保存する cursor に公開待ちの位置は持たない)', async () => {
     io.pendingIds = Array.from({ length: 12 }, (_, i) => `p${i}`);
     const route = await load();
     const seen: string[][] = [];
-    for (let hour = 0; hour < 12; hour += 1) {
-      vi.setSystemTime(new Date((100 + hour) * HOUR + 60_000));
+    for (let run = 0; run < 12; run += 1) {
       io.read = [];
       io.cursor = { offset: 0 };
       expect((await route.GET(request('secret'))).status).toBe(200);
       seen.push(io.read.filter((id) => id.startsWith('p')));
     }
-    // 100 時間目の始点 = (100 × 5) mod 12 = 8。
-    expect(seen[0]).toEqual(['p8', 'p9', 'p10', 'p11', 'p0']);
-    expect(seen[1]).toEqual(['p1', 'p2', 'p3', 'p4', 'p5']);
-    // 12 時間 (= 60 件分) で、12 件それぞれがちょうど 5 回。
+    expect(seen[0]).toEqual(['p11', 'p10', 'p9', 'p8', 'p7']);
+    expect(seen[1]).toEqual(['p6', 'p5', 'p4', 'p3', 'p2']);
+    expect(seen[2]).toEqual(['p1', 'p0', 'p11', 'p10', 'p9']);
+    // 12 run (= 60 件分) で、12 件それぞれがちょうど 5 回。
     const counts = new Map<string, number>();
     for (const id of seen.flat()) counts.set(id, (counts.get(id) ?? 0) + 1);
     expect([...counts.values()]).toEqual(Array.from({ length: 12 }, () => 5));
     expect(io.writes.every((cursor) => Object.keys(cursor).every((key) => !key.toLowerCase().includes('pending')))).toBe(true);
   });
 
-  it('index にもある id は公開待ちの枠で選ばない (同じ run で 2 回確かめない)', async () => {
+  it('index にもある id (両方の LIST にいる古い版の跡) は 1 回だけ確かめ、warn に件数を出す', async () => {
     io.externalIds = ['r0', 'r1'];
     io.pendingIds = ['r1', 'p0', 'r0'];
     const route = await load();
     expect((await route.GET(request('secret'))).status).toBe(200);
     expect([...io.read].sort()).toEqual(['p0', 'r0', 'r1']);
+    expect(logs.warn).toContainEqual(['x402.reverify.list_overlap', expect.objectContaining({ count: 2 })]);
+  });
+
+  it('record が無い id は、公開待ちの LIST から回した id (重なりを含む) だけ両方の LIST から消す (index だけの id は消さない)', async () => {
+    io.externalIds = ['r0', 'r1', 'r2'];
+    io.pendingIds = ['p0', 'r1'];
+    const route = await load();
+    expect((await route.GET(request('secret'))).status).toBe(200);
+    expect([...io.dropped].sort()).toEqual(['p0', 'r1']);
   });
 
   it('公開待ちの LIST だけが読めない回は、公開中の 25 件を今までどおり確かめて cursor を進め、503 と warn に出す (lastOkAt は進めない)', async () => {
@@ -400,7 +441,7 @@ describe('GET /api/cron/reverify 公開待ちの LIST の枠', () => {
     expect(logs.warn.map(([event]) => event)).toEqual(['x402.reverify.storage_error']);
   });
 
-  it('index の LIST が読めない回は、今までどおり何も確かめずに 503 (cursor も書かない)', async () => {
+  it('index の LIST が読めない回は、今までどおり何も確かめずに 503 (cursor も書かない・公開待ちも回さない)', async () => {
     io.externalIds = null;
     io.pendingIds = ['p0'];
     const route = await load();
@@ -408,6 +449,8 @@ describe('GET /api/cron/reverify 公開待ちの LIST の枠', () => {
     expect(response.status).toBe(503);
     expect(io.read).toEqual([]);
     expect(io.writes).toEqual([]);
+    // 回してから 503 で返ると、回した id が確かめられないまま 1 周待つ。
+    expect(io.rotations).toBe(0);
   });
 
   it('公開待ちの 1 件だけの storage エラーは 503 と warn に出すが、公開中の cursor は進め、連続失敗に数えない (lastOkAt は進めない)', async () => {
