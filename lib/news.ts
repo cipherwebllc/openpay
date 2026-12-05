@@ -40,6 +40,22 @@ export type NewsItem = {
 // 表示順を強制しないが、可読性のため宣言時点でも新しい順に並べる。
 export const NEWS_ITEMS: readonly NewsItem[] = [
   {
+    // 2026-12-06 文案 (承認待ち)。「サイトに貼るカード」(出品の画面の商品一覧・販売中の商品ごと)。dwebxr.xyz/arts.html に貼り、
+    // スマホと PC の表示と、押すと新しいタブで商品ページが開くことを確かめた範囲だけを書く。
+    id: 'store-embed-card-2026-12-06',
+    date: '2026-12-06',
+    category: 'feature',
+    title: {
+      ja: 'Store の商品を、自分のサイトにカードで載せられるようになりました',
+      en: 'You can now show your Store products on your own website as cards',
+    },
+    body: {
+      ja: '出品の画面の商品一覧で、販売中の商品の「サイトに貼るカード」から、画像・商品名・価格の入ったカードの HTML をコピーできます。ご自分のサイトの HTML に貼ると、押した人に新しいタブで商品ページが開きます。カードの内容はコピーした時点のものなので、価格・商品名・画像を変えたら貼り替え、販売を止めたらカードも外してください。',
+      en: 'In the product list on the seller screen, “Card for your site” on a product on sale lets you copy the HTML of a card with the image, title and price. Paste it into your own website’s HTML, and the product page opens in a new tab when someone presses it. The card shows the product as it was when you copied it, so if you change the price, title or image, replace the card, and if you stop selling, remove it.',
+    },
+    link: { href: '/create?tab=profile', labelJa: '出品の画面を開く', labelEn: 'Open the seller screen' },
+  },
+  {
     id: 'saify-wallet-2026-12-04',
     date: '2026-12-04',
     category: 'feature',
