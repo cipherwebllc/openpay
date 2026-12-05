@@ -1,7 +1,7 @@
 'use client';
 
 // 店主の受注フィード共有 hook (OrderFeedPanel / KitchenMonitor / HallBoard 共用)。
-// GET /api/order/feed を react-query でポーリング + POST {txHash, op} で状態更新 (op は orderRelay)。
+// GET /api/order/feed を react-query でポーリング + POST {txHash, orderId, ts, op} で状態更新 (op は orderRelay)。
 // read/write authz は server 側 (session.address === 受取アドレス)。マウントは呼出側が
 // env.enableOrderRelay / enableOrderFulfillment でゲートする (react-query Provider 前提)。
 

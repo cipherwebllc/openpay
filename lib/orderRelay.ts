@@ -163,8 +163,6 @@ export function orderStatusPointerKey(token: string): string {
   return `order:sv:${token}`;
 }
 
-/** order:sv:<token> の値 (JSON) を検証付きで復元。不正/壊れは null (KV は untrusted 扱い)。
- *  merchant の 0x 妥当性は呼出側 (route・viem) が見る (本 lib は viem 非依存を保つ)。 */
 /** 受注リストの中の 1 件を指す組 (監査 R2-H-04)。第三者が複数の支払いを 1 つの取引に束ねると、同じお店に同じ txHash の
  *  注文が 2 件保存されうるので、txHash だけでは注文を指せない。保存の形は変えず、record が既に持つ受付番号と保存時刻
  *  (server が保存の瞬間に決め、以後の操作で変わらない) の組で指す。受付番号も保存時刻 (ミリ秒) も同じ 2 件は区別できない。 */
@@ -213,7 +211,9 @@ export function orderFeedTarget(
   return { txHash: order.txHash, orderId: order.orderId, ts: order.ts };
 }
 
-// identity が無い = 識別子を持たない古い pointer (最長 72 時間)。片方だけ / 形が違う pointer は null (= 404)。
+/** order:sv:<token> の値 (JSON) を検証付きで復元。不正/壊れは null (KV は untrusted 扱い)。
+ *  merchant の 0x 妥当性は呼出側 (route・viem) が見る (本 lib は viem 非依存を保つ)。
+ *  identity が無い = 識別子を持たない古い pointer (最長 72 時間)。片方だけ / 形が違う pointer は null (= 404)。 */
 export function parseOrderStatusPointer(
   raw: string,
 ): { merchant: string; chainId: number; txHash: string; identity?: OrderIdentity } | null {
@@ -505,8 +505,8 @@ export function parseStoredOrder(raw: string): StoredOrder | null {
   return order;
 }
 
-// ── 受注フィードの状態更新オペレーション (Phase 3・/api/order/feed POST)。txHash で対象注文を
-//    指定し、op で何を変えるかを表す。旧 { txHash, fulfilled } も受理 (後方互換)。 ──
+// ── 受注フィードの状態更新オペレーション (Phase 3・/api/order/feed POST)。txHash (+ 受付番号と保存時刻) で
+//    対象注文を指定し、op で何を変えるかを表す。旧 { txHash, fulfilled } も受理 (後方互換)。 ──
 export type OrderFeedOp =
   | { kind: 'fulfill'; value: boolean } // 注文「対応済み」(削除でなくフラグ)
   | { kind: 'itemCooked'; index: number; value: boolean } // 商品別「調理済み」(キッチン)
@@ -627,4 +627,37 @@ export function orderPickupState(order: StoredOrder): OrderPickupState {
     return 'preparing';
   }
   return 'received';
+}
+
+const ORDER_PICKUP_RANK: Record<OrderPickupState, number> = { received: 0, preparing: 1, ready: 2, done: 3 };
+
+/** 注文状況の照会 (GET /api/order/status) が返す 1 件を、受注リスト (新しい順) から選ぶ。無ければ null (= 404)。
+ *  - 識別子の無い古い pointer: 今までどおり txHash + chainId の最初の一致。
+ *  - 識別子のある pointer: 受付番号 + 保存時刻も一致する注文。同じ txHash の別の注文へは落とさない (監査 R2-H-04)。
+ *  - その注文と**同じ結びつけ (bindingDigest) を持つ行**があれば、その中で最も進んだ状態の行を返す。保存の応答が失われて
+ *    画面が送り直すと、同じ注文が保存時刻だけ違う 2 行になる。お店がどちらの行を「準備完了」にしても、お客様に届ける
+ *    ため (片方の行だけを見ると、もう片方への操作が届かない)。bindingDigest は注文の内容と status token から決まる
+ *    検証済みの値なので、同じ値を持つ行は、この token の同じ注文の写しだけ (token を知らない人には作れない)。
+ *    結びつけの無い注文 (通常の送金など) は、指した 1 行だけを見る。 */
+export function selectOrderForStatus(
+  orders: readonly StoredOrder[],
+  loc: { txHash: string; chainId: number; identity?: OrderIdentity },
+): StoredOrder | null {
+  const txLower = loc.txHash.toLowerCase();
+  const sameTx = orders.filter((o) => o.txHash.toLowerCase() === txLower && o.chainId === loc.chainId);
+  const identity = loc.identity;
+  if (identity === undefined) return sameTx[0] ?? null;
+  const target = sameTx.find((o) => orderMatchesIdentity(o, identity));
+  if (!target) return null;
+  if (target.bindingDigest === undefined) return target;
+  let best = target;
+  for (const o of sameTx) {
+    if (
+      o.bindingDigest === target.bindingDigest &&
+      ORDER_PICKUP_RANK[orderPickupState(o)] > ORDER_PICKUP_RANK[orderPickupState(best)]
+    ) {
+      best = o;
+    }
+  }
+  return best;
 }

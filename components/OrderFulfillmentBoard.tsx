@@ -103,7 +103,7 @@ export function OrderFulfillmentBoard({
     if (tokenMode && tokenExpired) discardInvalidToken();
   }, [tokenMode, tokenExpired, discardInvalidToken]);
   // テーブル訂正 (setTable op)。編集中の注文 (orderRowKey) + 入力ドラフト。
-  const [editTx, setEditTx] = useState<string | null>(null);
+  const [editKey, setEditKey] = useState<string | null>(null);
   const [tableDraft, setTableDraft] = useState('');
 
   // 経過時間バッジ用の現在時刻 (30s tick・分単位表示なので粗くて十分)。
@@ -142,7 +142,7 @@ export function OrderFulfillmentBoard({
   }, [soundOn]);
 
   // 新着注文の点滅記帳は useNewOrderFlash に委譲 (初回スナップショットは鳴らさず seen に積む・以降の
-  // 新 txHash を点滅・タイマー掃除・主体変化での初期化)。音/チャイムは **ここに残す**: 新着検出時に
+  // 新しい注文 (orderRowKey) を点滅・タイマー掃除・主体変化での初期化)。音/チャイムは **ここに残す**: 新着検出時に
   // onNewOrders 経由で soundOnRef の最新トグル状態を見て鳴らす。
   // 検出主体 = feed のスコープ (token モードなら token・それ以外は受取アドレス)。signed-in 中は token を
   // 主体にしない: 署名済み端末に別店舗トークンが残り token state が載っても、それで検出をリセットすると
@@ -249,13 +249,13 @@ export function OrderFulfillmentBoard({
         showMarkReady={showMarkReady}
         readyToServe={allCooked(o)} // 全品 調理済み (= 配膳準備OK・ホール)
         isPending={update.isPending}
-        isEditingTable={editTx === orderRowKey(o)}
+        isEditingTable={editKey === orderRowKey(o)}
         tableDraft={tableDraft}
         onToggleItem={(index, on) => toggleItem(o, index, on)}
         onSetStationDone={(value) => setStationDone(o, value)}
         onMarkReady={(value) => markReady(o, value)}
         onStartEditTable={() => {
-          setEditTx(orderRowKey(o));
+          setEditKey(orderRowKey(o));
           setTableDraft(o.table ?? '');
         }}
         onTableDraftChange={setTableDraft}
@@ -264,9 +264,9 @@ export function OrderFulfillmentBoard({
             ...orderFeedTarget(o),
             op: { kind: 'setTable', table: tableDraft.trim() || null },
           });
-          setEditTx(null);
+          setEditKey(null);
         }}
-        onCancelEditTable={() => setEditTx(null)}
+        onCancelEditTable={() => setEditKey(null)}
       />
     );
   };

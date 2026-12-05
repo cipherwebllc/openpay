@@ -23,6 +23,7 @@ import {
   orderMatchesIdentity,
   orderRowKey,
   orderFeedTarget,
+  selectOrderForStatus,
   ORDER_ITEMS_MAX,
   ORDER_ITEM_QTY_MAX,
   ORDER_ITEM_NAME_MAX,
@@ -864,5 +865,99 @@ describe('orderRelay: 注文の識別子 (受付番号 + 保存時刻)', () => {
     expect(parseOrderFeedOp({ txHash: TX, ...broken, op: { kind: 'markReady', value: true } })).toBeNull();
     expect(parseOrderFeedOp({ txHash: TX, ...broken, fulfilled: true })).toBeNull();
     expect(parseOrderFeedOp({ txHash: TX, ...broken })).toBeNull();
+  });
+});
+
+describe('orderRelay: selectOrderForStatus (注文状況の照会が返す 1 件)', () => {
+  const DIGEST = `0x${'d'.repeat(64)}`;
+  const OTHER_DIGEST = `0x${'e'.repeat(64)}`;
+  const loc = (identity?: { orderId: string; ts: number }, chainId = 137) => ({
+    txHash: TX,
+    chainId,
+    ...(identity ? { identity } : {}),
+  });
+  const first = (over: Partial<StoredOrder> = {}) => order({ orderId: 'A1', ts: 100, ...over });
+  const second = (over: Partial<StoredOrder> = {}) => order({ orderId: 'A1', ts: 200, ...over });
+
+  it('識別子の無い古い pointer は、txHash + chainId の最初の一致 (同じ結びつけの行が進んでいても見ない)', () => {
+    const rows = [second({ bindingDigest: DIGEST }), first({ bindingDigest: DIGEST, fulfilled: true })];
+    expect(selectOrderForStatus(rows, loc())).toBe(rows[0]);
+    expect(selectOrderForStatus(rows, loc(undefined, 1))).toBeNull();
+    expect(selectOrderForStatus([order({ txHash: `0x${'9'.repeat(64)}` })], loc())).toBeNull();
+  });
+
+  it('txHash は大文字小文字を区別せずに一致させる', () => {
+    const rows = [first()];
+    expect(selectOrderForStatus(rows, { txHash: TX.toUpperCase().replace('0X', '0x'), chainId: 137 })).toBe(rows[0]);
+  });
+
+  it('識別子のある pointer は、その注文を返す。一致が無ければ null (同じ txHash の別の注文へ落とさない)', () => {
+    const rows = [second(), first()];
+    expect(selectOrderForStatus(rows, loc({ orderId: 'A1', ts: 100 }))).toBe(rows[1]);
+    expect(selectOrderForStatus(rows, loc({ orderId: 'A1', ts: 200 }))).toBe(rows[0]);
+    expect(selectOrderForStatus(rows, loc({ orderId: 'A1', ts: 300 }))).toBeNull();
+    expect(selectOrderForStatus(rows, loc({ orderId: 'A1', ts: 100 }, 1))).toBeNull();
+  });
+
+  // 保存の応答が失われて画面が送り直すと、同じ注文が保存時刻だけ違う 2 行になる (結びつけは同じ)。
+  it.each([
+    ['pointer が新しい行・お店は古い行を操作', { orderId: 'A1', ts: 200 }, 1],
+    ['pointer が古い行・お店は新しい行を操作', { orderId: 'A1', ts: 100 }, 0],
+  ])('同じ結びつけの 2 行 (%s): 進んだ方の状態を返す', (_label, identity, operated) => {
+    for (const [over, state] of [
+      [{ kitchenDone: true }, 'preparing'],
+      [{ ready: true, readyAt: 555 }, 'ready'],
+      [{ fulfilled: true }, 'done'],
+    ] as const) {
+      const rows = [second({ bindingDigest: DIGEST }), first({ bindingDigest: DIGEST })];
+      rows[operated] = { ...rows[operated], ...over };
+      const picked = selectOrderForStatus(rows, loc(identity))!;
+      expect(picked).toBe(rows[operated]);
+      expect(orderPickupState(picked)).toBe(state);
+    }
+  });
+
+  it('進み具合の順は 受付済み < 調理中 < 準備完了 < 受け渡し済み', () => {
+    const steps: Partial<StoredOrder>[] = [{}, { kitchenDone: true }, { ready: true }, { fulfilled: true }];
+    for (let lower = 0; lower < steps.length; lower++) {
+      for (let higher = lower + 1; higher < steps.length; higher++) {
+        // 指す行が遅れている場合と、進んでいる場合の両方で、進んだ方が返る。
+        const behind = [second({ bindingDigest: DIGEST, ...steps[higher] }), first({ bindingDigest: DIGEST, ...steps[lower] })];
+        expect(selectOrderForStatus(behind, loc({ orderId: 'A1', ts: 100 }))).toBe(behind[0]);
+        const ahead = [second({ bindingDigest: DIGEST, ...steps[lower] }), first({ bindingDigest: DIGEST, ...steps[higher] })];
+        expect(selectOrderForStatus(ahead, loc({ orderId: 'A1', ts: 100 }))).toBe(ahead[1]);
+      }
+    }
+  });
+
+  it('同じ結びつけの 2 行が同じ状態なら、pointer の指す行を返す', () => {
+    const rows = [second({ bindingDigest: DIGEST, ready: true }), first({ bindingDigest: DIGEST, ready: true })];
+    expect(selectOrderForStatus(rows, loc({ orderId: 'A1', ts: 100 }))).toBe(rows[1]);
+    expect(selectOrderForStatus(rows, loc({ orderId: 'A1', ts: 200 }))).toBe(rows[0]);
+  });
+
+  it('指す行の方が進んでいれば、指す行を返す (遅れている写しへ戻さない)', () => {
+    const rows = [second({ bindingDigest: DIGEST }), first({ bindingDigest: DIGEST, fulfilled: true })];
+    expect(selectOrderForStatus(rows, loc({ orderId: 'A1', ts: 100 }))).toBe(rows[1]);
+  });
+
+  it.each([
+    ['結びつけが違う', OTHER_DIGEST, DIGEST],
+    ['相手に結びつけが無い', undefined, DIGEST],
+    ['指す行に結びつけが無い', DIGEST, undefined],
+    ['どちらにも結びつけが無い', undefined, undefined],
+  ])('%s 2 行は別の注文: 相手が進んでいても、指す行の状態だけを返す', (_label, otherDigest, targetDigest) => {
+    const withDigest = (digest: string | undefined) => (digest ? { bindingDigest: digest } : {});
+    const rows = [second({ ...withDigest(otherDigest), fulfilled: true }), first(withDigest(targetDigest))];
+    const picked = selectOrderForStatus(rows, loc({ orderId: 'A1', ts: 100 }))!;
+    expect(picked).toBe(rows[1]);
+    expect(orderPickupState(picked)).toBe('received');
+  });
+
+  it('同じ結びつけでも、txHash か chainId が違う行は見ない', () => {
+    const target = first({ bindingDigest: DIGEST });
+    const otherTx = second({ bindingDigest: DIGEST, fulfilled: true, txHash: `0x${'9'.repeat(64)}` });
+    const otherChain = second({ bindingDigest: DIGEST, fulfilled: true, chainId: 1 });
+    expect(selectOrderForStatus([otherTx, otherChain, target], loc({ orderId: 'A1', ts: 100 }))).toBe(target);
   });
 });

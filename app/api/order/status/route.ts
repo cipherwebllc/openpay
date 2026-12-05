@@ -19,7 +19,7 @@ import {
   orderListKey,
   parseStoredOrder,
   parseOrderStatusPointer,
-  orderMatchesIdentity,
+  selectOrderForStatus,
   orderPickupState,
   ORDER_LIST_MAX,
 } from '@/lib/orderRelay';
@@ -71,7 +71,6 @@ export async function GET(req: Request): Promise<NextResponse> {
 
   const loc = parseOrderStatusPointer(ptr.value);
   if (!loc || !isAddress(loc.merchant)) return err('not_found', 404);
-  const txLower = loc.txHash.toLowerCase();
 
   // 受取アドレスの受注リストから当該 txHash を探す。token はその注文固有の秘密ゆえ、顧客は
   // 自分の 1 注文の状態だけに到達する (他注文/他店舗は読めない)。
@@ -81,31 +80,22 @@ export async function GET(req: Request): Promise<NextResponse> {
     return err('kv_error', 503);
   }
 
-  for (const raw of list.value ?? []) {
-    const order = parseStoredOrder(raw);
-    // txHash + chainId 両方一致 (冪等は chainId+txHash モデル・pointer の chainId も照合し KV 不整合に堅牢)。
-    // pointer に識別子 (受付番号 + 保存時刻) があれば、それも一致する注文だけを返す。同じお店・同じ txHash の注文が 2 件
-    // あるとき (束ねられた取引・監査 R2-H-04) に、もう 1 件の番号と状態を返さない。一致が無ければ下の 404 (別の注文へは
-    // 落とさない)。識別子の無い古い pointer は今までどおり最初の一致。
-    if (
-      order &&
-      order.txHash.toLowerCase() === txLower &&
-      order.chainId === loc.chainId &&
-      (loc.identity === undefined || orderMatchesIdentity(order, loc.identity))
-    ) {
-      return NextResponse.json(
-        {
-          ok: true,
-          state: orderPickupState(order),
-          orderId: order.orderId,
-          ...(order.pickupAt !== undefined ? { pickupAt: order.pickupAt } : {}),
-          ...(order.readyAt !== undefined ? { readyAt: order.readyAt } : {}),
-          updatedAt: order.ts,
-        },
-        { headers: NO_STORE },
-      );
-    }
-  }
-  // pointer はあるが受注が見つからない (リスト上限で押し出し / TTL 失効)。
-  return err('not_found', 404);
+  // txHash + chainId 両方一致 (冪等は chainId+txHash モデル・pointer の chainId も照合し KV 不整合に堅牢)。
+  // pointer に識別子 (受付番号 + 保存時刻) があれば、それも一致する注文だけを返す。同じお店・同じ txHash の注文が 2 件
+  // あるとき (監査 R2-H-04) に、もう 1 件の番号と状態を返さない。選び方の全体は selectOrderForStatus。
+  const orders = (list.value ?? []).flatMap((raw) => parseStoredOrder(raw) ?? []);
+  const order = selectOrderForStatus(orders, loc);
+  // pointer はあるが受注が見つからない (リスト上限で押し出し / TTL 失効 / 識別子の一致なし)。
+  if (!order) return err('not_found', 404);
+  return NextResponse.json(
+    {
+      ok: true,
+      state: orderPickupState(order),
+      orderId: order.orderId,
+      ...(order.pickupAt !== undefined ? { pickupAt: order.pickupAt } : {}),
+      ...(order.readyAt !== undefined ? { readyAt: order.readyAt } : {}),
+      updatedAt: order.ts,
+    },
+    { headers: NO_STORE },
+  );
 }

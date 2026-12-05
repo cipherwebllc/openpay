@@ -324,3 +324,37 @@ describe('order pickup flow: 同じ txHash の注文が 2 件あるとき', () =
     expect(parseStoredOrder(store.lists.get(listKey)![1])!.ready).toBeUndefined();
   });
 });
+
+// 保存の応答が失われて画面が送り直すと、同じ注文が保存時刻だけ違う 2 行になる (束ねられた取引でなくても起きる)。
+// お店の画面には同じ番号のカードが 2 枚出る。どちらを操作しても、お客様の注文状況に届くこと。
+describe('order pickup flow: 同じ注文が 2 行に保存されたとき (同じ結びつけ)', () => {
+  const DIGEST = `0x${'d'.repeat(64)}`;
+  const pointerFor = (o: StoredOrder) =>
+    JSON.stringify({ merchant: MERCHANT, chainId: 137, txHash: o.txHash, ...orderIdentityOf(o) });
+  const state = async () => (await (await statusGET(statusReq(TOKEN))).json()).state;
+  const post = async (o: StoredOrder, op: unknown) => (await feedPOST(feedReq({ ...orderFeedTarget(o), op }))).json();
+
+  it.each([
+    ['pointer は後の行 (保存の応答が失われた場合)', 1],
+    ['pointer は先の行 (同じ token の送り直し)', 0],
+  ])('%s: お店が先の行だけ・後の行だけを操作しても、お客様に ready → done が届く', async (_label, pointed) => {
+    const saves = [order({ ts: 100, bindingDigest: DIGEST }), order({ ts: 200, bindingDigest: DIGEST })];
+    store.lists.set(listKey, [serializeOrder(saves[1]), serializeOrder(saves[0])]);
+    store.vals.set(orderStatusPointerKey(TOKEN), pointerFor(saves[pointed]));
+    expect(await state()).toBe('received');
+
+    // 指していない方の行だけを「準備完了」にする。
+    const other = saves[1 - pointed];
+    expect(await post(other, { kind: 'markReady', value: true })).toEqual({ ok: true, updated: 1 });
+    expect(await state()).toBe('ready');
+    // その行は 1 行だけ変わる (もう 1 行は received のまま = カードは別々に動く)。
+    const rows = store.lists.get(listKey)!.map((raw) => parseStoredOrder(raw)!);
+    expect(rows.map((r) => [r.ts, r.ready === true])).toEqual(
+      [saves[1], saves[0]].map((s) => [s.ts, s.ts === other.ts]),
+    );
+
+    // 指している方の行を、準備完了なしで「受け渡し済み」にする。
+    expect(await post(saves[pointed], { kind: 'fulfill', value: true })).toEqual({ ok: true, updated: 1 });
+    expect(await state()).toBe('done');
+  });
+});

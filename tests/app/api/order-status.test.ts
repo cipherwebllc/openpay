@@ -365,3 +365,56 @@ describe('GET /api/order/status: 同じお店・同じ txHash の注文が 2 件
     expect((await read()).status).toBe(404);
   });
 });
+
+// 保存の応答が失われて画面が送り直すと、同じ注文が保存時刻だけ違う 2 行になる (束ねられた取引でなくても起きる)。
+// pointer は後から保存した行を指す。お店が先の行を操作しても、お客様に届くこと。
+describe('GET /api/order/status: 同じ注文が 2 行に保存されたとき (同じ結びつけ)', () => {
+  const DIGEST = `0x${'d'.repeat(64)}`;
+  const firstSave = (over: Partial<StoredOrder> = {}) => order({ orderId: 'dup', ts: 1_000, bindingDigest: DIGEST, ...over });
+  const secondSave = (over: Partial<StoredOrder> = {}) => order({ orderId: 'dup', ts: 2_000, bindingDigest: DIGEST, ...over });
+  const point = (ts: number) => {
+    hold.pointer = { ok: true, value: JSON.stringify({ merchant: MERCHANT, chainId: 137, txHash: TX, orderId: 'dup', ts }) };
+  };
+  const read = async () => {
+    const res = await GET(getReq(TOKEN));
+    return { status: res.status, json: await res.json() };
+  };
+
+  it('pointer は後の行・お店が先の行を「準備完了」にする: お客様に ready と時刻が届く', async () => {
+    hold.list = { ok: true, value: [serializeOrder(secondSave()), serializeOrder(firstSave({ ready: true, readyAt: 1_500 }))] };
+    point(2_000);
+    expect(await read()).toEqual({
+      status: 200,
+      json: { ok: true, state: 'ready', orderId: 'dup', readyAt: 1_500, updatedAt: 1_000 },
+    });
+  });
+
+  it('pointer は先の行・お店が後の行を「受け渡し済み」にする: お客様に done が届く', async () => {
+    hold.list = { ok: true, value: [serializeOrder(secondSave({ fulfilled: true })), serializeOrder(firstSave())] };
+    point(1_000);
+    expect((await read()).json).toMatchObject({ state: 'done', orderId: 'dup', updatedAt: 2_000 });
+  });
+
+  it('どちらも操作されていなければ、pointer の指す行の received', async () => {
+    hold.list = { ok: true, value: [serializeOrder(secondSave()), serializeOrder(firstSave())] };
+    point(2_000);
+    expect((await read()).json).toEqual({ ok: true, state: 'received', orderId: 'dup', updatedAt: 2_000 });
+  });
+
+  it('結びつけが違う (または無い) 同じ番号の行が進んでいても、別の注文として扱う', async () => {
+    for (const other of [{ bindingDigest: `0x${'e'.repeat(64)}` }, { bindingDigest: undefined }]) {
+      hold.list = {
+        ok: true,
+        value: [serializeOrder(secondSave()), serializeOrder(firstSave({ ...other, fulfilled: true }))],
+      };
+      point(2_000);
+      expect((await read()).json).toEqual({ ok: true, state: 'received', orderId: 'dup', updatedAt: 2_000 });
+    }
+  });
+
+  it('pointer の指す行が押し出されていれば、同じ結びつけの行が残っていても 404', async () => {
+    hold.list = { ok: true, value: [serializeOrder(secondSave({ ready: true }))] };
+    point(1_000);
+    expect((await read()).status).toBe(404);
+  });
+});
