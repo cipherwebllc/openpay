@@ -142,7 +142,8 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     startedAt: null,
     plannedPeriod: '2027-01..2027-03',
     sourceUrl: OSAKA_SUBSIDY_URL,
-    verifiedAt: '2026-12-05',
+    // 2026-12-07 (第 20 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
+    verifiedAt: '2026-12-07',
   },
   {
     provider: 'Mina Wallet / Sumitomo Mitsui Card (Osaka Pref. subsidy)',
@@ -159,7 +160,8 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     startedAt: null,
     plannedPeriod: '2026-10..2027-02',
     sourceUrl: OSAKA_SUBSIDY_URL,
-    verifiedAt: '2026-12-05',
+    // 2026-12-07 (第 20 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
+    verifiedAt: '2026-12-07',
   },
   {
     provider: 'Mi&T (Osaka Pref. subsidy)',
@@ -185,7 +187,8 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     // 2026-12-01 (第 18 回): 府のページ (11/30 更新) と PR TIMES の一覧で再確認。項目の値は変わらない。
     // 2026-12-05 (第 19 回): 府のページ (更新日 11/30 のまま) と PR TIMES の一覧 (最新 11/11 のまま) で再確認。12/02 からの
     // 公式 X の学生向けの 500 JPYC の配布は販促なので項目に入れない。項目の値は変わらない。
-    verifiedAt: '2026-12-05',
+    // 2026-12-07 (第 20 回): 府のページ (更新日 11/30 のまま) と PR TIMES の一覧 (最新 11/11 のまま) で再確認。項目の値は変わらない。
+    verifiedAt: '2026-12-07',
   },
   {
     // 2026-09-04 の第 2 回週次更新で追跡開始 (発表は 2026-07-13・backfill)。
@@ -208,7 +211,8 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     // 2026-12-01 (第 18 回): 公式サイトのお知らせ (11/02〜11/30 の 8 件) で再確認。項目の値は変わらない。
     // 2026-12-05 (第 19 回): 公式サイトのお知らせ (11/05〜12/01 の 8 件・増えたのは 12/01 のエンジョイジャパンとの提携だけで
     // ステーブルコインに触れない) で再確認。項目の値は変わらない。
-    verifiedAt: '2026-12-05',
+    // 2026-12-07 (第 20 回): 公式サイトのお知らせ (前回と同じ 11/05〜12/01 の 8 件) で再確認。項目の値は変わらない。
+    verifiedAt: '2026-12-07',
   },
   {
     // 2026-09-29 の第 6 回週次更新で追跡開始 (発表は 2026-01-28 の PR TIMES・backfill)。

@@ -45,8 +45,10 @@ export const DIRECTORY_ENTRIES = [
     // 2026-11-24 (第 16 回): 11/20 のアップデート (マイページを開く手順・取引履歴) は changelog のみ (エントリの事実は不変)
     // 2026-11-29 (第 17 回): 11/27 の計画メンテナンス (告知と完了) は changelog のみ (エントリの事実は不変)
     // 2026-12-05 (第 19 回): 償還上限を 1日→1回 100万円に (PR TIMES 2026-12-04) → 発行・償還とも 1 回あたり 100 万円
+    // 2026-12-07 (第 20 回): 12/04 23:59 頃〜12/05 2:10 頃の外部連携システムの障害の解消 (announce-0056 の追記) は changelog のみ
+    //   (エントリの事実は不変)
     ...provenance('https://jpyc.co.jp/', 'JPYC株式会社', 'official', {
-      verifiedAt: '2026-12-05',
+      verifiedAt: '2026-12-07',
       updatedAt: '2026-12-04',
     }),
     facts: {
@@ -123,7 +125,7 @@ export const DIRECTORY_ENTRIES = [
     // 2026-08-27: 電子決済手段等取引業者に登録 (金融庁登録一覧・第00002号・取扱 USDC)。
     // 取扱開始時期は未発表のため tokens は空のまま (sourced-facts-only)。
     ...provenance('https://coincheck.com/', 'コインチェック株式会社', 'official', {
-      verifiedAt: '2026-12-05',
+      verifiedAt: '2026-12-07',
       updatedAt: '2026-09-04',
     }),
     facts: {

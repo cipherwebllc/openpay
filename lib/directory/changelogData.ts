@@ -2458,6 +2458,97 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
       'ネットスターズ公式サイトのお知らせで再確認: 2026-11-05〜12-01 の 8 件の見出しに、Stablecoin Pay の稼働日・手数料・対応チェーンの変更を伝えるものはない。前回の確認のあとに増えた 1 件 (12/01 発表のエンジョイジャパンとのインバウンド市場での戦略的業務提携) は本文も読み、ステーブルコインの話ではない。11/27 の Midnight Foundation・WEA JAPAN との MOU はこの一覧に載っていない。',
     sourceUrl: 'https://www.netstars.co.jp/',
   },
+  {
+    // 週次更新 第 20 回。JPYC EX のお知らせ announce-0056 の追記 (題が【解消】に変わり、障害発生期間を「2026年12月4日 23時59分頃
+    // ～ 2026年12月5日 2時10分頃」と明記) と JPYC 公式 X の復旧の告知 (12/05 03:03 JST・
+    // https://x.com/jpyc_official/status/2128913003647234100)。発生の告知は第 19 回の jpyc 12/05 の行。復旧の行は slug を
+    // jpyc-ex に置く (第 19 回で user 承認・鍵 jpyc|2026-12-05|updated とぶつけない・10/16 の Polygon 発行遅延と同じ slug)。
+    // date は解消した日。お知らせの「最終公開日 2026/12/05 0:27」は UTC の表示 (= 09:27 JST)。
+    date: '2026-12-05',
+    collectedAt: '2026-12-07',
+    scopes: ['jpyc-services'],
+    slug: 'jpyc-ex',
+    changeType: 'updated',
+    changeCategory: 'update',
+    assets: ['JPYC'],
+    summary:
+      'JPYC EX reported that the failure in an external system used by JPYC, which from around 23:59 JST on 2026-12-04 had delayed the completion of JPYC issuance and redemption and made registering a new wallet address fail, ended around 02:10 JST on 2026-12-05 after the system provider completed its recovery work. Issuance and redemption accepted during the failure resumed processing and are being completed in order, and new wallet addresses can be registered as usual. The cause was given only as a failure in the external system.',
+    summaryJa:
+      '2026-12-04 の 23 時 59 分頃 (日本時間) からの外部連携システムの障害 (JPYC の発行・償還の処理の完了の遅れと、ウォレットアドレスの新規登録のエラー) は、提供元の復旧作業が終わり、2026-12-05 の 2 時 10 分頃 (日本時間) に解消。障害中に受け付けた発行と償還は順次処理を再開し、順次完了している。ウォレットアドレスの新規登録も通常どおり。原因は「外部連携システムにおける障害」とだけ公表。',
+    sourceUrl: 'https://faq.jpyc.co.jp/s/article/announce-0056',
+  },
+  {
+    date: '2026-12-07',
+    collectedAt: '2026-12-07',
+    scopes: ['jpyc-services'],
+    slug: 'coincheck',
+    changeType: 'verified',
+    assets: ['USDC'],
+    summary:
+      'Re-verified the FSA register of Electronic Payment Instruments Exchange Service Providers: the published register checked on 2026-12-07 was still the version as of 2026-08-27 and listed two providers, SBI VC Trade (No. 00001) and Coincheck (No. 00002, USDC).',
+    summaryJa:
+      '金融庁の電子決済手段等取引業者登録一覧で再確認: 2026-12-07 に確認した公表の一覧は令和 8 年 8 月 27 日現在の版のままで、掲載は SBI VC トレード (第00001号) とコインチェック (第00002号・USDC) の 2 社。',
+    sourceUrl: 'https://www.fsa.go.jp/menkyo/menkyoj/denshikessaisyudan.pdf',
+  },
+  {
+    date: '2026-12-07',
+    collectedAt: '2026-12-07',
+    scopes: ['stablecoin-payments'],
+    provider: 'HashPort (Osaka Pref. subsidy)',
+    changeType: 'verified',
+    assets: ['JPYC', 'USDC'],
+    summary:
+      'Re-verified on the Osaka Prefecture page (last updated date still 2026-11-30; it carries the notice dated 2026-11-30 for the Fintech Forum in OSAKA event on 2026-12-11, where HashPort, Mina Wallet, Mi&T and SBI XDC Network APAC are listed to present cases) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified still 2026-11-11): HashPort pilot schedule (an assumed one week or more between January and March 2027) unchanged.',
+    summaryJa:
+      '大阪府公式ページ (更新日は 2026-11-30 のまま。HashPort・マイナウォレット・Mi&T・SBI XDC Network APAC が事例を紹介する 2026-12-11 のイベント「Fintech Forum in OSAKA」の告知 (11/30 付) が載っている) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新は 2026-11-11 のまま) で再確認: HashPort の実証の予定 (2027 年 1〜3 月の間で 1 週間以上を想定) に変更なし。',
+    sourceUrl:
+      'https://www.pref.osaka.lg.jp/o020060/kikaku/osaka-kokusaikinyu/senkuteki_hojokin.html',
+  },
+  {
+    date: '2026-12-07',
+    collectedAt: '2026-12-07',
+    scopes: ['stablecoin-payments'],
+    provider: 'Mina Wallet / Sumitomo Mitsui Card (Osaka Pref. subsidy)',
+    changeType: 'verified',
+    assets: ['JPYC', 'USDC'],
+    summary:
+      'Re-verified on the Osaka Prefecture page (last updated date still 2026-11-30; it carries the notice dated 2026-11-30 for the Fintech Forum in OSAKA event on 2026-12-11, where HashPort, Mina Wallet, Mi&T and SBI XDC Network APAC are listed to present cases) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified still 2026-11-11): Mina Wallet / Sumitomo Mitsui Card pilot schedule (around October 2026 to February 2027, a few days to about a month) unchanged.',
+    summaryJa:
+      '大阪府公式ページ (更新日は 2026-11-30 のまま。HashPort・マイナウォレット・Mi&T・SBI XDC Network APAC が事例を紹介する 2026-12-11 のイベント「Fintech Forum in OSAKA」の告知 (11/30 付) が載っている) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新は 2026-11-11 のまま) で再確認: マイナウォレット / 三井住友カードの実証の予定 (2026 年 10 月〜2027 年 2 月頃の間で数日〜1 か月程度) に変更なし。',
+    sourceUrl:
+      'https://www.pref.osaka.lg.jp/o020060/kikaku/osaka-kokusaikinyu/senkuteki_hojokin.html',
+  },
+  {
+    // Mi&T の PR TIMES の一覧 (company_id 187870) の最新は 2026-11-11 のまま。府のページの「実証開始公表」の欄の Mi&T の期間
+    // (11/16〜2027 年 3 月中旬を予定) と一覧の PDF (5 店舗程度) は、現況行の値と同じ。公式 X (12/05) の学生向けの 500 JPYC の
+    // 配布 (先着 100 名・残り 95 人分) とウォレット連携の手順は販促と案内なので書かない。
+    date: '2026-12-07',
+    collectedAt: '2026-12-07',
+    scopes: ['stablecoin-payments'],
+    provider: 'Mi&T (Osaka Pref. subsidy)',
+    changeType: 'verified',
+    assets: ['JPYC'],
+    summary:
+      'Re-verified on the Osaka Prefecture page (last updated date still 2026-11-30; it carries the notice dated 2026-11-30 for the Fintech Forum in OSAKA event on 2026-12-11, where HashPort, Mina Wallet, Mi&T and SBI XDC Network APAC are listed to present cases) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified still 2026-11-11): Mi&T pilot schedule (from 2026-11-16 to mid-March 2027 as listed in the section on started pilots, about five shops) unchanged; no new Mi&T release after 2026-11-11 on its PR TIMES list (https://prtimes.jp/main/html/searchrlp/company_id/187870).',
+    summaryJa:
+      '大阪府公式ページ (更新日は 2026-11-30 のまま。HashPort・マイナウォレット・Mi&T・SBI XDC Network APAC が事例を紹介する 2026-12-11 のイベント「Fintech Forum in OSAKA」の告知 (11/30 付) が載っている) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新は 2026-11-11 のまま) で再確認: Mi&T の実証の予定 (実証開始の公表の欄で 2026-11-16〜2027 年 3 月中旬を予定・5 店舗程度) に変更なし。Mi&T の PR TIMES の一覧 (https://prtimes.jp/main/html/searchrlp/company_id/187870) に 2026-11-11 のあとの新しい発表はない。',
+    sourceUrl:
+      'https://www.pref.osaka.lg.jp/o020060/kikaku/osaka-kokusaikinyu/senkuteki_hojokin.html',
+  },
+  {
+    // トップページのお知らせ (最新 8 件) で確かめた。前回 (12/05) と同じ 8 件で、増えたものはない。
+    date: '2026-12-07',
+    collectedAt: '2026-12-07',
+    scopes: ['stablecoin-payments'],
+    provider: 'NetStars Stablecoin Pay',
+    changeType: 'verified',
+    assets: ['JPYC', 'USDT'],
+    summary:
+      'Re-verified on the news section of the NetStars website: the list still shows the same eight news headlines dated 2026-11-05 through 2026-12-01 as at the previous check on 2026-12-05, and none of them reports a change to the launch date, fees or supported chains of Stablecoin Pay.',
+    summaryJa:
+      'ネットスターズ公式サイトのお知らせで再確認: 前回 (2026-12-05) と同じ 2026-11-05〜12-01 の 8 件の見出しのままで、Stablecoin Pay の稼働日・手数料・対応チェーンの変更を伝えるものはない。',
+    sourceUrl: 'https://www.netstars.co.jp/',
+  },
 ];
 
 // ディレクトリ初期公開日。baseline の 'added' はこの固定日に立てる — entry.updatedAt 由来に
