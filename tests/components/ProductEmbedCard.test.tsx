@@ -123,7 +123,9 @@ describe('ProductEmbedCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'HTMLをコピー' }));
     expect(await screen.findByText('コピーできませんでした。下の欄の文を選んでコピーしてください。')).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('コピーできませんでした');
-    expect(document.activeElement).toBe(textarea());
+    // focus は描画の後の useEffect で移る。React はその effect を描画と別の順番で流し、findByText は文が出た後に
+    // 短い timer を 1 回待つだけなので、混んだ CI では focus が移る前に戻ることがある。移るまで待つ。
+    await waitFor(() => expect(document.activeElement).toBe(textarea()));
   });
 
   it('コピーの結果は、そのときの HTML にだけ出る (価格を切り替えると消え、閉じて開き直すと残らない)', async () => {
