@@ -2475,9 +2475,9 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
     changeCategory: 'update',
     assets: ['JPYC'],
     summary:
-      'JPYC EX reported that the failure in an external system used by JPYC, which from around 23:59 JST on 2026-12-04 had delayed the completion of JPYC issuance and redemption and could prevent registering a new wallet address, ended around 02:10 JST on 2026-12-05 after the system provider completed its recovery work. Issuance and redemption accepted during the failure resumed processing and are being completed in order, and new wallet addresses can be registered as usual. The cause was given only as a failure in the external system.',
+      'JPYC EX reported that the failure in an external system used by JPYC, which from around 23:59 JST on 2026-12-04 had delayed the completion of JPYC issuance and redemption and could prevent registering a new wallet address, ended around 02:10 JST on 2026-12-05, and the system provider's recovery work has been completed. Issuance and redemption accepted during the failure resumed processing and are being completed in order, and new wallet addresses can be registered as usual. The cause was given only as a failure in the external system.',
     summaryJa:
-      '2026-12-04 の 23 時 59 分頃 (日本時間) からの外部連携システムの障害 (JPYC の発行・償還の処理の完了が遅れ、ウォレットアドレスの新規登録がエラーになる場合があった) は、提供元の復旧作業が終わり、2026-12-05 の 2 時 10 分頃 (日本時間) に解消。障害中に受け付けた発行と償還は順次処理を再開し、順次完了している。ウォレットアドレスの新規登録も通常どおり。原因は「外部連携システムにおける障害」とだけ公表。',
+      '2026-12-04 の 23 時 59 分頃 (日本時間) からの外部連携システムの障害 (JPYC の発行・償還の処理の完了が遅れ、ウォレットアドレスの新規登録がエラーになる場合があった) は、2026-12-05 の 2 時 10 分頃 (日本時間) に解消し、提供元による復旧作業は完了。障害中に受け付けた発行と償還は順次処理を再開し、順次完了している。ウォレットアドレスの新規登録も通常どおり。原因は「外部連携システムにおける障害」とだけ公表。',
     sourceUrl: 'https://faq.jpyc.co.jp/s/article/announce-0056',
   },
   {
