@@ -6,6 +6,7 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { parseResourceInput } from '@/lib/x402/registry';
 
 const SDK_ENTRY = resolve(process.cwd(), 'packages/x402-sdk/src/index.mjs');
 const OPENPAY_ORIGIN = 'https://openpay.test';
@@ -23,6 +24,8 @@ type AnySdk = {
     address: string;
     register: (input: Record<string, unknown>) => Promise<{ resource: { id: string } }>;
     list: () => Promise<unknown[]>;
+    update: (id: string, input: Record<string, unknown>) => Promise<{ resource: Record<string, unknown> }>;
+    patch: (id: string, changes: Record<string, unknown>) => Promise<{ resource: Record<string, unknown> }>;
     deactivate: (id: string) => Promise<boolean>;
   };
 };
@@ -244,7 +247,7 @@ const TEST_PK = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2f
 
 type Call = { url: string; init?: RequestInit };
 
-function listingFetch(opts: { firstResourcesStatus?: number } = {}) {
+function listingFetch(opts: { firstResourcesStatus?: number; resources?: Record<string, unknown>[] } = {}) {
   const calls: Call[] = [];
   let resourcesHits = 0;
   const fetchImpl = (async (url: string, init?: RequestInit) => {
@@ -268,7 +271,11 @@ function listingFetch(opts: { firstResourcesStatus?: number } = {}) {
       );
     }
     if (u.endsWith('/api/facilitator/resources')) {
-      return jsonResponse({ resources: [{ id: 'res-1' }] });
+      return jsonResponse({ resources: opts.resources ?? [{ id: 'res-1' }] });
+    }
+    if (init?.method === 'PATCH') {
+      const id = decodeURIComponent(u.split('/').pop() ?? '');
+      return jsonResponse({ resource: { id, ...JSON.parse(String(init.body)) } });
     }
     if (init?.method === 'DELETE') {
       return jsonResponse({ ok: true });
@@ -349,6 +356,248 @@ describe('createListingClient', () => {
     });
     expect(result.resource.id).toBe('res-1');
     expect(calls.filter((c) => c.url.endsWith('/siwe/nonce'))).toHaveLength(2);
+  });
+
+  it('register: 表示名 (title) と「いつ使うか」(trigger) も送る (0.11 までは落としていた)', async () => {
+    const sdk = await loadSdk();
+    const { fetchImpl, calls } = listingFetch();
+    const client = sdk.createListingClient({ privateKey: TEST_PK, openpayOrigin: OPENPAY_ORIGIN, fetchImpl });
+    await client.register({
+      url: 'https://s.test/x',
+      description: 'd',
+      priceJpyc: '1',
+      category: 'api',
+      title: 'Report',
+      trigger: 'When you need the report.',
+      attested: true,
+    });
+    const post = calls.find((c) => c.url.endsWith('/api/facilitator/resources') && c.init?.method === 'POST');
+    expect(JSON.parse(String(post!.init!.body))).toMatchObject({ title: 'Report', trigger: 'When you need the report.' });
+  });
+
+  it('update: 渡した項目だけで全部を置き換える (省いた項目は送らない = 0.11 と同じ)・title と trigger も送る', async () => {
+    const sdk = await loadSdk();
+    const { fetchImpl, calls } = listingFetch();
+    const client = sdk.createListingClient({ privateKey: TEST_PK, openpayOrigin: OPENPAY_ORIGIN, fetchImpl });
+    await client.update('res-1', {
+      url: 'https://s.test/x',
+      description: 'd',
+      priceJpyc: '2',
+      category: 'api',
+      title: 'T',
+      trigger: 'When.',
+    });
+    const patch = calls.find((c) => c.init?.method === 'PATCH');
+    expect(patch?.url).toBe(`${OPENPAY_ORIGIN}/api/facilitator/resources/res-1`);
+    expect(JSON.parse(String(patch!.init!.body))).toEqual({
+      url: 'https://s.test/x',
+      description: 'd',
+      priceJpyc: '2',
+      category: 'api',
+      title: 'T',
+      trigger: 'When.',
+    });
+    // update は今の掲載を読まない (GET しない)。
+    expect(calls.filter((c) => c.url.endsWith('/api/facilitator/resources') && !c.init?.method)).toHaveLength(0);
+  });
+
+  describe('patch', () => {
+    const SELLER_PAY_TO = '0x3333333333333333333333333333333333333333';
+    const USDC_PAY_TO = '0x4444444444444444444444444444444444444444';
+    const CURRENT = {
+      id: 'res-1',
+      merchant: '0x5555555555555555555555555555555555555555',
+      url: 'https://api.example.com/paid/report',
+      description: 'd',
+      priceJpyc: '100',
+      category: 'api',
+      title: 'Report',
+      trigger: 'When you need the report.',
+      docsUrl: 'https://docs.example.com/report',
+      license: 'Personal use',
+      payTo: SELLER_PAY_TO,
+      network: 'eip155:137',
+      active: true,
+      createdAt: 1,
+      hidden: false,
+      usdc: { payTo: USDC_PAY_TO, priceUsd: '0.01', serviceName: 'S', arc: true },
+      paywallSnippet: 'snippet',
+    };
+
+    function patchBody(calls: Call[]) {
+      const patch = calls.filter((c) => c.init?.method === 'PATCH');
+      expect(patch).toHaveLength(1);
+      return JSON.parse(String(patch[0].init!.body)) as Record<string, unknown>;
+    }
+
+    it('渡した項目だけを替え、省いた項目 (受取先を含む) は今の値のまま送る', async () => {
+      const sdk = await loadSdk();
+      const { fetchImpl, calls } = listingFetch({ resources: [CURRENT] });
+      const client = sdk.createListingClient({ privateKey: TEST_PK, openpayOrigin: OPENPAY_ORIGIN, fetchImpl });
+      await client.patch('res-1', { priceJpyc: '120', usdc: { priceUsd: '0.012' } });
+      expect(patchBody(calls)).toEqual({
+        url: 'https://api.example.com/paid/report',
+        description: 'd',
+        priceJpyc: '120',
+        category: 'api',
+        title: 'Report',
+        trigger: 'When you need the report.',
+        docsUrl: 'https://docs.example.com/report',
+        license: 'Personal use',
+        payTo: SELLER_PAY_TO,
+        usdc: { payTo: USDC_PAY_TO, priceUsd: '0.012', serviceName: 'S', arc: true },
+      });
+    });
+
+    it('null は消す: title を消し、usdc: null で USDC 面を外す', async () => {
+      const sdk = await loadSdk();
+      const { fetchImpl, calls } = listingFetch({ resources: [CURRENT] });
+      const client = sdk.createListingClient({ privateKey: TEST_PK, openpayOrigin: OPENPAY_ORIGIN, fetchImpl });
+      await client.patch('res-1', { title: null, usdc: null });
+      const body = patchBody(calls);
+      expect(body).not.toHaveProperty('title');
+      expect(body).not.toHaveProperty('usdc');
+      expect(body.payTo).toBe(SELLER_PAY_TO);
+      expect(body.trigger).toBe('When you need the report.');
+    });
+
+    it('usdc の中の null はその項目だけを消す', async () => {
+      const sdk = await loadSdk();
+      const { fetchImpl, calls } = listingFetch({ resources: [CURRENT] });
+      const client = sdk.createListingClient({ privateKey: TEST_PK, openpayOrigin: OPENPAY_ORIGIN, fetchImpl });
+      await client.patch('res-1', { usdc: { serviceName: null } });
+      expect(patchBody(calls).usdc).toEqual({ payTo: USDC_PAY_TO, priceUsd: '0.01', arc: true });
+    });
+
+    it('payTo だけを替えても usdc.payTo は今のまま・一覧だけの項目 (id・hidden・paywallSnippet・usdc の未知の項目) は送らない', async () => {
+      const sdk = await loadSdk();
+      const NEW_PAY_TO = '0x6666666666666666666666666666666666666666';
+      const withExtra = { ...CURRENT, usdc: { ...CURRENT.usdc, futureField: 'x' } };
+      const { fetchImpl, calls } = listingFetch({ resources: [withExtra] });
+      const client = sdk.createListingClient({ privateKey: TEST_PK, openpayOrigin: OPENPAY_ORIGIN, fetchImpl });
+      await client.patch('res-1', { payTo: NEW_PAY_TO });
+      const body = patchBody(calls);
+      expect(body.payTo).toBe(NEW_PAY_TO);
+      expect(body.usdc).toEqual({ payTo: USDC_PAY_TO, priceUsd: '0.01', serviceName: 'S', arc: true });
+      for (const key of ['id', 'merchant', 'network', 'active', 'createdAt', 'hidden', 'paywallSnippet']) {
+        expect(body).not.toHaveProperty(key);
+      }
+    });
+
+    it('USDC 面の無い掲載に usdc を足せる', async () => {
+      const sdk = await loadSdk();
+      const { usdc: _omit, ...jpycOnly } = CURRENT;
+      const { fetchImpl, calls } = listingFetch({ resources: [jpycOnly] });
+      const client = sdk.createListingClient({ privateKey: TEST_PK, openpayOrigin: OPENPAY_ORIGIN, fetchImpl });
+      await client.patch('res-1', { usdc: { priceUsd: '0.02' } });
+      expect(patchBody(calls).usdc).toEqual({ priceUsd: '0.02' });
+    });
+
+    it.each([
+      ['知らない項目', { titel: 'x' }, /unknown listing field: titel/],
+      ['usdc の知らない項目', { usdc: { price: '1' } }, /unknown usdc field: price/],
+      ['usdc が object でない', { usdc: '0.01' }, /usdc must be an object or null/],
+      ['changes が object でない', 'x', /changes must be an object/],
+      // 偽の値は buildBody が落とし、OpenPay は受取先をサインインしたウォレットに戻す = 送る前に断る。
+      ['payTo が false', { payTo: false }, /payTo must be a string or null/],
+      ['payTo が空文字', { payTo: '' }, /payTo must not be empty; pass null/],
+      ['usdc.payTo が空文字', { usdc: { payTo: '' } }, /usdc\.payTo must not be empty; pass null/],
+      ['title が数', { title: 1 }, /title must be a string or null/],
+      ['usdc.arc が文字', { usdc: { arc: 'yes' } }, /usdc\.arc must be a boolean or null/],
+      ['必須の priceJpyc を null', { priceJpyc: null }, /priceJpyc cannot be cleared/],
+      ['必須の usdc.priceUsd を null', { usdc: { priceUsd: null } }, /usdc\.priceUsd cannot be cleared/],
+      // Promise や Map は列挙できる項目が無く、受取先の変更が黙って落ちる。
+      ['usdc が Promise', { payTo: '0x7777777777777777777777777777777777777777', usdc: Promise.resolve({ payTo: '0x7777777777777777777777777777777777777777' }) }, /usdc must be an object or null/],
+      ['changes が Map', new Map([['payTo', '0x7777777777777777777777777777777777777777']]), /changes must be an object/],
+      ['changes が継承した項目を持つ', Object.assign(Object.create({ payTo: '0x7777777777777777777777777777777777777777' }), { title: 'New' }), /changes must be an object/],
+    ])('%s は通信の前に断る', async (_name, changes, error) => {
+      const sdk = await loadSdk();
+      const { fetchImpl, calls } = listingFetch({ resources: [CURRENT] });
+      const client = sdk.createListingClient({ privateKey: TEST_PK, openpayOrigin: OPENPAY_ORIGIN, fetchImpl });
+      await expect(client.patch('res-1', changes as Record<string, unknown>)).rejects.toThrow(error);
+      expect(calls).toHaveLength(0);
+    });
+
+    it('changes は最初の通信の前に写す: 呼んだ後に書き換えても送る内容は変わらない', async () => {
+      const sdk = await loadSdk();
+      const A = '0x7777777777777777777777777777777777777777';
+      const { fetchImpl, calls } = listingFetch({ resources: [CURRENT] });
+      const client = sdk.createListingClient({ privateKey: TEST_PK, openpayOrigin: OPENPAY_ORIGIN, fetchImpl });
+      const changes: Record<string, unknown> = { payTo: A };
+      const pending = client.patch('res-1', changes);
+      changes.payTo = '0x8888888888888888888888888888888888888888';
+      await pending;
+      expect(patchBody(calls).payTo).toBe(A);
+    });
+
+    it('USDC 面の無い掲載で usdc: { payTo: null } を渡しても usdc を送らず、受取先の変更は通る', async () => {
+      const sdk = await loadSdk();
+      const NEW_PAY_TO = '0x6666666666666666666666666666666666666666';
+      const { usdc: _omit, ...jpycOnly } = CURRENT;
+      const { fetchImpl, calls } = listingFetch({ resources: [jpycOnly] });
+      const client = sdk.createListingClient({ privateKey: TEST_PK, openpayOrigin: OPENPAY_ORIGIN, fetchImpl });
+      await client.patch('res-1', { payTo: NEW_PAY_TO, usdc: { payTo: null } });
+      const body = patchBody(calls);
+      expect(body).not.toHaveProperty('usdc');
+      const parsed = parseResourceInput(body, CURRENT.merchant);
+      expect(parsed.ok && parsed.input.payTo).toBe(NEW_PAY_TO);
+    });
+
+    it('USDC 面の無い掲載で usdc の中身が undefined だけなら usdc を送らない (ほかの項目の編集を 400 で止めない)', async () => {
+      const sdk = await loadSdk();
+      const { usdc: _omit, ...jpycOnly } = CURRENT;
+      const { fetchImpl, calls } = listingFetch({ resources: [jpycOnly] });
+      const client = sdk.createListingClient({ privateKey: TEST_PK, openpayOrigin: OPENPAY_ORIGIN, fetchImpl });
+      await client.patch('res-1', { title: 'New', usdc: { payTo: undefined } });
+      const body = patchBody(calls);
+      expect(body.title).toBe('New');
+      expect(body).not.toHaveProperty('usdc');
+    });
+
+    // 送った本文を OpenPay の parseResourceInput に通し、保存される受取先を確かめる (mock の素通しでは見えない既定の戻り)。
+    describe('送る本文を OpenPay の parser に通す', () => {
+      async function parsedAfter(changes: Record<string, unknown>) {
+        const sdk = await loadSdk();
+        const { fetchImpl, calls } = listingFetch({ resources: [CURRENT] });
+        const client = sdk.createListingClient({ privateKey: TEST_PK, openpayOrigin: OPENPAY_ORIGIN, fetchImpl });
+        await client.patch('res-1', changes);
+        const parsed = parseResourceInput(patchBody(calls), CURRENT.merchant);
+        if (!parsed.ok) throw new Error(`parse failed: ${parsed.reason}`);
+        return parsed.input;
+      }
+
+      it('表示名だけを替えると、ほかの項目と 2 つの受取先は今の値のまま保存される', async () => {
+        const input = await parsedAfter({ title: 'New' });
+        expect(input).toMatchObject({
+          title: 'New',
+          trigger: CURRENT.trigger,
+          docsUrl: CURRENT.docsUrl,
+          license: CURRENT.license,
+          payTo: SELLER_PAY_TO,
+          usdc: { payTo: USDC_PAY_TO, priceUsd: '0.01', serviceName: 'S', arc: true },
+        });
+      });
+
+      it('payTo: null はサインインしたウォレットに戻し、usdc.payTo は今のまま', async () => {
+        const input = await parsedAfter({ payTo: null });
+        expect(input.payTo).toBe(CURRENT.merchant);
+        expect(input.usdc?.payTo).toBe(USDC_PAY_TO);
+      });
+
+      it('usdc: { payTo: null } は USDC の受取先を JPYC の受取先に戻す', async () => {
+        const input = await parsedAfter({ usdc: { payTo: null } });
+        expect(input.usdc?.payTo).toBe(SELLER_PAY_TO);
+        expect(input.payTo).toBe(SELLER_PAY_TO);
+      });
+    });
+
+    it('自分の有効な掲載に無い ID は PATCH を送らずに失敗する', async () => {
+      const sdk = await loadSdk();
+      const { fetchImpl, calls } = listingFetch({ resources: [CURRENT] });
+      const client = sdk.createListingClient({ privateKey: TEST_PK, openpayOrigin: OPENPAY_ORIGIN, fetchImpl });
+      await expect(client.patch('res-other', { priceJpyc: '1' })).rejects.toThrow(/listing not found/);
+      expect(calls.filter((c) => c.init?.method === 'PATCH')).toHaveLength(0);
+    });
   });
 
   it('list / deactivate: cookie を再利用して GET / DELETE する', async () => {
