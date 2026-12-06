@@ -84,6 +84,11 @@ function response(body: unknown, status = 200): Response {
   } as Response;
 }
 
+/** 「新しい商品」の行を開く (商品のフォームは畳んで置いてある)。 */
+function openEditor() {
+  fireEvent.click(screen.getByRole('heading', { name: '新しい商品' }));
+}
+
 function renderPanel(handle?: string | null, locale: 'ja' | 'en' = 'ja') {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -198,6 +203,7 @@ describe('CreatorStoreSellerPanel', () => {
     }
     // 任意の表示メタ (詳しい説明・仕様・実際に試せる URL・利用条件の 3 つの選択と補足) もこの折りたたみに入る = 第 1 ブロックを伸ばさない
     expect(details.querySelectorAll('input, select, textarea')).toHaveLength(12);
+    openEditor();
     fireEvent.click(summary);
     expect(screen.getByLabelText('画像 URL (任意)')).toBeVisible();
     fireEvent.click(summary);
@@ -209,6 +215,56 @@ describe('CreatorStoreSellerPanel', () => {
     expect(screen.getByRole('textbox', { name: '画像 URL (任意)' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: '編集をやめる' }));
     expect(details).not.toHaveAttribute('open');
+  });
+
+  it('商品のフォームは畳んで置き、「編集」で開き、「編集をやめる」で畳む (畳んでも入力中の値は残る)', async () => {
+    const product = {
+      id: 'h_fold', title: '既存商品', desc: null, emoji: null, imageUrl: null, priceJpyc: 1000,
+      contentKind: 'url', label: 'download', saleActive: false, contentAvailable: true, createdAt: 1, updatedAt: 1,
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/store/seller') return response({ ok: true, seller: { name: 'Seller', contact: 'seller@example.com', updatedAt: 1 } });
+      if (url === '/api/store/products/h_fold') return response({ ok: true, product, content: { kind: 'url', value: 'https://example.com/file' } });
+      return response({ ok: true, products: [product], max: 12 });
+    }));
+
+    renderPanel();
+    const heading = await screen.findByRole('heading', { name: '新しい商品' });
+    const editor = heading.closest('details')!;
+    expect(heading.closest('summary')).not.toBeNull();
+    expect(editor).not.toHaveAttribute('open');
+    expect(screen.getByLabelText('商品名')).not.toBeVisible();
+
+    // 開いて打ち、畳んで開き直しても値は残る。
+    openEditor();
+    expect(screen.getByLabelText('商品名')).toBeVisible();
+    fireEvent.change(screen.getByLabelText('商品名'), { target: { value: '書きかけ' } });
+    openEditor();
+    await waitFor(() => expect(editor).not.toHaveAttribute('open'));
+    openEditor();
+    await waitFor(() => expect(editor).toHaveAttribute('open'));
+    expect(screen.getByLabelText('商品名')).toHaveValue('書きかけ');
+    openEditor();
+    await waitFor(() => expect(editor).not.toHaveAttribute('open'));
+
+    // 一覧の「編集」で開き、「編集をやめる」で畳む。
+    fireEvent.click(screen.getByRole('button', { name: '編集' }));
+    await screen.findByRole('heading', { name: '商品を編集' });
+    expect(editor).toHaveAttribute('open');
+    expect(screen.getByLabelText('商品名')).toHaveValue('既存商品');
+    fireEvent.click(screen.getByRole('button', { name: '編集をやめる' }));
+    expect(screen.getByRole('heading', { name: '新しい商品' })).toBeInTheDocument();
+    expect(editor).not.toHaveAttribute('open');
+  });
+
+  it('商品が無いときの案内は 1 行で、ガイドへのリンクは見出しの下の 1 つだけ', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/store/seller') return response({ ok: true, seller: { name: 'Seller', contact: 'seller@example.com', updatedAt: 1 } });
+      return response({ ok: true, products: [], max: 12 });
+    }));
+    renderPanel();
+    expect(await screen.findByText('商品はまだありません。')).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: /販売のヒント/ })).toHaveLength(1);
   });
 
   it('登録済みの販売者情報は名前と登録済みチップを持つ閉じた details になる', async () => {
@@ -1208,12 +1264,14 @@ describe('protected delivery seller field', () => {
       fireEvent.click(await screen.findByRole('button', { name: '編集' }));
       await screen.findByRole('heading', { name: '商品を編集' });
     } else if (kind === 'license') {
+      fireEvent.click(await screen.findByRole('heading', { name: '新しい商品' }));
       fireEvent.click(await screen.findByRole('radio', { name: '利用ライセンス NFT' }));
       fireEvent.change(screen.getByLabelText('ライセンス名'), { target: { value: 'License' } });
       fireEvent.change(screen.getByLabelText('価格（JPYC・1,000 以上）'), { target: { value: '1000' } });
       fireEvent.click(screen.getByRole('radio', { name: '自分の利用条件 URL を指定する' }));
       fireEvent.change(screen.getByLabelText('利用条件 URL（https）'), { target: { value: 'https://example.com/terms' } });
     } else {
+      fireEvent.click(await screen.findByRole('heading', { name: '新しい商品' }));
       fireEvent.change(await screen.findByLabelText('商品名'), { target: { value: 'Digital' } });
       fireEvent.change(screen.getByLabelText('価格 (JPYC)'), { target: { value: '1000' } });
       fireEvent.change(screen.getByLabelText('提供する URL'), { target: { value: 'https://example.com/instructions' } });
@@ -1315,6 +1373,7 @@ describe('商品詳細フォーム', () => {
     const { fetchMock } = setup();
     renderPanel();
     await screen.findByText(/商品はまだありません/);
+    openEditor();
     fireEvent.change(screen.getByLabelText('商品名'), { target: { value: '新商品' } });
     fireEvent.change(screen.getByLabelText('価格 (JPYC)'), { target: { value: '5000' } });
     fireEvent.change(screen.getByLabelText('提供する URL'), { target: { value: 'https://example.com/download' } });

@@ -3,12 +3,12 @@
 // プロフィールの任意のまとまり「リンク」(並べ方・通常リンク/見出しの行・埋め込み・注目)。状態は持たない —
 // 下書きとその更新、並べ替え (useDragReorderList) は親の HandleProfileBuilder が持つ。
 
-import { Link2 } from 'lucide-react';
+import { ChevronRight, Link2, Star, Trash2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { ImageField } from '@/components/ImageField';
 import { OptionalGroup } from '@/components/OptionalGroup';
 import { nextImageOperation } from '@/hooks/useImageUpload';
-import { ReorderableRow } from '@/components/ReorderableRow';
+import { ReorderControls } from '@/components/ReorderableRow';
 import {
   isHandleEmbedUrl,
   HANDLE_LINK_LAYOUTS,
@@ -16,17 +16,21 @@ import {
   MAX_PROFILE_EMBEDS,
   MAX_PROFILE_LINKS,
 } from '@/lib/handle';
-import { IMAGE_MAX_EDGE } from '@/lib/images/purpose';
 import type { HandleProfileDraft } from '@/hooks/useHandleProfileDraft';
 import {
-  FieldGroup,
+  addButtonClass,
+  iconButtonClass,
   inputClass,
-  linkFieldLabelClass,
   type DraftUpdate,
   type ReorderLabels,
   type RowReorder,
 } from './fields';
 import type { ProfileImageUploads } from './imageUploads';
+
+// カードの中の欄の見出し (ほかの欄の見出しと同じ大きさ)。
+const cardLabelClass = 'block text-sm font-medium text-slate-700';
+// カードの下の帯 (並べ替え・注目・削除)。
+const cardFooterClass = 'flex items-center gap-1 border-t border-slate-200/70 px-1.5 py-0.5';
 
 export function LinksGroup({
   draft,
@@ -72,148 +76,98 @@ export function LinksGroup({
     });
   };
 
+  const setLink = (index: number, patch: Partial<Extract<HandleProfileDraft['links'][number], { url: string }>>) => {
+    const next = [...draft.links];
+    const current = next[index];
+    if (!current || current.kind === 'heading') return;
+    next[index] = { ...current, ...patch };
+    update({ links: next });
+  };
+  const removeAt = (index: number) => update({ links: draft.links.filter((_, j) => j !== index) });
+  const linkRowCount = draft.links.filter((l) => l.kind !== 'heading').length;
+  const filledLayoutChoice = linkRowCount >= 2 || draft.linkLayout !== 'list';
+
   return (
-    <OptionalGroup icon={Link2} title={t('groupLinks')} filled={filledLinks} filledLabel={filledLabel}>
-      <FieldGroup label={t('linksLabel')} hint={t('httpsOnlyHint')} hideLabel>
-        <fieldset className="mb-3">
-          <legend className="text-sm font-medium text-slate-700">{t('linkLayoutLabel')}</legend>
-          <div className="mt-1 flex gap-2">
-            {HANDLE_LINK_LAYOUTS.map((linkLayout) => (
-              <label key={linkLayout} className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 text-xs ${draft.linkLayout === linkLayout ? 'border-brand text-brand' : 'border-slate-200 text-slate-600'}`}>
-                <input type="radio" name="profile-link-layout" value={linkLayout} checked={draft.linkLayout === linkLayout} onChange={() => update({ linkLayout })} />
-                {t(`linkLayouts.${linkLayout}`)}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        {images.enabled ? (
-          <p className="mb-2 text-xs leading-relaxed text-slate-500">
-            {tb('linkImageHint', { max: IMAGE_MAX_EDGE.link })}
-          </p>
-        ) : null}
-        {/* 画像の欄では行が高くなるので、行の間に線を引いてどの行の欄かを分かるようにする。false は今のまま。 */}
-        <div className={images.enabled ? 'divide-y divide-slate-200 [&>*]:py-3 [&>*:first-child]:pt-0' : 'space-y-2'}>
-          {draft.links.map((l, i) => (
-            <ReorderableRow
-              // 画像の欄では行の id を key にする (並べ替え・削除で、アップロード中の欄が行と一緒に動く)。false は今のまま。
-              key={images.enabled ? images.linkRowIds[i] : i}
-              {...linksReorder.rowProps(i, draft.links.length)}
-              labels={reorderLabels}
-            >
-              {l.kind === 'heading' ? (
-                <div className="flex min-w-0 flex-1 items-end gap-2">
-                  <label className="min-w-[6rem] flex-1">
-                    <span className={linkFieldLabelClass}>
-                      {tb('headingLabel')}
-                    </span>
-                    <input
-                      type="text"
-                      value={l.label}
-                      placeholder={tb('headingLabelPlaceholder')}
-                      maxLength={40}
-                      onChange={(e) => {
-                        const next = [...draft.links];
-                        next[i] = { ...l, label: e.target.value };
-                        update({ links: next });
-                      }}
-                      className={inputClass}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      update({
-                        links: draft.links.filter((_, j) => j !== i),
-                      })
-                    }
-                    className="shrink-0 rounded-md border border-slate-200 px-2 text-sm text-slate-500 hover:text-red-600"
-                  >
-                    {tb('removeHeading')}
-                  </button>
-                </div>
-              ) : (
-                <div className="flex min-w-0 flex-1 flex-wrap items-end gap-2">
-                  {images.enabled ? (
-                    // 画像の欄は行の先頭に 1 行で (絵文字・ラベル・URL の欄の並びは今のまま)。下書きが丸ごと入れ替わったら
-                    // 作り直す。操作の番号は行の id ごと。
-                    <div className="basis-full">
-                      <ImageField
-                        key={images.session}
-                        id={`handle-link-image-${images.linkRowIds[i]}`}
-                        label={tb('linkImageLabel')}
-                        urlLabel={tb('imageUrlLabel')}
-                        value={l.imageUrl ?? ''}
-                        // 行は位置ではなく id で探し、最新の下書きのその行だけを変える (並べ替え・削除・ほかの行の結果と重なっても、
-                        // 送り始めた行に入れる・消えた行には入れない)。
-                        onChange={(imageUrl) => images.setLinkImage(images.linkRowIds[i], imageUrl)}
-                        purpose="link"
-                        onBusyChange={images.link(images.linkRowIds[i]).onBusyChange}
-                        operation={images.link(images.linkRowIds[i]).operation}
-                        urlMaxLength={MAX_LINK_IMAGE_URL_LEN}
-                        previewClassName="h-11 w-11 rounded-md"
+    <OptionalGroup icon={Link2} title={t('groupLinks')} filled={filledLinks} filledLabel={filledLabel} groupId="handle-group-links">
+      {/* まとまりの名前は、上の見出し (「リンク」) をそのまま使う (同じ言葉を読み上げ用にもう 1 つ置かない)。 */}
+      <div role="group" aria-labelledby="handle-group-links">
+        <div className="space-y-3">
+          {draft.links.map((l, i) => {
+            const row = linksReorder.rowProps(i, draft.links.length);
+            if (l.kind === 'heading') {
+              return (
+                // 見出しもリンクと同じ形 (カード + 下の帯の操作)。リンクと見分けられるように地の色を変える。
+                <div
+                  // 画像の欄では行の id を key にする (並べ替え・削除で、アップロード中の欄が行と一緒に動く)。
+                  key={images.enabled ? images.linkRowIds[i] : i}
+                  {...row.drop}
+                  data-reorder-row
+                  className="rounded-xl border border-slate-200 bg-slate-50"
+                >
+                  <div className="p-3">
+                    <label className="block">
+                      <span className={cardLabelClass}>{tb('headingLabel')}</span>
+                      <input
+                        type="text"
+                        value={l.label}
+                        placeholder={tb('headingLabelPlaceholder')}
+                        maxLength={40}
+                        onChange={(e) => {
+                          const next = [...draft.links];
+                          next[i] = { ...l, label: e.target.value };
+                          update({ links: next });
+                        }}
+                        className={`${inputClass} mt-1 font-semibold`}
                       />
-                    </div>
-                  ) : null}
-                  <label className="w-14 shrink-0">
-                    <span className={linkFieldLabelClass}>
-                      {t('emojiAria')}
-                    </span>
-                    <input
-                      type="text"
-                      value={l.emoji ?? ''}
-                      placeholder="🌐"
-                      maxLength={8}
-                      onChange={(e) => {
-                        const next = [...draft.links];
-                        next[i] = { ...l, emoji: e.target.value };
-                        update({ links: next });
-                      }}
-                      className="h-11 w-full rounded-lg border border-slate-300 bg-white px-2 text-center text-base placeholder:text-slate-500 focus:border-brand focus:outline-none sm:text-sm"
+                    </label>
+                  </div>
+                  <div className={cardFooterClass}>
+                    <ReorderControls
+                      index={row.index}
+                      length={row.length}
+                      moveItem={row.moveItem}
+                      drag={row.drag}
+                      labels={reorderLabels}
+                      layout="inline"
                     />
-                  </label>
-                  {images.enabled ? null : (
-                  // images.enabled が false の画面は今のまま (DOM は変えない)。手入力はこの行の画像の操作の番号を進める
-                  // (画像の欄から URL の欄へ切り替わる前に始まったアップロードの結果で、手で入れた値を上書きしない)。
-                  <label className="min-w-[10rem] flex-[2]">
-                    <span className={linkFieldLabelClass}>
-                      {tb('imageUrlLabel')}
-                    </span>
-                    <input
-                      type="url"
-                      value={l.imageUrl ?? ''}
-                      placeholder="https://"
-                      maxLength={MAX_LINK_IMAGE_URL_LEN}
-                      onChange={(e) => {
-                        nextImageOperation(images.link(images.linkRowIds[i]).operation);
-                        const next = [...draft.links];
-                        next[i] = { ...l, imageUrl: e.target.value };
-                        update({ links: next });
-                      }}
-                      className={inputClass}
-                    />
-                  </label>
-                  )}
-                  <label className="min-w-[6rem] flex-[2]">
-                    <span className={linkFieldLabelClass}>
-                      {tb('linkLabel')}
-                    </span>
+                    <span className="flex-1" />
+                    <button
+                      type="button"
+                      onClick={() => removeAt(i)}
+                      className={iconButtonClass}
+                      aria-label={tb('removeHeading')}
+                      title={tb('removeHeading')}
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden />
+                    </button>
+                  </div>
+                </div>
+              );
+            }
+            const embeddable = isHandleEmbedUrl(l.url.trim());
+            return (
+              // リンク 1 本 = カード 1 枚。上に中身 (絵文字・ラベル・URL・画像)、下の帯に操作 (並べ替え・注目・削除)。
+              <div
+                key={images.enabled ? images.linkRowIds[i] : i}
+                {...row.drop}
+                data-reorder-row
+                data-link-row
+                className="rounded-xl border border-slate-200 bg-white"
+              >
+                <div className="space-y-3 p-3">
+                  <label className="block">
+                    <span className={cardLabelClass}>{tb('linkLabel')}</span>
                     <input
                       type="text"
                       value={l.label}
                       placeholder={t('linkLabelPlaceholder')}
                       maxLength={40}
-                      onChange={(e) => {
-                        const next = [...draft.links];
-                        next[i] = { ...l, label: e.target.value };
-                        update({ links: next });
-                      }}
-                      className={inputClass}
+                      onChange={(e) => setLink(i, { label: e.target.value })}
+                      className={`${inputClass} mt-1`}
                     />
                   </label>
-                  <label className="min-w-[8rem] flex-[3]">
-                    <span className={linkFieldLabelClass}>
-                      {tb('linkUrlLabel')}
-                    </span>
+                  <label className="block">
+                    <span className={cardLabelClass}>{tb('linkUrlLabel')}</span>
                     <input
                       type="url"
                       value={l.url}
@@ -229,18 +183,77 @@ export function LinksGroup({
                         next[i] = nextLink;
                         update({ links: next });
                       }}
-                      className={inputClass}
+                      className={`${inputClass} mt-1`}
                     />
                   </label>
-                  {isHandleEmbedUrl(l.url.trim()) && (
-                    <label className="inline-flex min-h-6 shrink-0 cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-600">
+                  {/* リンクの頭に付ける印 (絵文字か画像) は、欠かせないラベルと URL の下に 1 行でまとめる。 */}
+                  <div className="flex items-start gap-3">
+                    <label className="w-14 shrink-0">
+                      <span className={cardLabelClass}>{t('emojiAria')}</span>
+                      <input
+                        type="text"
+                        value={l.emoji ?? ''}
+                        placeholder="🌐"
+                        maxLength={8}
+                        onChange={(e) => setLink(i, { emoji: e.target.value })}
+                        className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-2 text-center text-base placeholder:text-slate-500 focus:border-brand focus:outline-none sm:text-sm"
+                      />
+                    </label>
+                    <div className="min-w-0 flex-1">
+                      {images.enabled ? (
+                        // 下書きが丸ごと入れ替わったら作り直す。操作の番号は行の id ごと。
+                        <ImageField
+                          key={images.session}
+                          id={`handle-link-image-${images.linkRowIds[i]}`}
+                          label={tb('linkImageLabel')}
+                          urlLabel={tb('imageUrlLabel')}
+                          value={l.imageUrl ?? ''}
+                          // 行は位置ではなく id で探し、最新の下書きのその行だけを変える (並べ替え・削除・ほかの行の結果と重なっても、
+                          // 送り始めた行に入れる・消えた行には入れない)。
+                          onChange={(imageUrl) => images.setLinkImage(images.linkRowIds[i], imageUrl)}
+                          purpose="link"
+                          onBusyChange={images.link(images.linkRowIds[i]).onBusyChange}
+                          operation={images.link(images.linkRowIds[i]).operation}
+                          urlMaxLength={MAX_LINK_IMAGE_URL_LEN}
+                          previewClassName="h-11 w-11 rounded-md"
+                        />
+                      ) : (
+                        // 手入力はこの行の画像の操作の番号を進める (画像の欄から URL の欄へ切り替わる前に始まった
+                        // アップロードの結果で、手で入れた値を上書きしない)。
+                        <label className="block">
+                          <span className={cardLabelClass}>{tb('imageUrlLabel')}</span>
+                          <input
+                            type="url"
+                            value={l.imageUrl ?? ''}
+                            placeholder="https://"
+                            maxLength={MAX_LINK_IMAGE_URL_LEN}
+                            onChange={(e) => {
+                              nextImageOperation(images.link(images.linkRowIds[i]).operation);
+                              setLink(i, { imageUrl: e.target.value });
+                            }}
+                            className={`${inputClass} mt-2`}
+                          />
+                        </label>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className={cardFooterClass}>
+                  <ReorderControls
+                    index={row.index}
+                    length={row.length}
+                    moveItem={row.moveItem}
+                    drag={row.drag}
+                    labels={reorderLabels}
+                    layout="inline"
+                  />
+                  <span className="flex-1" />
+                  {embeddable && (
+                    <label className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 px-1.5 text-xs font-medium text-slate-600">
                       <input
                         type="checkbox"
                         checked={l.embed === true}
-                        disabled={
-                          l.embed !== true &&
-                          embedCount >= MAX_PROFILE_EMBEDS
-                        }
+                        disabled={l.embed !== true && embedCount >= MAX_PROFILE_EMBEDS}
                         onChange={(e) => {
                           const next = [...draft.links];
                           const nextLink = { ...l };
@@ -249,6 +262,7 @@ export function LinksGroup({
                           next[i] = nextLink;
                           update({ links: next });
                         }}
+                        className="h-4 w-4 accent-brand"
                       />
                       <span>{tb('embedToggle')}</span>
                     </label>
@@ -257,32 +271,34 @@ export function LinksGroup({
                     type="button"
                     onClick={() => setFeatured(i, !l.featured)}
                     aria-pressed={!!l.featured}
-                    className={`shrink-0 rounded-lg border px-2 py-1.5 text-xs font-semibold transition ${
+                    className={`inline-flex h-9 shrink-0 items-center gap-1 rounded-full border px-3 text-xs font-semibold transition ${
                       l.featured
                         ? 'border-brand bg-brand/10 text-brand'
-                        : 'border-slate-200 text-slate-500 hover:border-slate-300'
+                        : 'border-slate-200 text-slate-600 hover:border-slate-300'
                     }`}
                   >
-                    {l.featured ? '★' : '☆'} {t('featuredToggle')}
+                    <Star className={`h-3.5 w-3.5 ${l.featured ? 'fill-current' : ''}`} aria-hidden />
+                    {t('featuredToggle')}
                   </button>
                   <button
                     type="button"
-                    onClick={() => update({ links: draft.links.filter((_, j) => j !== i) })}
-                    className="shrink-0 rounded-md border border-slate-200 px-2 text-sm text-slate-500 hover:text-red-600"
+                    onClick={() => removeAt(i)}
+                    className={iconButtonClass}
                     aria-label={t('removeLink')}
+                    title={t('removeLink')}
                   >
-                    ×
+                    <Trash2 className="h-4 w-4" aria-hidden />
                   </button>
                 </div>
-              )}
-            </ReorderableRow>
-          ))}
+              </div>
+            );
+          })}
           {draft.links.length < MAX_PROFILE_LINKS && (
-            <div className="flex flex-wrap gap-x-4 gap-y-2">
+            <div className="flex flex-wrap gap-x-5">
               <button
                 type="button"
                 onClick={() => update({ links: [...draft.links, { label: '', url: '' }] })}
-                className="text-xs font-medium text-brand hover:underline"
+                className={addButtonClass}
               >
                 ＋ {t('addLink')}
               </button>
@@ -296,20 +312,47 @@ export function LinksGroup({
                     ],
                   })
                 }
-                className="text-xs font-medium text-brand hover:underline"
+                className={addButtonClass}
               >
                 ＋ {tb('addHeading')}
               </button>
             </div>
           )}
         </div>
-      </FieldGroup>
-      {/* 埋め込み対応サービスの一覧は常時表示から畳む (引き算 P2)。hint「https:// のみ」の直下。 */}
-      <details className="text-xs leading-relaxed text-slate-500">
-        <summary className="cursor-pointer font-medium">
+      </div>
+      {/* 並び (リスト・2 列) は、リンクが 2 本以上になってから見せる (1 本では違いが出ない)。公開中の値は消さない。 */}
+      {filledLayoutChoice ? (
+        <fieldset className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <legend className="sr-only">{t('linkLayoutLabel')}</legend>
+          <span aria-hidden className="text-sm font-medium text-slate-700">{t('linkLayoutLabel')}</span>
+          <div className="inline-flex rounded-xl bg-slate-100 p-1">
+            {HANDLE_LINK_LAYOUTS.map((linkLayout) => (
+              <label
+                key={linkLayout}
+                className="flex min-h-9 cursor-pointer items-center rounded-lg px-4 text-sm font-medium text-slate-600 transition has-[:checked]:bg-white has-[:checked]:text-slate-900 has-[:checked]:shadow-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand"
+              >
+                <input
+                  type="radio"
+                  name="profile-link-layout"
+                  value={linkLayout}
+                  checked={draft.linkLayout === linkLayout}
+                  onChange={() => update({ linkLayout })}
+                  className="sr-only"
+                />
+                {t(`linkLayouts.${linkLayout}`)}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      ) : null}
+      {/* 埋め込み対応サービスの一覧は常時表示から畳む (引き算 P2)。画像の扱い (縮める・撮影場所などを消す・OpenPay に
+          保存する) の案内は、同じカードのアバター画像の下に 1 回だけ出している (欄ごとに 3 行を繰り返さない)。 */}
+      <details className="group/embed text-xs leading-relaxed text-slate-500">
+        <summary className="inline-flex min-h-11 cursor-pointer list-none items-center gap-1 font-medium [&::-webkit-details-marker]:hidden">
+          <ChevronRight className="h-3.5 w-3.5 transition-transform group-open/embed:rotate-90" aria-hidden />
           {t('embedServicesSummary')}
         </summary>
-        <p className="mt-2">{t('embedServicesHint')}</p>
+        <p>{t('embedServicesHint')}</p>
       </details>
       {hasInsecure && (
         <p className="text-xs text-amber-700">{t('insecureDropped')}</p>

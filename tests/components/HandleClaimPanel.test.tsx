@@ -139,7 +139,7 @@ describe('HandleClaimPanel', () => {
 
   it('接続済みの状態を短縮アドレスとともに表示する', () => {
     renderPanel(null);
-    expect(screen.getByText('接続済み: 0x52d4…cA81。取得にはサインインが必要です。')).toBeInTheDocument();
+    expect(screen.getByText('0x52d4…cA81 のウォレットで取得します。')).toBeInTheDocument();
   });
 
   it('サインイン済みでも「サインイン済み: 0x…」の行は出さない (ヘッダと受け取りのカードが示す)・説明は未取得の人にだけ', async () => {
@@ -147,12 +147,12 @@ describe('HandleClaimPanel', () => {
     stubMine([]);
     const first = renderPanel(CONFIG);
     expect(screen.queryByText(/サインイン済み: /)).toBeNull();
-    expect(screen.getByText('覚えやすい固定リンク。受取先や金額を変えてもリンクは不変です。')).toBeInTheDocument();
+    expect(screen.getByText('あなた専用の、ずっと変わらないリンクです。')).toBeInTheDocument();
     first.unmount();
     stubMine([{ handle: 'alice', config: CONFIG }]);
     renderPanel(CONFIG);
     await screen.findByText('@alice');
-    expect(screen.queryByText('覚えやすい固定リンク。受取先や金額を変えてもリンクは不変です。')).toBeNull();
+    expect(screen.queryByText('あなた専用の、ずっと変わらないリンクです。')).toBeNull();
   });
 
   it('flag ON + config あり + 未サインイン → サインインボタン', () => {
@@ -169,43 +169,77 @@ describe('HandleClaimPanel', () => {
     await waitFor(() =>
       expect(screen.getByText('@alice')).toBeInTheDocument(),
     );
-    // 行ボタンは 編集/削除 の 2 つのみ (開く/コピー/QR は ④ プレビュー下へ移動)。
+    // 行ボタンは 編集/削除 の 2 つのみ (開く/コピー/QR はビルダーの「あなたのページ」の先頭)。
     expect(screen.getByRole('button', { name: '編集' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '削除' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: '開く' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'コピー' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'QRコード' })).not.toBeInTheDocument();
-    expect(screen.getByText('新しいハンドルを取得')).toBeInTheDocument();
+    expect(screen.getByText('新しい @handle を取得')).toBeInTheDocument();
   });
 
-  it('編集モード: 一覧の該当行に公開中の表示 + 別名入力で複製警告', async () => {
+  it('編集モード: 持っているのが編集中の 1 つだけなら一覧を出さず、操作は「管理」の中 + 別名入力で複製警告', async () => {
     h.isSignedIn = true;
     stubMine([{ handle: 'alice', config: CONFIG }]);
-    renderPanel(CONFIG, { editingHandle: 'alice' });
-    // 編集中は公開の帯にも @alice が出るので、一覧の行が届くのを待つ。
-    await screen.findByText('編集中');
-    // 編集中の行に「編集中」(公開状態・更新時刻・編集をやめる はビルダーの「あなたのページ」の見出しの下に 1 か所)。
-    expect(within(screen.getByRole('listitem')).getByText('編集中')).toBeInTheDocument();
+    const onStopEditing = vi.fn();
+    renderPanel(CONFIG, { editingHandle: 'alice', onStopEditing });
+    // 一覧が届くと、帯のボタンが「公開を更新」になる。
+    await screen.findByRole('button', { name: '公開を更新' });
+    // 同じ @handle をカードの先頭のリンク (ビルダーが描く) と 2 回見せない: 一覧も「編集中」の印も出さない。
+    expect(screen.queryByRole('listitem')).toBeNull();
+    expect(screen.queryByText('編集中')).toBeNull();
     expect(screen.queryByText('公開中 @alice')).toBeNull();
-    expect(screen.queryByRole('button', { name: '編集をやめる' })).toBeNull();
-    // 編集中の @handle には「編集」を出さない・@handle の入力欄は畳む (公開先は編集中の @handle)。
+    // @handle の入力欄は畳む (公開先は編集中の @handle)。
     expect(screen.queryByRole('button', { name: '編集' })).toBeNull();
     expect(screen.queryByPlaceholderText('alice')).toBeNull();
-    expect(screen.getByRole('button', { name: '公開を更新' })).toBeInTheDocument();
-    // 「新しいハンドルを取得」で入力欄を開き、別名を入力すると「同内容の複製になる」事前警告
-    fireEvent.click(screen.getByRole('button', { name: '新しいハンドルを取得' }));
+    // 新しい @handle・編集をやめる・削除は「管理」の中 (公開中のページで、削除がいちばん目立つ操作にならない)。
+    const manage = screen.getByText('管理').closest('details')!;
+    expect(manage.open).toBe(false);
+    expect(within(manage).getByRole('button', { name: '新しい @handle を取得' })).toBeInTheDocument();
+    expect(within(manage).getByRole('button', { name: '削除' })).toBeInTheDocument();
+    fireEvent.click(within(manage).getByRole('button', { name: '編集をやめる' }));
+    expect(onStopEditing).toHaveBeenCalledTimes(1);
+    // 「新しい @handle を取得」で入力欄を開き、別名を入力すると「同内容の複製になる」事前警告
+    fireEvent.click(screen.getByRole('button', { name: '新しい @handle を取得' }));
     fireEvent.change(screen.getByPlaceholderText('alice'), {
       target: { value: 'bob' },
     });
     expect(
       screen.getByText(
-        '「@alice」はそのまま残し、同じ内容で新しいハンドル「@bob」を取得します。',
+        '「@alice」はそのまま残し、同じ内容で「@bob」を新しく取得します。',
       ),
     ).toBeInTheDocument();
     // 「やめる」で入力欄を畳み、公開先を編集中の @alice に戻す。
     fireEvent.click(screen.getByRole('button', { name: 'やめる' }));
     expect(screen.queryByPlaceholderText('alice')).toBeNull();
     expect(screen.getByRole('button', { name: '公開を更新' })).toBeInTheDocument();
+  });
+
+  it('編集モード: @handle が 2 つ以上なら一覧で切り替える (編集中の行に印・削除は行に 1 つずつ)', async () => {
+    h.isSignedIn = true;
+    stubMine([{ handle: 'alice', config: CONFIG }, { handle: 'bob', config: CONFIG }]);
+    const onEdit = vi.fn();
+    renderPanel(CONFIG, { editingHandle: 'alice', onEdit });
+    await screen.findByText('編集中');
+    const rows = screen.getAllByRole('listitem');
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0]).getByText('編集中')).toBeInTheDocument();
+    // 編集中の @handle には「編集」を出さない (もう編集している)。
+    expect(within(rows[0]).queryByRole('button', { name: '編集' })).toBeNull();
+    fireEvent.click(within(rows[1]).getByRole('button', { name: '編集' }));
+    expect(onEdit).toHaveBeenCalledWith('bob', CONFIG, undefined, undefined);
+    // 削除は行にあるので、「管理」の中には重ねて置かない。
+    expect(screen.getAllByRole('button', { name: '削除' })).toHaveLength(2);
+  });
+
+  it('編集中の @handle が公開中の内容のままなら「公開を更新」を押せない (別名を入れた複製は押せる)', async () => {
+    h.isSignedIn = true;
+    stubMine([{ handle: 'alice', config: CONFIG }]);
+    renderPanel(CONFIG, { editingHandle: 'alice', isClean: true });
+    expect(await screen.findByRole('button', { name: '公開を更新' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '新しい @handle を取得' }));
+    fireEvent.change(screen.getByPlaceholderText('alice'), { target: { value: 'bob' } });
+    expect(screen.getByRole('button', { name: '公開する' })).toBeEnabled();
   });
 
   it('この端末が手付かずで @handle が 1 つだけなら、サインイン時にその編集へ 1 回だけ自動で入る', async () => {
@@ -339,7 +373,7 @@ describe('HandleClaimPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '公開する' }));
     await waitFor(() =>
       expect(
-        screen.getByText('「@bob」を取得しました！続けてこのまま編集・更新できます。'),
+        screen.getByText('公開しました。リンクを共有できます。'),
       ).toBeInTheDocument(),
     );
     expect(onPublished).toHaveBeenCalledWith({
@@ -402,14 +436,14 @@ describe('HandleClaimPanel', () => {
       isDirty: true,
       onPublished,
     });
-    await screen.findByText('編集中');
+    await screen.findByRole('button', { name: '公開を更新' });
     // 編集に入ると公開先 (畳んだ入力欄) は編集中の @handle。自分の所有 handle は「使用済み」でも更新ボタンが有効
     const update = screen.getByRole('button', { name: '公開を更新' });
     // 未公開の変更があることは帯の左に出す (押す前に気づける)。
     expect(update.parentElement).toHaveTextContent('未公開の変更があります');
     fireEvent.click(update);
     await waitFor(() =>
-      expect(screen.getByText(`「@${handle}」を更新しました。`)).toBeInTheDocument(),
+      expect(screen.getByText('更新しました。')).toBeInTheDocument(),
     );
     const post = fetchMock.mock.calls.find(
       (call) => (call[1] as RequestInit | undefined)?.method === 'POST',
@@ -516,8 +550,7 @@ describe('HandleClaimPanel', () => {
       expectedUpdatedAt: 200,
       onEdit,
     });
-    await screen.findByText('編集中');
-    fireEvent.click(screen.getByRole('button', { name: '公開を更新' }));
+    fireEvent.click(await screen.findByRole('button', { name: '公開を更新' }));
     await waitFor(() =>
       expect(
         screen.getByText('別の端末で更新されました。再読込してください。'),

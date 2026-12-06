@@ -192,6 +192,9 @@ function SignedInSellerPanel({
   const [editingProductState, setEditingProductState] =
     useState<EditingProductState | null>(null);
   const [productSaved, setProductSaved] = useState(false);
+  // 商品のフォームは畳んで置く (プロフのタブの主役はプロフ・商品を足す人だけが開く)。編集を押したら開き、保存か
+  // やめるで畳む。畳んでも入力中の値は残る (フォームは描いたまま)。
+  const [editorOpen, setEditorOpen] = useState(false);
   const [licenseValidationError, setLicenseValidationError] = useState(false);
   const isLicense = env.enableLicenseNftUi && productForm.productKind === 'license';
   const deliveryFormat = deliveryFormatOf(productForm);
@@ -291,6 +294,7 @@ function SignedInSellerPanel({
         usdcEnabled: product.usdcEnabled === true,
       });
       setProductSaved(false);
+      setEditorOpen(true);
       setFormSession((current) => current + 1);
       setProductForm({
         productKind: product.productKind ?? 'digital',
@@ -408,6 +412,7 @@ function SignedInSellerPanel({
         setFormSession((current) => current + 1);
         setProductForm(emptyForm);
         setProductSaved(true);
+        setEditorOpen(false);
       }
     },
   });
@@ -439,6 +444,7 @@ function SignedInSellerPanel({
     setEditingId(null);
     setEditingProductState(null);
     setLicenseValidationError(false);
+    setEditorOpen(false);
     setFormSession((current) => current + 1);
     setProductForm(emptyForm);
     loadProduct.reset();
@@ -517,6 +523,8 @@ function SignedInSellerPanel({
         listingAssistant={sellerQuery.data?.listingAssistant === true}
         imageUpload={sellerQuery.data?.imageUpload === true}
         formSession={formSession}
+        open={editorOpen}
+        onOpenChange={setEditorOpen}
         onSubmit={(event) => {
           event.preventDefault();
           if (isLicense && !validLicenseForm(productForm, productForm.priceJpyc)) {

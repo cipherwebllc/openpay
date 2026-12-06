@@ -59,6 +59,8 @@ vi.mock('@/components/HandleClaimPanel', () => ({
     editingHandle: string | null;
     expectedUpdatedAt?: number;
     isDirty: boolean;
+    isClean: boolean;
+    host: string;
     onStopEditing: () => void;
     canAutoEdit?: unknown;
     barSlots: [HTMLElement | null, HTMLElement | null];
@@ -71,6 +73,8 @@ vi.mock('@/components/HandleClaimPanel', () => ({
       data-editing={props.editingHandle ?? ''}
       data-expected-updated-at={props.expectedUpdatedAt ?? ''}
       data-dirty={String(props.isDirty)}
+      data-clean={String(props.isClean)}
+      data-host={props.host}
       data-can-auto-edit={props.canAutoEdit ? 'yes' : 'no'}
     >
       <button
@@ -191,26 +195,28 @@ describe('HandleProfileBuilder pre-split pinning (F-8 PR-19)', () => {
     fresh.unmount();
     h.connectedAddress = ADDR;
     const connected = renderWithIntl(<HandleProfileBuilder />, { locale: 'en' });
-    expect(screen.getByTestId('addr')).toHaveValue(ADDR);
+    // 接続中のウォレットで受取先を埋めたら、長いアドレスの欄ではなく要約を見せる。
+    expect(screen.queryByTestId('addr')).toBeNull();
+    expect(screen.getByText('Connected wallet')).toBeInTheDocument();
     expect({ ja, en: hashDom(connected.container) }).toMatchInlineSnapshot(`
       {
         "en": {
-          "all": "8aedef399b026a7862587a1be791787b26656df31209c9b397f61c407ac53b12",
+          "all": "b3c867c8d33df4fae01d0e0d2dcd496fdf65c7063c4ff76d194b2832501f1ee4",
           "parts": [
-            "div 0e1510444f57 Your page",
-            "section 8f735515e140 ReceivingSetting",
-            "section b5ea9807e8d7 ProfileDisplay n",
-            "aside 75839f06f9ec Preview@Choose a",
+            "div 1e8f11f255c0 Your page",
+            "section 131797e335f0 ReceivingSetting",
+            "section dab465fd298b ProfileDisplay n",
+            "aside 6fe5224de12b Preview@Choose a",
             "div c4770e3ba873 bar",
           ],
         },
         "ja": {
-          "all": "4f53ff0353669abf1ff376b1cd0583573147679a28d72b1d178b99b61a396eac",
+          "all": "bb97dc3920529de4a6775480a99735f0458a8bfaf9cd26fcca7874c0ee405003",
           "parts": [
-            "div 346cda5c9257 あなたのページ",
-            "section 6cf2cc37d6a5 受け取り設定受取先 (全方法 共",
-            "section 680dd631212b プロフィール表示名ひとこと (b",
-            "aside 85ad6e83cba0 プレビュー@通貨・チェーンを選ぶ",
+            "div e0cf8b70e923 あなたのページ",
+            "section 2d441ccb5f4e 受け取り設定受取先アドレスか E",
+            "section 3af10db52229 プロフィール表示名ひとこと0/1",
+            "aside e27fb8b6aa5e プレビュー@通貨・チェーンを選ぶ",
             "div c4770e3ba873 bar",
           ],
         },
@@ -224,7 +230,7 @@ describe('HandleProfileBuilder pre-split pinning (F-8 PR-19)', () => {
     openAllGroups(view.container);
     expect(view.container.querySelectorAll('details:not([open])')).toHaveLength(0);
     // 不正な戻り先 URL の検証文・非 https の警告・埋め込みの切り替えが出ている状態を固定する。
-    expect(screen.getByRole('textbox', { name: /^チップ後に表示するリンク/ })).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByRole('textbox', { name: /^お礼と一緒に出すリンク/ })).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByTestId('claim').getAttribute('data-blocked')).not.toBe('');
     expect(payload()).toMatchInlineSnapshot(`
       {
@@ -288,13 +294,13 @@ describe('HandleProfileBuilder pre-split pinning (F-8 PR-19)', () => {
     `);
     expect(hashDom(view.container)).toMatchInlineSnapshot(`
       {
-        "all": "ab8876762de7151c9c47566a5d7e6b108770d730e1be075686cbf02fcaa93f5f",
+        "all": "9df8aaa3d45fa84849c5655644fabdafbaebc7b973ecd2eb60d9402ecc767af9",
         "parts": [
           "div e572fc673e59 Alice@handleプレビュ",
-          "div 4d961ae8963d あなたのページ",
+          "div 2ca50c09b3fa あなたのページ",
           "section fe6a46953295 受け取り設定0x52d4…cA8",
-          "section aa220d5aca42 プロフィール表示名ひとこと (b",
-          "aside 86a5eeafc144 プレビューAliceHello ",
+          "section f2aaa4dbefda プロフィール表示名ひとことHel",
+          "aside 92eb3d72b8e4 プレビューAliceHello ",
           "div c4770e3ba873 bar",
         ],
       }
@@ -319,26 +325,26 @@ describe('HandleProfileBuilder pre-split pinning (F-8 PR-19)', () => {
     expect({ arcOn, arcOff: hashDom(inactive.container) }).toMatchInlineSnapshot(`
       {
         "arcOff": {
-          "all": "081b3557da301978d01eaae5dc71ce0f691524e17706a8942076eac13af377f6",
+          "all": "c5eeae00ffb57c3ebb07e1649fe394f07f28d6e9812c7958f5a4f5cc4fa06778",
           "parts": [
             "div 9e9d4e13728d H@handleプレビューへ",
-            "div 964b21187ca4 あなたのページ",
+            "div 405fd43b6c40 あなたのページ",
             "section 20c321a66e17 受け取り設定0x52d4…cA8",
-            "div 4553af2b75ef 受け取りの設定完了受け取り受取先",
-            "section 680dd631212b プロフィール表示名ひとこと (b",
-            "aside 6b9c8d3be6c2 プレビュー@無効中（点灯待ち）通",
+            "div f888f9065f74 受け取りの設定完了受取先受取先ア",
+            "section 3af10db52229 プロフィール表示名ひとこと0/1",
+            "aside d1a1ae7f36d7 プレビュー@無効中（点灯待ち）通",
             "div c4770e3ba873 bar",
           ],
         },
         "arcOn": {
-          "all": "9ba0a6a6dbef27361ed53fc1a9b1ac80f7ecfab154c7bb71f6422fbf14b3555e",
+          "all": "cd8356e843c558b76f135455d934daa086afa8d24c9babc70bebe52b0065c8ad",
           "parts": [
             "div 9e9d4e13728d H@handleプレビューへ",
-            "div bbd7c17af677 あなたのページ",
+            "div 9ea068e98f4c あなたのページ",
             "section 6189a77df581 受け取り設定0x52d4…cA8",
-            "div dfb0caf5604d 受け取りの設定完了受け取り受取先",
-            "section 680dd631212b プロフィール表示名ひとこと (b",
-            "aside 245f5922d1c5 プレビュー@通貨・チェーンを選ぶ",
+            "div 53512d17f313 受け取りの設定完了受取先受取先ア",
+            "section 3af10db52229 プロフィール表示名ひとこと0/1",
+            "aside 89e1c395136e プレビュー@通貨・チェーンを選ぶ",
             "div c4770e3ba873 bar",
           ],
         },
@@ -354,8 +360,8 @@ describe('HandleProfileBuilder pre-split pinning (F-8 PR-19)', () => {
     fireEvent.change(screen.getByLabelText('表示名'), { target: { value: 'Draft Alice' } });
     expect(screen.getByTestId('claim')).toHaveAttribute('data-dirty', 'true');
     const dirty = hashDom(view.container);
-    fireEvent.click(screen.getByRole('button', { name: 'コピー' }));
-    await screen.findByRole('button', { name: 'コピー済み' });
+    fireEvent.click(screen.getByRole('button', { name: 'URL をコピー' }));
+    await screen.findByRole('button', { name: 'コピーしました' });
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith('https://test.local/@alice');
     const copied = hashDom(view.container);
     fireEvent.click(screen.getByRole('button', { name: 'QRコード' }));
@@ -371,69 +377,69 @@ describe('HandleProfileBuilder pre-split pinning (F-8 PR-19)', () => {
     expect({ editing, dirty, copied, qr, published, stopped }).toMatchInlineSnapshot(`
       {
         "copied": {
-          "all": "7120b578c5fa0b7b6b3c17132ca113f74486fbbe64c7c6c63da0c97035459d3b",
+          "all": "d4e07d75b3e2fd2a986c58639532b85f9cd9208d2fd4697a6fc5b37e6b6fc8e6",
           "parts": [
             "div 8af3385c7fc6 DDraft Alice@ali",
-            "div 025d4c8b1f90 あなたのページ公開中 @alic",
+            "div 04d6af2c466b あなたのページ公開中最終更新 2",
             "section bf96b76a5291 受け取り設定0x52d4…cA8",
-            "section 41f8cba7ee12 プロフィール表示名ひとこと (b",
-            "aside 25dd4cee569a プレビューDDraft Alic",
+            "section eae825b61462 プロフィール表示名ひとことPub",
+            "aside 39216e76873d プレビューDDraft Alic",
             "div c4770e3ba873 bar",
           ],
         },
         "dirty": {
-          "all": "a900b15762588d8b1badffa24d0f15b97d8a2041f97c177f1436bba5599c73f6",
+          "all": "e2bf10a8d3d90e683fcf5ec3832ae191d13b25d61fe476b3f97cf2c454c7443f",
           "parts": [
             "div 8af3385c7fc6 DDraft Alice@ali",
-            "div 025d4c8b1f90 あなたのページ公開中 @alic",
+            "div e44b588e44b9 あなたのページ公開中最終更新 2",
             "section bf96b76a5291 受け取り設定0x52d4…cA8",
-            "section 41f8cba7ee12 プロフィール表示名ひとこと (b",
-            "aside 0cb2e3a41b82 プレビューDDraft Alic",
+            "section eae825b61462 プロフィール表示名ひとことPub",
+            "aside 39216e76873d プレビューDDraft Alic",
             "div c4770e3ba873 bar",
           ],
         },
         "editing": {
-          "all": "479d7d3790718ca80005f9d11444ae0d9a1b251d2fc08e138d4f2fa4f8544b54",
+          "all": "2c411dde26e55fb3955f453b91d7e2557c1154ea1529f6009eb0d4eed0771156",
           "parts": [
             "div 3ac97aa67a71 PPublished Alice",
-            "div 51ff661a267b あなたのページ公開中 @alic",
+            "div 0571aeb5de8d あなたのページ公開中最終更新 2",
             "section bf96b76a5291 受け取り設定0x52d4…cA8",
-            "section 09e2d1e253a1 プロフィール表示名ひとこと (b",
-            "aside 588577c98da1 プレビューPPublished ",
+            "section 9d42d8bf75bf プロフィール表示名ひとことPub",
+            "aside e906ee853ab4 プレビューPPublished ",
             "div c4770e3ba873 bar",
           ],
         },
         "published": {
-          "all": "82d4858468df4730d268cb4826c4ae78aa5f6c5b5d714a1a57b3cf7ea42103e7",
+          "all": "666d363461cdc7aaf9a0d4eacbf6d48a7c63e592b676399312ca10f4f329a588",
           "parts": [
             "div 8af3385c7fc6 DDraft Alice@ali",
-            "div 7c3739761c38 あなたのページ公開中 @alic",
+            "div 0b2b939935ab あなたのページ公開中最終更新 1",
             "section bf96b76a5291 受け取り設定0x52d4…cA8",
-            "section 41f8cba7ee12 プロフィール表示名ひとこと (b",
-            "aside 4888aa6b5350 プレビューDDraft Alic",
+            "section eae825b61462 プロフィール表示名ひとことPub",
+            "aside 39216e76873d プレビューDDraft Alic",
             "div c4770e3ba873 bar",
           ],
         },
         "qr": {
-          "all": "4576e9f1c0da4bac81d178dd77c10b8d951b2541cdb74f296fcd60986601807d",
+          "all": "c00704b1a11e6154c3531d8ecbe8542c17f6a991716352c2a3f50b77acffdf27",
           "parts": [
             "div 8af3385c7fc6 DDraft Alice@ali",
-            "div 025d4c8b1f90 あなたのページ公開中 @alic",
+            "div 04d6af2c466b あなたのページ公開中最終更新 2",
             "section bf96b76a5291 受け取り設定0x52d4…cA8",
-            "section 41f8cba7ee12 プロフィール表示名ひとこと (b",
-            "aside 25dd4cee569a プレビューDDraft Alic",
+            "section eae825b61462 プロフィール表示名ひとことPub",
+            "aside 39216e76873d プレビューDDraft Alic",
             "div c4770e3ba873 bar",
             "div b1735403fe57 @alicehttps://te",
           ],
         },
         "stopped": {
-          "all": "c675aa98c76112d15bd8f8610994ec56a8e2bb45b38ebd04b1731b5c8c068d10",
+          "all": "f264debd74d245bfc69785619a822a5c6b32c2e707cdb47d8311ac4310527d7d",
           "parts": [
             "div a51e0d185cc4 編編集前の下書き@handleプ",
-            "div 346cda5c9257 あなたのページ",
-            "section 6cf2cc37d6a5 受け取り設定受取先 (全方法 共",
-            "section 28595fc0dd49 プロフィール表示名ひとこと (b",
-            "aside 5772758a16b8 プレビュー編編集前の下書き未公開",
+            "div e0cf8b70e923 あなたのページ",
+            "section 2d441ccb5f4e 受け取り設定受取先アドレスか E",
+            "section 8f22efbf0da7 プロフィール表示名ひとこと未公開",
+            "aside de63fea02fc3 プレビュー編編集前の下書き未公開",
             "div c4770e3ba873 bar",
           ],
         },
@@ -452,15 +458,15 @@ describe('HandleProfileBuilder pre-split pinning (F-8 PR-19)', () => {
     const details = [...view.container.querySelectorAll('details')];
     const fields = () => ({
       name: screen.getByLabelText('表示名'),
-      bio: screen.getByLabelText(/ひとこと/),
+      bio: screen.getByLabelText(/^ひとこと/),
       color: screen.getByPlaceholderText('#2563eb'),
       cover: screen.getByRole('textbox', { name: /^カバー画像 URL/ }),
       social: screen.getAllByPlaceholderText('https://x.com/yourname')[0],
       linkLabel: screen.getAllByRole('textbox', { name: 'ラベル' })[0],
       heading: screen.getByRole('textbox', { name: '見出し' }),
       linkUrl: screen.getAllByRole('textbox', { name: 'URL' })[0],
-      message: screen.getByLabelText(/^メッセージ \(任意\)/),
-      thanksUrl: screen.getByRole('textbox', { name: /^チップ後に表示するリンク/ }),
+      message: screen.getByLabelText(/^チップの画面に出す言葉/),
+      thanksUrl: screen.getByRole('textbox', { name: /^お礼と一緒に出すリンク/ }),
     });
     const before = fields();
     for (const key of Object.keys(before) as Array<keyof typeof before>) {

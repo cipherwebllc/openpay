@@ -15,38 +15,55 @@ import { ShopSettingsSection, ShopSettingsSheet } from '@/components/ShopSetting
 import { shortAddress } from '@/lib/format';
 import type { HandleProfileDraft } from '@/hooks/useHandleProfileDraft';
 import type { HandleReceiveMethod } from '@/lib/handle';
-import { Field, type DraftUpdate } from './fields';
+import type { DraftUpdate } from './fields';
 
 function ReceiverField({
   value,
   update,
   connected,
   onUseConnected,
+  hideLabel = false,
 }: {
   value: string;
   update: DraftUpdate;
   connected: Address | undefined;
   onUseConnected: () => void;
+  /** 見出しを目に見せない (シートでは、まとまりの見出しが同じ「受取先」なので 2 回出さない・読み上げには残す)。 */
+  hideLabel?: boolean;
 }) {
   const t = useTranslations('HandleProfile');
+  // もう接続中のウォレットが入っているときは、「接続中のウォレットを使う」を出さない (押しても変わらない)。
+  const isConnectedWallet = !!connected && value.trim().toLowerCase() === connected.toLowerCase();
   return (
-    <Field label={t('receiverLabel')} hint={t('receiverHint')}>
-      <AddressInput
-        value={value}
-        onChange={(v) => update({ to: v })}
-      />
-      {connected && (
+    <div>
+      <label className="block">
+        <span className={hideLabel ? 'sr-only' : 'text-sm font-medium text-slate-700'}>{t('receiverLabel')}</span>
+        <div className={hideLabel ? '' : 'mt-1'}>
+          <AddressInput
+            value={value}
+            onChange={(v) => update({ to: v })}
+          />
+        </div>
+      </label>
+      {/* ボタンは label の外に置く (label の中のボタンは、欄を押したつもりの操作と重なる)。 */}
+      {connected && !isConnectedWallet && (
         <button
           type="button"
           onClick={onUseConnected}
-          className="mt-1.5 text-xs font-medium text-brand hover:underline"
+          className="mt-1 inline-flex min-h-11 items-center text-sm font-medium text-brand hover:underline"
         >
           {t('useConnectedWallet')}
         </button>
       )}
-    </Field>
+      <p className="mt-1 text-xs text-slate-500">{t('receiverHint')}</p>
+    </div>
   );
 }
+
+// 受け取る方法の 1 行 (チェック・ラジオ)。行のどこを押しても選べる高さ 44px。
+const CHOICE_ROW =
+  'flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border border-slate-200 px-3 text-sm text-slate-800 transition has-[:checked]:border-brand has-[:checked]:bg-brand/5 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60';
+const CHOICE_INPUT = 'h-4 w-4 shrink-0 accent-brand';
 
 export function ReceiveSection({
   draft,
@@ -162,31 +179,38 @@ export function ReceiveSettingsSheet({
       title={t('receiveSettingsTitle')}
       doneLabel={t('receiveDone')}
     >
-      <ShopSettingsSection title={t('receiveHeading')}>
+      {/* まとまりは 2 つ: どこに届くか (受取先)・何で受け取るか (受け取る方法)。シートの題と同じ見出しは重ねない。 */}
+      <ShopSettingsSection title={t('receiverLabel')}>
         {/* 受取先はいつもシートの先頭にも置く (「設定」から受取先を決めようとした人が迷わない)。
             未設定の間に受け取りカードへ出している欄は、シートを開いている間は外している。 */}
-        <ReceiverField value={draft.to} update={update} connected={connected} onUseConnected={onUseConnected} />
+        <ReceiverField value={draft.to} update={update} connected={connected} onUseConnected={onUseConnected} hideLabel />
+      </ShopSettingsSection>
+      <ShopSettingsSection title={t('methodsLabel')}>
         <fieldset>
-          <legend className="text-sm font-medium text-slate-700">{t('methodsLabel')}</legend>
-          <div className="mt-1 space-y-1.5">
+          <legend className="sr-only">{t('methodsLabel')}</legend>
+          <div className="space-y-2">
             {methodOptions.map(([key, method]) => (
-              <label key={key} className="flex cursor-pointer items-center gap-2 text-sm text-slate-700">
+              <label key={key} className={CHOICE_ROW}>
                 <input
                   type="checkbox"
                   checked={draft[key]}
                   onChange={(e) => update({ [key]: e.target.checked } as Partial<typeof draft>)}
+                  className={CHOICE_INPUT}
                 />
                 {methodLabel(method, t('crossChain'))}
               </label>
             ))}
           </div>
-          <p className="mt-3 text-sm font-medium text-slate-700">{tb('usdcChainLabel')}</p>
+          {methods.length === 0 && (
+            <p className="mt-2 text-xs text-red-600">{t('atLeastOneMethod')}</p>
+          )}
+          <p className="mt-4 text-sm font-medium text-slate-700">{tb('usdcChainLabel')}</p>
           {usdcChoice === 'both' && (
             <p className="mt-1 text-xs text-amber-700">{tb('usdcBothPublished')}</p>
           )}
-          <div role="radiogroup" aria-label={tb('usdcChainLabel')} className="mt-1 space-y-1.5">
+          <div role="radiogroup" aria-label={tb('usdcChainLabel')} className="mt-2 space-y-2">
             {usdcChoices.map(([value, label]) => (
-              <label key={value} className="flex cursor-pointer items-center gap-2 text-sm text-slate-700">
+              <label key={value} className={CHOICE_ROW}>
                 <input
                   type="radio"
                   name="usdcChain"
@@ -194,6 +218,7 @@ export function ReceiveSettingsSheet({
                   checked={usdcChoice === value}
                   disabled={value === 'arc' && !isArcTipEnabled()}
                   onChange={() => update({ usdcBase: value === 'base', usdcArc: value === 'arc' })}
+                  className={CHOICE_INPUT}
                 />
                 {label}
                 {value === 'arc' && !isArcTipEnabled() && ` (${tb('arcInactive')})`}
@@ -201,13 +226,10 @@ export function ReceiveSettingsSheet({
             ))}
           </div>
           {draft.usdcArc && (
-            <p className="mt-1 text-xs text-slate-500">{tb('usdcArcTipHint')}</p>
-          )}
-          {methods.length === 0 && (
-            <p className="mt-1 text-xs text-red-600">{t('atLeastOneMethod')}</p>
+            <p className="mt-2 text-xs text-slate-500">{tb('usdcArcTipHint')}</p>
           )}
           {draft.usdcBase && (
-            <p className="mt-1 text-xs text-slate-500">{t('usdcTipHint')}</p>
+            <p className="mt-2 text-xs text-slate-500">{t('usdcTipHint')}</p>
           )}
         </fieldset>
       </ShopSettingsSection>

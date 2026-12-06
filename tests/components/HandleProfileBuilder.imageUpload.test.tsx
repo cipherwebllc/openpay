@@ -242,18 +242,18 @@ describe('imageUpload が false / 無い / サインインしていないとき'
     expect(screen.getAllByRole('textbox', { name: HB.imageUrlLabel })).toHaveLength(2);
     expect(screen.queryByRole('button', { name: I.choose })).not.toBeInTheDocument();
     expect(screen.queryByRole('group', { name: HP.avatarImageLabel })).not.toBeInTheDocument();
-    expect(screen.queryByText(HB.linkImageHint.replace('{max}', '320'))).not.toBeInTheDocument();
     expect(container.querySelector('input[type="file"]')).toBeNull();
   });
 });
 
 describe('imageUpload が true のとき: 3 つの欄', () => {
-  it('アバター・カバー・リンクの各行が画像の欄になり、用途ごとの長辺と今の案内を出す', async () => {
+  it('アバター・カバー・リンクの各行が画像の欄になり、画像の扱いの案内はアバターの下に 1 回だけ出す', async () => {
     await renderWithImageFields();
     expect(within(avatarGroup()).getByRole('button', { name: I.choose })).toBeInTheDocument();
     expect(within(avatarGroup()).getByText(`${HP.avatarImageHint} ${I.hint.replace('{max}', '512')}`)).toBeInTheDocument();
-    expect(within(coverGroup()).getByText(`${HP.coverImageHint} ${I.hint.replace('{max}', '1280')}`)).toBeInTheDocument();
-    expect(screen.getByText(HB.linkImageHint.replace('{max}', '320'))).toBeInTheDocument();
+    // カバーは形の案内だけ。縮める・撮影場所などを消す・OpenPay に保存する、の 3 行を欄ごとに繰り返さない。
+    expect(within(coverGroup()).getByText(HP.coverImageHint)).toBeInTheDocument();
+    expect(screen.getAllByText((text) => text.includes('OpenPay に保存します'))).toHaveLength(1);
     expect(linkGroups()).toHaveLength(2);
     // 「URL で指定する ›」を開くと今の案内 (URL の貼り方・ガイドへの導線) を出す。
     fireEvent.click(within(avatarGroup()).getByRole('button', { name: I.useUrl }));
@@ -476,8 +476,8 @@ describe('遅れて届いた結果を捨てる', () => {
     await pick(linkGroups()[0], 2);
     fireEvent.click(await screen.findByRole('button', { name: HC.edit }));
     await waitFor(() => expect(stored().name).toBe('Bob'));
-    // 欄を作り直したので、アップロード中の印は消え、公開も止めない。
-    await expectPublishNotHeld();
+    // 欄を作り直したので、アップロード中の印は消える (公開を押せないのは、公開中の内容のまま = 更新するものが無いから)。
+    await waitFor(() => expect(screen.queryByText(HC.barReasonImageBusy)).not.toBeInTheDocument());
     expect(within(avatarGroup()).queryByRole('status')).toBeNull();
     await answer(0, `${BLOB}/avatar/late.jpg`);
     await answer(1, `${BLOB}/link/late.jpg`);

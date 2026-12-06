@@ -3,7 +3,7 @@
 // プロフィールの任意のまとまり「高度な設定」(メッセージ・お礼の文・チップ後に表示するリンク)。状態は持たない —
 // 下書きとその更新、戻り先 URL の検証結果 (公開を止める理由にも使う) は親の HandleProfileBuilder が持つ。
 
-import { Settings2 } from 'lucide-react';
+import { MessageCircleHeart } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { OptionalGroup } from '@/components/OptionalGroup';
 import type { HandleProfileDraft } from '@/hooks/useHandleProfileDraft';
@@ -24,12 +24,16 @@ export function AdvancedGroup({
   filledAdvanced: number;
   filledLabel: (count: number) => string;
 }) {
+  const t = useTranslations('HandleProfile');
+  // 例文 (placeholder) はチップのタブと同じものを使う。
   const tt = useTranslations('TipEmbedGenerator');
+  // 見出しは「いつ・どこに出る言葉か」で付ける (チップのタブの開発者向けの呼び名は使わない)。
+  const labels = { message: t('tipMessageLabel'), thanks: t('tipThanksLabel') } as const;
   return (
-    <OptionalGroup icon={Settings2} title={tt('advancedTitle')} filled={filledAdvanced} filledLabel={filledLabel}>
+    <OptionalGroup icon={MessageCircleHeart} title={t('groupTipMessages')} filled={filledAdvanced} filledLabel={filledLabel}>
       <div className="space-y-4">
         {(['message', 'thanks'] as const).map((field) => (
-          <Field key={field} label={tt(`${field}Label`)}>
+          <Field key={field} label={labels[field]}>
             <textarea
               value={draft[field] ?? ''}
               onChange={(e) => update({ [field]: e.target.value })}
@@ -40,7 +44,7 @@ export function AdvancedGroup({
             />
           </Field>
         ))}
-        <Field label={tt('thanksUrlLabel')} hint={tt('thanksUrlHint')}>
+        <Field label={t('tipThanksUrlLabel')} hint={t('tipThanksUrlHint')}>
           <input
             type="url"
             value={draft.thanksUrl ?? ''}
