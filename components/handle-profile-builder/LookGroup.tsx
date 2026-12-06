@@ -12,10 +12,23 @@ import { ImageField } from '@/components/ImageField';
 import { OptionalGroup } from '@/components/OptionalGroup';
 import { nextImageOperation } from '@/hooks/useImageUpload';
 import { HANDLE_FONTS, MAX_COVER_URL_LEN } from '@/lib/handle';
-import { IMAGE_MAX_EDGE } from '@/lib/images/purpose';
+import { LANDING_ACCENTS } from '@/lib/landingProfilePreset';
 import type { HandleProfileDraft } from '@/hooks/useHandleProfileDraft';
 import { Field, inputClass, type DraftUpdate } from './fields';
 import type { ProfileImageUploads } from './imageUploads';
+
+// 1 タップで選べるテーマ色 (既定の青が先頭)。トップの見本で選べる 5 色 (LANDING_ACCENTS) はそのまま入れる (見本で
+// 選んだ色が、ここでも選ばれた見本として見える)。白い文字が読める濃さの色だけ。
+const COLOR_PRESETS = [
+  { color: LANDING_ACCENTS.blue, name: 'colorBlue' },
+  { color: '#0f172a', name: 'colorNavy' },
+  { color: LANDING_ACCENTS.rose, name: 'colorRose' },
+  { color: LANDING_ACCENTS.amber, name: 'colorAmber' },
+  { color: LANDING_ACCENTS.green, name: 'colorGreen' },
+  { color: '#0d9488', name: 'colorTeal' },
+  { color: LANDING_ACCENTS.violet, name: 'colorViolet' },
+  { color: '#db2777', name: 'colorPink' },
+] as const;
 
 export function LookGroup({
   draft,
@@ -37,7 +50,6 @@ export function LookGroup({
   images: ProfileImageUploads;
 }) {
   const t = useTranslations('HandleProfile');
-  const tImage = useTranslations('ImageField');
   const locale = useLocale();
   return (
     <OptionalGroup icon={Palette} title={t('groupLook')} filled={filledLook} filledLabel={filledLabel}>
@@ -47,25 +59,55 @@ export function LookGroup({
         selected={draft.theme}
         onSelect={(theme) => update({ theme })}
         label={t('themeLabel')}
-        hint={t('themeHint')}
       />
-      <Field label={t('colorLabel')}>
-        <div className="flex items-center gap-2">
+      {/* テーマ色: よく使う色は 1 タップ。細かく決めたい人は右端の「自由に選ぶ」(色のピッカー・カラーコード)。 */}
+      <fieldset>
+        <legend className="text-sm font-medium text-slate-700">{t('colorLabel')}</legend>
+        <div className="mt-1.5 grid max-w-[20rem] grid-cols-8 gap-1.5">
+          {COLOR_PRESETS.map(({ color, name }) => {
+            const active = draft.color.trim().toLowerCase() === color;
+            return (
+              <button
+                key={color}
+                type="button"
+                onClick={() => update({ color })}
+                aria-pressed={active}
+                // 見える文字が無いので、色の名前を読み上げ用に付ける (色コードは下の欄に出る)。
+                aria-label={t(name)}
+                title={t(name)}
+                data-color-preset={color}
+                className={`relative aspect-square w-full rounded-full transition after:absolute after:-inset-x-0.5 after:-inset-y-1.5 after:content-[''] ${
+                  active ? 'ring-2 ring-slate-900 ring-offset-2' : 'ring-1 ring-black/10 hover:ring-2 hover:ring-slate-300 hover:ring-offset-1'
+                }`}
+                style={{ backgroundColor: color }}
+              />
+            );
+          })}
+        </div>
+        <div className="mt-2 flex items-center gap-2">
           <input
             type="color"
             value={colorValid ? draft.color : '#2563eb'}
             onChange={(e) => update({ color: e.target.value })}
-            className="h-9 w-12 rounded border border-slate-300"
+            aria-label={t('colorCustom')}
+            title={t('colorCustom')}
+            className="h-11 w-11 shrink-0 cursor-pointer rounded-lg border border-slate-300 bg-white p-1"
           />
-          <input
-            type="text"
-            value={draft.color}
-            onChange={(e) => update({ color: e.target.value })}
-            placeholder="#2563eb"
-            className={inputClass}
-          />
+          <label className="min-w-0 flex-1">
+            <span className="sr-only">{t('colorCode')}</span>
+            <input
+              type="text"
+              value={draft.color}
+              onChange={(e) => update({ color: e.target.value })}
+              placeholder="#2563eb"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              className={`${inputClass} font-mono`}
+            />
+          </label>
         </div>
-      </Field>
+      </fieldset>
       <fieldset>
         <legend className="text-sm font-medium text-slate-700">{t('fontLabel')}</legend>
         <div className="mt-1 grid grid-cols-3 gap-2">
@@ -91,11 +133,8 @@ export function LookGroup({
           onBusyChange={images.cover.onBusyChange}
           operation={images.cover.operation}
           urlMaxLength={MAX_COVER_URL_LEN}
-          hint={
-            <p className="text-xs leading-relaxed text-slate-500">
-              {t('coverImageHint')} {tImage('hint', { max: IMAGE_MAX_EDGE.cover })}
-            </p>
-          }
+          // 画像の扱い (縮める・撮影場所などを消す・OpenPay に保存する) の案内は、アバター画像の下に 1 回だけ出している。
+          hint={<p className="text-xs leading-relaxed text-slate-500">{t('coverImageHint')}</p>}
           urlHint={
             <p className="mt-1 text-xs text-slate-500">
               {t('coverHint')}{' '}

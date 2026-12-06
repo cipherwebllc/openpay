@@ -19,7 +19,8 @@ export function HandleThemePicker({
   selected: HandleTheme;
   onSelect(theme: HandleTheme): void;
   label: string;
-  hint: string;
+  /** ピッカーの下の案内 (任意)。 */
+  hint?: string;
 }) {
   return (
     <div>
@@ -71,7 +72,7 @@ export function HandleThemePicker({
           );
         })}
       </div>
-      <p className="mt-1 text-xs text-slate-500">{hint}</p>
+      {hint ? <p className="mt-1 text-xs text-slate-500">{hint}</p> : null}
     </div>
   );
 }

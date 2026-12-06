@@ -15,10 +15,10 @@ async function openTop(page: Page) {
   return page.locator('section#lp-sell');
 }
 
-/** プロフのタブの「見た目（任意）」を開いて、テーマの選択と色の欄を返す。 */
+/** プロフのタブの「見た目」を開いて、テーマの選択と色の欄を返す。 */
 async function openLook(page: Page) {
-  const look = page.locator('details').filter({ has: page.getByText('見た目（任意）', { exact: true }) });
-  await look.getByText('見た目（任意）', { exact: true }).click();
+  const look = page.locator('details').filter({ has: page.getByText('見た目', { exact: true }) });
+  await look.getByText('見た目', { exact: true }).click();
   return {
     theme: (name: string) => look.getByRole('button', { name, exact: true }),
     colorText: look.getByPlaceholder('#2563eb'),

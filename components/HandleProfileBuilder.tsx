@@ -59,7 +59,7 @@ import { useImageBusyKeys, useProfileImageUploads } from './handle-profile-build
 import { HandleMiniPreview } from './handle-profile-builder/MiniPreview';
 import { PreviewSection } from './handle-profile-builder/PreviewSection';
 import { ProfileSection } from './handle-profile-builder/ProfileSection';
-import { PublishedStatus } from './handle-profile-builder/PublishedStatus';
+import { PageLink } from './handle-profile-builder/PageLink';
 import { ReceiveSection, ReceiveSettingsSheet } from './handle-profile-builder/ReceiveSection';
 
 export function HandleProfileBuilder({
@@ -91,7 +91,12 @@ export function HandleProfileBuilder({
   const { address: connected } = useAccount();
   const origin = useOrigin();
   const linkCopy = useCopyToClipboard();
-  // ④ プレビュー下の QR モーダル開閉 (編集中 handle のフル URL を提示)。
+  // 新しく取ろうとしている @handle (形式が正しいときだけ・claim panel が知らせる)。上のミニプレビューに見せる
+  // (打った名前ではなく「@handle」という見本の文字が残らないように)。
+  const [typedHandle, setTypedHandle] = useState<string | null>(null);
+  // 表示用のホスト名 (https:// は付けない・スマホの幅で @handle の欄を押し出さない)。
+  const displayHost = (origin || 'https://open-pay.jp').replace(/^https?:\/\//, '');
+  // 「あなたのページ」の QR モーダル開閉 (編集中 handle のフル URL を提示)。
   const [showQr, setShowQr] = useState(false);
   // どの @handle を編集中か (null = 新規作成)。「編集」でフォームが黙って書き換わるのが
   // 混乱源だったため、ヘッダのバッジ + パネルのバナーで対象を常時明示する。
@@ -193,6 +198,16 @@ export function HandleProfileBuilder({
   const [mobileBarSlot, setMobileBarSlot] = useState<HTMLDivElement | null>(null);
   const [desktopBarSlot, setDesktopBarSlot] = useState<HTMLDivElement | null>(null);
 
+  // 受取先が未設定のときは、公開に欠かせないので受け取りカードの中に入力欄を直接出す (決済QR と同じ型)。読み込み後に
+  // 未設定だったら出し、入力の途中で消さない (シートで受取先を決めて閉じたら要約に戻す)。シートを開いている間は
+  // 切り替えない (シートの入力欄を空にした瞬間に欄が裏へ移り、focus を失って打ち直せなくなるため)。
+  // 下の「接続中のウォレットで埋める」effect より前に置く: 埋めたときは欄ではなく要約 (0x…・接続中のウォレット) を
+  // 見せるので、同じ描画で「未設定だから欄を出す」が後から勝たないようにする。
+  const [receiverInline, setReceiverInline] = useState(false);
+  useEffect(() => {
+    if (hydrated && !receiveOpen && draft.to.trim() === '' && editingRef.current === null) setReceiverInline(true);
+  }, [hydrated, receiveOpen, draft.to, editingHandle]);
+
   // 受取先が空なら接続中のウォレットで 1 回だけ埋める (user 裁定 A)。ウォレットを切り替えても追いかけない
   // (公開中の @handle の着金先が黙って変わる事故を防ぐ)・編集中は触らない・消した人には入れ直さない。
   // 一度でも受取先が入っていたら (保存済み・手入力・公開中の読み込み) 自分で決めた人なので、以後は埋めない。
@@ -207,6 +222,8 @@ export function HandleProfileBuilder({
     if (editingRef.current !== null || !connected || !isAddress(connected)) return;
     autoFilledTo.current = true;
     setSettings((s) => ({ ...s, to: connected }));
+    // 受取先は決まった (接続中のウォレット) ので、長いアドレスの欄ではなく要約を見せる。変えるのは「設定」から。
+    setReceiverInline(false);
   }, [hydrated, editingHandle, draft.to, connected, setSettings]);
 
   // トップの見本で選んだテーマと色 (`?theme=…&color=…`・plans/lp-polish-2026-11.md P6) を入れるかを決めたか。URL に無い人
@@ -238,14 +255,6 @@ export function HandleProfileBuilder({
     }
     setLookPending(false);
   }, [hydrated, lookPending, draft, connected, lookSeed, setSettings, setLookSeed]);
-
-  // 受取先が未設定のときは、公開に欠かせないので受け取りカードの中に入力欄を直接出す (決済QR と同じ型)。読み込み後に
-  // 未設定だったら出し、入力の途中で消さない (シートで受取先を決めて閉じたら要約に戻す)。シートを開いている間は
-  // 切り替えない (シートの入力欄を空にした瞬間に欄が裏へ移り、focus を失って打ち直せなくなるため)。
-  const [receiverInline, setReceiverInline] = useState(false);
-  useEffect(() => {
-    if (hydrated && !receiveOpen && draft.to.trim() === '' && editingRef.current === null) setReceiverInline(true);
-  }, [hydrated, receiveOpen, draft.to, editingHandle]);
 
   // 戻ってきた人: 持っている @handle (1 つだけのとき) の編集に自動で入ってよいか。この端末の下書きがまだ既定のまま
   // か、公開中の内容から組み直した下書きとすべての項目で同じ (前に編集へ入った後の再読み込み・タブを戻ったとき)
@@ -363,13 +372,13 @@ export function HandleProfileBuilder({
       {/* 2 カラム: 左 = あなたのページ (取得・公開) / 受け取り / プロフィール (page scroll)、
           右 = プレビュー (lg で sticky 追従・公開ボタンの帯つき)。番号付き手順は使わない (user 裁定 C)。 */}
       <div className="lg:grid lg:grid-cols-[1fr_minmax(300px,360px)] lg:items-start lg:gap-6">
-        <div className="min-w-0 space-y-5 lg:[&>section:first-of-type]:mt-0">
+        <div className="min-w-0 space-y-5">
           {/* 上のミニプレビューは、この端末で手を入れ始めたか編集中のときだけ (何も触っていない新規の状態で
               ダミーの「@handle」「H」を貼り付けない)。 */}
           {hydrated && (!isPristineProfileDraft(draft, connected, lookSeed) || editingHandle !== null) && (
             <HandleMiniPreview
               draftName={draft.name}
-              editingHandle={editingHandle}
+              editingHandle={editingHandle ?? typedHandle}
               font={draft.font}
               previewBg={previewBg}
               previewDark={previewDark}
@@ -379,14 +388,19 @@ export function HandleProfileBuilder({
             />
           )}
           {/* あなたのページ: 取得・公開 (取得済みの一覧・編集・削除・新しい @handle)。編集中は公開状態を見出しの下に。 */}
-          <div ref={headingRef} className="scroll-mt-4">
+          <div ref={headingRef} className="scroll-mt-4 lg:!mt-0">
             <SectionCard title={t('pageHeading')} headingId="handle-page-heading" icon={AtSign}>
+              {/* 編集中: リンク・公開の状態・共有の操作をカードの先頭に 1 か所 (公開した直後にまず使うのは共有)。 */}
               {editingHandle ? (
-                <PublishedStatus
+                <PageLink
                   handle={editingHandle}
+                  host={displayHost}
+                  publicHandleUrl={publicHandleUrl}
                   relativeUpdatedAt={relativeUpdatedAt}
                   isDirty={isDirty}
-                  onStopEditing={onStopEditing}
+                  xShareHref={xShareHref}
+                  linkCopy={linkCopy}
+                  onShowQr={() => setShowQr(true)}
                 />
               ) : null}
               <HandleClaimPanel
@@ -396,7 +410,11 @@ export function HandleProfileBuilder({
                 editingHandle={editingHandle}
                 expectedUpdatedAt={activeBaseline?.updatedAt}
                 isDirty={isDirty}
+                // 公開中の内容と同じ (読み込んだ基準があり、変更が無い) なら、更新するものが無い。
+                isClean={activeBaseline !== null && !isDirty}
+                host={displayHost}
                 onStopEditing={onStopEditing}
+                onTargetHandleChange={setTypedHandle}
                 canAutoEdit={canAutoEdit}
                 barSlots={[mobileBarSlot, desktopBarSlot]}
                 onPublished={(snapshot: PublishedHandleSnapshot) => {
@@ -460,11 +478,6 @@ export function HandleProfileBuilder({
           usdcArc={draft.usdcArc}
           capableMethods={capableMethods}
           previewWithChain={previewWithChain}
-          editingHandle={editingHandle}
-          publicHandleUrl={publicHandleUrl}
-          xShareHref={xShareHref}
-          linkCopy={linkCopy}
-          onShowQr={() => setShowQr(true)}
           desktopBarRef={setDesktopBarSlot}
         />
       </div>
