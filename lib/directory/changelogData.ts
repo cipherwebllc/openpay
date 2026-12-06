@@ -2371,15 +2371,17 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
     // slug は jpyc に置く (影響は JPYC の発行・償還の処理とウォレットアドレスの登録。user 承認)。date は発表日: お知らせの
     // 「記事の作成日 2026/12/04 16:20」は UTC の表示 (= 12/05 01:20 JST。announce-0055 の作成日 03:43 が PR TIMES の
     // 12:30 JST の直後になるのと同じ)。障害の発生 (12/04 23:59 頃) は本文に書く。12/05 02:15 JST に読み直した時点で「継続中」。
+    // 2026-12-07 (第 20 回): 英語の文を「障害が続いていた」から「お知らせが継続中と書いていた」に直した (追記で障害の期間は
+    // 12/05 2:10 頃までと分かった・Codex 指摘)。訂正なので collectedAt を上げて再配信する。
     date: '2026-12-05',
-    collectedAt: '2026-12-05',
+    collectedAt: '2026-12-07',
     scopes: ['jpyc-services'],
     slug: 'jpyc',
     changeType: 'updated',
     changeCategory: 'update',
     assets: ['JPYC'],
     summary:
-      'JPYC reported a failure in an external system it uses, from around 23:59 JST on 2026-12-04: completion of JPYC issuance and redemption is delayed, and registering a new wallet address may fail. Issuance and redemption already applied for have been accepted and will be processed in order after recovery, with no need to apply again; other procedures such as opening a new account are not affected. When the notice was checked at 02:15 JST on 2026-12-05 the failure was still ongoing, and the cause was being investigated by the provider of the external system.',
+      'JPYC reported a failure in an external system it uses, from around 23:59 JST on 2026-12-04: completion of JPYC issuance and redemption is delayed, and registering a new wallet address may fail. Issuance and redemption already applied for have been accepted and will be processed in order after recovery, with no need to apply again; other procedures such as opening a new account are not affected. When the notice was checked at 02:15 JST on 2026-12-05 it still described the failure as ongoing, with the cause being investigated by the provider of the external system.',
     summaryJa:
       '2026-12-04 の 23 時 59 分頃 (日本時間) から、JPYC が利用する外部連携システムの障害で、JPYC の発行・償還の処理の完了が遅れ、ウォレットアドレスの新規登録がエラーになる場合がある。申し込み済みの発行・償還は受付済みで、復旧後に順次処理される (再申請は不要)。新規の口座開設などほかの手続きには影響なし。2026-12-05 の 2 時 15 分 (日本時間) に確かめた時点でお知らせは「継続中」のままで、原因は外部システムの提供元が調査中。',
     sourceUrl: 'https://faq.jpyc.co.jp/s/article/announce-0056',
@@ -2463,7 +2465,8 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
     // ～ 2026年12月5日 2時10分頃」と明記) と JPYC 公式 X の復旧の告知 (12/05 03:03 JST・
     // https://x.com/jpyc_official/status/2128913003647234100)。発生の告知は第 19 回の jpyc 12/05 の行。復旧の行は slug を
     // jpyc-ex に置く (第 19 回で user 承認・鍵 jpyc|2026-12-05|updated とぶつけない・10/16 の Polygon 発行遅延と同じ slug)。
-    // date は解消した日。お知らせの「最終公開日 2026/12/05 0:27」は UTC の表示 (= 09:27 JST)。
+    // date は復旧の発表日 (公式 X の 12/05 03:03 JST・解消も 12/05)。お知らせの「最終公開日 2026/12/05 0:27」は UTC の表示
+    // (= 09:27 JST)。
     date: '2026-12-05',
     collectedAt: '2026-12-07',
     scopes: ['jpyc-services'],
@@ -2472,9 +2475,9 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
     changeCategory: 'update',
     assets: ['JPYC'],
     summary:
-      'JPYC EX reported that the failure in an external system used by JPYC, which from around 23:59 JST on 2026-12-04 had delayed the completion of JPYC issuance and redemption and made registering a new wallet address fail, ended around 02:10 JST on 2026-12-05 after the system provider completed its recovery work. Issuance and redemption accepted during the failure resumed processing and are being completed in order, and new wallet addresses can be registered as usual. The cause was given only as a failure in the external system.',
+      'JPYC EX reported that the failure in an external system used by JPYC, which from around 23:59 JST on 2026-12-04 had delayed the completion of JPYC issuance and redemption and could prevent registering a new wallet address, ended around 02:10 JST on 2026-12-05 after the system provider completed its recovery work. Issuance and redemption accepted during the failure resumed processing and are being completed in order, and new wallet addresses can be registered as usual. The cause was given only as a failure in the external system.',
     summaryJa:
-      '2026-12-04 の 23 時 59 分頃 (日本時間) からの外部連携システムの障害 (JPYC の発行・償還の処理の完了の遅れと、ウォレットアドレスの新規登録のエラー) は、提供元の復旧作業が終わり、2026-12-05 の 2 時 10 分頃 (日本時間) に解消。障害中に受け付けた発行と償還は順次処理を再開し、順次完了している。ウォレットアドレスの新規登録も通常どおり。原因は「外部連携システムにおける障害」とだけ公表。',
+      '2026-12-04 の 23 時 59 分頃 (日本時間) からの外部連携システムの障害 (JPYC の発行・償還の処理の完了が遅れ、ウォレットアドレスの新規登録がエラーになる場合があった) は、提供元の復旧作業が終わり、2026-12-05 の 2 時 10 分頃 (日本時間) に解消。障害中に受け付けた発行と償還は順次処理を再開し、順次完了している。ウォレットアドレスの新規登録も通常どおり。原因は「外部連携システムにおける障害」とだけ公表。',
     sourceUrl: 'https://faq.jpyc.co.jp/s/article/announce-0056',
   },
   {
@@ -2520,8 +2523,9 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
   },
   {
     // Mi&T の PR TIMES の一覧 (company_id 187870) の最新は 2026-11-11 のまま。府のページの「実証開始公表」の欄の Mi&T の期間
-    // (11/16〜2027 年 3 月中旬を予定) と一覧の PDF (5 店舗程度) は、現況行の値と同じ。公式 X (12/05) の学生向けの 500 JPYC の
-    // 配布 (先着 100 名・残り 95 人分) とウォレット連携の手順は販促と案内なので書かない。
+    // (11/16〜2027 年 3 月中旬を予定) は現況行 (startedAt・plannedPeriod) と同じ。5 店舗程度は交付決定事業一覧の計画の規模
+    // (現況行に店舗数の項目はない)。公式 X (12/05) の「ハム大生限定、先着100名に500円分のJPYC」(投稿時点で残り 95 人分) と
+    // ウォレット連携の手順は販促と案内なので書かない。
     date: '2026-12-07',
     collectedAt: '2026-12-07',
     scopes: ['stablecoin-payments'],
@@ -2529,9 +2533,9 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
     changeType: 'verified',
     assets: ['JPYC'],
     summary:
-      'Re-verified on the Osaka Prefecture page (last updated date still 2026-11-30; it carries the notice dated 2026-11-30 for the Fintech Forum in OSAKA event on 2026-12-11, where HashPort, Mina Wallet, Mi&T and SBI XDC Network APAC are listed to present cases) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified still 2026-11-11): Mi&T pilot schedule (from 2026-11-16 to mid-March 2027 as listed in the section on started pilots, about five shops) unchanged; no new Mi&T release after 2026-11-11 on its PR TIMES list (https://prtimes.jp/main/html/searchrlp/company_id/187870).',
+      'Re-verified on the Osaka Prefecture page (last updated date still 2026-11-30; it carries the notice dated 2026-11-30 for the Fintech Forum in OSAKA event on 2026-12-11, where HashPort, Mina Wallet, Mi&T and SBI XDC Network APAC are listed to present cases) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified still 2026-11-11): Mi&T pilot schedule unchanged (from 2026-11-16 to mid-March 2027 as listed in the section on started pilots on the page; the planned scale of about five shops in the award list); no new Mi&T release after 2026-11-11 on its PR TIMES list (https://prtimes.jp/main/html/searchrlp/company_id/187870).',
     summaryJa:
-      '大阪府公式ページ (更新日は 2026-11-30 のまま。HashPort・マイナウォレット・Mi&T・SBI XDC Network APAC が事例を紹介する 2026-12-11 のイベント「Fintech Forum in OSAKA」の告知 (11/30 付) が載っている) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新は 2026-11-11 のまま) で再確認: Mi&T の実証の予定 (実証開始の公表の欄で 2026-11-16〜2027 年 3 月中旬を予定・5 店舗程度) に変更なし。Mi&T の PR TIMES の一覧 (https://prtimes.jp/main/html/searchrlp/company_id/187870) に 2026-11-11 のあとの新しい発表はない。',
+      '大阪府公式ページ (更新日は 2026-11-30 のまま。HashPort・マイナウォレット・Mi&T・SBI XDC Network APAC が事例を紹介する 2026-12-11 のイベント「Fintech Forum in OSAKA」の告知 (11/30 付) が載っている) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新は 2026-11-11 のまま) で再確認: Mi&T の実証の予定 (ページの実証開始の公表の欄で 2026-11-16〜2027 年 3 月中旬を予定・交付決定事業一覧の計画で 5 店舗程度) に変更なし。Mi&T の PR TIMES の一覧 (https://prtimes.jp/main/html/searchrlp/company_id/187870) に 2026-11-11 のあとの新しい発表はない。',
     sourceUrl:
       'https://www.pref.osaka.lg.jp/o020060/kikaku/osaka-kokusaikinyu/senkuteki_hojokin.html',
   },
