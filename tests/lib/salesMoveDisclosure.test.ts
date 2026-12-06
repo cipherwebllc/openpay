@@ -424,8 +424,14 @@ describe('④ 開示面', () => {
     const cardEn = PRICING.en.summary.find((c) => c.id === 'salesMove');
     expect(cardJa).toMatchObject({ name: '売上をほかのウォレットへ移す', focal: FEE, focalSub: '送金 1 回', feeName: '利用料', payer: { tone: 'shop' } });
     expect(cardEn).toMatchObject({ name: 'Move sales to another wallet', focal: FEE, focalSub: 'per transfer', feeName: 'Fee', payer: { tone: 'shop' } });
-    expect(cardJa?.detail).toBe(`ご自分の別のウォレットへ移すとき。移す額に上乗せします（${CH_JA} の JPYC）`);
-    expect(cardEn?.detail).toBe(`When moving to another wallet of your own. Added on top of the amount (JPYC on ${CH_EN})`);
+    // 何の料金かを書く (2026-12-07: 「売上を移すだけで手数料がかかる」= 引き出しの手数料と読まれないように)。
+    // ガス代を OpenPay が肩代わりするときだけの料金で、ウォレットから直接送るなら OpenPay の料金はかからない。
+    expect(cardJa?.detail).toBe(
+      `ガス代を OpenPay が肩代わりして、ご自分の別のウォレットへ移すとき。移す額に上乗せします（${CH_JA} の JPYC）。ガス代を払ってウォレットから直接送るなら、OpenPay の料金はかかりません`,
+    );
+    expect(cardEn?.detail).toBe(
+      `OpenPay covers the gas to move your sales to another wallet of your own. Added on top of the amount (JPYC on ${CH_EN}). Sending straight from your wallet and paying the gas yourself carries no OpenPay charge`,
+    );
     // metadata の説明にも売上の移動を入れる。
     expect(PRICING.ja.metaDescription).toContain('売上の移動');
     expect(PRICING.en.metaDescription).toContain('moving sales to another wallet');
