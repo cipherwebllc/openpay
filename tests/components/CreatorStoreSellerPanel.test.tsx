@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderWithIntl } from '../_helpers/i18n';
 import { LICENSE_STANDARD_TERMS } from '@/lib/license/standardTerms';
@@ -255,6 +255,60 @@ describe('CreatorStoreSellerPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '編集をやめる' }));
     expect(screen.getByRole('heading', { name: '新しい商品' })).toBeInTheDocument();
     expect(editor).not.toHaveAttribute('open');
+  });
+
+  it('編集中の同じ商品の「編集」は読み直さない (畳んだフォームを開き直しても未保存の入力を消さない)', async () => {
+    const product = {
+      id: 'h_same', title: '既存商品', desc: null, emoji: null, imageUrl: null, priceJpyc: 1000,
+      contentKind: 'url', label: 'download', saleActive: false, contentAvailable: true, createdAt: 1, updatedAt: 1,
+    };
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === '/api/store/seller') return response({ ok: true, seller: { name: 'Seller', contact: 'seller@example.com', updatedAt: 1 } });
+      if (url === '/api/store/products/h_same') return response({ ok: true, product, content: { kind: 'url', value: 'https://example.com/file' } });
+      return response({ ok: true, products: [product], max: 12 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const detailCalls = () => fetchMock.mock.calls.filter(([url]) => url === '/api/store/products/h_same').length;
+
+    renderPanel();
+    fireEvent.click(await screen.findByRole('button', { name: '編集' }));
+    const heading = await screen.findByRole('heading', { name: '商品を編集' });
+    const editor = heading.closest('details')!;
+    expect(detailCalls()).toBe(1);
+    fireEvent.change(screen.getByLabelText('商品名'), { target: { value: '書きかけの名前' } });
+    // 見出しで畳み、一覧の「編集」で開き直す。
+    fireEvent.click(heading);
+    await waitFor(() => expect(editor).not.toHaveAttribute('open'));
+    fireEvent.click(screen.getByRole('button', { name: '編集' }));
+    await waitFor(() => expect(editor).toHaveAttribute('open'));
+    expect(detailCalls()).toBe(1);
+    expect(screen.getByLabelText('商品名')).toHaveValue('書きかけの名前');
+  });
+
+  it('商品を保存している間は、一覧の「編集」を押せない (保存が終わったときに、後から開いた商品の入力を消さない)', async () => {
+    const product = {
+      id: 'h_busy', title: '既存商品', desc: null, emoji: null, imageUrl: null, priceJpyc: 1000,
+      contentKind: 'url', label: 'download', saleActive: false, contentAvailable: true, createdAt: 1, updatedAt: 1,
+    };
+    let finishSave: (value: Response) => void = () => {};
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/store/seller') return response({ ok: true, seller: { name: 'Seller', contact: 'seller@example.com', updatedAt: 1 } });
+      if (init?.method === 'POST') return new Promise<Response>((resolve) => { finishSave = resolve; });
+      return response({ ok: true, products: [product], max: 12 });
+    }));
+
+    renderPanel();
+    const edit = await screen.findByRole('button', { name: '編集' });
+    expect(edit).toBeEnabled();
+    openEditor();
+    fireEvent.change(screen.getByLabelText('商品名'), { target: { value: '新商品' } });
+    fireEvent.change(screen.getByLabelText('価格 (JPYC)'), { target: { value: '500' } });
+    fireEvent.change(screen.getByLabelText('提供する URL'), { target: { value: 'https://example.com/new' } });
+    fireEvent.submit(screen.getByLabelText('商品名').closest('form')!);
+    await waitFor(() => expect(screen.getByRole('button', { name: '編集' })).toBeDisabled());
+    await act(async () => { finishSave(response({ ok: true, product })); });
+    await waitFor(() => expect(screen.getByRole('button', { name: '編集' })).toBeEnabled());
+    expect(screen.getByText('商品を保存しました。')).toBeInTheDocument();
   });
 
   it('商品が無いときの案内は 1 行で、ガイドへのリンクは見出しの下の 1 つだけ', async () => {

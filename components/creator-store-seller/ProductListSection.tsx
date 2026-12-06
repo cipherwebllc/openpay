@@ -22,7 +22,11 @@ type Props = {
   origin: string;
   locale: string;
   toggleSale: MutationView<{ id: string; saleActive: boolean }>;
-  loadProduct: Pick<MutationView<string>, 'isPending' | 'mutate'>;
+  loadProduct: Pick<MutationView<string>, 'isPending'>;
+  /** 「編集」を押した (読み込むか、編集中の同じ商品ならフォームを開くだけかは親が決める)。 */
+  onEdit: (id: string) => void;
+  /** 商品を保存している間は、ほかの商品の編集を始めさせない (保存が終わったときに、後から開いた商品の入力を消さない)。 */
+  saving: boolean;
   productsQuery: { isFetching: boolean; refetch: () => Promise<unknown> };
 };
 
@@ -33,7 +37,7 @@ function canTestDelivery(product: ProductSummary): boolean {
 
 export function ProductListSection({
   products, maxProducts, atLimit, editingId, sellerComplete, handle, origin, locale,
-  toggleSale, loadProduct, productsQuery,
+  toggleSale, loadProduct, onEdit, saving, productsQuery,
 }: Props) {
   const t = useTranslations('CreatorStoreSeller');
 
@@ -164,9 +168,9 @@ export function ProductListSection({
                   <button
                     type="button"
                     disabled={
-                      loadProduct.isPending || !product.contentAvailable
+                      loadProduct.isPending || saving || !product.contentAvailable
                     }
-                    onClick={() => loadProduct.mutate(product.id)}
+                    onClick={() => onEdit(product.id)}
                     className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:border-brand hover:text-brand disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Pencil className="h-3.5 w-3.5" aria-hidden />

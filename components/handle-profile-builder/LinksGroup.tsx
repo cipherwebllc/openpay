@@ -146,7 +146,7 @@ export function LinksGroup({
             }
             const embeddable = isHandleEmbedUrl(l.url.trim());
             return (
-              // リンク 1 本 = カード 1 枚。上に中身 (絵文字・ラベル・URL・画像)、下の帯に操作 (並べ替え・注目・削除)。
+              // リンク 1 本 = カード 1 枚。上に中身 (ラベル・URL・埋め込み・絵文字・画像)、下の帯に操作 (並べ替え・注目・削除)。
               <div
                 key={images.enabled ? images.linkRowIds[i] : i}
                 {...row.drop}
@@ -186,6 +186,26 @@ export function LinksGroup({
                       className={`${inputClass} mt-1`}
                     />
                   </label>
+                  {/* URL が埋め込みに対応しているときだけ、その URL のすぐ下に出す (下の帯は並べ替え・注目・削除だけ)。 */}
+                  {embeddable && (
+                    <label className="-mt-2 flex min-h-11 w-fit cursor-pointer items-center gap-2 text-sm text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={l.embed === true}
+                        disabled={l.embed !== true && embedCount >= MAX_PROFILE_EMBEDS}
+                        onChange={(e) => {
+                          const next = [...draft.links];
+                          const nextLink = { ...l };
+                          if (e.target.checked) nextLink.embed = true;
+                          else delete nextLink.embed;
+                          next[i] = nextLink;
+                          update({ links: next });
+                        }}
+                        className="h-4 w-4 accent-brand"
+                      />
+                      <span>{tb('embedToggle')}</span>
+                    </label>
+                  )}
                   {/* リンクの頭に付ける印 (絵文字か画像) は、欠かせないラベルと URL の下に 1 行でまとめる。 */}
                   <div className="flex items-start gap-3">
                     <label className="w-14 shrink-0">
@@ -248,25 +268,6 @@ export function LinksGroup({
                     layout="inline"
                   />
                   <span className="flex-1" />
-                  {embeddable && (
-                    <label className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 px-1.5 text-xs font-medium text-slate-600">
-                      <input
-                        type="checkbox"
-                        checked={l.embed === true}
-                        disabled={l.embed !== true && embedCount >= MAX_PROFILE_EMBEDS}
-                        onChange={(e) => {
-                          const next = [...draft.links];
-                          const nextLink = { ...l };
-                          if (e.target.checked) nextLink.embed = true;
-                          else delete nextLink.embed;
-                          next[i] = nextLink;
-                          update({ links: next });
-                        }}
-                        className="h-4 w-4 accent-brand"
-                      />
-                      <span>{tb('embedToggle')}</span>
-                    </label>
-                  )}
                   <button
                     type="button"
                     onClick={() => setFeatured(i, !l.featured)}

@@ -294,12 +294,12 @@ describe('HandleProfileBuilder pre-split pinning (F-8 PR-19)', () => {
     `);
     expect(hashDom(view.container)).toMatchInlineSnapshot(`
       {
-        "all": "9df8aaa3d45fa84849c5655644fabdafbaebc7b973ecd2eb60d9402ecc767af9",
+        "all": "30cca5cc2bf1268d85e11c173607dac39ce5ca68362ee0c45ae539085d58e024",
         "parts": [
           "div e572fc673e59 Alice@handleプレビュ",
           "div 2ca50c09b3fa あなたのページ",
           "section fe6a46953295 受け取り設定0x52d4…cA8",
-          "section f2aaa4dbefda プロフィール表示名ひとことHel",
+          "section b481ed302226 プロフィール表示名ひとことHel",
           "aside 92eb3d72b8e4 プレビューAliceHello ",
           "div c4770e3ba873 bar",
         ],

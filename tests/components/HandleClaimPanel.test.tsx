@@ -215,6 +215,57 @@ describe('HandleClaimPanel', () => {
     expect(screen.getByRole('button', { name: '公開を更新' })).toBeInTheDocument();
   });
 
+  it('編集中にサインインが外れても「編集をやめる」で抜けられる (「管理」はサインイン中だけ)', () => {
+    h.isSignedIn = false;
+    const onStopEditing = vi.fn();
+    renderPanel(CONFIG, { editingHandle: 'alice', onStopEditing });
+    expect(screen.queryByText('管理')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '編集をやめる' }));
+    expect(onStopEditing).toHaveBeenCalledTimes(1);
+  });
+
+  it('未サインインで編集していないときは「編集をやめる」を出さない', () => {
+    h.isSignedIn = false;
+    renderPanel(CONFIG, { onStopEditing: vi.fn() });
+    expect(screen.queryByRole('button', { name: '編集をやめる' })).toBeNull();
+  });
+
+  it('編集中に開いた新しい @handle の欄は、一覧が空になっても「やめる」で戻れる (欄の名前は見える見出し)', async () => {
+    h.isSignedIn = true;
+    // 編集中の @alice が一覧に無い (ほかのタブで削除した後の再取得など)。
+    stubMine([]);
+    const onStopEditing = vi.fn();
+    renderPanel(CONFIG, { editingHandle: 'alice', onStopEditing });
+    fireEvent.click(await screen.findByRole('button', { name: '新しい @handle を取得' }));
+    // 欄の読み上げ名は、見えている見出しと同じ言葉。
+    expect(screen.getByRole('textbox', { name: '新しい @handle を取得' })).toBe(screen.getByPlaceholderText('alice'));
+    fireEvent.click(screen.getByRole('button', { name: 'やめる' }));
+    expect(screen.queryByPlaceholderText('alice')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '編集をやめる' }));
+    expect(onStopEditing).toHaveBeenCalledTimes(1);
+  });
+
+  it('欄に打っている @handle を親へ知らせる (欄を出している間だけ・畳む・サインインが外れると null)', async () => {
+    h.isSignedIn = true;
+    stubMine([{ handle: 'alice', config: CONFIG }]);
+    const onTargetHandleChange = vi.fn();
+    const view = renderPanel(CONFIG, { editingHandle: 'alice', onTargetHandleChange });
+    await screen.findByRole('button', { name: '公開を更新' });
+    // 欄を畳んでいる間 (公開先は編集中の @alice) は知らせない。
+    expect(onTargetHandleChange).toHaveBeenLastCalledWith(null);
+    fireEvent.click(screen.getByRole('button', { name: '新しい @handle を取得' }));
+    fireEvent.change(screen.getByPlaceholderText('alice'), { target: { value: 'bob' } });
+    expect(onTargetHandleChange).toHaveBeenLastCalledWith('bob');
+    fireEvent.click(screen.getByRole('button', { name: 'やめる' }));
+    expect(onTargetHandleChange).toHaveBeenLastCalledWith(null);
+    view.unmount();
+
+    h.isSignedIn = false;
+    const signedOut = vi.fn();
+    renderPanel(CONFIG, { onTargetHandleChange: signedOut });
+    expect(signedOut).toHaveBeenLastCalledWith(null);
+  });
+
   it('編集モード: @handle が 2 つ以上なら一覧で切り替える (編集中の行に印・削除は行に 1 つずつ)', async () => {
     h.isSignedIn = true;
     stubMine([{ handle: 'alice', config: CONFIG }, { handle: 'bob', config: CONFIG }]);

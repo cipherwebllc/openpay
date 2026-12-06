@@ -62,6 +62,19 @@ import { ProfileSection } from './handle-profile-builder/ProfileSection';
 import { PageLink } from './handle-profile-builder/PageLink';
 import { ReceiveSection, ReceiveSettingsSheet } from './handle-profile-builder/ReceiveSection';
 
+/** 受け取る方法の並びが同じか (キーの順と undefined は無視する)。 */
+function sameMethods(left: readonly object[], right: readonly object[]): boolean {
+  const canon = (methods: readonly object[]) =>
+    JSON.stringify(
+      methods.map((method) =>
+        Object.entries(method)
+          .filter(([, value]) => value !== undefined)
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+      ),
+    );
+  return canon(left) === canon(right);
+}
+
 export function HandleProfileBuilder({
   onPublishedHandleChange,
 }: {
@@ -117,6 +130,9 @@ export function HandleProfileBuilder({
     handlePublishBaselineReducer,
     EMPTY_HANDLE_PUBLISH_BASELINE,
   );
+  // 読み込んだ公開中の受け取る方法が、この画面が公開する形と違う (この画面で表せない古い形など)。そのときは
+  // 画面の表示と公開中の内容が食い違うので、変更が無くても「公開を更新」を押せるままにする。
+  const [loadedMethodsDiffer, setLoadedMethodsDiffer] = useState(false);
 
   useEffect(() => {
     // 接続 wallet が変わった後に旧 owner の handle を商品共有へ渡し続ける波及を断つ。
@@ -329,6 +345,7 @@ export function HandleProfileBuilder({
       enableJpycAvalanche: env.enableJpycAvalanche,
       arcTip: isArcTipEnabled(),
     });
+    setLoadedMethodsDiffer(!!loadedPayload && !sameMethods(loadedPayload.config.methods, c.methods));
     if (loadedPayload && typeof updatedAt === 'number') {
       dispatchPublishBaseline({
         type: 'loaded',
@@ -378,7 +395,8 @@ export function HandleProfileBuilder({
           {hydrated && (!isPristineProfileDraft(draft, connected, lookSeed) || editingHandle !== null) && (
             <HandleMiniPreview
               draftName={draft.name}
-              editingHandle={editingHandle ?? typedHandle}
+              // 欄に打っている @handle (新規・「新しい @handle を取得」) があればそれを見せる (公開のボタンの対象と同じ)。
+              editingHandle={typedHandle ?? editingHandle}
               font={draft.font}
               previewBg={previewBg}
               previewDark={previewDark}
@@ -411,7 +429,7 @@ export function HandleProfileBuilder({
                 expectedUpdatedAt={activeBaseline?.updatedAt}
                 isDirty={isDirty}
                 // 公開中の内容と同じ (読み込んだ基準があり、変更が無い) なら、更新するものが無い。
-                isClean={activeBaseline !== null && !isDirty}
+                isClean={activeBaseline !== null && !isDirty && !loadedMethodsDiffer}
                 host={displayHost}
                 onStopEditing={onStopEditing}
                 onTargetHandleChange={setTypedHandle}
@@ -421,6 +439,8 @@ export function HandleProfileBuilder({
                   setEditingHandle(snapshot.handle);
                   onPublishedHandleChange?.(snapshot.handle);
                   dispatchPublishBaseline({ type: 'published', snapshot });
+                  // 今この画面が公開した形なので、食い違いは無い。
+                  setLoadedMethodsDiffer(false);
                 }}
                 onImageUploadChange={setImageUploadAvailable}
                 imageUploadBusy={imageBusy}

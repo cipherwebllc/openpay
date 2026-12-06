@@ -237,9 +237,12 @@ export function HandleClaimPanel({
     [input, editingHandle],
   );
   const normalized = validation.ok ? validation.handle : '';
+  // 欄に打っている @handle を親 (ミニプレビュー) へ知らせる。欄を出しているときだけ (サインインしていて、新規か
+  // 「新しい @handle を取得」を開いている間)。欄が無いのに前の候補名を残さない。
+  const typingHandle = isSignedIn && (editingHandle === null || showNewHandle);
   useEffect(() => {
-    onTargetHandleChange?.(normalized || null);
-  }, [normalized, onTargetHandleChange]);
+    onTargetHandleChange?.(typingHandle ? normalized || null : null);
+  }, [typingHandle, normalized, onTargetHandleChange]);
 
   // 入力の debounce (空き確認の過剰リクエスト抑制)。
   useEffect(() => {
@@ -487,7 +490,18 @@ export function HandleClaimPanel({
           // どのウォレットで取得するかを見せる (接続済みのときだけ)。
           prompt={isConnected && address ? t('statusConnected', { address: shortAddress(address) }) : undefined}
         />
-      ) : (
+      ) : null}
+      {/* 編集中にサインインが外れても、編集をやめて元の下書きへ戻れるようにする (「管理」はサインイン中だけ出る)。 */}
+      {!isSignedIn && editingHandle !== null && onStopEditing ? (
+        <button
+          type="button"
+          onClick={onStopEditing}
+          className={`${QUIET_ACTION} mt-1 text-slate-500 underline underline-offset-2 hover:text-slate-700`}
+        >
+          {t('stopEditing')}
+        </button>
+      ) : null}
+      {!isSignedIn ? null : (
         <div className={`${owned.length === 0 ? 'mt-3 ' : ''}space-y-3`}>
           {/* 一覧の読み込み失敗は隠さない (KV 障害を「0件」と誤認させない)。 */}
           {mine.isError && (
@@ -581,9 +595,10 @@ export function HandleClaimPanel({
           <div className={showList && (showHandleInput || editingHandle !== null) ? 'border-t border-slate-100 pt-3' : ''}>
             {showHandleInput ? (
               <>
-                {owned.length > 0 && (
+                {/* 編集中に開いた欄は、一覧が空になっても (ほかのタブで削除した等)「やめる」で戻れるように見出しを出す。 */}
+                {(owned.length > 0 || editingHandle !== null) && (
                   <div className="mb-2 flex items-center justify-between gap-2">
-                    <h4 className="text-xs font-semibold text-slate-500">
+                    <h4 id="handle-claim-new-heading" className="text-xs font-semibold text-slate-500">
                       {t('newHandleTitle')}
                     </h4>
                     {editingHandle && (
@@ -614,7 +629,10 @@ export function HandleClaimPanel({
                   }}
                   placeholder={t('handlePlaceholder')}
                   maxLength={30}
-                  aria-label={t('title')}
+                  // 見出し (「新しい @handle を取得」) が出ているときは、その見える言葉を欄の名前にする。
+                  {...(owned.length > 0 || editingHandle !== null
+                    ? { 'aria-labelledby': 'handle-claim-new-heading' }
+                    : { 'aria-label': t('title') })}
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}

@@ -195,6 +195,8 @@ function SignedInSellerPanel({
   // 商品のフォームは畳んで置く (プロフのタブの主役はプロフ・商品を足す人だけが開く)。編集を押したら開き、保存か
   // やめるで畳む。畳んでも入力中の値は残る (フォームは描いたまま)。
   const [editorOpen, setEditorOpen] = useState(false);
+  // 一覧の「編集」を押すたびに増やす (フォームを画面に持って来る合図)。
+  const [editorFocus, setEditorFocus] = useState(0);
   const [licenseValidationError, setLicenseValidationError] = useState(false);
   const isLicense = env.enableLicenseNftUi && productForm.productKind === 'license';
   const deliveryFormat = deliveryFormatOf(productForm);
@@ -295,6 +297,7 @@ function SignedInSellerPanel({
       });
       setProductSaved(false);
       setEditorOpen(true);
+      setEditorFocus((current) => current + 1);
       setFormSession((current) => current + 1);
       setProductForm({
         productKind: product.productKind ?? 'digital',
@@ -440,6 +443,18 @@ function SignedInSellerPanel({
     },
   });
 
+  const editProduct = (id: string) => {
+    // 編集中の同じ商品なら読み直さない (畳んだフォームを開き直すときに、未保存の入力を保存済みの値で消さない)。
+    if (id === editingId) {
+      setEditorOpen(true);
+      setEditorFocus((current) => current + 1);
+      return;
+    }
+    // 前の保存の結果を、これから出る読み込みの結果と並べない。
+    setProductSaved(false);
+    loadProduct.mutate(id);
+  };
+
   const cancelEdit = () => {
     setEditingId(null);
     setEditingProductState(null);
@@ -500,6 +515,8 @@ function SignedInSellerPanel({
         locale={locale}
         toggleSale={toggleSale}
         loadProduct={loadProduct}
+        onEdit={editProduct}
+        saving={saveProduct.isPending}
         productsQuery={productsQuery}
       />
       <ProductEditorSection
@@ -525,6 +542,7 @@ function SignedInSellerPanel({
         formSession={formSession}
         open={editorOpen}
         onOpenChange={setEditorOpen}
+        focusRequest={editorFocus}
         onSubmit={(event) => {
           event.preventDefault();
           if (isLicense && !validLicenseForm(productForm, productForm.priceJpyc)) {

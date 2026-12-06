@@ -84,9 +84,11 @@ vi.mock('@/components/HandleClaimPanel', async () => {
     expectedUpdatedAt,
     publishBlockedReason,
     canAutoEdit,
+    onTargetHandleChange,
   }: {
     payload: { config: { to: string }; profile: unknown } | null;
     onStopEditing?: () => void;
+    onTargetHandleChange?: (handle: string | null) => void;
     isClean?: boolean;
     host?: string;
     canAutoEdit?: (config: { to: string; methods: unknown[] }) => boolean;
@@ -125,6 +127,15 @@ vi.mock('@/components/HandleClaimPanel', async () => {
       {/* 本物は「管理」の中に置く。 */}
       <button type="button" onClick={() => onStopEditing?.()}>編集をやめる</button>
       <button data-testid="edit-arc" onClick={() => onEdit?.('alice', { to: ADDR, methods: h.methods }, undefined, 123)} />
+      {/* この画面では表せない形 (USDC/Base で crossChain が false) の公開中のレコード。 */}
+      <button
+        data-testid="edit-usdc-no-cross"
+        onClick={() => onEdit?.('alice', {
+          to: ADDR, methods: [{ token: 'jpyc', chain: 'polygon' }, { token: 'usdc', chain: 'base', crossChain: false }],
+        }, undefined, 123)}
+      />
+      <button data-testid="type-bob" onClick={() => onTargetHandleChange?.('bob')} />
+      <button data-testid="type-none" onClick={() => onTargetHandleChange?.(null)} />
       <button
         data-testid="edit-tip-metadata"
         onClick={() => onEdit?.('alice', {
@@ -950,6 +961,26 @@ describe('HandleProfileBuilder', () => {
     expect(screen.getByTestId('claim')).toHaveAttribute('data-clean', 'false');
     fireEvent.change(screen.getByLabelText('表示名'), { target: { value: 'Published Alice' } });
     expect(screen.getByTestId('claim')).toHaveAttribute('data-clean', 'true');
+    // 旧 USDC (crossChain: true) は、この画面が公開する形と同じなので「そのまま」。
+    fireEvent.click(screen.getByTestId('edit-legacy-usdc'));
+    expect(screen.getByTestId('claim')).toHaveAttribute('data-clean', 'true');
+    // この画面で表せない形 (crossChain: false) は、表示と公開中の内容が食い違うので、変更が無くても更新できる。
+    fireEvent.click(screen.getByTestId('edit-usdc-no-cross'));
+    expect(screen.getByTestId('claim')).toHaveAttribute('data-clean', 'false');
+    // 公開したら、この画面が公開した形になるので「そのまま」に戻る。
+    fireEvent.click(screen.getByTestId('publish-mock'));
+    expect(screen.getByTestId('claim')).toHaveAttribute('data-clean', 'true');
+  });
+
+  it('ミニプレビューの @handle は、欄に打っている名前を先に見せる (公開のボタンの対象と同じ)', () => {
+    renderWithIntl(<HandleProfileBuilder />);
+    fireEvent.click(screen.getByTestId('edit-named'));
+    const mini = screen.getByTestId('handle-mini-preview');
+    expect(within(mini).getByText('@alice')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('type-bob'));
+    expect(within(mini).getByText('@bob')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('type-none'));
+    expect(within(mini).getByText('@alice')).toBeInTheDocument();
     // @handle の欄の前に出すホスト名は https:// を付けない。
     expect(screen.getByTestId('claim').getAttribute('data-host')).not.toMatch(/^https?:/);
   });

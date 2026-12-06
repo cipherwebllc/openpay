@@ -184,13 +184,15 @@ type Props = {
   /** フォームを開いているか (親が持つ: 編集を押したら開き、保存か「やめる」で畳む)。 */
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** 一覧の「編集」を押すたびに増える。増えたら、開いたフォームを画面に持って来る。 */
+  focusRequest: number;
 };
 
 export function ProductEditorSection({
   productForm, editingId, editingProductState, isLicense, licenseReadOnly, deliveryFormat,
   handle, locale, sellerComplete, canChangeUsdc, atLimit, licenseValidationError,
   productSaved, updateProduct, cancelEdit, onSubmit, saveProduct, loadProduct, listingAssistant = false, formSession = 0,
-  imageUpload = false, open, onOpenChange,
+  imageUpload = false, open, onOpenChange, focusRequest,
 }: Props) {
   const t = useTranslations('CreatorStoreSeller');
   const tCatalog = useTranslations('StoreCatalog');
@@ -224,8 +226,8 @@ export function ProductEditorSection({
   // 中身だけが入れ替わっていた)。scrollIntoView?. は jsdom (テスト) に無いため (HandleProfileBuilder と同じ)。
   const sectionRef = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (editingId !== null) sectionRef.current?.scrollIntoView?.({ block: 'start' });
-  }, [editingId]);
+    if (focusRequest > 0) sectionRef.current?.scrollIntoView?.({ block: 'start' });
+  }, [focusRequest]);
   const submitUnlessImageBusy: FormEventHandler<HTMLFormElement> = (event) => {
     // Enter での送信も止める (保存のボタンは無効にしてあるが、送信の経路はボタンだけではない)。
     if (imageBusy) {
