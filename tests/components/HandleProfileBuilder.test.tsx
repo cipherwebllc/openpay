@@ -134,6 +134,13 @@ vi.mock('@/components/HandleClaimPanel', async () => {
           to: ADDR, methods: [{ token: 'jpyc', chain: 'polygon' }, { token: 'usdc', chain: 'base', crossChain: false }],
         }, undefined, 123)}
       />
+      {/* この画面で表せない方法 (USDC/Polygon) を含む公開中のレコード。 */}
+      <button
+        data-testid="edit-usdc-polygon"
+        onClick={() => onEdit?.('alice', {
+          to: ADDR, methods: [{ token: 'jpyc', chain: 'polygon' }, { token: 'usdc', chain: 'polygon' }],
+        }, undefined, 123)}
+      />
       <button data-testid="type-bob" onClick={() => onTargetHandleChange?.('bob')} />
       <button data-testid="type-none" onClick={() => onTargetHandleChange?.(null)} />
       <button
@@ -965,6 +972,11 @@ describe('HandleProfileBuilder', () => {
     fireEvent.click(screen.getByTestId('edit-legacy-usdc'));
     expect(screen.getByTestId('claim')).toHaveAttribute('data-clean', 'true');
     // この画面で表せない形 (crossChain: false) は、表示と公開中の内容が食い違うので、変更が無くても更新できる。
+    fireEvent.click(screen.getByTestId('edit-usdc-no-cross'));
+    expect(screen.getByTestId('claim')).toHaveAttribute('data-clean', 'false');
+    // 方法そのものが欠ける (この画面で表せない USDC/Polygon) ときは、変更なしで押せるようにしない (押すだけで消える)。
+    fireEvent.click(screen.getByTestId('edit-usdc-polygon'));
+    expect(screen.getByTestId('claim')).toHaveAttribute('data-clean', 'true');
     fireEvent.click(screen.getByTestId('edit-usdc-no-cross'));
     expect(screen.getByTestId('claim')).toHaveAttribute('data-clean', 'false');
     // 公開したら、この画面が公開した形になるので「そのまま」に戻る。

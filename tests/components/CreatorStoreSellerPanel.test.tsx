@@ -285,6 +285,80 @@ describe('CreatorStoreSellerPanel', () => {
     expect(screen.getByLabelText('商品名')).toHaveValue('書きかけの名前');
   });
 
+  it('編集中の商品の販売を一覧で止めたら、フォームもその値に合わせる (次の保存でまた販売中に戻さない)', async () => {
+    let product = {
+      id: 'h_sale', title: '既存商品', desc: null, emoji: null, imageUrl: null, priceJpyc: 1000,
+      contentKind: 'url', label: 'download', saleActive: true, contentAvailable: true, createdAt: 1, updatedAt: 1,
+    };
+    const saves: Record<string, unknown>[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/store/seller') return response({ ok: true, seller: { name: 'Seller', contact: 'seller@example.com', updatedAt: 1 } });
+      if (url === '/api/store/products/h_sale' && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        if ('title' in body) saves.push(body);
+        if (typeof body.saleActive === 'boolean') product = { ...product, saleActive: body.saleActive };
+        return response({ ok: true, product });
+      }
+      if (url === '/api/store/products/h_sale') return response({ ok: true, product, content: { kind: 'url', value: 'https://example.com/file' } });
+      return response({ ok: true, products: [product], max: 12 });
+    }));
+
+    renderPanel();
+    fireEvent.click(await screen.findByRole('button', { name: '編集' }));
+    const heading = await screen.findByRole('heading', { name: '商品を編集' });
+    fireEvent.change(screen.getByLabelText('商品名'), { target: { value: '書きかけの名前' } });
+    fireEvent.click(heading);
+    // 一覧で販売を止める。
+    const card = screen.getByRole('button', { name: '編集' }).closest('li')!;
+    fireEvent.click(within(card).getByRole('checkbox', { name: '販売中' }));
+    await within(card).findByRole('checkbox', { name: '販売停止中' });
+    // 同じ商品を開き直して保存する (未保存の名前は残り、販売の状態は一覧で決めた値)。
+    fireEvent.click(screen.getByRole('button', { name: '編集' }));
+    expect(screen.getByLabelText('商品名')).toHaveValue('書きかけの名前');
+    fireEvent.submit(screen.getByLabelText('商品名').closest('form')!);
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0]).toMatchObject({ title: '書きかけの名前', saleActive: false });
+  });
+
+  it('ほかの商品を読み込んでいる間は保存できない・同じ商品の「編集」は前の読み込みの失敗を消す', async () => {
+    const base = {
+      desc: null, emoji: null, imageUrl: null, priceJpyc: 1000,
+      contentKind: 'url', label: 'download', saleActive: false, contentAvailable: true, createdAt: 1, updatedAt: 1,
+    };
+    const a = { ...base, id: 'h_a', title: '商品 A' };
+    const b = { ...base, id: 'h_b', title: '商品 B' };
+    let finishB: (value: Response) => void = () => {};
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/store/seller') return response({ ok: true, seller: { name: 'Seller', contact: 'seller@example.com', updatedAt: 1 } });
+      if (url === '/api/store/products/h_a' && !init?.method) return response({ ok: true, product: a, content: { kind: 'url', value: 'https://example.com/a' } });
+      if (url === '/api/store/products/h_b' && !init?.method) return new Promise<Response>((resolve) => { finishB = resolve; });
+      return response({ ok: true, products: [a, b], max: 12 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const editOf = (title: string) => within(screen.getByText(title).closest('li')!).getByRole('button', { name: '編集' });
+
+    renderPanel();
+    await screen.findByText('商品 A');
+    fireEvent.click(editOf('商品 A'));
+    await screen.findByRole('heading', { name: '商品を編集' });
+    const save = screen.getByRole('button', { name: '変更を保存' });
+    expect(save).toBeEnabled();
+    // B を読み込んでいる間は、A の保存を押せない (Enter での送信も止まる)。
+    fireEvent.click(editOf('商品 B'));
+    await waitFor(() => expect(save).toBeDisabled());
+    fireEvent.submit(screen.getByLabelText('商品名').closest('form')!);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
+    // B の読み込みが失敗する。
+    await act(async () => { finishB(response({ ok: false, error: 'unavailable' }, 503)); });
+    await waitFor(() => expect(save).toBeEnabled());
+    const errorCount = () => document.querySelectorAll('p.text-red-600').length;
+    expect(errorCount()).toBe(1);
+    // 編集中の A の「編集」を押すと、B の失敗の表示は消える (A の入力は残る)。
+    fireEvent.click(editOf('商品 A'));
+    expect(errorCount()).toBe(0);
+    expect(screen.getByLabelText('商品名')).toHaveValue('商品 A');
+  });
+
   it('商品を保存している間は、一覧の「編集」を押せない (保存が終わったときに、後から開いた商品の入力を消さない)', async () => {
     const product = {
       id: 'h_busy', title: '既存商品', desc: null, emoji: null, imageUrl: null, priceJpyc: 1000,

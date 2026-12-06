@@ -168,7 +168,7 @@ type Props = {
   cancelEdit: () => void;
   onSubmit: FormEventHandler<HTMLFormElement>;
   saveProduct: Pick<MutationView<unknown>, 'isPending' | 'isError' | 'error' | 'submittedAt'>;
-  loadProduct: Pick<MutationView<unknown>, 'isError' | 'error' | 'submittedAt'>;
+  loadProduct: Pick<MutationView<unknown>, 'isPending' | 'isError' | 'error' | 'submittedAt'>;
   /** 出品者の GET の listingAssistant (server のフラグ ON かつ運営者)。true のときだけ AI 出品アシスタントの入口を出す。 */
   listingAssistant?: boolean;
   /**
@@ -810,7 +810,7 @@ export function ProductEditorSection({
           <button
             type="submit"
             disabled={
-              saveProduct.isPending || (atLimit && editingId === null) || imageBusy
+              saveProduct.isPending || loadProduct.isPending || (atLimit && editingId === null) || imageBusy
             }
             className={`${isLicense ? 'min-h-11 ' : ''}rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-50`}
           >

@@ -62,9 +62,20 @@ import { ProfileSection } from './handle-profile-builder/ProfileSection';
 import { PageLink } from './handle-profile-builder/PageLink';
 import { ReceiveSection, ReceiveSettingsSheet } from './handle-profile-builder/ReceiveSection';
 
-/** 受け取る方法の並びが同じか (キーの順と undefined は無視する)。 */
-function sameMethods(left: readonly object[], right: readonly object[]): boolean {
-  const canon = (methods: readonly object[]) =>
+type MethodKind = { token: string; chain: string };
+
+/**
+ * 公開中の受け取る方法と、この画面が公開する形が「同じ通貨とチェーンの並びで、細かい値 (crossChain 等) だけ」違うか。
+ * 方法そのものが欠ける (この画面で表せない方法が公開中にある) ときは false: 変更なしで押せるようにすると、押しただけで
+ * その方法が公開ページから消える。
+ */
+function methodDetailsDiffer(rebuilt: readonly MethodKind[], published: readonly MethodKind[]): boolean {
+  const sameKinds =
+    rebuilt.length === published.length &&
+    rebuilt.every((method, i) => method.token === published[i].token && method.chain === published[i].chain);
+  if (!sameKinds) return false;
+  // キーの順と undefined は無視して比べる。
+  const canon = (methods: readonly MethodKind[]) =>
     JSON.stringify(
       methods.map((method) =>
         Object.entries(method)
@@ -72,7 +83,7 @@ function sameMethods(left: readonly object[], right: readonly object[]): boolean
           .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
       ),
     );
-  return canon(left) === canon(right);
+  return canon(rebuilt) !== canon(published);
 }
 
 export function HandleProfileBuilder({
@@ -130,8 +141,8 @@ export function HandleProfileBuilder({
     handlePublishBaselineReducer,
     EMPTY_HANDLE_PUBLISH_BASELINE,
   );
-  // 読み込んだ公開中の受け取る方法が、この画面が公開する形と違う (この画面で表せない古い形など)。そのときは
-  // 画面の表示と公開中の内容が食い違うので、変更が無くても「公開を更新」を押せるままにする。
+  // 読み込んだ公開中の受け取る方法が、この画面が公開する形と細かい値だけ違う (crossChain が違う古い形など)。
+  // そのときは画面の表示と公開中の内容が食い違うので、変更が無くても「公開を更新」を押せるままにする。
   const [loadedMethodsDiffer, setLoadedMethodsDiffer] = useState(false);
 
   useEffect(() => {
@@ -345,7 +356,7 @@ export function HandleProfileBuilder({
       enableJpycAvalanche: env.enableJpycAvalanche,
       arcTip: isArcTipEnabled(),
     });
-    setLoadedMethodsDiffer(!!loadedPayload && !sameMethods(loadedPayload.config.methods, c.methods));
+    setLoadedMethodsDiffer(!!loadedPayload && methodDetailsDiffer(loadedPayload.config.methods, c.methods));
     if (loadedPayload && typeof updatedAt === 'number') {
       dispatchPublishBaseline({
         type: 'loaded',

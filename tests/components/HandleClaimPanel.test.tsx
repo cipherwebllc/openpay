@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { screen, waitFor, fireEvent, within } from '@testing-library/react';
+import { act, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { renderWithIntl } from '../_helpers/i18n';
 import type { HandleProfile, HandleTipConfig } from '@/lib/handle';
 
@@ -264,6 +264,47 @@ describe('HandleClaimPanel', () => {
     const signedOut = vi.fn();
     renderPanel(CONFIG, { onTargetHandleChange: signedOut });
     expect(signedOut).toHaveBeenLastCalledWith(null);
+  });
+
+  it('上限で欄を隠したら、打ちかけの @handle を親に残さない', async () => {
+    h.isSignedIn = true;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const full = ['alice', 'bob', 'carol'].map((handle) => ({ handle, config: CONFIG }));
+    vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
+      if (String(url) === '/api/handle') {
+        await gate;
+        return new Response(JSON.stringify({ ok: true, handles: full, max: 3 }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ ok: true, available: true }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }));
+    const onTargetHandleChange = vi.fn();
+    renderPanel(CONFIG, { onTargetHandleChange });
+    // 一覧を待つ間に打つ。
+    fireEvent.change(screen.getByPlaceholderText('alice'), { target: { value: 'draft_name' } });
+    expect(onTargetHandleChange).toHaveBeenLastCalledWith('draft_name');
+    release();
+    // 上限の一覧が届くと欄が消える。
+    await waitFor(() => expect(screen.queryByPlaceholderText('alice')).toBeNull());
+    expect(onTargetHandleChange).toHaveBeenLastCalledWith(null);
+  });
+
+  it('公開の応答を待つ間は「編集をやめる」を押せない (遅れて届いた成功が編集に戻した後で、下書きを失わない)', async () => {
+    h.isSignedIn = true;
+    let finish: (value: Response) => void = () => undefined;
+    vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url) === '/api/handle' && init?.method === 'POST') return new Promise<Response>((resolve) => { finish = resolve; });
+      if (String(url) === '/api/handle') {
+        return new Response(JSON.stringify({ ok: true, handles: [{ handle: 'alice', config: CONFIG, updatedAt: 1 }], max: 3 }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ ok: true, available: true }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }));
+    renderPanel(CONFIG, { editingHandle: 'alice', onStopEditing: vi.fn(), expectedUpdatedAt: 1 });
+    const stop = () => screen.getByRole('button', { name: '編集をやめる' });
+    fireEvent.click(await screen.findByRole('button', { name: '公開を更新' }));
+    await waitFor(() => expect(stop()).toBeDisabled());
+    await act(async () => { finish(new Response(JSON.stringify({ ok: true, handle: 'alice', status: 'updated', updatedAt: 2 }), { status: 200, headers: { 'content-type': 'application/json' } })); });
+    await waitFor(() => expect(stop()).toBeEnabled());
   });
 
   it('編集モード: @handle が 2 つ以上なら一覧で切り替える (編集中の行に印・削除は行に 1 つずつ)', async () => {

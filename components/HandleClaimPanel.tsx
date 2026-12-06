@@ -237,13 +237,6 @@ export function HandleClaimPanel({
     [input, editingHandle],
   );
   const normalized = validation.ok ? validation.handle : '';
-  // 欄に打っている @handle を親 (ミニプレビュー) へ知らせる。欄を出しているときだけ (サインインしていて、新規か
-  // 「新しい @handle を取得」を開いている間)。欄が無いのに前の候補名を残さない。
-  const typingHandle = isSignedIn && (editingHandle === null || showNewHandle);
-  useEffect(() => {
-    onTargetHandleChange?.(typingHandle ? normalized || null : null);
-  }, [typingHandle, normalized, onTargetHandleChange]);
-
   // 入力の debounce (空き確認の過剰リクエスト抑制)。
   useEffect(() => {
     const id = setTimeout(() => setDebounced(normalized), 350);
@@ -390,8 +383,6 @@ export function HandleClaimPanel({
     onEdit(only.handle, only.config, only.profile, only.updatedAt);
   }, [canAutoEdit, onEdit, editingHandle, isSignedIn, sessionAddress, mine.isSuccess, mine.data, input]);
 
-  if (!env.enableHandles) return null;
-
   const max = mine.data?.max ?? MAX_HANDLES_PER_WALLET;
   const owned = mine.data?.handles ?? [];
   const ownedNames = owned.map((o) => o.handle);
@@ -400,6 +391,15 @@ export function HandleClaimPanel({
   const limitOnly = atLimit && editingHandle === null;
   // @handle の入力欄を出すか (新規取得のとき・編集中に「新しい @handle を取得」を押したとき)。上限なら新規は出さない。
   const showHandleInput = editingHandle === null ? !limitOnly : showNewHandle;
+  // 欄に打っている @handle を親 (ミニプレビュー) へ知らせる。欄を実際に出しているときだけ (サインインが外れた・
+  // 上限で欄を隠した・「やめる」で畳んだ後に、前の候補名を残さない)。
+  const typingHandle = isSignedIn && showHandleInput;
+  useEffect(() => {
+    onTargetHandleChange?.(typingHandle ? normalized || null : null);
+  }, [typingHandle, normalized, onTargetHandleChange]);
+
+  if (!env.enableHandles) return null;
+
   // 取得済みの一覧を出すか。持っているのが編集中の 1 つだけなら出さない (同じ @handle をカードの先頭の
   // リンクと 2 回見せない・削除は「管理」の中)。2 つ以上、または編集していないときは、選ぶために出す。
   const showList = owned.length > 0 && !(owned.length === 1 && owned[0].handle === editingHandle);
@@ -496,7 +496,9 @@ export function HandleClaimPanel({
         <button
           type="button"
           onClick={onStopEditing}
-          className={`${QUIET_ACTION} mt-1 text-slate-500 underline underline-offset-2 hover:text-slate-700`}
+          // 公開の応答を待つ間は押せない (遅れて届いた成功が編集に戻すと、退避した下書きはもう使い切っている)。
+          disabled={publish.isPending}
+          className={`${QUIET_ACTION} mt-1 text-slate-500 underline underline-offset-2 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-50`}
         >
           {t('stopEditing')}
         </button>
@@ -702,7 +704,8 @@ export function HandleClaimPanel({
                     <button
                       type="button"
                       onClick={onStopEditing}
-                      className={`${ROW_ACTION} border border-slate-200 bg-white font-semibold text-slate-700 hover:border-brand hover:text-brand`}
+                      disabled={publish.isPending}
+                      className={`${ROW_ACTION} border border-slate-200 bg-white font-semibold text-slate-700 hover:border-brand hover:text-brand disabled:cursor-not-allowed disabled:opacity-50`}
                     >
                       {t('stopEditing')}
                     </button>

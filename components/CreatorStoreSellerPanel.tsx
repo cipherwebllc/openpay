@@ -189,6 +189,11 @@ function SignedInSellerPanel({
   // フォームを別の商品・新規に入れ替えた回数。AI 出品アシスタントの key にして、前の商品の案と「元に戻す」の履歴を捨てる。
   const [formSession, setFormSession] = useState(0);
   const [editingId, setEditingId] = useState<string | null>(null);
+  // 通信の結果が届いたときに「今」編集している商品を見るため (届くまでに編集対象が替わることがある)。
+  const editingIdNow = useRef<string | null>(null);
+  useEffect(() => {
+    editingIdNow.current = editingId;
+  }, [editingId]);
   const [editingProductState, setEditingProductState] =
     useState<EditingProductState | null>(null);
   const [productSaved, setProductSaved] = useState(false);
@@ -437,8 +442,14 @@ function SignedInSellerPanel({
           body: JSON.stringify({ saleActive }),
         },
       ),
-    onSuccess: async (_data, _variables, startedAddress) => {
+    onSuccess: async (_data, variables, startedAddress) => {
       if (activeAddress.current !== startedAddress) return refreshMountedOwner('products', startedAddress);
+      // 編集中の商品の販売の状態を一覧で替えたら、フォームも確定した値に合わせる (フォームに残った古い値を、
+      // 次の保存で送り戻さない = 一覧で止めた商品が保存でまた販売中にならない)。
+      if (editingIdNow.current === variables.id) {
+        setProductForm((form) => ({ ...form, saleActive: variables.saleActive }));
+        setEditingProductState((state) => (state ? { ...state, saleActive: variables.saleActive } : state));
+      }
       await productsQuery.refetch();
     },
   });
@@ -446,6 +457,8 @@ function SignedInSellerPanel({
   const editProduct = (id: string) => {
     // 編集中の同じ商品なら読み直さない (畳んだフォームを開き直すときに、未保存の入力を保存済みの値で消さない)。
     if (id === editingId) {
+      // ほかの商品の読み込みの失敗が残っていたら消す (この商品の保存の結果と並べない)。
+      loadProduct.reset();
       setEditorOpen(true);
       setEditorFocus((current) => current + 1);
       return;
@@ -545,6 +558,9 @@ function SignedInSellerPanel({
         focusRequest={editorFocus}
         onSubmit={(event) => {
           event.preventDefault();
+          // ほかの商品を読み込んでいる間は保存しない (読み込みが先に終わると、遅れて届いた保存の成功が
+          // 後から開いた商品のフォームを空に戻す)。ボタンも同じ条件で止めている (Enter での送信もここで止める)。
+          if (loadProduct.isPending) return;
           if (isLicense && !validLicenseForm(productForm, productForm.priceJpyc)) {
             setLicenseValidationError(true);
             return;
