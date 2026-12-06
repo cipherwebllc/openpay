@@ -5,7 +5,7 @@
 // SIWE サインイン → 取得済み一覧 (編集/削除) → handle 入力 + 空き確認 →
 // 現在のプロフィール設定を publish。親 (HandleProfileBuilder) が純関数で canonical 化した
 // payload (config+profile) を受け取る (受取先/方法 未確定なら payload=null)。
-// 公開成功直下にも開く/コピーを表示。④ プレビュー下の共有アクションは残す。
+// 公開の結果は 1 行で知らせる。開く・コピー・QR・X は「あなたのページ」の先頭 (PageLink・親が描く) に 1 か所だけ。
 //
 // 編集モードは親が所有 (editingHandle)。「編集」でフォームに prefill + モード開始、
 // バナーで対象を明示し、編集中に**別名**で公開すると同内容の複製になることを事前警告する
@@ -15,6 +15,7 @@ import { resolveTipCapability } from '@/lib/url/tip';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { createPortal } from 'react-dom';
+import { Check, ChevronDown } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { env } from '@/lib/env';
 import { useAccount } from 'wagmi';
@@ -22,8 +23,6 @@ import { shortAddress } from '@/lib/format';
 import { useSiweSession } from '@/hooks/useSiweSession';
 import { SignInGate } from '@/components/SignInGate';
 import { useOrigin } from '@/hooks/useOrigin';
-import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
-import { getPublicHandleUrl } from '@/lib/publicHandleUrl';
 import {
   validateHandle,
   normalizeHandle,
@@ -111,6 +110,12 @@ function ReleaseConfirmModal({
   );
 }
 
+// 行の操作のボタン (編集・削除・管理の中)。見た目は 36px、押せる範囲は上下に広げて 44px (スマホ)。
+const ROW_ACTION =
+  "relative inline-flex h-9 shrink-0 items-center justify-center rounded-lg px-3 text-xs transition after:absolute after:inset-x-0 after:-inset-y-1 after:content-['']";
+// 文字だけの控えめな操作 (管理・やめる)。押せる高さは 44px。
+const QUIET_ACTION = 'inline-flex min-h-11 items-center text-xs font-medium';
+
 type Availability = { available: boolean; reason?: string };
 type PublishMutationSnapshot = {
   handle: string;
@@ -149,7 +154,10 @@ export function HandleClaimPanel({
   editingHandle = null,
   expectedUpdatedAt,
   isDirty = false,
+  isClean = false,
+  host = 'open-pay.jp',
   onStopEditing,
+  onTargetHandleChange,
   onPublished,
   canAutoEdit,
   barSlots = [],
@@ -170,7 +178,13 @@ export function HandleClaimPanel({
   expectedUpdatedAt?: number;
   /** 読込/送信 snapshot と現在の canonical payload が異なる。 */
   isDirty?: boolean;
-  /** 編集中の handle を削除したときに編集をやめる (親の編集モードを解除)。 */
+  /** 編集中の @handle が公開中の内容と同じ (読み込んだ基準があり、変更が無い)。更新するものが無いので公開を押せなくする。 */
+  isClean?: boolean;
+  /** @handle の欄の前に出すホスト名 (https:// は付けない)。 */
+  host?: string;
+  /** 公開の対象になる @handle (形式が正しいときだけ・それ以外は null) が変わったら知らせる (親がプレビューに見せる)。 */
+  onTargetHandleChange?: (handle: string | null) => void;
+  /** 編集をやめる (「管理」から)・編集中の handle を削除したときにも呼ぶ (親の編集モードを解除)。 */
   onStopEditing?: () => void;
   /** 持っている @handle が 1 つだけのとき、そのレコードの編集に確認なしで入ってよいか (親が下書きと比べて、失うものが
    *  無いときだけ true)。戻ってきた人に空の新規取得画面を見せない。未指定 = 自動では入らない。 */
@@ -191,7 +205,6 @@ export function HandleClaimPanel({
   const t = useTranslations('HandleClaim');
   const { isSignedIn, sessionAddress } = useSiweSession();
   const origin = useOrigin();
-  const linkCopy = useCopyToClipboard();
   const qc = useQueryClient();
   const [input, setInput] = useState('');
   const [debounced, setDebounced] = useState('');
@@ -200,13 +213,10 @@ export function HandleClaimPanel({
     handle: string;
     status: 'created' | 'updated';
   } | null>(null);
-  const publicHandleUrl = published
-    ? getPublicHandleUrl(origin, published.handle)
-    : '';
   // 削除確認モーダルの対象 handle (null = 閉)。window.confirm を置き換える danger 確認。
   const [releaseTarget, setReleaseTarget] = useState<string | null>(null);
   const config = payload?.config ?? null;
-  // 編集中は @handle の入力欄を畳み (公開先は編集中の @handle)、「新しいハンドルを取得」で開く。
+  // 編集中は @handle の入力欄を畳み (公開先は編集中の @handle)、「新しい @handle を取得」で開く。
   const [showNewHandle, setShowNewHandle] = useState(false);
 
   // 親が編集モードを解除したら入力欄も新規取得モードへ戻す。編集に入ったら入力欄は畳み、公開先 (入力値) を
@@ -227,7 +237,6 @@ export function HandleClaimPanel({
     [input, editingHandle],
   );
   const normalized = validation.ok ? validation.handle : '';
-
   // 入力の debounce (空き確認の過剰リクエスト抑制)。
   useEffect(() => {
     const id = setTimeout(() => setDebounced(normalized), 350);
@@ -374,16 +383,26 @@ export function HandleClaimPanel({
     onEdit(only.handle, only.config, only.profile, only.updatedAt);
   }, [canAutoEdit, onEdit, editingHandle, isSignedIn, sessionAddress, mine.isSuccess, mine.data, input]);
 
-  if (!env.enableHandles) return null;
-
   const max = mine.data?.max ?? MAX_HANDLES_PER_WALLET;
   const owned = mine.data?.handles ?? [];
   const ownedNames = owned.map((o) => o.handle);
   const atLimit = owned.length >= max;
   // 上限まで取得済みで、どれも編集していない (新しくは取れない・一覧の「編集」から更新する)。
   const limitOnly = atLimit && editingHandle === null;
-  // @handle の入力欄を出すか (新規取得のとき・編集中に「新しいハンドルを取得」を押したとき)。上限なら新規は出さない。
+  // @handle の入力欄を出すか (新規取得のとき・編集中に「新しい @handle を取得」を押したとき)。上限なら新規は出さない。
   const showHandleInput = editingHandle === null ? !limitOnly : showNewHandle;
+  // 欄に打っている @handle を親 (ミニプレビュー) へ知らせる。欄を実際に出しているときだけ (サインインが外れた・
+  // 上限で欄を隠した・「やめる」で畳んだ後に、前の候補名を残さない)。
+  const typingHandle = isSignedIn && showHandleInput;
+  useEffect(() => {
+    onTargetHandleChange?.(typingHandle ? normalized || null : null);
+  }, [typingHandle, normalized, onTargetHandleChange]);
+
+  if (!env.enableHandles) return null;
+
+  // 取得済みの一覧を出すか。持っているのが編集中の 1 つだけなら出さない (同じ @handle をカードの先頭の
+  // リンクと 2 回見せない・削除は「管理」の中)。2 つ以上、または編集していないときは、選ぶために出す。
+  const showList = owned.length > 0 && !(owned.length === 1 && owned[0].handle === editingHandle);
   // 公開 (取得/更新) を押せるか。
   const publishDisabled =
     !isSignedIn ||
@@ -393,6 +412,8 @@ export function HandleClaimPanel({
     publish.isPending ||
     // 画像のアップロード中 (届く前に公開すると、その画像が公開に入らない)。公開は帯のボタンだけ (form・Enter の送信は無い)。
     imageUploadBusy ||
+    // 編集中の @handle が公開中の内容のまま (更新するものが無い)。別名を入れたとき (複製) は押せる。
+    (isClean && normalized === editingHandle) ||
     // 他人が使用中なら不可。自分が所有する handle の更新は許可する。
     (availability.data?.available === false && !ownedNames.includes(normalized)) ||
     (atLimit && !ownedNames.includes(normalized));
@@ -469,7 +490,20 @@ export function HandleClaimPanel({
           // どのウォレットで取得するかを見せる (接続済みのときだけ)。
           prompt={isConnected && address ? t('statusConnected', { address: shortAddress(address) }) : undefined}
         />
-      ) : (
+      ) : null}
+      {/* 編集中にサインインが外れても、編集をやめて元の下書きへ戻れるようにする (「管理」はサインイン中だけ出る)。 */}
+      {!isSignedIn && editingHandle !== null && onStopEditing ? (
+        <button
+          type="button"
+          onClick={onStopEditing}
+          // 公開の応答を待つ間は押せない (遅れて届いた成功が編集に戻すと、退避した下書きはもう使い切っている)。
+          disabled={publish.isPending}
+          className={`${QUIET_ACTION} mt-1 text-slate-500 underline underline-offset-2 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-50`}
+        >
+          {t('stopEditing')}
+        </button>
+      ) : null}
+      {!isSignedIn ? null : (
         <div className={`${owned.length === 0 ? 'mt-3 ' : ''}space-y-3`}>
           {/* 一覧の読み込み失敗は隠さない (KV 障害を「0件」と誤認させない)。 */}
           {mine.isError && (
@@ -484,81 +518,89 @@ export function HandleClaimPanel({
               </button>
             </div>
           )}
+          {/* 公開の結果を 1 行で (無言で入力が消えるのは「何が起きたか」不明だった)。共有の操作はカードの先頭にある。 */}
+          {published && !publish.isPending && (
+            <p role="status" className="flex items-start gap-1.5 text-xs font-medium text-emerald-700">
+              <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+              <span>
+                {published.status === 'created'
+                  ? t('publishedCreated', { handle: published.handle })
+                  : t('publishedUpdated', { handle: published.handle })}
+              </span>
+            </p>
+          )}
           {/* 取得済み handle 一覧 (2回目以降は編集が主動線なので先頭に置く) */}
-          {owned.length > 0 && (
+          {showList && (
             <div>
-              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <h4 className="mb-2 text-xs font-semibold text-slate-500">
                 {t('yourHandles', { count: owned.length, max })}
               </h4>
-              <ul className="space-y-3">
+              <ul className="space-y-2">
                 {owned.map((o) => {
                   const h = o.handle;
                   const isEditing = editingHandle === h;
                   return (
                     <li
                       key={h}
-                      className={`rounded-lg p-3 ${
+                      className={`flex items-center gap-1.5 rounded-xl py-1.5 pl-3 pr-1.5 ${
                         isEditing
                           ? 'bg-emerald-50 ring-1 ring-emerald-200'
                           : 'bg-slate-50'
                       }`}
                     >
-                      {/* 1段目: ハンドル名のみ (URL 全文は詰まって読めないため出さない —
-                          開く/コピー/QR は ④ プレビュー下に集約)。2段目: 操作ボタン。 */}
-                      <p className="flex flex-wrap items-center gap-2">
-                        <span className="break-all font-mono text-sm font-semibold text-slate-800">@{h}</span>
+                      {/* ハンドル名のみ (URL 全文は詰まって読めないため出さない — 開く/コピー/QR はカードの先頭)。 */}
+                      <p className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span className="break-all text-sm font-semibold text-slate-800">@{h}</span>
                         {isEditing && (
                           <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
                             {t('editingBadge')}
                           </span>
                         )}
                       </p>
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                          {/* 編集中の @handle には「編集」を出さない (もう編集している)。 */}
-                          {onEdit && !isEditing && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                // 入力欄を編集対象 handle に合わせる (update が正しい handle を
-                                // 狙うため)。同時に親へ config/profile の prefill を通知。
-                                setInput(o.handle);
-                                setPublished(null);
-                                onEdit(o.handle, o.config, o.profile, o.updatedAt);
-                              }}
-                              className="rounded-md border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-600 hover:border-brand hover:text-brand"
-                            >
-                              {t('edit')}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => setReleaseTarget(h)}
-                            className="rounded-md border border-slate-200 px-2 py-1 text-xs text-slate-500 hover:border-red-300 hover:text-red-600"
-                          >
-                            {t('delete')}
-                          </button>
-                      </div>
+                      {/* 編集中の @handle には「編集」を出さない (もう編集している)。 */}
+                      {onEdit && !isEditing && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            // 入力欄を編集対象 handle に合わせる (update が正しい handle を
+                            // 狙うため)。同時に親へ config/profile の prefill を通知。
+                            setInput(o.handle);
+                            setPublished(null);
+                            onEdit(o.handle, o.config, o.profile, o.updatedAt);
+                          }}
+                          className={`${ROW_ACTION} border border-slate-200 bg-white font-semibold text-slate-700 hover:border-brand hover:text-brand`}
+                        >
+                          {t('edit')}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setReleaseTarget(h)}
+                        className={`${ROW_ACTION} font-medium text-slate-500 hover:text-red-600`}
+                      >
+                        {t('delete')}
+                      </button>
                     </li>
                   );
                 })}
               </ul>
-              {/* 解放失敗を無言で握りつぶさない (リンクが生きているのに消えたと誤認させない)。 */}
-              {release.isError && (
-                <p className="mt-2 text-xs text-red-600">
-                  {t('releaseError', { error: (release.error as Error).message })}
-                </p>
-              )}
             </div>
+          )}
+          {/* 解放失敗を無言で握りつぶさない (リンクが生きているのに消えたと誤認させない)。 */}
+          {release.isError && (
+            <p className="text-xs text-red-600">
+              {t('releaseError', { error: (release.error as Error).message })}
+            </p>
           )}
 
           {/* 取得/更新フォーム */}
-          <div className={owned.length > 0 ? 'border-t border-slate-100 pt-3' : ''}>
-            {/* 編集中の表示 (公開中・更新時刻・未公開の変更・編集をやめる) は「あなたのページ」の見出しの下に 1 か所。 */}
+          <div className={showList && (showHandleInput || editingHandle !== null) ? 'border-t border-slate-100 pt-3' : ''}>
             {showHandleInput ? (
               <>
-                {owned.length > 0 && (
+                {/* 編集中に開いた欄は、一覧が空になっても (ほかのタブで削除した等)「やめる」で戻れるように見出しを出す。 */}
+                {(owned.length > 0 || editingHandle !== null) && (
                   <div className="mb-2 flex items-center justify-between gap-2">
-                    <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    <h4 id="handle-claim-new-heading" className="text-xs font-semibold text-slate-500">
                       {t('newHandleTitle')}
                     </h4>
                     {editingHandle && (
@@ -569,21 +611,17 @@ export function HandleClaimPanel({
                           setInput(editingHandle);
                           setPublished(null);
                         }}
-                        className="text-xs font-medium text-slate-500 underline underline-offset-2 hover:text-slate-700"
+                        className={`${QUIET_ACTION} text-slate-500 hover:text-slate-700`}
                       >
                         {t('newHandleCancel')}
                       </button>
                     )}
                   </div>
                 )}
-              {/* 受取先/方法 未確定なら取得は不可だが、サインイン + 取得済み一覧の編集は可能。 */}
-              {!config && (
-                <p className="mb-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700">
-                  {t('needReceiver')}
-                </p>
-              )}
-              <div className="flex items-center gap-1.5">
-                <span className="text-sm text-slate-500">{origin || 'open-pay.jp'}/@</span>
+              {/* 受取先/方法 未確定なら取得は不可 (理由は公開ボタンの横に 1 行出る)。サインイン + 取得済み一覧の編集は可能。 */}
+              {/* ホスト名と欄を 1 つの枠にする (何が自分のリンクになるかが 1 目で分かる・https:// は付けない)。 */}
+              <div className="flex h-11 items-center rounded-lg border border-slate-300 bg-white focus-within:border-brand">
+                <span aria-hidden className="shrink-0 select-none pl-3 text-base text-slate-500 sm:text-sm">{host}/@</span>
                 <input
                   type="text"
                   value={input}
@@ -593,7 +631,14 @@ export function HandleClaimPanel({
                   }}
                   placeholder={t('handlePlaceholder')}
                   maxLength={30}
-                  className="h-11 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 text-base placeholder:text-slate-500 focus:border-brand focus:outline-none sm:text-sm"
+                  // 見出し (「新しい @handle を取得」) が出ているときは、その見える言葉を欄の名前にする。
+                  {...(owned.length > 0 || editingHandle !== null
+                    ? { 'aria-labelledby': 'handle-claim-new-heading' }
+                    : { 'aria-label': t('title') })}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  className="h-full min-w-0 flex-1 rounded-r-lg bg-transparent pr-3 text-base placeholder:text-slate-400 focus:outline-none sm:text-sm"
                 />
               </div>
               <p className="mt-1 text-xs text-slate-500">{t('formatHint')}</p>
@@ -608,11 +653,14 @@ export function HandleClaimPanel({
               {validation.ok &&
                 debounced === normalized &&
                 !ownedNames.includes(normalized) && (
-                  <p className="mt-1 text-xs">
+                  <p className="mt-1 text-xs font-medium" aria-live="polite">
                     {availability.isFetching ? (
-                      <span className="text-slate-500">{t('checking')}</span>
+                      <span className="font-normal text-slate-500">{t('checking')}</span>
                     ) : availability.data?.available ? (
-                      <span className="text-emerald-600">{t('available')}</span>
+                      <span className="inline-flex items-center gap-1 text-emerald-700">
+                        <Check className="h-3.5 w-3.5" aria-hidden />
+                        {t('available')}
+                      </span>
                     ) : availability.data?.reason === 'unavailable' ||
                       availability.isError ? (
                       <span className="text-amber-700">{t('availabilityUnknown')}</span>
@@ -625,55 +673,58 @@ export function HandleClaimPanel({
               {editingHandle &&
                 validation.ok &&
                 normalized !== editingHandle && (
-                  <p className="mt-1 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700">
+                  <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700">
                     {t('copyAsNewHint', { editing: editingHandle, name: normalized })}
                   </p>
                 )}
               </>
-            ) : !atLimit ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setShowNewHandle(true);
-                  setInput('');
-                  setPublished(null);
-                }}
-                className="text-xs font-medium text-brand underline underline-offset-2 hover:text-brand-dark"
-              >
-                {t('newHandleTitle')}
-              </button>
-            ) : null}
-            {/* 公開結果のフィードバック (無言で入力が消えるのは「何が起きたか」不明だった) */}
-            {published && !publish.isPending && (
-              <div className="mt-2">
-                <p className="text-xs font-medium text-emerald-600">
-                  {published.status === 'created'
-                    ? t('publishedCreated', { handle: published.handle })
-                    : t('publishedUpdated', { handle: published.handle })}
-                </p>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  <a
-                    href={publicHandleUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="rounded-md border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-600 hover:border-brand hover:text-brand"
-                  >
-                    {t('open')}
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => void linkCopy.copy(publicHandleUrl)}
-                    className="rounded-md border border-slate-900 bg-slate-900 px-2 py-1 text-xs font-semibold text-white hover:bg-slate-700"
-                  >
-                    {linkCopy.copied ? t('copied') : t('copy')}
-                  </button>
+            ) : editingHandle !== null ? (
+              // 編集中の @handle の管理 (新しい @handle・編集をやめる・削除)。たまにしか使わないので畳む
+              // (公開中のページのカードで、削除がいちばん目立つ操作にならないように)。
+              <details className="group/manage -mb-3">
+                <summary className={`${QUIET_ACTION} w-fit cursor-pointer list-none gap-1 text-slate-500 hover:text-slate-700 [&::-webkit-details-marker]:hidden`}>
+                  {t('manage')}
+                  <ChevronDown className="h-3.5 w-3.5 transition-transform group-open/manage:rotate-180" aria-hidden />
+                </summary>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {!atLimit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowNewHandle(true);
+                        setInput('');
+                        setPublished(null);
+                      }}
+                      className={`${ROW_ACTION} border border-slate-200 bg-white font-semibold text-slate-700 hover:border-brand hover:text-brand`}
+                    >
+                      {t('newHandleTitle')}
+                    </button>
+                  )}
+                  {onStopEditing && (
+                    <button
+                      type="button"
+                      onClick={onStopEditing}
+                      disabled={publish.isPending}
+                      className={`${ROW_ACTION} border border-slate-200 bg-white font-semibold text-slate-700 hover:border-brand hover:text-brand disabled:cursor-not-allowed disabled:opacity-50`}
+                    >
+                      {t('stopEditing')}
+                    </button>
+                  )}
+                  {/* 一覧を出していないとき (持っているのが編集中の 1 つだけ) は、削除をここに置く。 */}
+                  {!showList && (
+                    <button
+                      type="button"
+                      onClick={() => setReleaseTarget(editingHandle)}
+                      className={`${ROW_ACTION} font-medium text-slate-500 hover:text-red-600`}
+                    >
+                      {t('delete')}
+                    </button>
+                  )}
                 </div>
-              </div>
-            )}
+              </details>
+            ) : null}
             {limitOnly ? (
               <p className="text-xs text-slate-600">{t('limitReachedPick', { max })}</p>
-            ) : atLimit ? (
-              <p className="mt-2 text-xs text-amber-700">{t('limitReached', { max })}</p>
             ) : null}
             {publishBlockedReason && (
               <p role="alert" className="mt-2 text-xs text-red-600">{publishBlockedReason}</p>

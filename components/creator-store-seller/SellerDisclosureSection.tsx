@@ -5,6 +5,7 @@
 // sessionAddress を key に remount して入力値ごと破棄する境界の内側に留めるため、state を持たせない。
 
 import { useTranslations } from 'next-intl';
+import { ChevronDown } from 'lucide-react';
 import { errorCode, errorDetailKey } from './request';
 import { inputClass, type MutationView, type SellerDisclosure, type SellerForm } from './shared';
 
@@ -34,18 +35,20 @@ export function SellerDisclosureSection({ seller, sellerForm, sellerSaved, isLic
   return (
     <section
       aria-labelledby="creator-store-seller-disclosure-heading"
-      className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5"
+      className={`rounded-2xl border border-slate-200 bg-slate-50/70 px-4 sm:px-5 ${sellerComplete ? 'py-1.5 has-[details[open]]:pb-4 sm:has-[details[open]]:pb-5' : 'py-4 sm:py-5'}`}
     >
-      <SellerDisclosure>
+      <SellerDisclosure className="group/seller">
         {sellerComplete ? (
           <>
-            <summary className="cursor-pointer text-base font-semibold text-slate-800">
+            {/* 開閉の印は、ほかの畳んだ行 (見た目・SNS・リンク) と同じ右端の矢印。 */}
+            <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold text-slate-800 [&::-webkit-details-marker]:hidden">
               <span id="creator-store-seller-disclosure-heading">{t('sellerHeading')}</span>{' '}
               <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800">
                 {t('sellerRegistered')}
               </span>{' '}
               {/* 名前の途中で折り返さない (狭い画面では名前ごと次の行へ)。 */}
-              <span className="inline-block text-sm font-normal text-slate-600">{seller.name}</span>
+              <span className="inline-block min-w-0 flex-1 text-sm font-normal text-slate-600">{seller.name}</span>
+              <ChevronDown className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-open/seller:rotate-180" aria-hidden />
             </summary>
             <p className="mt-1 text-xs leading-relaxed text-slate-500">
               {t('sellerIntro')}
@@ -56,7 +59,7 @@ export function SellerDisclosureSection({ seller, sellerForm, sellerSaved, isLic
             <div>
               <h3
                 id="creator-store-seller-disclosure-heading"
-                className="text-base font-semibold text-slate-800"
+                className="text-sm font-semibold text-slate-800"
               >
                 {t('sellerHeading')}
               </h3>

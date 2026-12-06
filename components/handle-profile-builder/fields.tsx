@@ -57,5 +57,9 @@ export const inputClass =
   'h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-base placeholder:text-slate-500 focus:border-brand focus:outline-none sm:text-sm';
 export const textareaClass =
   'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base placeholder:text-slate-500 focus:border-brand focus:outline-none sm:text-sm';
-export const linkFieldLabelClass =
-  'mb-1 block text-xs font-medium text-slate-600';
+/** アイコンだけの操作 (行の削除など)。押せる大きさは 44px。 */
+export const iconButtonClass =
+  'flex h-11 w-10 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-red-600';
+/** 「＋ 〜を追加」。押せる高さは 44px。 */
+export const addButtonClass =
+  'inline-flex min-h-11 items-center text-sm font-medium text-brand hover:underline';

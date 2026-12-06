@@ -6,12 +6,13 @@
 // ここには state を持たせない。AI 出品アシスタントの開閉と、その画像・メモ・案は、この部品の子
 // (ListingAssistantEntry・ListingAssistant) が持つ — 親の key の内側なので、アカウントを切り替えると一緒に消える。
 // ここが持つのは「画像をアップロード中か」と「表紙の操作の番号」だけ (中身を持たない・アップロード中は保存を止める)。
+// フォームは畳んで置く (開閉は親が持つ)。畳んでも <details> の中に描いたままなので、入力中の値は消えない。
 
-import { Component, Fragment, useCallback, useLayoutEffect, useRef, useState, type FormEventHandler, type ReactNode } from 'react';
+import { Component, Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEventHandler, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import dynamic, { type DynamicOptionsLoadingProps } from 'next/dynamic';
 import Link from 'next/link';
-import { Sparkles } from 'lucide-react';
+import { ChevronDown, ChevronRight, Pencil, Plus, Sparkles } from 'lucide-react';
 import { env } from '@/lib/env';
 import { DELIVERY_FORMATS, deliveryFormatFields, type DeliveryFormatId } from '@/lib/store/deliveryFormat';
 import { MAX_USAGE_NOTE_LEN, type UsagePermission } from '@/lib/store/usageTerms';
@@ -167,7 +168,7 @@ type Props = {
   cancelEdit: () => void;
   onSubmit: FormEventHandler<HTMLFormElement>;
   saveProduct: Pick<MutationView<unknown>, 'isPending' | 'isError' | 'error' | 'submittedAt'>;
-  loadProduct: Pick<MutationView<unknown>, 'isError' | 'error' | 'submittedAt'>;
+  loadProduct: Pick<MutationView<unknown>, 'isPending' | 'isError' | 'error' | 'submittedAt'>;
   /** 出品者の GET の listingAssistant (server のフラグ ON かつ運営者)。true のときだけ AI 出品アシスタントの入口を出す。 */
   listingAssistant?: boolean;
   /**
@@ -180,13 +181,18 @@ type Props = {
    * 履歴を捨てる (A に入れた案の「元に戻す」が、同じ値を持つ B で効かないように)。
    */
   formSession?: number;
+  /** フォームを開いているか (親が持つ: 編集を押したら開き、保存か「やめる」で畳む)。 */
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** 一覧の「編集」を押すたびに増える。増えたら、開いたフォームを画面に持って来る。 */
+  focusRequest: number;
 };
 
 export function ProductEditorSection({
   productForm, editingId, editingProductState, isLicense, licenseReadOnly, deliveryFormat,
   handle, locale, sellerComplete, canChangeUsdc, atLimit, licenseValidationError,
   productSaved, updateProduct, cancelEdit, onSubmit, saveProduct, loadProduct, listingAssistant = false, formSession = 0,
-  imageUpload = false,
+  imageUpload = false, open, onOpenChange, focusRequest,
 }: Props) {
   const t = useTranslations('CreatorStoreSeller');
   const tCatalog = useTranslations('StoreCatalog');
@@ -216,6 +222,12 @@ export function ProductEditorSection({
     imageUploadSeen.current = imageUpload;
     nextImageOperation(coverOperation);
   }, [imageUpload]);
+  // 一覧の「編集」を押したら、開いたフォームを画面に持って来る (フォームは一覧の下にあり、スマホでは見えない所で
+  // 中身だけが入れ替わっていた)。scrollIntoView?. は jsdom (テスト) に無いため (HandleProfileBuilder と同じ)。
+  const sectionRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (focusRequest > 0) sectionRef.current?.scrollIntoView?.({ block: 'start' });
+  }, [focusRequest]);
   const submitUnlessImageBusy: FormEventHandler<HTMLFormElement> = (event) => {
     // Enter での送信も止める (保存のボタンは無効にしてあるが、送信の経路はボタンだけではない)。
     if (imageBusy) {
@@ -227,15 +239,28 @@ export function ProductEditorSection({
 
   return (
     <section
+      ref={sectionRef}
       aria-labelledby="creator-store-product-form-heading"
-      className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"
+      // 上に固定のヘッダーがあるので、その分だけ下げて止める。
+      className="scroll-mt-20 rounded-2xl border border-slate-200 bg-white"
     >
-      <h3
-        id="creator-store-product-form-heading"
-        className="text-base font-semibold text-slate-800"
-      >
-        {editingId ? t('editProductHeading') : t('newProductHeading')}
-      </h3>
+      {/* toggle は外へ伝わらないので、中の <details> (見せ方・USDC の注意) の開閉はここに届かない。 */}
+      <details open={open} onToggle={(event) => onOpenChange(event.currentTarget.open)} className="group/editor">
+      <summary className="flex min-h-[52px] cursor-pointer list-none items-center gap-2 px-4 py-2 sm:px-5 [&::-webkit-details-marker]:hidden">
+        {editingId ? (
+          <Pencil className="h-4 w-4 shrink-0 text-brand" aria-hidden />
+        ) : (
+          <Plus className="h-4 w-4 shrink-0 text-brand" aria-hidden />
+        )}
+        <h3
+          id="creator-store-product-form-heading"
+          className="min-w-0 flex-1 text-sm font-semibold text-slate-800"
+        >
+          {editingId ? t('editProductHeading') : t('newProductHeading')}
+        </h3>
+        <ChevronDown className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-open/editor:rotate-180" aria-hidden />
+      </summary>
+      <div className="border-t border-slate-100 px-4 pb-4 sm:px-5 sm:pb-5">
       {/* フォームの外に置く (案の欄で Enter を押しても商品の保存を送らない)。 */}
       {listingAssistant ? (
         <ListingAssistantEntry
@@ -437,8 +462,9 @@ export function ProductEditorSection({
           {t('priceHint')}
           {isLicense ? <> <span className="font-medium text-slate-700">{t('licensePriceFixedHint')}</span></> : null}
         </p>
-        <details open={editingId !== null} className="sm:col-span-2">
-          <summary className="cursor-pointer text-xs font-semibold uppercase tracking-wide text-slate-500">
+        <details open={editingId !== null} className="group/present sm:col-span-2">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1 text-xs font-semibold uppercase tracking-wide text-slate-500 [&::-webkit-details-marker]:hidden">
+            <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-open/present:rotate-90" aria-hidden />
             {t('formGroupPresentation')}
           </summary>
           <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -737,8 +763,9 @@ export function ProductEditorSection({
               : t('usdcNewProductHint')}
           </p>
           {productForm.usdcEnabled ? (
-            <details className="mt-3 space-y-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs leading-relaxed text-slate-700">
-              <summary className="cursor-pointer font-medium">
+            <details className="group/usdc mt-3 space-y-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-1 text-xs leading-relaxed text-slate-700 open:pb-3">
+              <summary className="flex min-h-9 cursor-pointer list-none items-center gap-1 font-medium [&::-webkit-details-marker]:hidden">
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500 transition-transform group-open/usdc:rotate-90" aria-hidden />
                 {t('usdcNoticeSummary')}
               </summary>
               <p>{t('usdcPayToNotice')}</p>
@@ -783,7 +810,7 @@ export function ProductEditorSection({
           <button
             type="submit"
             disabled={
-              saveProduct.isPending || (atLimit && editingId === null) || imageBusy
+              saveProduct.isPending || loadProduct.isPending || (atLimit && editingId === null) || imageBusy
             }
             className={`${isLicense ? 'min-h-11 ' : ''}rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-50`}
           >
@@ -803,33 +830,37 @@ export function ProductEditorSection({
               {t('cancelEdit')}
             </button>
           ) : null}
-          {productSaved ? (
-            <p className="text-sm font-medium text-emerald-700">
-              {t('productSaved')}
-            </p>
-          ) : null}
           {imageBusy ? (
             <p role="status" className="text-xs text-slate-600">
               {t('imageBusySave')}
             </p>
           ) : null}
         </div>
-        {loadProduct.isError || saveProduct.isError ? (
-          <p className="text-sm text-red-600 sm:col-span-2">
-            {(() => {
-              const cause = saveProduct.isError && (!loadProduct.isError || saveProduct.submittedAt >= loadProduct.submittedAt)
-                ? saveProduct.error : loadProduct.error;
-              const detailKey = errorDetailKey(cause);
-              const messageKey = errorMessageKey(cause);
-              return detailKey
-                ? t(detailKey)
-                : messageKey
-                  ? t(messageKey)
-                  : t('requestError', { error: errorCode(cause) });
-            })()}
-          </p>
-        ) : null}
       </form>
+      </div>
+      </details>
+      {/* 保存の結果と、読み込み・保存の失敗は、畳んでいても見える所に出す (保存すると畳む・「編集」の読み込みに
+          失敗したときは開かない)。開いているときは、今までと同じくフォームのすぐ下に出る。 */}
+      {productSaved ? (
+        <p role="status" className="border-t border-slate-100 px-4 py-3 text-sm font-medium text-emerald-700 sm:px-5">
+          {t('productSaved')}
+        </p>
+      ) : null}
+      {loadProduct.isError || saveProduct.isError ? (
+        <p className="border-t border-slate-100 px-4 py-3 text-sm text-red-600 sm:px-5">
+          {(() => {
+            const cause = saveProduct.isError && (!loadProduct.isError || saveProduct.submittedAt >= loadProduct.submittedAt)
+              ? saveProduct.error : loadProduct.error;
+            const detailKey = errorDetailKey(cause);
+            const messageKey = errorMessageKey(cause);
+            return detailKey
+              ? t(detailKey)
+              : messageKey
+                ? t(messageKey)
+                : t('requestError', { error: errorCode(cause) });
+          })()}
+        </p>
+      ) : null}
     </section>
   );
 }

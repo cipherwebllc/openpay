@@ -4,7 +4,6 @@
 // ここは描画と操作の中継だけを行う (state なし)。
 
 import { useTranslations } from 'next-intl';
-import Link from 'next/link';
 import { ExternalLink, PackageOpen, Pencil } from 'lucide-react';
 import { env } from '@/lib/env';
 import { storeProductPath } from '@/lib/storeProductLink';
@@ -23,7 +22,11 @@ type Props = {
   origin: string;
   locale: string;
   toggleSale: MutationView<{ id: string; saleActive: boolean }>;
-  loadProduct: Pick<MutationView<string>, 'isPending' | 'mutate'>;
+  loadProduct: Pick<MutationView<string>, 'isPending'>;
+  /** 「編集」を押した (読み込むか、編集中の同じ商品ならフォームを開くだけかは親が決める)。 */
+  onEdit: (id: string) => void;
+  /** 商品を保存している間は、ほかの商品の編集を始めさせない (保存が終わったときに、後から開いた商品の入力を消さない)。 */
+  saving: boolean;
   productsQuery: { isFetching: boolean; refetch: () => Promise<unknown> };
 };
 
@@ -34,7 +37,7 @@ function canTestDelivery(product: ProductSummary): boolean {
 
 export function ProductListSection({
   products, maxProducts, atLimit, editingId, sellerComplete, handle, origin, locale,
-  toggleSale, loadProduct, productsQuery,
+  toggleSale, loadProduct, onEdit, saving, productsQuery,
 }: Props) {
   const t = useTranslations('CreatorStoreSeller');
 
@@ -44,7 +47,7 @@ export function ProductListSection({
         <div>
           <h3
             id="creator-store-products-heading"
-            className="text-base font-semibold text-slate-800"
+            className="text-sm font-semibold text-slate-800"
           >
             {t('productsHeading')}
           </h3>
@@ -63,24 +66,11 @@ export function ProductListSection({
       </div>
 
       {products.length === 0 ? (
-        <div className="mt-4 rounded-xl border border-dashed border-slate-300 px-4 py-6 text-center">
-          <PackageOpen
-            className="mx-auto h-6 w-6 text-slate-400"
-            aria-hidden
-          />
-          <p className="mt-2 text-sm text-slate-500">
-            {t('emptyProducts')}
-          </p>
-          <p className="mt-2 text-sm">
-            <Link
-              href={`/${locale}/guide/store`}
-              prefetch={false}
-              className="font-medium text-brand underline underline-offset-2 hover:text-brand-dark"
-            >
-              {t('guideLink')}
-            </Link>
-          </p>
-        </div>
+        // ガイドへのリンクはカードの見出しの下に 1 つある (ここで繰り返さない)。足す操作はすぐ下の「新しい商品」。
+        <p className="mt-3 flex items-center gap-2 rounded-xl border border-dashed border-slate-300 px-4 py-3 text-sm text-slate-500">
+          <PackageOpen className="h-5 w-5 shrink-0 text-slate-400" aria-hidden />
+          {t('emptyProducts')}
+        </p>
       ) : (
         <ul className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
           {products.map((product) => {
@@ -156,9 +146,10 @@ export function ProductListSection({
                       </button>
                       <button type="button" disabled={productsQuery.isFetching} onClick={() => void productsQuery.refetch()} className="min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700">{t('licenseRefresh')}</button>
                     </>
-                  ) : <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+                  ) : <label className="flex min-h-11 items-center gap-2 text-sm font-medium text-slate-700">
                     <input
                       type="checkbox"
+                      className="h-4 w-4 accent-brand"
                       checked={product.saleActive}
                       disabled={toggling || cannotStart}
                       onChange={(event) =>
@@ -177,10 +168,10 @@ export function ProductListSection({
                   <button
                     type="button"
                     disabled={
-                      loadProduct.isPending || !product.contentAvailable
+                      loadProduct.isPending || saving || !product.contentAvailable
                     }
-                    onClick={() => loadProduct.mutate(product.id)}
-                    className={`${env.enableLicenseNftUi && product.productKind === 'license' ? 'min-h-11 ' : ''}inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:border-brand hover:text-brand disabled:cursor-not-allowed disabled:opacity-40`}
+                    onClick={() => onEdit(product.id)}
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:border-brand hover:text-brand disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Pencil className="h-3.5 w-3.5" aria-hidden />
                     {t('editProduct')}
@@ -191,7 +182,7 @@ export function ProductListSection({
                       href={`/api/store/products/${product.id}/delivery-test`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className={`${env.enableLicenseNftUi && product.productKind === 'license' ? 'min-h-11 ' : ''}inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:border-brand hover:text-brand`}
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:border-brand hover:text-brand"
                     >
                       {t('deliveryTestLink')}
                       <ExternalLink className="h-3.5 w-3.5" aria-hidden />

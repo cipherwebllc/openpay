@@ -78,11 +78,19 @@ vi.mock('@/components/HandleClaimPanel', async () => {
     payload,
     onEdit,
     onPublished,
+    onStopEditing,
+    isClean,
+    host,
     expectedUpdatedAt,
     publishBlockedReason,
     canAutoEdit,
+    onTargetHandleChange,
   }: {
     payload: { config: { to: string }; profile: unknown } | null;
+    onStopEditing?: () => void;
+    onTargetHandleChange?: (handle: string | null) => void;
+    isClean?: boolean;
+    host?: string;
     canAutoEdit?: (config: { to: string; methods: unknown[] }) => boolean;
     onEdit?: (
       handle: string,
@@ -112,9 +120,29 @@ vi.mock('@/components/HandleClaimPanel', async () => {
       data-payload={JSON.stringify(payload)}
       data-blocked={publishBlockedReason}
       data-expected-updated-at={expectedUpdatedAt ?? ''}
+      data-clean={String(isClean)}
+      data-host={host}
     >
       {payload ? `config-ready:${payload.config.to}` : 'no-config'}
+      {/* 本物は「管理」の中に置く。 */}
+      <button type="button" onClick={() => onStopEditing?.()}>編集をやめる</button>
       <button data-testid="edit-arc" onClick={() => onEdit?.('alice', { to: ADDR, methods: h.methods }, undefined, 123)} />
+      {/* この画面では表せない形 (USDC/Base で crossChain が false) の公開中のレコード。 */}
+      <button
+        data-testid="edit-usdc-no-cross"
+        onClick={() => onEdit?.('alice', {
+          to: ADDR, methods: [{ token: 'jpyc', chain: 'polygon' }, { token: 'usdc', chain: 'base', crossChain: false }],
+        }, undefined, 123)}
+      />
+      {/* この画面で表せない方法 (USDC/Polygon) を含む公開中のレコード。 */}
+      <button
+        data-testid="edit-usdc-polygon"
+        onClick={() => onEdit?.('alice', {
+          to: ADDR, methods: [{ token: 'jpyc', chain: 'polygon' }, { token: 'usdc', chain: 'polygon' }],
+        }, undefined, 123)}
+      />
+      <button data-testid="type-bob" onClick={() => onTargetHandleChange?.('bob')} />
+      <button data-testid="type-none" onClick={() => onTargetHandleChange?.(null)} />
       <button
         data-testid="edit-tip-metadata"
         onClick={() => onEdit?.('alice', {
@@ -215,12 +243,12 @@ beforeEach(() => {
 
 describe('HandleProfileBuilder', () => {
   describe.each([
-    ['thanksUrl', 'Link shown after a tip (optional)'],
+    ['thanksUrl', 'Link shown with the thank-you'],
   ])('%s validation', (field, label) => {
     it.each(['foo', 'javascript:alert(1)', 'ftp://example.com/file'])('blocks invalid URL %s until corrected or explicitly cleared', (invalid) => {
       renderWithIntl(<HandleProfileBuilder />, { locale: 'en' });
       fireEvent.click(screen.getByTestId('edit-tip-metadata'));
-      fireEvent.click(screen.getByText('Advanced (optional)'));
+      fireEvent.click(screen.getByText('Tip messages'));
       const input = screen.getByLabelText(label, { exact: false });
       const claim = screen.getByTestId('claim');
       const error = 'Enter a valid http:// or https:// URL, or leave the field empty to clear it.';
@@ -240,9 +268,9 @@ describe('HandleProfileBuilder', () => {
   });
 
   describe.each([
-    ['message', 'Message (optional)', 'Hello'],
-    ['thanks', 'Thank-you message after success (optional)', 'Thank you'],
-    ['thanksUrl', 'Link shown after a tip (optional)', 'https://example.com/thanks'],
+    ['message', 'Note shown on the tip screen', 'Hello'],
+    ['thanks', 'Thank-you after a tip', 'Thank you'],
+    ['thanksUrl', 'Link shown with the thank-you', 'https://example.com/thanks'],
   ])('%s form field', (field, label, original) => {
     it.each(['clear', 'keep', 'set'])('%s is reflected in the publish payload and dirty state', (action) => {
       renderWithIntl(<HandleProfileBuilder />, { locale: 'en' });
@@ -268,7 +296,7 @@ describe('HandleProfileBuilder', () => {
   it('退役した webhook (R1) の入力欄は出さず、webhook が残る旧レコードを編集しても再公開に載せない', () => {
     renderWithIntl(<HandleProfileBuilder />, { locale: 'en' });
     fireEvent.click(screen.getByTestId('edit-tip-metadata'));
-    fireEvent.click(screen.getByText('Advanced (optional)'));
+    fireEvent.click(screen.getByText('Tip messages'));
     expect(screen.queryByLabelText(/webhook/i)).toBeNull();
     expect(screen.queryByPlaceholderText(/discord\.com\/api\/webhooks/)).toBeNull();
     const claim = screen.getByTestId('claim');
@@ -300,6 +328,9 @@ describe('HandleProfileBuilder', () => {
       expect(sample).not.toHaveAttribute('style');
       expect(payload().profile.font).toBe(font);
     }
+    // 並び (リスト・2 列) は、リンクが 2 本以上になってから出す (1 本では違いが出ない)。
+    expect(screen.queryByRole('radio', { name: '2 列' })).toBeNull();
+    fireEvent.click(screen.getByText('＋ リンクを追加'));
     fireEvent.click(screen.getByRole('radio', { name: '2 列' }));
     expect(within(preview).getByRole('list')).toHaveClass('grid', 'grid-cols-1', 'sm:grid-cols-2');
     expect(payload().profile.linkLayout).toBe('grid');
@@ -663,12 +694,30 @@ describe('HandleProfileBuilder', () => {
     });
   });
 
-  it('表示名はプロフィールのカード・テーマ色は「見た目（任意）」の中 (受け取りのカードには置かない)', () => {
+  it('テーマ色は色の見本を 1 回押して選べる (読み上げは色の名前・選んだ色は欄と公開の内容に入る)', () => {
+    renderWithIntl(<HandleProfileBuilder />);
+    fireEvent.change(screen.getByTestId('addr'), { target: { value: ADDR } });
+    const payload = () => JSON.parse(screen.getByTestId('claim').getAttribute('data-payload')!);
+    const blue = screen.getByRole('button', { name: '青' });
+    const violet = screen.getByRole('button', { name: '紫' });
+    expect(blue).toHaveAttribute('aria-pressed', 'true');
+    expect(violet).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(violet);
+    expect(violet).toHaveAttribute('aria-pressed', 'true');
+    expect(blue).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByPlaceholderText('#2563eb')).toHaveValue('#7c3aed');
+    expect(payload().config.color).toBe('#7c3aed');
+    // 見本に無い色を欄に入れたら、どの見本も選ばれていない。
+    fireEvent.change(screen.getByPlaceholderText('#2563eb'), { target: { value: '#123456' } });
+    expect(screen.getAllByRole('button', { pressed: true }).filter((b) => b.hasAttribute('data-color-preset'))).toHaveLength(0);
+  });
+
+  it('表示名はプロフィールのカード・テーマ色は「見た目」の中 (受け取りのカードには置かない)', () => {
     renderWithIntl(<HandleProfileBuilder />);
     const profileCard = screen.getByRole('region', { name: 'プロフィール' });
     const receiveCard = screen.getByRole('region', { name: '受け取り' });
     expect(within(profileCard).getByText('表示名')).toBeInTheDocument();
-    const look = within(profileCard).getByText('見た目（任意）').closest('details') as HTMLElement;
+    const look = within(profileCard).getByText('見た目').closest('details') as HTMLElement;
     expect(within(look).getByText('テーマ色')).toBeInTheDocument();
     expect(within(receiveCard).queryByText('表示名')).not.toBeInTheDocument();
     expect(within(receiveCard).queryByText('テーマ色')).not.toBeInTheDocument();
@@ -683,23 +732,30 @@ describe('HandleProfileBuilder', () => {
     expect(screen.getByTestId('claim')).toHaveTextContent('config-ready');
   });
 
-  it('④ プレビュー下: 新規 (未公開) では 開く/コピー/QR/X を出さない', () => {
+  it('あなたのページ: 新規 (未公開) では 開く/コピー/QR/X を出さない', () => {
     renderWithIntl(<HandleProfileBuilder />);
     expect(screen.queryByRole('link', { name: '開く' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'コピー' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'URL をコピー' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'QRコード' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'X でシェア' })).not.toBeInTheDocument();
   });
 
-  it('④ プレビュー下: 編集中 (editingHandle) に 開く/コピー/QR/X を出す', () => {
+  it('あなたのページ: 編集中 (editingHandle) はカードの先頭にリンクと 開く/コピー/QR/X を 1 か所だけ出す', () => {
     renderWithIntl(<HandleProfileBuilder />);
     // mock の edit ボタンが onEdit('alice', ...) を発火 → editingHandle='alice'
     fireEvent.click(screen.getByTestId('edit-legacy-usdc'));
-    const open = screen.getByRole('link', { name: '開く' });
+    const card = screen.getByRole('region', { name: 'あなたのページ' });
+    // リンクは https:// を付けずに見せる (スマホの幅で読める)。
+    expect(within(card).getByText('@alice', { exact: false })).toHaveTextContent(/^[^/]+\/@alice$/);
+    const open = within(card).getByRole('link', { name: '開く' });
     expect(open).toHaveAttribute('href', expect.stringContaining('/@alice'));
     expect(open).toHaveAttribute('target', '_blank');
-    expect(screen.getByRole('button', { name: 'コピー' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'QRコード' })).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'URL をコピー' })).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'QRコード' })).toBeInTheDocument();
+    // 同じ操作をプレビューの下に繰り返さない。
+    expect(screen.getAllByRole('link', { name: '開く' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'QRコード' })).toHaveLength(1);
+    expect(screen.getAllByRole('link', { name: 'X でシェア' })).toHaveLength(1);
     const share = screen.getByRole('link', { name: 'X でシェア' });
     expect(share).toHaveAttribute(
       'href',
@@ -847,9 +903,9 @@ describe('HandleProfileBuilder', () => {
         onPublishedHandleChange={onPublishedHandleChange}
       />,
     );
-    fireEvent.change(screen.getByTestId('addr'), {
-      target: { value: ADDR },
-    });
+    // 受取先は接続中のウォレットで埋まり、長いアドレスの欄ではなく要約 (0x…・接続中のウォレット) を見せる。
+    expect(screen.queryByTestId('addr')).toBeNull();
+    expect(screen.getByText('接続中のウォレット')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('publish-mock'));
     expect(onPublishedHandleChange).toHaveBeenLastCalledWith('alice');
 
@@ -882,10 +938,10 @@ describe('HandleProfileBuilder', () => {
     );
   });
 
-  it('公開ステータスは updatedAt を <time dateTime> で表示し、欠損時は fallback', () => {
+  it('公開ステータスは updatedAt を <time dateTime> で表示し、欠損時は時刻を出さない', () => {
     const { unmount } = renderWithIntl(<HandleProfileBuilder />);
     fireEvent.click(screen.getByTestId('edit-named'));
-    expect(screen.getByText('公開中 @alice')).toBeInTheDocument();
+    expect(screen.getByTestId('published-status')).toHaveTextContent('公開中');
     const time = screen.getByTestId('published-status').querySelector('time');
     expect(time).not.toBeNull();
     expect(time).toHaveAttribute('datetime', '2026-07-10T10:00:00.000Z');
@@ -897,8 +953,48 @@ describe('HandleProfileBuilder', () => {
     unmount();
     renderWithIntl(<HandleProfileBuilder />);
     fireEvent.click(screen.getByTestId('edit-missing-updated-at'));
-    expect(screen.getByText('最終更新時刻は不明')).toBeInTheDocument();
+    // 時刻が分からないときは「公開中」だけ (分からないことを書いても、利用者にできることが無い)。
+    expect(screen.getByTestId('published-status')).toHaveTextContent(/^公開中$/);
     expect(screen.getByTestId('published-status').querySelector('time')).toBeNull();
+  });
+
+  it('公開中の内容のまま (変更なし) かどうかを claim panel に渡す (更新するものが無いと公開を押せない)', () => {
+    renderWithIntl(<HandleProfileBuilder />);
+    // 新規 (編集していない) は「公開中の内容のまま」ではない。
+    expect(screen.getByTestId('claim')).toHaveAttribute('data-clean', 'false');
+    fireEvent.click(screen.getByTestId('edit-named'));
+    expect(screen.getByTestId('claim')).toHaveAttribute('data-clean', 'true');
+    fireEvent.change(screen.getByLabelText('表示名'), { target: { value: 'Draft Alice' } });
+    expect(screen.getByTestId('claim')).toHaveAttribute('data-clean', 'false');
+    fireEvent.change(screen.getByLabelText('表示名'), { target: { value: 'Published Alice' } });
+    expect(screen.getByTestId('claim')).toHaveAttribute('data-clean', 'true');
+    // 旧 USDC (crossChain: true) は、この画面が公開する形と同じなので「そのまま」。
+    fireEvent.click(screen.getByTestId('edit-legacy-usdc'));
+    expect(screen.getByTestId('claim')).toHaveAttribute('data-clean', 'true');
+    // この画面で表せない形 (crossChain: false) は、表示と公開中の内容が食い違うので、変更が無くても更新できる。
+    fireEvent.click(screen.getByTestId('edit-usdc-no-cross'));
+    expect(screen.getByTestId('claim')).toHaveAttribute('data-clean', 'false');
+    // 方法そのものが欠ける (この画面で表せない USDC/Polygon) ときは、変更なしで押せるようにしない (押すだけで消える)。
+    fireEvent.click(screen.getByTestId('edit-usdc-polygon'));
+    expect(screen.getByTestId('claim')).toHaveAttribute('data-clean', 'true');
+    fireEvent.click(screen.getByTestId('edit-usdc-no-cross'));
+    expect(screen.getByTestId('claim')).toHaveAttribute('data-clean', 'false');
+    // 公開したら、この画面が公開した形になるので「そのまま」に戻る。
+    fireEvent.click(screen.getByTestId('publish-mock'));
+    expect(screen.getByTestId('claim')).toHaveAttribute('data-clean', 'true');
+  });
+
+  it('ミニプレビューの @handle は、欄に打っている名前を先に見せる (公開のボタンの対象と同じ)', () => {
+    renderWithIntl(<HandleProfileBuilder />);
+    fireEvent.click(screen.getByTestId('edit-named'));
+    const mini = screen.getByTestId('handle-mini-preview');
+    expect(within(mini).getByText('@alice')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('type-bob'));
+    expect(within(mini).getByText('@bob')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('type-none'));
+    expect(within(mini).getByText('@alice')).toBeInTheDocument();
+    // @handle の欄の前に出すホスト名は https:// を付けない。
+    expect(screen.getByTestId('claim').getAttribute('data-host')).not.toMatch(/^https?:/);
   });
 
   it('MobileOrderBuilder 方式のスマホフレーム + 枠内スクロールで、実プレビュー props とアクション行を分離', () => {
@@ -993,7 +1089,7 @@ describe('HandleProfileBuilder', () => {
     openReceiveSettings();
     fireEvent.click(screen.getByTestId('publish-mock'));
     // 公開後も編集モード継続+USDC ヒント表示 = チェックは ON のまま
-    expect(screen.getByText('公開中 @alice')).toBeInTheDocument();
+    expect(screen.getByTestId('published-status')).toBeInTheDocument();
     expect(
       screen.getByText(/応援メッセージ機能は JPYC チップのみ対応/),
     ).toBeInTheDocument();
@@ -1001,12 +1097,12 @@ describe('HandleProfileBuilder', () => {
 
   it('編集開始でヘッダに「編集中」バッジ・「編集をやめる」でフォームを既定へ戻す', () => {
     renderWithIntl(<HandleProfileBuilder />);
-    expect(screen.queryByText('公開中 @alice')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('published-status')).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId('edit-legacy-usdc'));
-    expect(screen.getByText('公開中 @alice')).toBeInTheDocument();
+    expect(screen.getByTestId('published-status')).toBeInTheDocument();
     // やめる → バッジが消え、新規作成モードへ
     fireEvent.click(screen.getByRole('button', { name: '編集をやめる' }));
-    expect(screen.queryByText('公開中 @alice')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('published-status')).not.toBeInTheDocument();
     expect(
       screen.queryByText(/プロフでの USDC 提供は終了しました/),
     ).not.toBeInTheDocument();
@@ -1057,17 +1153,17 @@ describe('HandleProfileBuilder', () => {
   it('リンク行の絵文字入力が保持される (controlled)', () => {
     renderWithIntl(<HandleProfileBuilder />);
     fireEvent.click(screen.getByText('＋ リンクを追加'));
-    const emoji = screen.getByLabelText('絵文字 (任意)');
+    const emoji = screen.getByLabelText('絵文字');
     fireEvent.change(emoji, { target: { value: '🌐' } });
-    expect(screen.getByLabelText('絵文字 (任意)')).toHaveValue('🌐');
+    expect(screen.getByLabelText('絵文字')).toHaveValue('🌐');
   });
 
   it('通常リンクの全入力に同スタイルの可視 label を表示し、値を保持する', () => {
     renderWithIntl(<HandleProfileBuilder />);
     fireEvent.click(screen.getByText('＋ リンクを追加'));
     const fields = [
-      screen.getByRole('textbox', { name: '絵文字 (任意)' }),
-      screen.getByRole('textbox', { name: '画像 URL (任意)' }),
+      screen.getByRole('textbox', { name: '絵文字' }),
+      screen.getByRole('textbox', { name: '画像 URL' }),
       screen.getByRole('textbox', { name: 'ラベル' }),
       screen.getByRole('textbox', { name: 'URL' }),
     ];
@@ -1079,7 +1175,7 @@ describe('HandleProfileBuilder', () => {
     expect(fields[0]).not.toHaveAttribute('aria-label');
 
     const imageUrl = screen.getByRole('textbox', {
-      name: '画像 URL (任意)',
+      name: '画像 URL',
     });
     expect(imageUrl).toHaveAttribute('type', 'url');
     expect(imageUrl).toHaveAttribute('maxlength', '512');
@@ -1087,7 +1183,7 @@ describe('HandleProfileBuilder', () => {
       target: { value: 'https://cdn.example.com/link.jpg' },
     });
     expect(
-      screen.getByRole('textbox', { name: '画像 URL (任意)' }),
+      screen.getByRole('textbox', { name: '画像 URL' }),
     ).toHaveValue('https://cdn.example.com/link.jpg');
   });
 
@@ -1133,11 +1229,8 @@ describe('HandleProfileBuilder', () => {
     expect(
       screen.getByText('YouTube / Spotify / Audius / ニコニコ動画 / Vimeo / Apple Music / TikTok / Suno / SoundCloud は埋め込み表示に対応しています。'),
     ).not.toBeVisible();
-    expect(
-      screen.getByText(
-        'リンクは https:// のみ。',
-      ),
-    ).toBeInTheDocument();
+    // 「https:// のみ」の常設の文は出さない (欄の見本が https:// で、https 以外を入れたときに注意が出る)。
+    expect(screen.queryByText(/https:\/\/ のみ/)).toBeNull();
     fireEvent.click(screen.getByText('＋ リンクを追加'));
     const linksGroup = screen.getByRole('group', { name: 'リンク' });
     const linkUrl = within(linksGroup).getByRole('textbox', { name: 'URL' });
@@ -1152,13 +1245,8 @@ describe('HandleProfileBuilder', () => {
 
   it('英語でも 9-provider hint と全入力の可視 label を表示する', () => {
     renderWithIntl(<HandleProfileBuilder />, { locale: 'en' });
-    expect(
-      screen.getByText(
-        'Links must be https:// only.',
-      ),
-    ).toBeInTheDocument();
     fireEvent.click(screen.getByText('＋ Add link'));
-    for (const name of ['Emoji (optional)', 'Image URL (optional)', 'Label', 'URL']) {
+    for (const name of ['Emoji', 'Image URL', 'Label', 'URL']) {
       expect(screen.getByRole('textbox', { name })).toBeInTheDocument();
     }
   });
@@ -1242,19 +1330,19 @@ describe('HandleProfileBuilder', () => {
     );
     const label = screen.getByRole('textbox', { name: '見出し' });
     const row = screen.getByRole('button', { name: '見出しを削除' })
-      .parentElement!;
+      .closest<HTMLElement>('[data-reorder-row]')!;
     expect(label).toHaveAttribute('maxlength', '40');
     expect(label).not.toHaveAttribute('aria-label');
+    // 見出しの欄にも、リンクの欄と同じ見える見出しを付ける。
     expect(label.closest('label')?.querySelector('span')).toHaveClass(
-      'mb-1',
       'block',
-      'text-xs',
+      'text-sm',
       'font-medium',
-      'text-slate-600',
+      'text-slate-700',
     );
     expect(within(row).queryByPlaceholderText('https://')).not.toBeInTheDocument();
     expect(
-      within(row).queryByRole('textbox', { name: '画像 URL (任意)' }),
+      within(row).queryByRole('textbox', { name: '画像 URL' }),
     ).not.toBeInTheDocument();
     expect(
       within(row).queryByRole('button', { name: /注目/ }),
@@ -1301,12 +1389,12 @@ describe('HandleProfileBuilder', () => {
 
     const reordered = screen.getAllByLabelText('ドラッグで並べ替え');
     expect(
-      within(reordered[0].parentElement!).getByRole('textbox', {
+      within(reordered[0].closest<HTMLElement>('[data-reorder-row]')!).getByRole('textbox', {
         name: '見出し',
       }),
     ).toHaveValue('News');
     expect(
-      within(reordered[1].parentElement!).getByRole('textbox', {
+      within(reordered[1].closest<HTMLElement>('[data-reorder-row]')!).getByRole('textbox', {
         name: 'ラベル',
       }),
     ).toHaveValue('Blog');

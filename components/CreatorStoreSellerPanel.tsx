@@ -189,9 +189,19 @@ function SignedInSellerPanel({
   // フォームを別の商品・新規に入れ替えた回数。AI 出品アシスタントの key にして、前の商品の案と「元に戻す」の履歴を捨てる。
   const [formSession, setFormSession] = useState(0);
   const [editingId, setEditingId] = useState<string | null>(null);
+  // 通信の結果が届いたときに「今」編集している商品を見るため (届くまでに編集対象が替わることがある)。
+  const editingIdNow = useRef<string | null>(null);
+  useEffect(() => {
+    editingIdNow.current = editingId;
+  }, [editingId]);
   const [editingProductState, setEditingProductState] =
     useState<EditingProductState | null>(null);
   const [productSaved, setProductSaved] = useState(false);
+  // 商品のフォームは畳んで置く (プロフのタブの主役はプロフ・商品を足す人だけが開く)。編集を押したら開き、保存か
+  // やめるで畳む。畳んでも入力中の値は残る (フォームは描いたまま)。
+  const [editorOpen, setEditorOpen] = useState(false);
+  // 一覧の「編集」を押すたびに増やす (フォームを画面に持って来る合図)。
+  const [editorFocus, setEditorFocus] = useState(0);
   const [licenseValidationError, setLicenseValidationError] = useState(false);
   const isLicense = env.enableLicenseNftUi && productForm.productKind === 'license';
   const deliveryFormat = deliveryFormatOf(productForm);
@@ -291,6 +301,8 @@ function SignedInSellerPanel({
         usdcEnabled: product.usdcEnabled === true,
       });
       setProductSaved(false);
+      setEditorOpen(true);
+      setEditorFocus((current) => current + 1);
       setFormSession((current) => current + 1);
       setProductForm({
         productKind: product.productKind ?? 'digital',
@@ -408,6 +420,7 @@ function SignedInSellerPanel({
         setFormSession((current) => current + 1);
         setProductForm(emptyForm);
         setProductSaved(true);
+        setEditorOpen(false);
       }
     },
   });
@@ -429,16 +442,37 @@ function SignedInSellerPanel({
           body: JSON.stringify({ saleActive }),
         },
       ),
-    onSuccess: async (_data, _variables, startedAddress) => {
+    onSuccess: async (_data, variables, startedAddress) => {
       if (activeAddress.current !== startedAddress) return refreshMountedOwner('products', startedAddress);
+      // 編集中の商品の販売の状態を一覧で替えたら、フォームも確定した値に合わせる (フォームに残った古い値を、
+      // 次の保存で送り戻さない = 一覧で止めた商品が保存でまた販売中にならない)。
+      if (editingIdNow.current === variables.id) {
+        setProductForm((form) => ({ ...form, saleActive: variables.saleActive }));
+        setEditingProductState((state) => (state ? { ...state, saleActive: variables.saleActive } : state));
+      }
       await productsQuery.refetch();
     },
   });
+
+  const editProduct = (id: string) => {
+    // 編集中の同じ商品なら読み直さない (畳んだフォームを開き直すときに、未保存の入力を保存済みの値で消さない)。
+    if (id === editingId) {
+      // ほかの商品の読み込みの失敗が残っていたら消す (この商品の保存の結果と並べない)。
+      loadProduct.reset();
+      setEditorOpen(true);
+      setEditorFocus((current) => current + 1);
+      return;
+    }
+    // 前の保存の結果を、これから出る読み込みの結果と並べない。
+    setProductSaved(false);
+    loadProduct.mutate(id);
+  };
 
   const cancelEdit = () => {
     setEditingId(null);
     setEditingProductState(null);
     setLicenseValidationError(false);
+    setEditorOpen(false);
     setFormSession((current) => current + 1);
     setProductForm(emptyForm);
     loadProduct.reset();
@@ -494,6 +528,8 @@ function SignedInSellerPanel({
         locale={locale}
         toggleSale={toggleSale}
         loadProduct={loadProduct}
+        onEdit={editProduct}
+        saving={saveProduct.isPending}
         productsQuery={productsQuery}
       />
       <ProductEditorSection
@@ -517,8 +553,14 @@ function SignedInSellerPanel({
         listingAssistant={sellerQuery.data?.listingAssistant === true}
         imageUpload={sellerQuery.data?.imageUpload === true}
         formSession={formSession}
+        open={editorOpen}
+        onOpenChange={setEditorOpen}
+        focusRequest={editorFocus}
         onSubmit={(event) => {
           event.preventDefault();
+          // ほかの商品を読み込んでいる間は保存しない (読み込みが先に終わると、遅れて届いた保存の成功が
+          // 後から開いた商品のフォームを空に戻す)。ボタンも同じ条件で止めている (Enter での送信もここで止める)。
+          if (loadProduct.isPending) return;
           if (isLicense && !validLicenseForm(productForm, productForm.priceJpyc)) {
             setLicenseValidationError(true);
             return;
