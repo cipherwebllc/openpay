@@ -105,35 +105,37 @@ const PROFILES: Profile[] = [
 // 2026-12-06: 出品者がコードで出品する面 (SIWE の nonce / verify と POST・GET /api/facilitator/resources)・
 // その schema 3 つ・cookie の securitySchemes・tag「Seller Listings」を facilitator の flag の下に足したので、
 // facilitator を含む構成 (late-mutation を含む 11 個) を再採取。facilitator を含まない構成の hash は変わらないことを確かめた。
+// 2026-12-06: SDK 0.12.0 の公開に合わせて POST /api/facilitator/resources の説明の最後の文 (update は title と
+// trigger を送らない) を、0.12.0 から送ることと patch の説明に直したので、facilitator を含む構成を再採取 (差分はその文だけ)。
 const EXPECTED_SHA256: Record<string, string> = {
   'all-on':
-    '9dc8151aa7555e39df5d8de7d452ff3a21e6390998282982f21cf8c73d5b11de',
+    '0b482b7ad2a7eee63cfa80530f17cc1a53c6024debc59e7ebba2f0e89e685e88',
   'all-on+arc':
-    '7279ea70f37d0591c28567fa38366a5c7f6dd74758d1b6b7f879af5283a007a0',
+    'e3738989a95cc1de2a1616584623e22c81f98e1b69831b4a296cad3b1bb4be50',
   'all-on+mainnet':
-    'cc37fdaad5db1587edeb9f12715df955eeab9d6465cf380e41b03d693265da4d',
+    'bc07fafc836cae2f9648dedbea1855e7b0b694dc14d563e2337cd917f654d861',
   'all-on+mainnet+avalanche+ethereum':
-    '4a4811ad5f0551aa155bfe533ab809197f48dc558c7e4b9d9a4d4d548ffde18c',
+    '5f900c9c7f744c461848a2260e39172a3a31eb0ca5c2c305c99edd4471902cd8',
   'all-on+fee':
-    '52783083dde72b644aa8949cfd8139f9abd6f56c6739cab2eb3ef54857ea27c3',
+    'fe51b1a27ad0593ef410111275bb66939dd3348d76ccf976510120049654ebd8',
   'all-on+default-hello-price':
-    'dee34f5a8e6f53abb258a18b62954f4dc7b211541b6e10a67e49586cc10594be',
+    '860aad699db8794362cc1d7929c660c5fdfa6d8b09440ea5e835353f88ac6276',
   'all-on+invalid-hello-price-unlisted':
-    '68cd3255b71715f0559e382e2243d7dd35f07a6014f5fce0046f693b2f305568',
+    '1286deb223e9eef361b120619c1fdceefd81babe3f1d9b225bfab442b0c0c039',
   'directory-only':
     '260370e3b9694d51ec16e4325c85ab1b7ab04f415ed9513f54d94f57de0f9c3d',
   'facilitator-only':
-    'edf17ee75005e9028be4dc1d6d15c4260267b1373154ac2672524576f4890e60',
+    'e3b2e0bca85f64515b1de3d70a165ecd7aceb945d1ffc832d52b57842885c809',
   'facilitator+shops':
-    '33c21d5b3897bc9edaffdd540c9f098b07970bae2a9ed3d4f85ab0056dde15af',
+    '7aba8f484c0946f56062e78b45476e0b5bbe435a23f01bdaa82bfb8f1ac03115',
   'directory+facilitator':
-    'ed26e4042cee16de58a63f113fea5dad2d9c9fdd7de83560f566341af90a081e',
+    '9b4a3ac846418bccb6832603bb3446318e144f3afb924b1e6ee313e7aa5483ee',
   'license-only':
     '5a23d16b0bd22157c5108164f8dbd18c78e40433a656c804bcb083c13113c5e8',
   'directory+license-child-only':
     '260370e3b9694d51ec16e4325c85ab1b7ab04f415ed9513f54d94f57de0f9c3d',
   'late-mutation':
-    '3de14c7ebbb71303351b564907bee2202b88bb3916f2e302158bb67cc1a4668f',
+    '67a4f34388f46757e480fe20c5b9a3f61607c7bfff5a62e1b7780f07b4b2921d',
   'late-facilitator':
     '4fc1bb2defe72596c1c35091fe6d3195b32885e1082ad7b8cc7c8ddfadf0e099',
 };

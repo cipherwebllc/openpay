@@ -246,7 +246,7 @@ const ja: SellGuideContent = {
     {
       n: 2,
       title: 'AI ストアで登録',
-      body: 'ウォレット接続 (SIWE) 後、URL・価格 (JPYC の整数)・説明・カテゴリ・正当性表明を入力します。任意の「表示名」はカタログの見出しに、「いつ使うか」はエージェントが購入を判断する 1 行になるので、できるだけ埋めます (Docs URL・利用条件も任意)。説明には、何が返るかを淡々と書きます。コードで登録するときは、openpay-x402-sdk の createListingClient を使うか、SIWE でサインインしてから POST /api/facilitator/resources を呼びます (手順は SDK の README の「Register listings without the web form」、HTTP の項目は /openapi.json)。SDK は今のところ表示名と「いつ使うか」を送らないので、この 2 つを入れるときは POST を直接呼びます。',
+      body: 'ウォレット接続 (SIWE) 後、URL・価格 (JPYC の整数)・説明・カテゴリ・正当性表明を入力します。任意の「表示名」はカタログの見出しに、「いつ使うか」はエージェントが購入を判断する 1 行になるので、できるだけ埋めます (Docs URL・利用条件も任意)。説明には、何が返るかを淡々と書きます。コードで登録するときは、openpay-x402-sdk の createListingClient を使うか、SIWE でサインインしてから POST /api/facilitator/resources を呼びます (手順は SDK の README の「Register listings without the web form」、HTTP の項目は /openapi.json)。SDK は 0.12.0 から表示名と「いつ使うか」も送ります。登録した後に一部の項目だけを替えるときは、SDK の patch を使うと、省いた項目は受取先も含めて今の値のまま残ります (update はすべての項目を置き換えます)。',
     },
     {
       n: 3,
@@ -410,7 +410,7 @@ const en: SellGuideContent = {
     {
       n: 2,
       title: 'Register in the AI Store',
-      body: 'Connect your wallet (SIWE), then enter the URL, price (a whole number of JPYC), description, category and the legitimacy declaration. Fill the optional “Display name” (the catalog heading) and “When to use” (the one line an agent uses to decide to buy) whenever you can; Docs URL and terms are optional too. In the description, state plainly what comes back. To register by code instead, use createListingClient in openpay-x402-sdk, or sign in with SIWE and call POST /api/facilitator/resources (see “Register listings without the web form” in the SDK README, and /openapi.json for the HTTP fields). The SDK does not send the display name or “When to use” yet, so call the POST directly to set them.',
+      body: 'Connect your wallet (SIWE), then enter the URL, price (a whole number of JPYC), description, category and the legitimacy declaration. Fill the optional “Display name” (the catalog heading) and “When to use” (the one line an agent uses to decide to buy) whenever you can; Docs URL and terms are optional too. In the description, state plainly what comes back. To register by code instead, use createListingClient in openpay-x402-sdk, or sign in with SIWE and call POST /api/facilitator/resources (see “Register listings without the web form” in the SDK README, and /openapi.json for the HTTP fields). From 0.12.0 the SDK also sends the display name and “When to use”. To change only some fields after registering, use the SDK’s patch: fields you leave out keep their current values, recipients included (update replaces every field).',
     },
     {
       n: 3,
