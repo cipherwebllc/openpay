@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.12.0 — 2026-12-06
+
+- `createListingClient().register()` and `update()` now send `title` (the
+  catalog heading) and `trigger` (when an agent should buy). Earlier versions
+  dropped them, so a listing registered with the SDK had neither, and an
+  `update()` cleared values that had been set in the web form.
+- New `createListingClient().patch(id, changes)` changes only the fields you pass.
+  It reads your current listing with `list()`, applies the changes and sends the
+  whole listing, so fields you leave out keep their current values, including
+  your JPYC `payTo` and `usdc.payTo`. `usdc` is merged field by field, so
+  changing only `payTo` keeps `usdc.payTo` (pass both to move both). `null`
+  clears an optional field, `usdc: null` removes the USDC face, `payTo: null`
+  goes back to the signed-in wallet and `usdc: { payTo: null }` goes back to the
+  JPYC recipient. Unknown fields, values of the wrong type, empty recipients and
+  `null` for required fields throw before any request. An ID that is not among
+  your active listings throws without sending a PATCH. An edit made by someone
+  else between the read and the write is overwritten, recipients included.
+- `update()` is unchanged: it replaces every editable field, so an optional
+  field you leave out is cleared or reset to its default (without `payTo` the
+  JPYC recipient goes back to the signed-in wallet). The README and types now
+  say so.
+- Types: `ListingInput` gains `title` and `trigger`, `ListingUsdcInput` gains
+  `arc` (seller consent for USDC on Arc; `createDualGate` still serves Base
+  only), `ListingRecord` gains `title`, `trigger`, `usdc.arc` and
+  `pendingFirstVerification`, and `ListingChanges` and `ListingUsdcChanges` are
+  new.
+- The package description now says the SDK covers sellers too.
+- No dependency changes.
+
 ## 0.11.1 — 2026-11-12
 
 - Docs only. The 0.11.0 heading below now carries its release date (it said

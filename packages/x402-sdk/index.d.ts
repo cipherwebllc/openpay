@@ -557,6 +557,12 @@ export interface ListingUsdcInput {
   payTo?: string;
   /** Display name for x402 Bazaar search (max 60 chars). */
   serviceName?: string;
+  /**
+   * Seller consent, stored with the listing, to also accept USDC on Arc through Circle Gateway
+   * (OpenPay refuses it when the USDC payTo is a contract). createDualGate in this SDK serves USDC
+   * on Base only; it does not serve Arc payments.
+   */
+  arc?: boolean;
 }
 
 export interface ListingInput {
@@ -565,6 +571,10 @@ export interface ListingInput {
   /** Integer JPYC price as a string (e.g. "100"). */
   priceJpyc: string;
   category: string;
+  /** Display name shown as the catalog heading (max 60 chars). */
+  title?: string;
+  /** When to use this resource: the one line an agent uses to decide to buy (max 200 chars). */
+  trigger?: string;
   docsUrl?: string;
   license?: string;
   /** JPYC receiving address. Defaults to the signed-in wallet. */
@@ -588,12 +598,47 @@ export interface ListingRecord {
   description: string;
   priceJpyc: string;
   category: string;
+  title?: string;
+  trigger?: string;
   payTo: string;
   docsUrl?: string;
   license?: string;
-  usdc?: { payTo: string; priceUsd: string; serviceName?: string };
+  usdc?: { payTo: string; priceUsd: string; serviceName?: string; arc?: boolean };
   paywallSnippet?: string;
   hidden?: boolean;
+  /** true while the listing is hidden waiting for its first verified OpenPay 402. */
+  pendingFirstVerification?: boolean;
+}
+
+/**
+ * USDC changes for ListingClient.patch, merged field by field into the current USDC face.
+ * priceUsd cannot be cleared.
+ */
+export interface ListingUsdcChanges {
+  priceUsd?: string | undefined;
+  /** null resets the USDC recipient to the listing's JPYC recipient. An empty string is refused. */
+  payTo?: string | null | undefined;
+  serviceName?: string | null | undefined;
+  arc?: boolean | null | undefined;
+}
+
+/**
+ * Changes for ListingClient.patch. A field left out (or undefined) keeps its current value. null clears an
+ * optional field; url, description, priceJpyc and category cannot be cleared.
+ */
+export interface ListingChanges {
+  url?: string | undefined;
+  description?: string | undefined;
+  priceJpyc?: string | undefined;
+  category?: string | undefined;
+  title?: string | null | undefined;
+  trigger?: string | null | undefined;
+  docsUrl?: string | null | undefined;
+  license?: string | null | undefined;
+  /** null resets the JPYC recipient to the signed-in wallet. An empty string is refused. */
+  payTo?: string | null | undefined;
+  /** null removes the USDC face. Changing only payTo keeps usdc.payTo. */
+  usdc?: ListingUsdcChanges | null | undefined;
 }
 
 export interface RegisterListingResult {
@@ -606,13 +651,27 @@ export interface ListingClient {
   /** The seller wallet address that signs in via SIWE (checksummed). */
   address: Address;
   register(input: RegisterListingInput): Promise<RegisterListingResult>;
+  /** Your active listings (hidden ones included), each with its paywallSnippet. */
   list(): Promise<ListingRecord[]>;
+  /**
+   * Replaces every editable field. An optional field left out is cleared or reset to its default:
+   * without usdc the USDC face is removed, and without payTo the JPYC recipient goes back to the
+   * signed-in wallet. Use patch to change only some fields.
+   */
   update(id: string, input: ListingInput): Promise<{ resource: ListingRecord }>;
+  /**
+   * Changes only the given fields: reads your current listing with list(), applies the changes and sends the
+   * whole listing, so fields you leave out (including recipients) keep their current values. Changing only
+   * payTo keeps usdc.payTo; pass both to move both. Unknown fields, values of the wrong type and empty
+   * recipients throw before any request. An ID that is not among your active listings throws without
+   * sending a PATCH. Another edit made between the read and the write is overwritten, recipients included.
+   */
+  patch(id: string, changes: ListingChanges): Promise<{ resource: ListingRecord }>;
   deactivate(id: string): Promise<boolean>;
 }
 
 /**
- * Programmatic listing client — register, list, update, and deactivate OpenPay marketplace
+ * Programmatic listing client — register, list, update, patch, and deactivate OpenPay marketplace
  * listings without the web form. Signs in with SIWE using the given private key on first use;
  * the key is only used to sign locally and is never transmitted.
  */

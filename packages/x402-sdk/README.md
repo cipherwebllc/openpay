@@ -210,6 +210,8 @@ const { resource, paywallSnippet } = await listings.register({
   description: 'What the purchase completes, in one paragraph.',
   priceJpyc: '100',
   category: 'api',
+  title: 'Example Report API', // optional: the catalog heading
+  trigger: 'When you need a one-page report on a Japanese company.', // optional: when an agent should buy
   usdc: { priceUsd: '0.01', serviceName: 'Example Report API' }, // optional USDC face
   attested: true, // your personal attestation — the SDK never sets this for you
 });
@@ -219,10 +221,35 @@ const { resource, paywallSnippet } = await listings.register({
 
 `register` refuses to run without an explicit `attested: true`: you must
 personally affirm that you have the right to provide and charge for the
-resource and that it is payment-gated (HTTP 402). `list()`, `update(id, input)`,
-and `deactivate(id)` complete the lifecycle; `update` without `usdc` removes the
-USDC face, so pass the previous value to keep it. The private key signs locally
-and is never transmitted.
+resource and that it is payment-gated (HTTP 402). `list()`, `patch(id, changes)`,
+`update(id, input)` and `deactivate(id)` complete the lifecycle. The private key
+signs locally and is never transmitted.
+
+To change part of a listing, use `patch`. It reads your current listing, applies
+only the fields you pass and sends the whole listing back, so everything else,
+including your JPYC and USDC recipients, keeps its current value. `usdc` is merged
+field by field:
+
+```js
+await listings.patch(resource.id, { priceJpyc: '120', usdc: { priceUsd: '0.012' } });
+```
+
+OpenPay stores the USDC recipient separately, so changing only `payTo` leaves
+`usdc.payTo` where it was. To move both, pass both:
+`patch(id, { payTo: newWallet, usdc: { payTo: newWallet } })`.
+
+`null` clears an optional field (`title`, `trigger`, `docsUrl`, `license`,
+`usdc.serviceName`, `usdc.arc`) and `usdc: null` removes the USDC face. For the
+recipients, `payTo: null` goes back to the signed-in wallet and
+`usdc: { payTo: null }` goes back to the JPYC recipient. `patch` refuses unknown
+fields, values of the wrong type, empty recipients and `null` for required
+fields before it sends anything. If someone else edits the listing between
+`patch`'s read and its write, `patch` overwrites that edit, recipients included.
+
+`update(id, input)` replaces every editable field, like the HTTP `PATCH` it sends.
+An optional field you leave out is cleared or reset to its default: without
+`usdc` the USDC face is removed, and without `payTo` the JPYC recipient goes back
+to the signed-in wallet.
 
 ## 利用ライセンス (License NFT)
 
