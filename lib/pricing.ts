@@ -326,7 +326,7 @@ function buildJa(): PricingContent {
         focalSub: '送金 1 回',
         feeName: '利用料',
         payer: shop(),
-        detail: `ご自分の別のウォレットへ移すとき。移す額に上乗せします（${disclosedSalesMoveChains('ja')} の JPYC）`,
+        detail: `ガス代を OpenPay が肩代わりして、ご自分の別のウォレットへ移すとき。移す額に上乗せします（${disclosedSalesMoveChains('ja')} の JPYC）。ガス代を払ってウォレットから直接送るなら、OpenPay の料金はかかりません`,
       },
     ],
     trust: [
@@ -573,7 +573,7 @@ function buildEn(): PricingContent {
         focalSub: 'per transfer',
         feeName: 'Fee',
         payer: shop(),
-        detail: `When moving to another wallet of your own. Added on top of the amount (JPYC on ${disclosedSalesMoveChains('en')})`,
+        detail: `OpenPay covers the gas to move your sales to another wallet of your own. Added on top of the amount (JPYC on ${disclosedSalesMoveChains('en')}). Sending straight from your wallet and paying the gas yourself carries no OpenPay charge`,
       },
     ],
     trust: [
