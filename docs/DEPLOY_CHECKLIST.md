@@ -1009,11 +1009,11 @@ packages の MCP と SDK は undici に依存せず、使う人の Node の `fet
 
 **2026-12-10 追記**: Node の 2026-12 のセキュリティ修正 (24.24.0・22.24.0・26.15.0) が、同梱の undici を 7.30.4・6.29.2・8.14.1 へ上げた
 (各版の release notes で確認)。`NODE_RUNTIME_MINIMUM` を 24.24.0・22.24.0・26.15.0 に上げた。本番 (Vercel が管理する 24.x) に届くまで、
-post-deploy-verify が「major 24: セキュリティ修正の入った版より古い」の warn を出す (exit 0)。「以上」に変わったら、修正版が本番で動いているのを見たことになる
+post-deploy-verify が「major 24: セキュリティ修正の入った版より古い (Vercel の配布待ち)」の warn を出す (exit 0)。「以上」に変わったら、修正版が本番で動いているのを見たことになる
 (確かめられるのは、その確認に答えた関数の 1 つの版だけ。配布が全体で終わったという証明ではない)
 
 **Reassess triggers**:
-- ~~Node 24 が undici 7.30.4 以降を同梱した版を出す~~ → 24.24.0 で同梱 (2026-12-10 に `NODE_RUNTIME_MINIMUM` を上げた)。post-deploy-verify が「以上」になったら、本番で修正版が動いているのを見たことにする (Node 本体の `fetch` の残りの解消)
+- ~~Node 24 が undici 7.30.4 以降を同梱した版を出す~~ → 24.24.0 で同梱 (2026-12-10 に `NODE_RUNTIME_MINIMUM` を上げた)。post-deploy-verify が「以上」になったら、応答した関数で修正版を確認したことにする (ほかの関数がまだ古い版の可能性は残る)
 - ほかの人が URL を選べる取得を、Node 本体の `fetch` で足す変更 (**その PR で `fetchSsrfSafe` に寄せる**)
 - undici の次の advisory → 範囲の内の修正版があれば上げる
 
