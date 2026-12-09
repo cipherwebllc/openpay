@@ -56,6 +56,7 @@ The exhaustive reference is [`.env.local.example`](../.env.local.example) — ev
 | `NEXT_PUBLIC_ENABLE_CSV_PASS` / `NEXT_PUBLIC_ENABLE_PRO` | **`NEXT_PUBLIC_ENABLE_PRO` is retired (the Pro plan is discontinued): the code still reads it, but keep it at the default OFF and do not use it.** The rest of this row describes the original CSV-pass / Pro paywall design: optional **accounting-CSV-download paywall** (independent of the usage fee): a per-use **24-hour CSV pass (100 JPYC)** and/or the **¥500/mo OpenPay Pro** subscription (Pro ⊇ CSV pass), paid in JPYC to the receiver wallet and auto-granted after on-chain verification of the self-submitted txHash. Default **off** and kept inert (D5). This only gates the export button: CSV is generated in the browser from the merchant’s own localStorage history, so the entitlement is **not a security boundary** and can be bypassed client-side. Enabling it requires separate approval of the charging policy and public/legal wording; `ALPHA_ENTITLEMENT_BYPASS=0` is a technical condition, not launch approval. | optional |
 | `NEXT_PUBLIC_ENABLE_WEB3_DIRECTORY` | Japan Web3 Directory free/paid APIs and OpenAPI schema. Default **off**; paid routes also require `NEXT_PUBLIC_ENABLE_X402_FACILITATOR`. | optional |
 | `X402_*` | x402 paid-API config | x402 only |
+| `X402_REVIEWED_PATH_RULES` | Server-only, optional. JSON array of path rules for listings OpenPay reviewed one by one (at most 20 published entries, plus at most 100 retired ones): `{ listingId, origin, payTo, resource, prefix, idPrefix, idLength }`. A matching public listing then carries `pathRule` in `/api/discovery`, so buyers can pay per-job URLs of that shape on the listing's terms. Default **empty** (no rules; catalog responses are unchanged). Any malformed entry stops every rule from being published and logs `x402.reviewed_path_rules.invalid`. A rule is published only while the listing's URL and `payTo` equal the reviewed values. An entry may carry the optional `"retired": true`: it is no longer published, but the settlement ledger keeps cutting job IDs for its URLs. **To withdraw a rule, set `retired` and keep the entry; do not delete it** — see [Withdrawing a reviewed path rule](#withdrawing-a-reviewed-path-rule). | x402 only |
 | `CDP_API_KEY_ID` / `CDP_API_KEY_SECRET` | Coinbase CDP API key for `X402_VANILLA_FACILITATOR=cdp` (Bazaar / agentic.market indexing) | optional |
 | `NEXT_PUBLIC_ENABLE_CREATOR_STORE` | Shows the creator-store seller manager and active-product section on `@handle` profiles. Client UI only and default **off**; it never enables server APIs by itself. | optional |
 | `NEXT_PUBLIC_ENABLE_MOCK_WALLET` | **Dev only.** Adds a wagmi mock connector (hardhat test account #0) so connected-state UI can be screenshotted / e2e-driven without a real wallet. Ignored in production builds (`NODE_ENV` guard strips it), never set on Vercel. | dev only |
@@ -136,3 +137,25 @@ Other MCP settings are documented in the [MCP package environment table](../pack
 | Variable | Purpose | Required |
 |---|---|---|
 | `OPENPAY_ORIGIN` | MCP-only `wallet_prove` challenge/link origin and signed audience; unset or blank defaults to `https://open-pay.jp`, independently of `DISCOVERY_URL`. Override only for a trusted HTTPS origin whose verifier accepts the same audience; no credentials, path, query or fragment. Not read by the OpenPay server. | optional (MCP only) |
+
+## Withdrawing a reviewed path rule
+
+`X402_REVIEWED_PATH_RULES` does two things: it publishes `pathRule` in the catalog, and it tells the settlement ledger which URLs carry a job ID that must be cut short before the row is stored.
+The second job does not end when the rule is withdrawn.
+Buyers keep a catalog for up to 5 minutes, a purchase that has already started finishes with the catalog it fetched, and a buyer who trusts the seller's host directly can pay its job URLs at any later time, so settlements for those URLs can arrive for as long as the seller is in business.
+Without the entry, each of those rows is stored with the full job ID next to the payer for up to 400 days.
+
+To withdraw a rule:
+
+1. Change the entry to `"retired": true` and redeploy. Do not change its other fields. The catalog stops showing the rule at once; the ledger keeps cutting job IDs for it.
+2. Keep the retired entry. Do not delete it later: there is no point at which the ledger shows that no more settlements will come.
+
+Retired entries have their own limit of 100 and do not count toward the 20 published ones.
+A re-reviewed rule (new path, ID length or recipient) is a new entry next to the old one marked `retired`; the two may share a `listingId`.
+
+Known gaps. Only careful handling of the value prevents them:
+
+- An entry that was deleted, or never marked `retired` before it was removed, no longer protects anything: job URLs of that shape are stored in full from then on.
+- A value that is not a JSON array cannot be read at all: until it is fixed, job URLs are stored in full. Check the JSON before deploying it, and treat the `x402.reviewed_path_rules.invalid` warning with `ledgerRules: 0` as urgent.
+
+When one entry is malformed, or the value has too many entries, nothing is published, but the ledger still uses each entry that is well formed on its own, among the first 240 entries of the array. Entries after the 240th are not read, so a valid value (at most 120 entries) is always covered in full.

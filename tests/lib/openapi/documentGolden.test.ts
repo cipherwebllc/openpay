@@ -107,35 +107,38 @@ const PROFILES: Profile[] = [
 // facilitator を含む構成 (late-mutation を含む 11 個) を再採取。facilitator を含まない構成の hash は変わらないことを確かめた。
 // 2026-12-06: SDK 0.12.0 の公開に合わせて POST /api/facilitator/resources の説明の最後の文 (update は title と
 // trigger を送らない) を、0.12.0 から送ることと patch の説明に直したので、facilitator を含む構成を再採取 (差分はその文だけ)。
+// 2026-12-09: DiscoveryItem に任意の pathRule (審査済みの掲載だけが持つ「URL の型」・prefix / idPrefix / idLength) の
+// schema を足したので、facilitator を含む構成 (late-mutation を含む 11 個) を再採取 (差分はその property だけ)。
+// facilitator を含まない 6 個は、足したあとも旧 hash のまま通ることを確かめた。
 const EXPECTED_SHA256: Record<string, string> = {
   'all-on':
-    '0b482b7ad2a7eee63cfa80530f17cc1a53c6024debc59e7ebba2f0e89e685e88',
+    '5151997e691183fe749579dcba0b12867d0d46147af2b6c0d3bee7be906545bc',
   'all-on+arc':
-    'e3738989a95cc1de2a1616584623e22c81f98e1b69831b4a296cad3b1bb4be50',
+    '6a5d85b2688313423a50784351f30adcb28c2a406b6d78ee70bc0a8132efae99',
   'all-on+mainnet':
-    'bc07fafc836cae2f9648dedbea1855e7b0b694dc14d563e2337cd917f654d861',
+    '3d3d2278bdbaf930cbe908789fea0563ee7d6c056ec5a476a55f43d2a218ee28',
   'all-on+mainnet+avalanche+ethereum':
-    '5f900c9c7f744c461848a2260e39172a3a31eb0ca5c2c305c99edd4471902cd8',
+    '324c12187fcfa9d13b56fd3e6f201170b00a6462dc42254aa8223de0c0fe0fb2',
   'all-on+fee':
-    'fe51b1a27ad0593ef410111275bb66939dd3348d76ccf976510120049654ebd8',
+    '93daa0b371d1600c5b7f30aab903ef98469635c731d2625a342d50483feecebc',
   'all-on+default-hello-price':
-    '860aad699db8794362cc1d7929c660c5fdfa6d8b09440ea5e835353f88ac6276',
+    'c7dc268b114d926846601caae64043d49f479f80e31c8da30185a50640fb999c',
   'all-on+invalid-hello-price-unlisted':
-    '1286deb223e9eef361b120619c1fdceefd81babe3f1d9b225bfab442b0c0c039',
+    '2db84c6df55fc293d47c5c186801fe9da8dbfcc0e2ad775052870843d4fba89b',
   'directory-only':
     '260370e3b9694d51ec16e4325c85ab1b7ab04f415ed9513f54d94f57de0f9c3d',
   'facilitator-only':
-    'e3b2e0bca85f64515b1de3d70a165ecd7aceb945d1ffc832d52b57842885c809',
+    'e4dc08d75b74dfa0f45e74817e85fd177d951758e1c119c6cd97bab74c4ebff5',
   'facilitator+shops':
-    '7aba8f484c0946f56062e78b45476e0b5bbe435a23f01bdaa82bfb8f1ac03115',
+    'edf917cc5a2a6aaf12e64b203a05c3ae631775d9186ef1ea0c7ad670595d528d',
   'directory+facilitator':
-    '9b4a3ac846418bccb6832603bb3446318e144f3afb924b1e6ee313e7aa5483ee',
+    '4f8e36edd41d34b2b0833dd650fd8dcbfe6956dabb8be74971294227e8379878',
   'license-only':
     '5a23d16b0bd22157c5108164f8dbd18c78e40433a656c804bcb083c13113c5e8',
   'directory+license-child-only':
     '260370e3b9694d51ec16e4325c85ab1b7ab04f415ed9513f54d94f57de0f9c3d',
   'late-mutation':
-    '67a4f34388f46757e480fe20c5b9a3f61607c7bfff5a62e1b7780f07b4b2921d',
+    'a137fe553454f8079570948152916b4c6f4fb9077e116b01effb4d2f15142c69',
   'late-facilitator':
     '4fc1bb2defe72596c1c35091fe6d3195b32885e1082ad7b8cc7c8ddfadf0e099',
 };

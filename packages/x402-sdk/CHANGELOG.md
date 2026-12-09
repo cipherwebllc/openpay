@@ -1,5 +1,73 @@
 # Changelog
 
+## 0.13.0 — unreleased
+
+**Behaviour change, on by default:** the buyer now pays a URL that is not itself
+in the catalog when it fits the path rule of a listing OpenPay has reviewed.
+The OpenPay catalog carries no rule until OpenPay adds one, so nothing changes
+until then. Set `catalogPatternTrust: false` (`CATALOG_PATTERN_TRUST=false`) to
+keep exact URL matching only.
+
+- Catalog items may carry `pathRule: { prefix, idPrefix, idLength }`. Such a
+  listing also covers URLs on the origin of its own `resource` whose path is
+  `prefix` followed by `idPrefix` and exactly `idLength` characters of
+  `[A-Za-z0-9_-]` (https, canonical form, no port, query or fragment). This is
+  for sellers whose payment URL differs per job. Only OpenPay can add a rule,
+  after reviewing the listing.
+- An exact URL match and a host in `allowedHosts` behave exactly as in 0.12.0.
+  Rules are consulted only for a URL that is neither.
+- The decision is still made before any request to the URL: a URL that fits no
+  rule, or more than one rule, returns `host_not_allowed` and is not fetched.
+  The same holds when the rule's listing could not be paid as it stands (its
+  accept is malformed, names another URL or an unsupported asset, uses a
+  forwarder outside `SUPPORTED_JPYC_FORWARDERS`, asks for an authorization
+  longer than `MAX_SUPPORTED_TIMEOUT_SECONDS`, or names a total that does not
+  fit a uint256).
+- For a URL admitted by a rule, the live 402 must match the listing field by
+  field as before (`catalog_accept_mismatch`), its `resource` must equal the
+  requested URL character for character (`resource_mismatch`; the exact path
+  keeps its existing comparison), and a forwarder outside
+  `SUPPORTED_JPYC_FORWARDERS` is refused (`invalid_openpay_forwarder`) even when
+  the listing names the same one.
+- A rule that is malformed, has an unknown field, or does not cover its own
+  listing's `resource` is ignored; the listing stays payable at its exact URL.
+  So is a rule whose listing is not on a plain DNS host name: an IP address, a
+  single label such as `localhost`, or a name with a trailing dot
+  (`isPathRuleOrigin`). A catalog with more than 200 rules is read as having
+  none; rules dropped because their URL is listed twice (next item) are not
+  counted.
+- A listing URL that the catalog names more than once has no rule: the Map
+  keeps one accept per URL (the last item's, as before), so a rule from one
+  item would be paid on the terms of another. Exact URL matching is unchanged.
+- `quote()` results, and `pay()` results (including `paid_body_too_large`),
+  carry `catalogMatch: 'exact' | 'pattern'` when the catalog, not
+  `allowedHosts`, admitted the URL. This includes the
+  `expected_402_with_accepts` result for a seller response that is not a usable
+  402, such as the 404 of a job that does not exist. A refusal after the
+  seller was contacted reports how the URL was admitted for that first
+  request, whatever the catalog Map holds by then.
+  `evaluatePaymentGuards` returns the same field.
+- New exports: `parsePathRule`, `matchPathRule`, `isPathRuleOrigin`,
+  `MAX_CATALOG_PATTERNS`, `findCatalogListing`,
+  `DEFAULT_CATALOG_PATTERN_TRUST`. The Map returned by
+  `resolveCatalogListings` / `createCatalogResolver` is still a Map of exact
+  URL to accept; the rules are a read-only `patterns` property on it. A
+  hand-built Map without `patterns` matches exact URLs only.
+- Each entry of `patterns` names its listing's own URL (`resource`) and holds
+  no accept. A rule is used only while that URL is still a key of the Map, with
+  the accept stored there, so deleting a listing from the Map (or clearing it)
+  also removes its rule. Entries that name the same URL are all ignored, also
+  when only one of them is well formed.
+- `pay()` checks a rule match once more immediately before the signed request
+  is sent, after the daily-limit reservation: if the listing has left the Map
+  or its terms have changed by then, nothing is sent and the session
+  reservation is released. The amount stays counted against that day's limit
+  (`SpendStore` has no way to take a reservation back).
+- Types: `PathRule`, `PathPattern`, `CatalogPattern`, `CatalogListings`,
+  `CatalogMatch`; `DiscoveryItem.pathRule`; `catalogPatternTrust` on the client
+  options and `RuntimeConfig`.
+- No dependency changes.
+
 ## 0.12.0 — 2026-12-06
 
 - `createListingClient().register()` and `update()` now send `title` (the

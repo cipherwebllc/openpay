@@ -21,7 +21,11 @@ export type PurchaseItem = Pick<SettleLedgerEntry, 'at' | 'source' | 'network' |
 };
 
 // Same URL projection as MCP history.urlFields: query/fragment never leave storage.
-function resourceFields(resource: string): PurchaseItem['resource'] {
+// A row for a per-job URL (reviewed path rule) stores the URL with its job ID cut short, plus the tag
+// computed from the full pathname before the cut (lib/x402/settleLedger.ts). Hashing the stored URL
+// would give a tag that no longer matches the buyer's local history, and the same tag for every job
+// sharing those first characters, so the stored tag is used when the row has one.
+function resourceFields(resource: string, storedPathTag: unknown): PurchaseItem['resource'] {
   try {
     const parsed = new URL(resource);
     if (!parsed.hostname) return { host: null, path: null };
@@ -29,7 +33,9 @@ function resourceFields(resource: string): PurchaseItem['resource'] {
       host: parsed.hostname.slice(0, 253),
       path: parsed.hostname === 'open-pay.jp' ? parsed.pathname.slice(0, 512) : null,
       ...(parsed.hostname === 'open-pay.jp' ? {} : {
-        pathTag: createHash('sha256').update(parsed.pathname).digest('hex').slice(0, 8),
+        pathTag: typeof storedPathTag === 'string' && /^[0-9a-f]{8}$/.test(storedPathTag)
+          ? storedPathTag
+          : createHash('sha256').update(parsed.pathname).digest('hex').slice(0, 8),
       }),
     };
   } catch {
@@ -52,7 +58,7 @@ function parsePurchase(raw: string, address: string): PurchaseItem | null {
     return {
       at: row.at, source: row.source, network: row.network, asset: row.asset, amount: row.amount,
       ...(row.fee === undefined ? {} : { fee: row.fee }),
-      resource: resourceFields(row.resource), resourceOrigin: ORIGINS[row.source as SettleLedgerSource], tx: row.tx,
+      resource: resourceFields(row.resource, row.pathTag), resourceOrigin: ORIGINS[row.source as SettleLedgerSource], tx: row.tx,
     };
   } catch {
     // Corrupt/partial rows are ancillary hints; they must not break the remaining history.

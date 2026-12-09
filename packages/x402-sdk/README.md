@@ -600,10 +600,57 @@ not a presigned URL that may be broken by query reserialization.
 | `maxTimeoutSeconds` | `600` | Reject seller-declared authorization lifetimes above this many seconds (maximum configurable value: `1200`). |
 | `allowedHosts` | `open-pay.jp` | Comma-separated bare host allowlist. |
 | `catalogTrust` | `true` | Also allows exact catalog URLs after the live challenge matches the catalog challenge. |
+| `catalogPatternTrust` | `true` | With `catalogTrust`, also allows a URL that fits exactly one reviewed listing's path rule (see below). `false` keeps exact URLs only. |
 | `discoveryUrl` | `https://open-pay.jp/api/discovery` | Catalog and OpenPay origin used by the client. |
 
-Catalog admission is exact URL only, including the query string. A query
+Catalog admission is by exact URL, including the query string. A query
 variant must have its own listing or an explicitly allowlisted host.
+
+There is one exception, for sellers whose payment URL differs per job. A listing
+that OpenPay has reviewed can carry a `pathRule`
+(`{ prefix, idPrefix, idLength }`). The listing then also covers URLs on the
+same origin whose path is `prefix` followed by one identifier: `idPrefix` plus
+exactly `idLength` characters of `[A-Za-z0-9_-]`. Nothing else varies: the URL
+must be https, written in its canonical form, with no port, query or fragment.
+For example, with `prefix` `/api/v1/pay/report/`, `idPrefix` `job_` and
+`idLength` 22, `https://seller.example/api/v1/pay/report/job_` followed by 22
+such characters is covered, and the same URL with `?x=1`, a trailing `/`, or a
+21-character identifier is not. Sellers cannot add a rule themselves.
+
+- An exact URL match is tried first and behaves as before. Rules are consulted
+  only for a URL that is no listing's exact URL and whose host is not in
+  `allowedHosts`.
+- The decision is made before any request to the URL. A URL that fits no rule,
+  or more than one, is refused as `host_not_allowed` without being fetched. So
+  is a URL whose rule belongs to a listing that could not be paid as it stands
+  (for example a malformed accept, a timeout above
+  `MAX_SUPPORTED_TIMEOUT_SECONDS`, or a total that does not fit a uint256).
+- A listing URL that the catalog names more than once has no rule. Its exact
+  URL is matched as before, with the terms of the last item.
+- A rule exists only on a plain DNS host name (not an IP address, a single
+  label or a name with a trailing dot), and only while its listing is in the
+  catalog Map: if you filter the Map that `resolveCatalogListings` returns,
+  removing a listing removes its rule. `pay()` looks once more immediately
+  before it sends the signed request; with a daily limit, an amount reserved
+  for a payment that is then not sent stays counted for that day.
+- The live 402 must match the listing field by field
+  (`catalog_accept_mismatch`), and its `resource` must equal the requested URL
+  character for character (`resource_mismatch`).
+- A rule match accepts only the forwarders built into this SDK. A forwarder
+  outside that list is accepted only for a listing's exact URL.
+- A catalog with more than 200 rules is read as having none (rules of a URL
+  listed twice are dropped first and do not count).
+- `quote()` and `pay()` results carry `catalogMatch`: `'exact'` or `'pattern'`
+  (absent when the host is in `allowedHosts`, and when the URL was refused
+  before any request). A seller response that is not a usable 402, for example
+  the 404 of a job that does not exist, carries it too. A refusal after the
+  seller was contacted reports how the URL was admitted for that first
+  request.
+
+A rule tells the SDK which URLs a listing covers. It does not tell the SDK
+whose job a URL is. Pay a per-job URL only when the seller's own API returned
+it to you for a request you made. `CATALOG_PATTERN_TRUST` is the equivalent
+setting for the exported environment config readers.
 
 A listing means the URL passed OpenPay's automated probe at registration and
 its periodic re-checks. The probe looks at the response: the resource must not

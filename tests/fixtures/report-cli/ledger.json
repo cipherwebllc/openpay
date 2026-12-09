@@ -269,5 +269,37 @@
     "stdout": "\n== 2026-09 (UTC 月・server 観測範囲・1 settle) ==\n  外部 payer の settle: 1 / 1\n\n  -- 商品別 (外部のみ) --\n     1 件  1 payer  0.000000  undefined (unknown)\n\n  -- payer 別 (外部のみ) --\n",
     "stderr": "TypeError: Cannot read properties of undefined (reading 'slice')\n",
     "status": 1
+  },
+  {
+    "name": "reviewed path rule rows (listingId) are grouped by listing, not by per-job path; rows without listingId keep their path",
+    "script": "settle-ledger-report.mjs",
+    "args": [
+      "2026-09"
+    ],
+    "replies": [
+      {
+        "command": [
+          "LRANGE",
+          "x402:settle:ledger:2026-09",
+          "0",
+          "-1"
+        ],
+        "body": {
+          "result": [
+            "{\"at\": \"2026-09-01T00:00:00Z\", \"source\": \"jpyc-facilitator\", \"network\": \"eip155:137\", \"resource\": \"https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab\", \"payer\": \"0xAAAA000000000000000000000000000000000001\", \"payTo\": \"0x00000000000000000000000000000000000000A1\", \"amount\": \"2\", \"asset\": \"JPYC\", \"fee\": \"1\", \"tx\": \"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"listingId\": \"3f2c1d9e-0a1b-4c2d-8e3f-123456789abc\"}",
+            "{\"at\": \"2026-09-03T00:00:00Z\", \"source\": \"jpyc-facilitator\", \"network\": \"eip155:137\", \"resource\": \"https://tools.appfav.net/api/v1/pay/web-diff-1/job_Cd\", \"payer\": \"0xAAAA000000000000000000000000000000000001\", \"payTo\": \"0x00000000000000000000000000000000000000A1\", \"amount\": \"2\", \"asset\": \"JPYC\", \"fee\": \"1\", \"tx\": \"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"listingId\": \"3f2c1d9e-0a1b-4c2d-8e3f-123456789abc\"}",
+            "{\"at\": \"2026-09-04T00:00:00Z\", \"source\": \"jpyc-facilitator\", \"network\": \"eip155:137\", \"resource\": \"https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ef\", \"payer\": \"0xbbbb000000000000000000000000000000000002\", \"payTo\": \"0x00000000000000000000000000000000000000A1\", \"amount\": \"2\", \"asset\": \"JPYC\", \"fee\": \"1\", \"tx\": \"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"listingId\": \"3f2c1d9e-0a1b-4c2d-8e3f-123456789abc\"}",
+            "{\"at\": \"2026-09-05T00:00:00Z\", \"source\": \"jpyc-facilitator\", \"network\": \"eip155:137\", \"resource\": \"https://tools.appfav.net/api/v1/pay/web-diff-4/job_Gh\", \"payer\": \"0xbbbb000000000000000000000000000000000002\", \"payTo\": \"0x00000000000000000000000000000000000000A1\", \"amount\": \"5\", \"asset\": \"JPYC\", \"fee\": \"1\", \"tx\": \"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"listingId\": \"7a7a7a7a-0a1b-4c2d-8e3f-123456789abc\"}",
+            "{\"at\": \"2026-09-06T00:00:00Z\", \"source\": \"jpyc-facilitator\", \"network\": \"eip155:137\", \"resource\": \"https://tools.appfav.net/api/v1/pay/web-diff-1/job_Zz\", \"payer\": \"0xbbbb000000000000000000000000000000000002\", \"payTo\": \"0x00000000000000000000000000000000000000B2\", \"amount\": \"2\", \"asset\": \"JPYC\", \"fee\": \"1\", \"tx\": \"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+            "{\"at\": \"2026-09-07T00:00:00Z\", \"source\": \"jpyc-facilitator\", \"network\": \"eip155:137\", \"resource\": \"https://api.example.jp/paid/translate\", \"payer\": \"0xbbbb000000000000000000000000000000000002\", \"payTo\": \"0x00000000000000000000000000000000000000A1\", \"amount\": \"1000\", \"asset\": \"JPYC\", \"fee\": \"10\", \"tx\": \"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+            "{\"at\": \"2026-09-09T00:00:00Z\", \"source\": \"jpyc-facilitator\", \"network\": \"eip155:137\", \"resource\": \"https://tools.appfav.net/api/v1/pay/web-diff-one/job_Qr\", \"payer\": \"0xAAAA000000000000000000000000000000000001\", \"payTo\": \"0x00000000000000000000000000000000000000A1\", \"amount\": \"2\", \"asset\": \"JPYC\", \"fee\": \"1\", \"tx\": \"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"listingId\": \"3f2c1d9e-0a1b-4c2d-8e3f-123456789abc\"}",
+            "{\"at\": \"2026-09-08T00:00:00Z\", \"payer\": \"0xbbbb000000000000000000000000000000000002\", \"amount\": \"2\", \"asset\": \"JPYC\", \"resource\": \"https://tools.appfav.net/api/v1/pay/web-diff-1/job_Xy\", \"listingId\": \"\"}"
+          ]
+        }
+      }
+    ],
+    "stdout": "\n== 2026-09 (UTC 月・server 観測範囲・8 settle) ==\n  外部 payer の settle: 8 / 8\n\n  -- 商品別 (外部のみ) --\n     4 件  2 payer  8.000000  JPYC /api/v1/pay/web-diff-1/* | /api/v1/pay/web-diff-one/* (listing 3f2c1d9e-0a1b-4c2d-8e3f-123456789abc)\n     1 件  1 payer  5.000000  JPYC /api/v1/pay/web-diff-4/* (listing 7a7a7a7a-0a1b-4c2d-8e3f-123456789abc)\n     1 件  1 payer  2.000000  JPYC /api/v1/pay/web-diff-1/job_Zz\n     1 件  1 payer  1000.000000  JPYC /paid/translate\n     1 件  1 payer  2.000000  JPYC /api/v1/pay/web-diff-1/job_Xy\n\n  -- payer 別 (外部のみ) --\n     5 件  0xbbbb…0002  2026-09-04〜2026-09-08  /api/v1/pay/web-diff-1/* (listing 3f2c1d9e-0a1b-4c2d-8e3f-123456789abc), /api/v1/pay/web-diff-4/* (listing 7a7a7a7a-0a1b-4c2d-8e3f-123456789abc), /api/v1/pay/web-diff-1/job_Zz, /paid/translate, /api/v1/pay/web-diff-1/job_Xy\n     3 件  0xaaaa…0001  2026-09-01〜2026-09-09  /api/v1/pay/web-diff-1/* | /api/v1/pay/web-diff-one/* (listing 3f2c1d9e-0a1b-4c2d-8e3f-123456789abc)\n\n",
+    "stderr": "",
+    "status": 0
   }
 ]

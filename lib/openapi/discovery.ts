@@ -108,6 +108,18 @@ export const DISCOVERY_OPENAPI_SCHEMAS = {
     properties: {
       id: { type: 'string', description: 'Registry listing ID; present for registered seller resources.' },
       resource: { type: 'string', format: 'uri' },
+      pathRule: {
+        type: 'object',
+        description:
+          "Present only on listings that OpenPay reviewed for per-job payment URLs. `resource` is then one example. Any URL on the same origin whose path is `prefix` + `idPrefix` + exactly `idLength` characters of A-Z, a-z, 0-9, `_` or `-` (no query, fragment, port or user info) is payable on this listing's terms. Pay such a URL only when the seller's own API returned it to you for your request.",
+        required: ['prefix', 'idPrefix', 'idLength'],
+        additionalProperties: false,
+        properties: {
+          prefix: { type: 'string', description: 'Fixed path. Starts and ends with `/`.' },
+          idPrefix: { type: 'string', pattern: '^[A-Za-z0-9_-]{0,16}$', description: 'Fixed start of the last path segment. May be empty.' },
+          idLength: { type: 'integer', minimum: 16, maximum: 64, description: 'Number of characters after `idPrefix`.' },
+        },
+      },
       title: { type: 'string', description: 'Short display name (first-party, or seller-provided)' },
       trigger: { type: 'string', description: 'When to use this resource' },
       description: { type: 'string' },

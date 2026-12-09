@@ -8,6 +8,7 @@ export * from './license.mjs';
 export * from './licenseGate.mjs';
 export * from './guards.mjs';
 export * from './network.mjs';
+export * from './pathRule.mjs';
 export * from './payment.mjs';
 export * from './receipt.mjs';
 export * from './signer.mjs';
