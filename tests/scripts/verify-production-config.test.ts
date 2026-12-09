@@ -257,35 +257,38 @@ describe('assessReceiptSigner', () => {
 });
 
 describe('assessNodeRuntime', () => {
-  it('最小の版は Node の 2026-10 のセキュリティ修正 (22.23.4 / 24.22.1 / 26.12.1)', () => {
-    expect(NODE_RUNTIME_MINIMUM).toEqual({ 22: [22, 23, 4], 24: [24, 22, 1], 26: [26, 12, 1] });
+  it('最小の版は Node の 2026-12 のセキュリティ修正 (22.24.0 / 24.24.0 / 26.15.0)', () => {
+    expect(NODE_RUNTIME_MINIMUM).toEqual({ 22: [22, 24, 0], 24: [24, 24, 0], 26: [26, 15, 0] });
   });
 
   it.each([
-    ['v24.22.1'],
-    ['24.22.1'],
-    ['v24.22.9'],
-    ['v24.23.0'],
-    ['v22.23.4'],
+    ['v24.24.0'],
+    ['24.24.0'],
+    ['v24.24.9'],
+    ['v24.25.0'],
     ['v22.24.0'],
-    ['v26.12.1'],
-    ['v26.13.0'],
+    ['v22.25.0'],
+    ['v26.15.0'],
+    ['v26.16.0'],
   ])('%s は修正の入った版以上', (node) => {
     expect(assessNodeRuntime(200, { node })).toEqual({ ok: true, detail: expect.stringContaining('以上') });
   });
 
   it.each([
-    ['v24.22.0'],
-    ['v24.21.9'],
-    ['v22.23.3'],
-    ['v26.12.0'],
+    // 2026-11 のセキュリティ修正 (24.22.3 / 22.23.5 / 26.13.1) と、その後の通常の版 (24.23.0 / 26.14.0) も 12 月の修正の前
+    ['v24.23.0'],
+    ['v24.22.3'],
+    ['v24.22.1'],
+    ['v22.23.5'],
+    ['v26.14.0'],
+    ['v26.13.1'],
   ])('%s は修正前', (node) => {
     expect(assessNodeRuntime(200, { node })).toEqual({ ok: false, detail: expect.stringContaining('古い') });
   });
 
   it.each([
     ['major に最小の版が無い (Node 20 は修正版が出ない)', 200, { node: 'v20.19.0' }],
-    ['pre-release 表記', 200, { node: 'v24.22.1-rc.1' }],
+    ['pre-release 表記', 200, { node: 'v24.24.0-rc.1' }],
     ['版が無い', 200, {}],
     ['body が JSON でない', 200, null],
     ['認証が通らない', 401, { error: 'unauthorized' }],
@@ -295,7 +298,7 @@ describe('assessNodeRuntime', () => {
   });
 
   it('公開ログに出るので、detail に正確な版を書かない', () => {
-    for (const node of ['v24.22.1', 'v24.22.0', 'v24.21.9', 'v20.19.0', 'v24.22.1-rc.1']) {
+    for (const node of ['v24.24.0', 'v24.23.0', 'v24.21.9', 'v20.19.0', 'v24.24.0-rc.1']) {
       const { detail } = assessNodeRuntime(200, { node });
       expect(detail).not.toContain(node.replace(/^v/, ''));
       expect(detail).not.toMatch(/\d+\.\d+\.\d+/);
@@ -361,7 +364,7 @@ describe('checkNodeRuntime', () => {
   });
 
   it('Bearer で /api/cron/runtime を読み、版を判定する', async () => {
-    const fetchImpl = vi.fn(async () => Response.json({ node: 'v24.22.1' }));
+    const fetchImpl = vi.fn(async () => Response.json({ node: 'v24.24.0' }));
     expect(await checkNodeRuntime('https://open-pay.jp', SECRET, { fetchImpl })).toEqual({
       ok: true,
       detail: expect.stringContaining('major 24'),
