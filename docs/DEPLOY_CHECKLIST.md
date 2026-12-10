@@ -1000,15 +1000,20 @@ socket の `end` の中で `assert(!this.paused)` に落ちる。promise にも 
 [GHSA-5p8q-mfqp-v63m](https://github.com/nodejs/undici/security/advisories/GHSA-5p8q-mfqp-v63m) (`EnvHttpProxyAgent`)、
 [GHSA-qfv9-2fjm-5p4m](https://github.com/nodejs/undici/security/advisories/GHSA-qfv9-2fjm-5p4m) (`ProxyAgent`)
 
-**残るもの (Node 本体の fetch)**: 本番は Node 24 系。24.22.1 (`NODE_RUNTIME_MINIMUM`) が同梱する undici は 7.30.1、最新の 24.23.0 は 7.30.2 で、
+**残るもの (Node 本体の fetch)**: 本番は Node 24 系。24.22.1 (2026-12-05 時点の `NODE_RUNTIME_MINIMUM`) が同梱する undici は 7.30.1、最新の 24.23.0 は 7.30.2 で、
 どちらも範囲の内 (7 系の修正は 7.30.4。2026-12-05 の時点で、それを同梱した Node 24 はまだ無い)。Node 本体の `fetch` で取りに行く先は
 固定のホストだけ (Upstash・RPC・facilitator・Gelato・Etherscan・Audius・Coinbase・Gemini。2026-12-05 grep)。ENS の解決はサーバーの route から呼ばない。
 固定の相手が落とす応答を返す (または乗っ取られる) ときだけ当たる → Node の更新を待つ。
 packages の MCP と SDK は undici に依存せず、使う人の Node の `fetch` を使う (22 系の 22.23.4 は 6.29.1・26 系の 26.12.1 は 8.12.2 = 範囲の外)。
 悪い出品者の応答で落ちるのは使う人の手元の MCP のプロセスで、起動し直せば戻る
 
+**2026-12-10 追記**: Node の 2026-12 のセキュリティ修正 (24.24.0・22.24.0・26.15.0) が、同梱の undici を 7.30.4・6.29.2・8.14.1 へ上げた
+(各版の release notes で確認)。`NODE_RUNTIME_MINIMUM` を 24.24.0・22.24.0・26.15.0 に上げた。本番 (Vercel が管理する 24.x) に届くまで、
+post-deploy-verify が「major 24: セキュリティ修正の入った版より古い (Vercel の配布待ち)」の warn を出す (exit 0)。「以上」に変わったら、修正版が本番で動いているのを見たことになる
+(確かめられるのは、その確認に答えた関数の 1 つの版だけ。配布が全体で終わったという証明ではない)
+
 **Reassess triggers**:
-- Node 24 が undici 7.30.4 以降を同梱した版を出す → `NODE_RUNTIME_MINIMUM` の 24 (と 22) を上げて、本番に届いたことを post-deploy-verify で確かめる
+- ~~Node 24 が undici 7.30.4 以降を同梱した版を出す~~ → 24.24.0 で同梱 (2026-12-10 に `NODE_RUNTIME_MINIMUM` を上げた)。post-deploy-verify が「以上」になったら、応答した関数で修正版を確認したことにする (ほかの関数がまだ古い版の可能性は残る)
 - ほかの人が URL を選べる取得を、Node 本体の `fetch` で足す変更 (**その PR で `fetchSsrfSafe` に寄せる**)
 - undici の次の advisory → 範囲の内の修正版があれば上げる
 

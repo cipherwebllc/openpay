@@ -53,7 +53,7 @@ export function assessPimlicoRun(log: string): { ok: boolean; detail: string };
 /** /api/facilitator/supported の receiptSigner が入っているか (署名付きの有料商品が売れる状態か)。 */
 export function assessReceiptSigner(status: number, body: unknown): { ok: boolean; detail: string };
 
-/** Node の 2026-10 のセキュリティ修正が入った最小の版 (major → [major, minor, patch])。 */
+/** Node のセキュリティ修正 (いまは 2026-12) が入った最小の版 (major → [major, minor, patch])。 */
 export const NODE_RUNTIME_MINIMUM: Partial<Record<number, [number, number, number]>>;
 
 /** 本番の関数の Node の版がセキュリティ修正の入った版以上か (detail に正確な版は書かない)。 */

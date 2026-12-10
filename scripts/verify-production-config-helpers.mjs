@@ -128,10 +128,11 @@ export function assessReceiptSigner(status, body) {
   };
 }
 
-// Node の 2026-10 のセキュリティ修正 (Brotli の展開の範囲外書き込み CVE-2026-111497 ほか) が入った最小の版。
+// Node のセキュリティ修正が入った最小の版。2026-10 (Brotli の展開の範囲外書き込み CVE-2026-111497 ほか) のあと、
+// 2026-12 の修正 (OpenSSL 3.5.10・llhttp 9.5.0・同梱の undici を 7.30.4 / 6.29.2 / 8.14.1 へ) に上げた。
 // 本番は出品者の URL を取りに行って本文を読む (lib/x402/moderation.ts) ので、これより古いと突かれる経路が残る。
 // 次の Node のセキュリティ修正が出たら、ここを上げる。
-export const NODE_RUNTIME_MINIMUM = { 22: [22, 23, 4], 24: [24, 22, 1], 26: [26, 12, 1] };
+export const NODE_RUNTIME_MINIMUM = { 22: [22, 24, 0], 24: [24, 24, 0], 26: [26, 15, 0] };
 
 /**
  * 本番の関数の Node の版 (/api/cron/runtime) が、セキュリティ修正の入った版以上か。
