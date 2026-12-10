@@ -3965,5 +3965,7 @@ route は `POST /api/relay/jpyc/move` (Polygon と Amoy だけ)。画面は /cre
 
 - open-pay.jp のサブドメインには、第三者が中身を書けるホスティング (docs・blog・status・フォーラムなど) を置かない。
 - サブドメインのプロジェクトを消すときは、DNS のレコードも消す (dangling DNS による乗っ取り対策)。
-- 今あるのは `gateway.open-pay.jp` (x402-jpyc-gateway・`application/json` を固定で返す) だけ。
+- 今あるサブドメイン (どちらも別の Vercel project・Cloudflare は DNS だけ (proxy しない)・保護は Standard Protection のまま = 独自ドメインだけが公開):
+  - `gateway.open-pay.jp` (x402-jpyc-gateway・`application/json` を固定で返す)。
+  - `testnet.open-pay.jp` (openpay-testnet・2026-12-11 に追加を決定)。テストネット (Polygon Amoy) のステージング。OpenPay 本体と同じコードで、env・KV・鍵は本番と別 (本番の値を入れない)。全部の応答に `X-Robots-Tag: noindex, nofollow` (next.config.mjs の host の規則)・再検証は自社商品とディレクトリを見に行かない (`lib/x402/reverifyScope.ts`)。出品者の掲載は第三者が登録できるが、表示は本番と同じ部品 (エスケープ) で、任意の HTML・script は置けない。
 - 理由: セッション cookie は `SameSite=Lax` で、サブドメインは同じサイト扱いになるため、サブドメインで任意の HTML・script が動くと cookie 付きのリクエストを送られる。SIWE の CSRF 検査 (#829) と合わせた多層防御。(`__Host-` prefix によりサブドメインからの cookie 上書きは別途塞いである。§11.7)

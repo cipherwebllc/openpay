@@ -28,6 +28,14 @@ const io = vi.hoisted(() => ({
   writes: [] as ReverifyCursor[],
   t0: 0,
   warn: [] as Array<[string, Record<string, unknown>]>,
+  // 本番 (mainnet) か。false = テストネットのデプロイ (自社商品と directory を見に行かない・lib/x402/reverifyScope.ts)。
+  mainnet: true,
+}));
+
+vi.mock('@/lib/x402/reverifyScope', () => ({
+  get REVERIFY_MAINNET_TARGETS() {
+    return io.mainnet;
+  },
 }));
 
 vi.mock('@/lib/logger', () => ({
@@ -165,6 +173,7 @@ beforeEach(() => {
   io.directoryWrites = 0;
   io.writes = [];
   io.warn = [];
+  io.mainnet = true;
   vi.stubEnv('CRON_SECRET', 'test');
   vi.stubEnv('ALERT_WEBHOOK_URL', '');
 });
@@ -329,6 +338,44 @@ describe('directory の予算 (15 秒)', () => {
       pending: { length: 5, selected: 5 },
       deadline: { cutPublic: 0, directorySkipped: false, directoryIncomplete: false },
     });
+  });
+});
+
+describe('テストネットのデプロイ (REVERIFY_MAINNET_TARGETS が false・testnet.open-pay.jp)', () => {
+  it('自社商品 (本番の origin) も directory (第三者のサイト) も見に行かず、出品者の掲載は今までどおり確かめる', async () => {
+    const actual = await vi.importActual<typeof import('@/lib/x402/firstParty')>('@/lib/x402/firstParty');
+    io.firstParty.push(actual.FIRST_PARTY_RESOURCES[0]);
+    // 外部の掲載 3 件 + 自社商品 1 件 = 1 回の枠 (20) に全部入る (対照のテストと同じ条件)。
+    io.externalIds = ids('e', 3);
+    io.mainnet = false;
+    const probed: string[] = [];
+    io.probeMs = (url) => {
+      probed.push(url);
+      return 1_000;
+    };
+    const { status, body } = await runRoute(true);
+    expect(status).toBe(200);
+    expect(io.firstPartyApplied).toEqual([]);
+    expect(probed.some((url) => new URL(url).host === 'open-pay.jp')).toBe(false);
+    expect(io.directoryWrites).toBe(0);
+    expect(body).toMatchObject({ directory: { ran: false }, deadline: { cutPublic: 0, directorySkipped: false } });
+    expect(pendingRead()).toEqual(ids('p', 5));
+    expect(publicRead()).toEqual(ids('e', 3));
+    // directory の日付は前の値のまま (飛ばしたのではなく、対象にしない)。
+    expect(io.writes.at(-1)).toMatchObject({ directoryDate: '20261204' });
+    expect(warned('x402.reverify.deadline_cut')).toEqual([]);
+  });
+
+  it('本番 (mainnet) では同じ条件で自社商品と directory を見に行く (上のテストの対照)', async () => {
+    const actual = await vi.importActual<typeof import('@/lib/x402/firstParty')>('@/lib/x402/firstParty');
+    io.firstParty.push(actual.FIRST_PARTY_RESOURCES[0]);
+    io.externalIds = ids('e', 3);
+    const { status, body } = await runRoute(true);
+    expect(status).toBe(200);
+    expect(io.firstPartyApplied).toEqual([expect.objectContaining({ path: actual.FIRST_PARTY_RESOURCES[0].path })]);
+    expect(io.directoryWrites).toBe(1);
+    expect(body).toMatchObject({ directory: { ran: true } });
+    expect(io.writes.at(-1)).toMatchObject({ directoryDate: TODAY });
   });
 });
 

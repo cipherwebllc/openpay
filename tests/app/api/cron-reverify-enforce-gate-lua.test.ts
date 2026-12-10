@@ -39,6 +39,8 @@ vi.mock('@/lib/kv', () => ({
 }));
 vi.mock('@/lib/logger', () => ({ logger: { info: holder.info, warn: holder.warn, error: vi.fn() } }));
 // first-party は本物の 1 件 (/api/paid/demo) を毎回の batch に残す = 照合しないことを毎回の run で見る。
+// 本番 (mainnet) の再検証 (自社商品と directory も見に行く) を確かめる。テストネットの動きは cron-reverify-deadline.test.ts。
+vi.mock('@/lib/x402/reverifyScope', () => ({ REVERIFY_MAINNET_TARGETS: true }));
 vi.mock('@/lib/x402/firstParty', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/x402/firstParty')>();
   return { ...actual, FIRST_PARTY_RESOURCES: actual.FIRST_PARTY_RESOURCES.slice(0, 1) };

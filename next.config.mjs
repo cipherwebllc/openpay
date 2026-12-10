@@ -205,6 +205,15 @@ const nextConfig = {
         ],
       },
       {
+        // テストネットのステージング (testnet.open-pay.jp・別の Vercel project・2026-12-11) を検索に載せない。host で絞るので
+        // 本番 (open-pay.jp) の応答は変わらない (Next の has の value は ^…$ の全体一致の正規表現)。NEXT_PUBLIC_NETWORK_ENV で
+        // 切らないのは、CI の e2e と Lighthouse も testnet でビルドするため (Lighthouse の SEO の計測が意味を失う)。
+        // robots.txt は変えない (クロールを止めると noindex が読まれない)。
+        source: '/:path*',
+        has: [{ type: 'host', value: 'testnet\\.open-pay\\.jp' }],
+        headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
+      },
+      {
         source: '/((?!(?:ja|en)/tip(?:/|$)).*)',
         headers: [
           { key: 'Content-Security-Policy', value: enforcedCsp("'self'") },

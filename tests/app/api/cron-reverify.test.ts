@@ -37,6 +37,8 @@ vi.mock('@/lib/x402/firstParty', async (importOriginal) => ({
   FIRST_PARTY_RESOURCES: [],
 }));
 
+// 本番 (mainnet) の再検証 (自社商品と directory も見に行く) を確かめる。テストネットの動きは cron-reverify-deadline.test.ts。
+vi.mock('@/lib/x402/reverifyScope', () => ({ REVERIFY_MAINNET_TARGETS: true }));
 vi.mock('@/lib/directory/verification', () => ({
   probeDirectorySource: async () => true,
   writeDirectoryVerificationSnapshot: async () => io.directoryWriteOk,
