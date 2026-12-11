@@ -56,6 +56,7 @@ import {
   type ScheduledReverifyTarget,
 } from '@/lib/x402/reverify';
 import type { GateAcceptMismatch } from '@/lib/x402/registrationGateMatch';
+import { REVERIFY_MAINNET_TARGETS } from '@/lib/x402/reverifyScope';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -506,14 +507,16 @@ export async function GET(req: Request): Promise<NextResponse> {
     // 今までと同じ。
     const selected = selectReverifyBatch(
       externalIds,
-      FIRST_PARTY_RESOURCES.map((resource) => resource.path),
+      // 自社商品 (本番の origin に固定) はテストネットでは見に行かない (lib/x402/reverifyScope.ts)。
+      REVERIFY_MAINNET_TARGETS ? FIRST_PARTY_RESOURCES.map((resource) => resource.path) : [],
       cursor,
       REVERIFY_BATCH_LIMIT - plan.pendingIds.length - plan.overlapIds.length,
     );
     const scheduled = orderReverifyTargets(plan, selected.targets);
     const pendingCount = scheduled.filter((target) => target.pool === 'pending').length;
     const today = utcDateId(now);
-    const directoryDue = cursor.directoryDate !== today;
+    // directory の掲載元 (第三者のサイト) もテストネットでは見に行かない。cursor の directoryDate は今の値のまま残る。
+    const directoryDue = REVERIFY_MAINNET_TARGETS && cursor.directoryDate !== today;
     const probeDeadlineMs = reverifyProbeDeadlineMs(directoryDue);
     const checkedAt = now.toISOString();
     const { results: outcomes, started } = await mapWithDeadline(

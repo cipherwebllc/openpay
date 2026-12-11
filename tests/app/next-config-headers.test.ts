@@ -7,12 +7,14 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { getPathMatch } from 'next/dist/shared/lib/router/utils/path-match';
+import { matchHas } from 'next/dist/shared/lib/router/utils/prepare-destination';
 import * as chains from 'viem/chains';
 import config from '../../next.config.mjs';
 import { HOWTO_VIDEO_EMBED_ORIGIN } from '@/lib/howtoVideos';
 
 type HeaderRule = {
   source: string;
+  has?: Array<{ type: string; key?: string; value?: string }>;
   headers: Array<{ key: string; value: string }>;
 };
 
@@ -100,6 +102,35 @@ async function headersForPath(path: string) {
 }
 
 afterEach(() => vi.unstubAllEnvs());
+
+describe('next.config.mjs headers() — テストネットのステージングの noindex (2026-12-11)', () => {
+  it('X-Robots-Tag は testnet.open-pay.jp の host の規則 1 つだけにあり、全 path に付く', async () => {
+    const rules = await loadRules();
+    const robots = rules.filter((rule) => rule.headers.some((h) => h.key.toLowerCase() === 'x-robots-tag'));
+    expect(robots).toHaveLength(1);
+    expect(robots[0]).toEqual({
+      source: '/:path*',
+      has: [{ type: 'host', value: 'testnet\\.open-pay\\.jp' }],
+      headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
+    });
+    for (const path of ['/', '/ja', '/api/facilitator/supported', '/llms.txt', '/robots.txt']) {
+      expect(getPathMatch(robots[0].source)(path)).not.toBe(false);
+    }
+  });
+
+  it('host の一致は全体一致: 本番 (open-pay.jp) やほかの host には付かない', async () => {
+    const [rule] = (await loadRules()).filter((r) => r.headers.some((h) => h.key === 'X-Robots-Tag'));
+    const hit = (host: string) => matchHas({ headers: { host } } as never, {} as never, rule.has as never, []) !== false;
+    expect(hit('testnet.open-pay.jp')).toBe(true);
+    expect(hit('TESTNET.open-pay.jp:443')).toBe(true);
+    for (const host of [
+      'open-pay.jp', 'www.open-pay.jp', 'gateway.open-pay.jp', 'xtestnet.open-pay.jp', 'testnet.open-pay.jp.example.com',
+      'testnetXopen-pay.jp', 'openpay-testnet.vercel.app', 'localhost',
+    ]) {
+      expect(hit(host)).toBe(false);
+    }
+  });
+});
 
 describe('next.config.mjs headers() — baseline and enforced CSP (C17)', () => {
   it('sets nosniff and the default referrer policy', async () => {
