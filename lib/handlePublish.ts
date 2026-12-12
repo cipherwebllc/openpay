@@ -186,7 +186,11 @@ export function hasDroppedProfileUrl(draft: HandleProfileDraft): boolean {
 
 export interface PublishedHandleSnapshot {
   handle: string;
-  payload: HandlePublishPayload;
+  /**
+   * 公開中の内容を、この画面が公開する形に組んだもの (下書きと比べる相手)。読み込んだ記録をこの画面の形に組めない
+   * (この画面で表せない受け取る方法だけ・API で作った USDC の Polygon だけ等) ときは null。そのときも updatedAt は持つ。
+   */
+  payload: HandlePublishPayload | null;
   /** GET/POST /api/handle が返した保存済み record の版。client clock で生成しない。 */
   updatedAt: number;
 }
@@ -231,6 +235,8 @@ export function hasUnpublishedHandleChanges(
 ): boolean {
   const baseline = state.baseline;
   if (!baseline || baseline.handle !== editingHandle) return false;
+  // 組めない記録 (この画面で表せない内容) は、この画面が組める公開の内容と必ず違う。組める下書きになったら未公開の変更。
+  if (!baseline.payload) return currentPayload !== null;
   return !currentPayload || !publishPayloadsEqual(baseline.payload, currentPayload);
 }
 
