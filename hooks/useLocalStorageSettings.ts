@@ -1,7 +1,7 @@
 'use client';
 
 // LocalStorage 永続化 + sanitize 付き hydration の共通 hook。
-// useQrSettings / useTipSettings / useMobileOrderDraft / useProductPresets / useHandleProfileDraft の共通基盤。
+// useQrSettings / useTipSettings / useMobileOrderDraft / useProductPresets / useOrderLinkSettings / useHandleProfileDraft の共通基盤。
 // - 初回 mount で保存値を読み → sanitize → hydrated=true。hydrated=false の間は書かない (既定値で保存値を消さない)。
 // - 保存値が無い・旧形式や不正値を含む (sanitize で変わる) ときは、読み込み直後に 1 度書いて移行を保存に残す。
 //   このときも土台は書く直前に読み直した保存値 (を sanitize したもの) で、読み込んでから書くまでに別のタブが書いた
@@ -31,6 +31,17 @@
 //   単位だけ。受取先が空欄になると接続ウォレットからの自動補完が走り、受取先が別のウォレットに変わってしまうため。
 //   このタブに未保存の変更がある単位には触れず、取り込むと組み合わせが崩れるなら取り込まない。消えた・壊れた保存値も
 //   取り込まない。取り込まなかった単位は base も進めないので、このタブが古い値で書き戻すことはない。
+// - このタブだけの下書き (own・プロフの @handle の編集と公開の待ち・hooks/useHandleProfileDraft): 共有の保存値には「何の下書きか」
+//   が無いので、別のタブが別の @handle の下書きを書くと、単位ごとの取り込みでは区別できない (受取先が混ざり、別の @handle の
+//   受取先のまま公開を更新する)。own に入るときの下書き (このタブの新規作成の下書き) は hook が退避し (stash)、own の間は
+//   退避だけを保存値に書く (own の間の下書き = 編集中の @handle の内容は書かない)。保存値からは何も取り込まない (共有の保存値は、
+//   新規作成の下書きだけになる)。退避は own に入るときにだけ取る。own を外すときは退避から戻すので、戻した下書きは退避と
+//   揃えた base から単位ごとの同期に戻る。own にするかは state の更新関数の中で決めるので、
+//   入れ替えと前面に戻る取り込みがどの順で並んでも隙間が無い。ほかの hook は enterOwn・holdOwn を呼ばないので、own は立たず
+//   今までと同じ。
+// - まだ画面に出ていない更新があるか (settled): 頼んだ更新の数と、画面に出た状態が数えた更新の数を比べる。プロフは、画面に出て
+//   いない更新 (前面に戻った取り込み・保存の完了・同じ瞬間の入力) がある間に押されたボタンを受け付けない。送る下書き (画面の値)
+//   と、公開の後に結び付く下書き (state の値) を必ず同じにするため。
 
 import {
   useCallback,
@@ -108,9 +119,23 @@ const NO_RULES: SettingsSyncRules<never> = {};
 
 type Synced<T> = {
   settings: T;
-  /** 保存値のうち、このタブの settings が最後に揃えた値 (キーごと)。 */
+  /** 保存値のうち、このタブ (own の間は退避) が最後に揃えた値 (キーごと)。 */
   base: Stored;
-};
+  /** この状態までに数えた更新の数 (どの更新も 1 つ数える・settled が画面に出ていない更新を知るため)。 */
+  applied: number;
+} & (
+  | { own: false; stash: null }
+  /**
+   * このタブだけの下書き (own): settings は保存値に書かず、保存値から何も取り込まない。stash = own に入ったときの下書き (own を
+   * 外すときに戻す元・own の間はこれを保存値に書く)。
+   */
+  | { own: true; stash: T }
+);
+
+/** 保存値と同期する下書き (own の間は退避・それ以外は画面の下書き)。 */
+function sharedDraft<T>(s: Synced<T>): T {
+  return s.own ? s.stash : s.settings;
+}
 
 /** 保存値を JSON の object として読む。無い・読めない・object でない (配列・文字列・null) は null。 */
 function readStored(key: string): Stored | null {
@@ -211,7 +236,7 @@ function mergeRemote<T>(
     (k) => !sameJson(after[k], nextSettings[k]) && sameJson(before[k], settings[k]),
   );
   if (broken) return cur;
-  return { settings: nextSettings as T, base: nextBase };
+  return { ...cur, settings: nextSettings as T, base: nextBase };
 }
 
 function lockName(storageKey: string): string {
@@ -225,10 +250,19 @@ export function useLocalStorageSettings<T extends object>(
   rules: SettingsSyncRules<T> = NO_RULES as SettingsSyncRules<T>,
   holdImport = false,
 ) {
-  const [synced, setSynced] = useState<Synced<T>>(() => ({ settings: defaultValue, base: {} }));
+  const [synced, setSynced] = useState<Synced<T>>(() => ({
+    settings: defaultValue,
+    base: {},
+    own: false,
+    stash: null,
+    applied: 0,
+  }));
   const [hydrated, setHydrated] = useState(false);
   // 描画が確定した最新の状態 (ロックの中の書き込みが読む)。
   const syncedRef = useRef(synced);
+  // 画面に出ている状態 (描画の確定 = layout で入れる) と、頼んだ更新の数 (同期に数える)。settled が比べる。
+  const renderedRef = useRef(synced);
+  const queuedRef = useRef(0);
   // ロック待ちの書き込みがある (重ねて頼まない・ロックの中で最新の状態をまとめて書く)。
   const writeQueuedRef = useRef(false);
   // 読み込んだときの保存値と、読み込み直後の移行の書き込みがまだか。
@@ -238,26 +272,59 @@ export function useLocalStorageSettings<T extends object>(
   const holdImportRef = useRef(holdImport);
   const importDeferredRef = useRef(false);
 
-  const setSettings = useCallback<Dispatch<SetStateAction<T>>>((update) => {
-    setSynced((cur) => {
-      const settings =
-        typeof update === 'function' ? (update as (prev: T) => T)(cur.settings) : update;
-      return settings === cur.settings ? cur : { settings, base: cur.base };
-    });
+  // state の更新はすべてここを通す (頼んだ数と、反映した数を数える)。変わらない更新も新しい状態にする: 同じ状態を返すと React が
+  // 描画を省き、画面に出た状態の数が頼んだ数に追いつかなくなる (settled がずっと false)。
+  const update = useCallback((fn: (cur: Synced<T>) => Synced<T>) => {
+    queuedRef.current += 1;
+    setSynced((cur) => ({ ...fn(cur), applied: cur.applied + 1 }));
   }, []);
+
+  const setSettings = useCallback<Dispatch<SetStateAction<T>>>((next) => {
+    update((cur) => {
+      const settings =
+        typeof next === 'function' ? (next as (prev: T) => T)(cur.settings) : next;
+      return settings === cur.settings ? cur : { ...cur, settings };
+    });
+  }, [update]);
+
+  /**
+   * 下書きを next に入れ替え、このタブだけのものにする (プロフの「編集に入る」)。own でなければ今の下書きを退避する (編集から別の
+   * 編集に移るときは、最初の退避を保つ)。
+   */
+  const enterOwn = useCallback((next: T) => {
+    update((cur) => ({ ...cur, settings: next, own: true, stash: sharedDraft(cur) }));
+  }, [update]);
+  /** 今の下書きのまま、このタブだけのものにする (プロフの新しい @handle の公開を押したとき)。 */
+  const holdOwn = useCallback(() => {
+    update((cur) => ({ ...cur, own: true, stash: sharedDraft(cur) }));
+  }, [update]);
+  /**
+   * own を外し、退避した下書き (own に入ったときの下書き) から restore で作った下書きに戻す (プロフの「編集をやめる」)。own の間の
+   * 下書き (編集中の @handle の受取先など) は使わない。own でなければ何もしない。
+   */
+  const leaveOwn = useCallback((restore: (stashed: T) => T) => {
+    update((cur) => (cur.own ? { ...cur, settings: restore(cur.stash), own: false, stash: null } : cur));
+  }, [update]);
+  /** 今の下書きのまま own を外し、単位ごとの同期に戻す (プロフの新しい @handle の公開が失敗したとき)。 */
+  const releaseOwn = useCallback(() => {
+    update((cur) => (cur.own ? { ...cur, own: false, stash: null } : cur));
+  }, [update]);
+  /** 頼んだ更新がすべて画面に出ているか (まだ出ていない更新がある間に押されたボタンを受け付けないため)。 */
+  const settled = useCallback(() => renderedRef.current.applied === queuedRef.current, []);
 
   useEffect(() => {
     const stored = readStored(storageKey);
     const settings = sanitize((stored ?? {}) as Partial<T>);
     loadedRef.current = stored;
     migrateRef.current = stored === null || !sameJson(settings, stored);
-    setSynced({ settings, base: settings as Stored });
+    update((cur) => ({ ...cur, settings, base: settings as Stored }));
     setHydrated(true);
-  }, [storageKey, sanitize]);
+  }, [storageKey, sanitize, update]);
 
   const writeNow = useCallback(() => {
-    const { settings, base } = syncedRef.current;
-    const local = settings as Stored;
+    // own の間は退避 (このタブの新規作成の下書き) を書き、このタブだけの下書きは書かない (ロックを待つ間に own になったときも)。
+    const { base } = syncedRef.current;
+    const local = sharedDraft(syncedRef.current) as Stored;
     const keys = unitsOf(changedKeys(local, base), rules).flat();
     const migrate = migrateRef.current;
     if (keys.length === 0 && !migrate) return;
@@ -301,10 +368,13 @@ export function useLocalStorageSettings<T extends object>(
         // 会計の途中なら保存値の取り込みは会計が終わってから (下の holdImport)。
         const held = holdImportRef.current;
         if (held) importDeferredRef.current = true;
-        setSynced((cur) => {
+        update((cur) => {
+          // 読んだ後にこのタブだけの下書きにした (入れ替えた) なら、前の下書きの取り下げと取り込みを新しい下書きに当てない
+          // (入れ替えた後の受取先を、前の下書きの base の値や別のタブの値に戻さない)。
+          if (cur.own) return cur;
           const reverted: Stored = { ...(cur.settings as Stored) };
           for (const k of keys) assign(reverted, k, cur.base);
-          const withdrawn = { settings: reverted as T, base: cur.base };
+          const withdrawn = { ...cur, settings: reverted as T };
           return held ? withdrawn : mergeRemote(withdrawn, latest, sanitize, rules);
         });
         return;
@@ -320,10 +390,12 @@ export function useLocalStorageSettings<T extends object>(
     const screenable = (k: string) =>
       canonicalNext !== null && sameJson(canonicalNext[k], next[k]) && (importable?.[k]?.(next[k]) ?? true);
     // 書いた単位だけを保存済みにする (それ以外の別のタブの変更は、前面に戻ったときに取り込む)。
-    setSynced((cur) => {
+    update((cur) => {
       const nextBase: Stored = { ...cur.base };
       for (const k of keys) assign(nextBase, k, next);
-      if (rebased.size === 0) return { settings: cur.settings, base: nextBase };
+      // 読んだ後にこのタブだけの下書きにしたなら、書いた値は base (保存値と揃えた値) にだけ入れ、下書きには入れない (rebase で
+      // 重ねた別のタブの値を、このタブだけの下書きに入れない)。
+      if (rebased.size === 0 || cur.own) return { ...cur, base: nextBase };
       const settings: Stored = { ...(cur.settings as Stored) };
       for (const [k, value] of rebased) {
         if (settings[k] !== local[k]) {
@@ -339,9 +411,9 @@ export function useLocalStorageSettings<T extends object>(
           assign(nextBase, k, local);
         }
       }
-      return { settings: settings as T, base: nextBase };
+      return { ...cur, settings: settings as T, base: nextBase };
     });
-  }, [storageKey, sanitize, rules]);
+  }, [storageKey, sanitize, rules, update]);
 
   const scheduleWrite = useCallback(() => {
     const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
@@ -368,22 +440,30 @@ export function useLocalStorageSettings<T extends object>(
 
   useEffect(() => {
     syncedRef.current = synced;
+  }, [synced]);
+  // 書くのは保存値と同期する下書きか base が変わったときだけ (何も変えない更新・own の間の入力では書き直さない)。
+  const shared = sharedDraft(synced);
+  const { base } = synced;
+  useEffect(() => {
     if (!hydrated) return;
-    if (!migrateRef.current && changedKeys(synced.settings as Stored, synced.base).length === 0) return;
+    if (!migrateRef.current && changedKeys(shared as Stored, base).length === 0) return;
     scheduleWrite();
-  }, [synced, hydrated, scheduleWrite]);
+  }, [shared, base, hydrated, scheduleWrite]);
 
   const pullNow = useCallback(() => {
     const stored = readStored(storageKey);
     if (!stored) return;
-    setSynced((cur) => mergeRemote(cur, stored, sanitize, rules));
-  }, [storageKey, sanitize, rules]);
+    update((cur) => (cur.own ? cur : mergeRemote(cur, stored, sanitize, rules)));
+  }, [storageKey, sanitize, rules, update]);
 
   // 取り込みを保留するかは、描画の確定 (layout) で反映する: effect まで待つと、保留を始めた描画の直後に前面へ戻った (focus)
   // ときに、まだ保留していない値で取り込んでしまう。
   useLayoutEffect(() => {
     holdImportRef.current = holdImport;
   }, [holdImport]);
+  useLayoutEffect(() => {
+    renderedRef.current = synced;
+  }, [synced]);
 
   // 会計が終わったら (holdImport が外れたら)、保留していた取り込みを 1 度行う。
   useEffect(() => {
@@ -410,5 +490,14 @@ export function useLocalStorageSettings<T extends object>(
     };
   }, [hydrated, pullNow]);
 
-  return { settings: synced.settings, setSettings, hydrated };
+  return {
+    settings: synced.settings,
+    setSettings,
+    hydrated,
+    enterOwn,
+    holdOwn,
+    leaveOwn,
+    releaseOwn,
+    settled,
+  };
 }

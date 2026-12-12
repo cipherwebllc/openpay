@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { createContext, createElement, useCallback, useContext, type ReactNode } from 'react';
 import { getAddress, type Address } from 'viem';
-import { useLocalStorageSettings } from '@/hooks/useLocalStorageSettings';
+import { rebaseRowField, useLocalStorageSettings, type SettingsSyncRules } from '@/hooks/useLocalStorageSettings';
 import { useQrSettings, withChain } from '@/hooks/useQrSettings';
 import { useTipSettings } from '@/hooks/useTipSettings';
 import { useMobileOrderDraft } from '@/hooks/useMobileOrderDraft';
@@ -70,6 +70,8 @@ function manualLocks() {
   return {
     request,
     waiting: () => queue.length,
+    /** act の中で同期に下ろす (同じ act の state の更新より後に、描画の確定の前に中身が走る)。 */
+    release: () => queue.shift()?.(),
     grant: async () => {
       await act(async () => {
         queue.shift()?.();
@@ -672,5 +674,51 @@ describe('localStorage の例外', () => {
     act(() => a.current.setSettings((s) => ({ ...s, storeName: 'カフェ' })));
     focusTab();
     expect(a.current.settings.storeName).toBe('カフェ');
+  });
+});
+
+// 下書きをこのタブだけのものにした (own・プロフの @handle の編集と公開の待ち) 後に、先に読んだ古い書き込みが終わる順。古い
+// 書き込みの結果 (取り下げと取り込み・rebase で重ねた別のタブの値) を、このタブだけの下書きに当てない。
+describe('このタブだけの下書きにした後に終わる古い書き込み', () => {
+  it('崩れた組み合わせの取り下げは、読んだ後にこのタブだけのものとして入れ替えた下書きに当てない', async () => {
+    window.localStorage.setItem(PAIR_KEY, JSON.stringify({ limit: 10, value: 5 }));
+    const locks = manualLocks();
+    setLocks({ request: locks.request });
+    const a = renderHook(() => useLocalStorageSettings<Pair>(PAIR_KEY, { limit: 10, value: 0 }, sanitizePair)).result;
+    await waitFor(() => expect(a.current.hydrated).toBe(true));
+    act(() => a.current.setSettings((s) => ({ ...s, value: 8 })));
+    // ロックを待つ間に、別のタブが上限を 6 に下げた (この書き込みは崩れるので取り下げになる)。
+    window.localStorage.setItem(PAIR_KEY, JSON.stringify({ limit: 6, value: 5 }));
+    act(() => {
+      a.current.enterOwn({ limit: 10, value: 7 });
+      locks.release();
+    });
+    expect(a.current.settings).toEqual({ limit: 10, value: 7 });
+    // このタブだけの下書きは保存値に書かない (別のタブの値が残る)。
+    expect(stored(PAIR_KEY)).toEqual({ limit: 6, value: 5 });
+  });
+
+  type Row = { id: string; name: string; image?: string };
+  type Rows = { rows: Row[] };
+  const ROWS_KEY = 'test:rows';
+  const sanitizeRows = (loaded: Partial<Rows>): Rows => ({ rows: Array.isArray(loaded.rows) ? loaded.rows : [] });
+  const ROWS_RULES: SettingsSyncRules<Rows> = { rebase: { rows: rebaseRowField<Row>('image') } };
+
+  it('rebase で最新の保存値に重ねた結果は、読んだ後にこのタブだけのものにした下書きに入れない', async () => {
+    window.localStorage.setItem(ROWS_KEY, JSON.stringify({ rows: [{ id: 'a', name: 'A' }] }));
+    const locks = manualLocks();
+    setLocks({ request: locks.request });
+    const a = renderHook(() => useLocalStorageSettings<Rows>(ROWS_KEY, { rows: [] }, sanitizeRows, ROWS_RULES)).result;
+    await waitFor(() => expect(a.current.hydrated).toBe(true));
+    act(() => a.current.setSettings({ rows: [{ id: 'a', name: 'A', image: 'https://x/a.jpg' }] }));
+    // ロックを待つ間に、別のタブが同じ行の名前を変えた (この書き込みは名前を最新の値に重ねる)。
+    window.localStorage.setItem(ROWS_KEY, JSON.stringify({ rows: [{ id: 'a', name: 'A2' }] }));
+    act(() => {
+      a.current.holdOwn();
+      locks.release();
+    });
+    expect(a.current.settings).toEqual({ rows: [{ id: 'a', name: 'A', image: 'https://x/a.jpg' }] });
+    focusTab();
+    expect(a.current.settings).toEqual({ rows: [{ id: 'a', name: 'A', image: 'https://x/a.jpg' }] });
   });
 });

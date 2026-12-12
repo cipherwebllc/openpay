@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_PROFILE_DRAFT, isPristineProfileDraft, sameProfileDraft, useHandleProfileDraft } from '@/hooks/useHandleProfileDraft';
 import {
   MAX_LINK_IMAGE_URL_LEN,
@@ -484,5 +484,276 @@ describe('別のタブとの同期: テーマと色 (main と同じ結果)', () 
     expect(storedLook()).toEqual({ theme: 'bold', color: '#059669' });
     expect(look(a.current.settings)).toEqual({ theme: 'bold', color: '#059669' });
     expect(look(b.current.settings)).toEqual({ theme: 'bold', color: '#059669' });
+  });
+});
+
+// @handle の編集と公開の待ちの間の「このタブだけの下書き」(own) と、下書きの丸ごとの入れ替え (hooks/useLocalStorageSettings)。
+// 共有の下書きには「どの @handle の下書きか」が無いので、別のタブが別の @handle の下書きを書いても、単位ごとの取り込みでは区別
+// できない (別の受取先が混ざったまま公開を更新する・2026-12-12 の外部レビュー)。
+describe('このタブだけの下書き (own) と丸ごとの入れ替え', () => {
+  const A = '0x1111111111111111111111111111111111111111';
+  const B = '0x2222222222222222222222222222222222222222';
+  const stored = () => JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? 'null');
+  /** 別のタブが下書きを保存した (今の保存値の項目を書き換える)。 */
+  const otherTab = (patch: object) => window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...stored(), ...patch }));
+  const focusTab = () => act(() => {
+    window.dispatchEvent(new Event('focus'));
+  });
+  const draft = (patch: object) => ({ ...DEFAULT_PROFILE_DRAFT, ...patch });
+  function setLocks(value: unknown) {
+    Object.defineProperty(window.navigator, 'locks', { value, configurable: true });
+  }
+  /** 受け付けた順に、テストが下ろしたときだけ中身を実行する Web Locks。release は act の中で同期に下ろす (描画の確定の前)。 */
+  function manualLocks() {
+    const queue: (() => void)[] = [];
+    const request = vi.fn((_name: string, fn: () => unknown) => new Promise((resolve) => {
+      queue.push(() => resolve(fn()));
+    }));
+    return {
+      request,
+      waiting: () => queue.length,
+      release: () => queue.shift()?.(),
+      grant: async () => {
+        await act(async () => {
+          queue.shift()?.();
+        });
+      },
+      grantAll: async () => {
+        while (queue.length > 0) {
+          await act(async () => {
+            queue.shift()?.();
+          });
+        }
+      },
+    };
+  }
+
+  async function mount(initial: object, hold = false) {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(draft(initial)));
+    const hook = renderHook(({ h }: { h: boolean }) => useHandleProfileDraft(h), { initialProps: { h: hold } });
+    await waitFor(() => expect(hook.result.current.hydrated).toBe(true));
+    return hook;
+  }
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    setLocks(undefined);
+  });
+  afterEach(() => {
+    setLocks(undefined);
+    vi.restoreAllMocks();
+  });
+
+  it('enterOwn で入れ替えた下書きは共有の保存値に書かず、前面に戻っても何も取り込まない (base と同じ単位にも)', async () => {
+    const { result } = await mount({ to: A, name: 'Draft' });
+    act(() => result.current.enterOwn(draft({ to: A, name: 'Alice' })));
+    expect(stored()).toMatchObject({ to: A, name: 'Draft' });
+    otherTab({ to: B, bio: 'other' });
+    focusTab();
+    expect(result.current.settings).toMatchObject({ to: A, name: 'Alice', bio: '' });
+    act(() => result.current.setSettings((s) => ({ ...s, name: 'Alice 2' })));
+    expect(stored()).toMatchObject({ to: B, name: 'Draft', bio: 'other' });
+  });
+
+  it('入れ替えと focus が同じ確定の前に並んでも、どちらの順でも入れ替えた値が残る', async () => {
+    const { result } = await mount({ to: A, name: 'Draft' });
+    otherTab({ to: B });
+    act(() => {
+      result.current.enterOwn(draft({ to: A, name: 'Alice' }));
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(result.current.settings.to).toBe(A);
+    act(() => result.current.leaveOwn((s) => s));
+    otherTab({ to: B });
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+      result.current.enterOwn(draft({ to: A, name: 'Alice' }));
+    });
+    expect(result.current.settings.to).toBe(A);
+  });
+
+  it('退避は入れ替えの時の state から取る: 直前の同じ瞬間に取り込んだ値も、戻した下書きと base の両方に入る (古い値で書き戻さない)', async () => {
+    const { result } = await mount({ to: A, name: 'Draft' });
+    otherTab({ to: B });
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+      result.current.enterOwn(draft({ to: A, name: 'Alice' }));
+    });
+    expect(result.current.settings).toMatchObject({ to: A, name: 'Alice' });
+    act(() => result.current.leaveOwn((s) => s));
+    expect(result.current.settings).toMatchObject({ to: B, name: 'Draft' });
+    expect(stored()).toMatchObject({ to: B, name: 'Draft' });
+  });
+
+  it('退避の後に入った取り込みは、戻した下書きに入れず、別のタブの変更として次に前面に戻ったときに取り込む', async () => {
+    const { result } = await mount({ to: A, name: 'Draft' });
+    otherTab({ to: B });
+    act(() => {
+      result.current.enterOwn(draft({ to: A, name: 'Alice' }));
+      window.dispatchEvent(new Event('focus'));
+    });
+    act(() => result.current.leaveOwn((s) => s));
+    expect(result.current.settings).toMatchObject({ to: A, name: 'Draft' });
+    // 戻した受取先は base と同じ (このタブの変更ではない) ので、別のタブの保存値を古い値で消さない。
+    expect(stored()).toMatchObject({ to: B, name: 'Draft' });
+    focusTab();
+    expect(result.current.settings.to).toBe(B);
+  });
+
+  it('画像のアップロード中の保留が外れたときの取り込みも、own の間は行わない', async () => {
+    const hook = await mount({ to: A, name: 'Draft' });
+    act(() => hook.result.current.enterOwn(draft({ to: A, name: 'Alice' })));
+    hook.rerender({ h: true });
+    otherTab({ to: B });
+    focusTab();
+    hook.rerender({ h: false });
+    expect(hook.result.current.settings.to).toBe(A);
+  });
+
+  it('leaveOwn は own の間の下書きでなく退避した下書きから戻し、そこから単位ごとの同期に戻る', async () => {
+    const { result } = await mount({ to: A, name: 'Draft' });
+    act(() => result.current.enterOwn(draft({ to: A, name: 'Alice' })));
+    act(() => result.current.setSettings((s) => ({ ...s, name: 'Alice 2', to: B })));
+    act(() => result.current.leaveOwn((s) => s));
+    expect(result.current.settings).toMatchObject({ to: A, name: 'Draft' });
+    expect(stored()).toMatchObject({ to: A, name: 'Draft' });
+    // 編集をやめた後の、別のタブの新規作成の下書きの変更は取り込む。
+    otherTab({ bio: 'later' });
+    focusTab();
+    expect(result.current.settings.bio).toBe('later');
+  });
+
+  it('own のまま別の下書きに入れ替えても、最初の退避を保ち、leaveOwn の restore は退避から作る (own の間の受取先を持ち込まない)', async () => {
+    const { result } = await mount({ to: A, name: 'Carol' });
+    // 新しい @handle の公開を押した → 成功して編集に移り、受取先を変えた → 別の @handle の「編集」に入った。
+    act(() => result.current.holdOwn());
+    act(() => result.current.setSettings((s) => ({ ...s, to: '0x4444444444444444444444444444444444444444' })));
+    act(() => result.current.enterOwn(draft({ to: B, name: 'Alice' })));
+    otherTab({ to: '0x3333333333333333333333333333333333333333', name: 'Dave' });
+    act(() => result.current.leaveOwn((s) => draft({ to: s.to })));
+    expect(result.current.settings).toMatchObject({ to: A, name: '' });
+    // 戻した受取先は base と同じなので書かない (別のタブの新しい受取先が残る)。名前はこのタブの変更 (空にした) として書く。
+    expect(stored()).toMatchObject({ to: '0x3333333333333333333333333333333333333333', name: '' });
+  });
+
+  it('own の間に holdOwn を呼んでも退避を取り直さない (編集中の @handle の更新を公開する)', async () => {
+    const { result } = await mount({ to: A, name: 'Draft' });
+    act(() => result.current.enterOwn(draft({ to: B, name: 'Alice' })));
+    act(() => result.current.holdOwn());
+    act(() => result.current.leaveOwn((s) => s));
+    expect(result.current.settings).toMatchObject({ to: A, name: 'Draft' });
+  });
+
+  it('ロックを待つ間に own に入っても、退避 (新規作成の下書き) の未保存の変更は書き、own の間の下書きは書かない', async () => {
+    const locks = manualLocks();
+    setLocks({ request: locks.request });
+    const { result } = await mount({ to: A, name: 'Draft' });
+    act(() => result.current.setSettings((s) => ({ ...s, bio: 'mine' })));
+    expect(locks.waiting()).toBe(1);
+    act(() => result.current.enterOwn(draft({ to: B, name: 'Alice' })));
+    await locks.grantAll();
+    expect(stored()).toMatchObject({ to: A, name: 'Draft', bio: 'mine' });
+    act(() => result.current.leaveOwn((s) => s));
+    await locks.grantAll();
+    expect(result.current.settings).toMatchObject({ to: A, name: 'Draft', bio: 'mine' });
+    expect(stored()).toMatchObject({ to: A, name: 'Draft', bio: 'mine' });
+  });
+
+  it('何も変えない更新 (変わらない focus) では書き直さない (保存に失敗した変更は、次の変更のときに書き直す)', async () => {
+    const { result } = await mount({ to: A, name: 'Draft' });
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    setItem.mockImplementationOnce(() => {
+      throw new Error('QuotaExceededError');
+    });
+    act(() => result.current.setSettings((s) => ({ ...s, bio: 'mine' })));
+    expect(setItem).toHaveBeenCalledTimes(1);
+    focusTab();
+    focusTab();
+    expect(setItem).toHaveBeenCalledTimes(1);
+    act(() => result.current.setSettings((s) => ({ ...s, name: 'Draft 2' })));
+    expect(setItem).toHaveBeenCalledTimes(2);
+    expect(stored()).toMatchObject({ name: 'Draft 2', bio: 'mine' });
+  });
+
+  it('own に入る前に読んだ書き込みが入れ替えの後に終わっても、下書きには入れず、別のタブの保存値を古い値で消さない', async () => {
+    const locks = manualLocks();
+    setLocks({ request: locks.request });
+    const { result } = await mount({ to: A, name: 'Draft' });
+    act(() => result.current.setSettings((s) => ({ ...s, name: 'Draft 2' })));
+    expect(locks.waiting()).toBe(1);
+    // 編集に入る入れ替えが確定する前に、古いロックが下りる (読むのは確定済みの「Draft 2」)。
+    act(() => {
+      result.current.enterOwn(draft({ to: A, name: 'Alice' }));
+      locks.release();
+    });
+    expect(result.current.settings).toMatchObject({ to: A, name: 'Alice' });
+    expect(stored()).toMatchObject({ to: A, name: 'Draft 2' });
+    // 編集中に、新規作成の別のタブが受取先を保存した。編集をやめた後に前面に戻ると、それを取り込む (名前は書き戻さない)。
+    otherTab({ to: B });
+    focusTab();
+    expect(result.current.settings.to).toBe(A);
+    act(() => result.current.leaveOwn((s) => s));
+    await locks.grantAll();
+    focusTab();
+    expect(result.current.settings).toMatchObject({ to: B, name: 'Draft 2' });
+    expect(stored()).toMatchObject({ to: B, name: 'Draft 2' });
+  });
+
+  it('書けた後に own に入っても、書いた値を base から戻さない (own を外した後に、別のタブの新しい値を書いた値で消さない)', async () => {
+    const locks = manualLocks();
+    setLocks({ request: locks.request });
+    const { result } = await mount({ to: A, name: 'Draft' });
+    act(() => result.current.setSettings((s) => ({ ...s, to: B })));
+    // 書き込みが終わり、その確定の前に公開を押した。
+    act(() => {
+      locks.release();
+      result.current.holdOwn();
+    });
+    expect(stored()).toMatchObject({ to: B });
+    otherTab({ to: '0x3333333333333333333333333333333333333333' });
+    // 公開が失敗して同期に戻っても、書いた受取先 (B) をもう一度書かない。
+    act(() => result.current.releaseOwn());
+    await locks.grantAll();
+    expect(stored().to).toBe('0x3333333333333333333333333333333333333333');
+  });
+
+  it('holdOwn の間は書かず取り込まず、releaseOwn で、own の間のこのタブの変更を書いて同期に戻る', async () => {
+    const { result } = await mount({ to: A, name: 'Carol' });
+    act(() => result.current.holdOwn());
+    act(() => result.current.setSettings((s) => ({ ...s, bio: 'typed' })));
+    otherTab({ to: B, name: 'Bob' });
+    focusTab();
+    expect(result.current.settings).toMatchObject({ to: A, name: 'Carol', bio: 'typed' });
+    expect(stored()).toMatchObject({ to: B, name: 'Bob', bio: '' });
+    act(() => result.current.releaseOwn());
+    expect(stored()).toMatchObject({ to: B, name: 'Bob', bio: 'typed' });
+    focusTab();
+    expect(result.current.settings).toMatchObject({ to: B, name: 'Bob', bio: 'typed' });
+  });
+
+  it('settled: 頼んだ更新 (取り込み・入力・何も変えない更新) が画面に出るまでは false', async () => {
+    const { result } = await mount({ to: A, name: 'Draft' });
+    expect(result.current.settled()).toBe(true);
+    otherTab({ to: B });
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+      expect(result.current.settled()).toBe(false);
+    });
+    expect(result.current.settled()).toBe(true);
+    act(() => {
+      result.current.setSettings((s) => s);
+      expect(result.current.settled()).toBe(false);
+    });
+    // 何も変えない更新でも描画するので、画面に出た数が追いつく。
+    expect(result.current.settled()).toBe(true);
+  });
+
+  it('own でない間 (新規の下書き) は今までどおり単位ごとに同期する', async () => {
+    const { result } = await mount({ to: A, name: 'Draft' });
+    otherTab({ to: B });
+    act(() => result.current.setSettings((s) => ({ ...s, bio: 'mine' })));
+    expect(stored()).toMatchObject({ to: B, bio: 'mine' });
+    focusTab();
+    expect(result.current.settings).toMatchObject({ to: B, bio: 'mine' });
   });
 });

@@ -474,25 +474,28 @@ describe('遅れて届いた結果を捨てる', () => {
     await renderWithImageFields();
     await pick(avatarGroup(), 1);
     await pick(linkGroups()[0], 2);
+    // 編集中の下書きは共有の下書き (localStorage) に書かない (別のタブの下書きと混ぜない) ので、画面で確かめる。
+    const before = stored();
     fireEvent.click(await screen.findByRole('button', { name: HC.edit }));
-    await waitFor(() => expect(stored().name).toBe('Bob'));
+    await waitFor(() => expect(screen.getByLabelText('表示名')).toHaveValue('Bob'));
     // 欄を作り直したので、アップロード中の印は消える (公開を押せないのは、公開中の内容のまま = 更新するものが無いから)。
     await waitFor(() => expect(screen.queryByText(HC.barReasonImageBusy)).not.toBeInTheDocument());
     expect(within(avatarGroup()).queryByRole('status')).toBeNull();
     await answer(0, `${BLOB}/avatar/late.jpg`);
     await answer(1, `${BLOB}/link/late.jpg`);
-    expect(stored().avatar).toBe('https://images.example/bob.png');
-    expect(storedLinks()).toEqual([{ label: 'Bob site', url: 'https://bob.example' }]);
+    expect(document.body.innerHTML).not.toContain('late.jpg');
+    expect(document.body.innerHTML).toContain('https://images.example/bob.png');
+    expect(stored()).toEqual(before);
   });
 
   it('送っている間に編集をやめて下書きを戻しても、後から届いた画像は戻した下書きに入らない', async () => {
     h.handles = [BOB];
     await renderWithImageFields();
     fireEvent.click(await screen.findByRole('button', { name: HC.edit }));
-    await waitFor(() => expect(stored().name).toBe('Bob'));
+    await waitFor(() => expect(screen.getByLabelText('表示名')).toHaveValue('Bob'));
     await pick(avatarGroup(), 1);
     fireEvent.click(screen.getByRole('button', { name: HC.stopEditing }));
-    await waitFor(() => expect(stored().name).toBe('Alice'));
+    await waitFor(() => expect(screen.getByLabelText('表示名')).toHaveValue('Alice'));
     await answer(0, `${BLOB}/avatar/late.jpg`);
     expect(stored().avatar).toBe('');
     expect(within(avatarGroup()).getByText(I.empty)).toBeInTheDocument();

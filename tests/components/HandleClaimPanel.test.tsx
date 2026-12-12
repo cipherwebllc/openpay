@@ -387,8 +387,8 @@ describe('HandleClaimPanel', () => {
     const check = vi.fn(() => false);
     renderPanel(CONFIG, { canAutoEdit: check, onEdit });
     await screen.findByText('@alice');
-    // 親はそのレコードと下書きを比べて決める (公開中と同じ下書きなら入る・違えば入らない)。
-    expect(check).toHaveBeenCalledWith(CONFIG, undefined);
+    // 親はそのレコード (と、この端末で編集していた @handle か) と下書きを比べて決める (公開中と同じ下書きなら入る・違えば入らない)。
+    expect(check).toHaveBeenCalledWith(CONFIG, undefined, 'alice');
     expect(onEdit).not.toHaveBeenCalled();
   });
 
