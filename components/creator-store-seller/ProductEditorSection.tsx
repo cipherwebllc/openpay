@@ -169,6 +169,11 @@ type Props = {
   onSubmit: FormEventHandler<HTMLFormElement>;
   saveProduct: Pick<MutationView<unknown>, 'isPending' | 'isError' | 'error' | 'submittedAt'>;
   loadProduct: Pick<MutationView<unknown>, 'isPending' | 'isError' | 'error' | 'submittedAt'>;
+  /**
+   * 一覧で販売の状態を切り替えている途中。その間は保存しない: 切り替えの応答でフォームの販売の状態が確定した値に替わる
+   * 前に保存すると、前の値を送り、サーバは切り替えの後にそれを採る (止めた商品が名前の保存で販売中に戻る)。
+   */
+  saleTogglePending?: boolean;
   /** 出品者の GET の listingAssistant (server のフラグ ON かつ運営者)。true のときだけ AI 出品アシスタントの入口を出す。 */
   listingAssistant?: boolean;
   /**
@@ -191,7 +196,7 @@ type Props = {
 export function ProductEditorSection({
   productForm, editingId, editingProductState, isLicense, licenseReadOnly, deliveryFormat,
   handle, locale, sellerComplete, canChangeUsdc, atLimit, licenseValidationError,
-  productSaved, updateProduct, cancelEdit, onSubmit, saveProduct, loadProduct, listingAssistant = false, formSession = 0,
+  productSaved, updateProduct, cancelEdit, onSubmit, saveProduct, loadProduct, saleTogglePending = false, listingAssistant = false, formSession = 0,
   imageUpload = false, open, onOpenChange, focusRequest,
 }: Props) {
   const t = useTranslations('CreatorStoreSeller');
@@ -810,7 +815,7 @@ export function ProductEditorSection({
           <button
             type="submit"
             disabled={
-              saveProduct.isPending || loadProduct.isPending || (atLimit && editingId === null) || imageBusy
+              saveProduct.isPending || loadProduct.isPending || saleTogglePending || (atLimit && editingId === null) || imageBusy
             }
             className={`${isLicense ? 'min-h-11 ' : ''}rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-50`}
           >

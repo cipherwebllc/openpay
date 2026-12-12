@@ -25,7 +25,10 @@ type Props = {
   loadProduct: Pick<MutationView<string>, 'isPending'>;
   /** 「編集」を押した (読み込むか、編集中の同じ商品ならフォームを開くだけかは親が決める)。 */
   onEdit: (id: string) => void;
-  /** 商品を保存している間は、ほかの商品の編集を始めさせない (保存が終わったときに、後から開いた商品の入力を消さない)。 */
+  /**
+   * 商品を保存している間は、ほかの商品の編集を始めさせない (保存が終わったときに、後から開いた商品の入力を消さない)。
+   * 販売の切り替えも止める (保存と切り替えを並べない)。
+   */
   saving: boolean;
   productsQuery: { isFetching: boolean; refetch: () => Promise<unknown> };
 };
@@ -74,12 +77,13 @@ export function ProductListSection({
       ) : (
         <ul className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
           {products.map((product) => {
+            // 販売の切り替え・編集の読み込み・保存は 1 つずつ (どれかの途中は、どの商品の切り替えと編集も押せない)。並ぶと、
+            // サーバが処理する順やフォームに入る順で販売の状態が決まる (止めた商品が、遅れて届いた読み込みや前の値の保存で
+            // 販売中に戻る)。切り替えは商品ごとでなく全体で 1 つにする: 2 つ並ぶと isPending は後の 1 つしか見ない。
+            const listWriteBusy = toggleSale.isPending || loadProduct.isPending || saving;
             const cannotStart =
               !product.saleActive &&
               (!sellerComplete || !product.contentAvailable);
-            const toggling =
-              toggleSale.isPending &&
-              toggleSale.variables?.id === product.id;
             // 販売中・提供中・公開 handle ありの商品だけの公開ページ URL。共有ボタンとサイトに貼るカードが同じ値を使う。
             // 掲載先 handle が別の商品は、今の handle のプロフには出ない (app/[locale]/[handle]/page.tsx の scopedHosted)
             // ので、その商品が開かないリンクを外のサイトへ出さないよう導線を出さない (掲載先の handle の編集中に出る)。
@@ -141,7 +145,7 @@ export function ProductListSection({
                 <div className="mt-4 flex flex-wrap items-center gap-3">
                   {env.enableLicenseNftUi && product.productKind === 'license' ? (
                     <>
-                      <button type="button" disabled={toggling || cannotStart || (!product.saleActive && product.registration?.status !== 'registered')} onClick={() => toggleSale.mutate({ id: product.id, saleActive: !product.saleActive })} className="min-h-11 rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
+                      <button type="button" disabled={listWriteBusy || cannotStart || (!product.saleActive && product.registration?.status !== 'registered')} onClick={() => toggleSale.mutate({ id: product.id, saleActive: !product.saleActive })} className="min-h-11 rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
                         {t(product.saleActive ? 'licensePause' : 'licensePublish')}
                       </button>
                       <button type="button" disabled={productsQuery.isFetching} onClick={() => void productsQuery.refetch()} className="min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700">{t('licenseRefresh')}</button>
@@ -151,7 +155,7 @@ export function ProductListSection({
                       type="checkbox"
                       className="h-4 w-4 accent-brand"
                       checked={product.saleActive}
-                      disabled={toggling || cannotStart}
+                      disabled={listWriteBusy || cannotStart}
                       onChange={(event) =>
                         toggleSale.mutate({
                           id: product.id,
@@ -167,9 +171,7 @@ export function ProductListSection({
                   </label>}
                   <button
                     type="button"
-                    disabled={
-                      loadProduct.isPending || saving || !product.contentAvailable
-                    }
+                    disabled={listWriteBusy || !product.contentAvailable}
                     onClick={() => onEdit(product.id)}
                     className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:border-brand hover:text-brand disabled:cursor-not-allowed disabled:opacity-40"
                   >

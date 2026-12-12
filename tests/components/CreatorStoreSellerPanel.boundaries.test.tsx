@@ -221,11 +221,11 @@ describe('seller private content and session boundaries (rule 15)', () => {
     expect(screen.queryByText('販売者情報を保存しました。')).not.toBeInTheDocument();
   });
 
-  it.each(['product', 'seller'] as const)('%s resets only after a successful refetch and preserves drafts after a failed refetch', async (target) => {
+  it('seller resets only after a successful refetch and preserves drafts after a failed refetch', async () => {
     const refreshed = deferred();
     let didSave = false;
     let retry = false;
-    const endpoint = target === 'product' ? '/api/store/products' : '/api/store/seller';
+    const endpoint = '/api/store/seller';
     vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
       if (init?.method) { didSave = true; return Promise.resolve(response({ ok: true })); }
       if (url === endpoint && didSave && !retry) return refreshed.promise;
@@ -233,7 +233,7 @@ describe('seller private content and session boundaries (rule 15)', () => {
     }));
     setup();
     await screen.findByText('Product A');
-    const label = target === 'product' ? '商品名' : '氏名・名称';
+    const label = '氏名・名称';
     const field = screen.getByLabelText(label);
     fireEvent.change(field, { target: { value: 'Keep draft' } });
     fireEvent.submit(field.closest('form')!);
@@ -247,7 +247,47 @@ describe('seller private content and session boundaries (rule 15)', () => {
     expect(await screen.findByLabelText(label)).toHaveValue('Keep draft');
     // A second save gets a successful server refetch, so now the local draft resets.
     fireEvent.submit(screen.getByLabelText(label).closest('form')!);
-    await waitFor(() => expect(screen.getByLabelText(label)).toHaveValue(target === 'product' ? '' : 'Seller A'));
+    await waitFor(() => expect(screen.getByLabelText(label)).toHaveValue('Seller A'));
+  });
+
+  // 新しい商品はサーバに作れた (201) 時点でフォームを空に戻し、保存できたと出す。一覧の読み直しが失敗したときに新規の
+  // フォームを残すと、「再試行」の後にもう一度押した登録が同じ商品をもう 1 つ作る (2026-12-12 の外部レビューの D)。
+  // 読み直しの後には出し直さない (その間に書き始めた次の商品の下書きに「保存しました」を並べない)。
+  it.each(['fails', 'succeeds'] as const)('product create clears the form on 201 and the refetch that %s neither re-creates it nor marks the next draft saved', async (outcome) => {
+    const refreshed = deferred();
+    let retry = false;
+    const writes: Array<[string, string]> = [];
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method) {
+        writes.push([url, init.method]);
+        return Promise.resolve(response({ ok: true, product: { ...product(A), id: 'h_created', title: 'Keep draft' } }, 201));
+      }
+      if (url === '/api/store/products' && writes.length > 0 && !retry) return refreshed.promise;
+      return Promise.resolve(ownerResponse(url));
+    }));
+    setup();
+    await screen.findByText('Product A');
+    fireEvent.change(screen.getByLabelText('商品名'), { target: { value: 'Keep draft' } });
+    fireEvent.submit(screen.getByLabelText('商品名').closest('form')!);
+    await waitFor(() => expect(writes).toEqual([['/api/store/products', 'POST']]));
+    await waitFor(() => expect(screen.getByLabelText('商品名')).toHaveValue(''));
+    expect(screen.getByText('商品を保存しました。')).toBeInTheDocument();
+    // 一覧の読み直しの途中に、次の商品を書き始める。
+    fireEvent.change(screen.getByLabelText('商品名'), { target: { value: 'Next draft' } });
+    expect(screen.queryByText('商品を保存しました。')).not.toBeInTheDocument();
+    if (outcome === 'fails') {
+      await act(async () => { refreshed.resolve(response({ ok: false, error: 'storage_unavailable' }, 503)); });
+      const retryButton = await screen.findByRole('button', { name: '再試行' });
+      retry = true;
+      fireEvent.click(retryButton);
+    } else {
+      await act(async () => { refreshed.resolve(ownerResponse('/api/store/products')); });
+    }
+    await waitFor(() => expect(screen.getAllByText('Product A').length).toBeGreaterThan(0));
+    expect(screen.getByLabelText('商品名')).toHaveValue('Next draft');
+    expect(screen.queryByText('商品を保存しました。')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '商品を登録' })).toBeInTheDocument();
+    expect(writes).toEqual([['/api/store/products', 'POST']]);
   });
 });
 

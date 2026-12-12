@@ -182,6 +182,17 @@ describe('seller mutation completion stays in the starting account', () => {
     await screen.findByText('Product A');
     await startMutation(target);
     await waitFor(() => expect(fetchMock.mock.calls.filter(([url, init]) => url === endpoint && !init?.method)).toHaveLength(2));
+    if (target === 'create') {
+      // 新しい商品は 201 の時点でフォームを空に戻し、保存できたと出す (読み直しが失敗しても、登録できたことが分かる)。
+      // 読み直しの後には出し直さない (その間に書き始めた次の商品の下書きに「保存しました」を並べない)。
+      expect(screen.getByText(ja.CreatorStoreSeller.productSaved)).toBeVisible();
+      fireEvent.change(screen.getByLabelText('商品名'), { target: { value: 'Next draft' } });
+      expect(screen.queryByText(ja.CreatorStoreSeller.productSaved)).not.toBeInTheDocument();
+      await act(async () => { resolve(ownerResponse(endpoint)); });
+      expect(screen.queryByText(ja.CreatorStoreSeller.productSaved)).not.toBeInTheDocument();
+      expect(screen.getByLabelText('商品名')).toHaveValue('Next draft');
+      return;
+    }
     expect(screen.queryByText(ja.CreatorStoreSeller.productSaved)).not.toBeInTheDocument();
     expect(screen.queryByText(ja.CreatorStoreSeller.sellerSaved)).not.toBeInTheDocument();
     await act(async () => { resolve(ownerResponse(endpoint)); });

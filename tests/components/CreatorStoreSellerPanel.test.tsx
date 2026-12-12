@@ -320,6 +320,181 @@ describe('CreatorStoreSellerPanel', () => {
     expect(saves[0]).toMatchObject({ title: '書きかけの名前', saleActive: false });
   });
 
+  // 一覧の販売の切り替えと編集の保存を並べない (2026-12-12 の外部レビューの B)。並ぶと、フォームに残った前の販売の状態を
+  // 保存が送り、サーバは切り替えの後にそれを採る (止めた商品が名前の保存で販売中に戻る・その逆)。
+  const saleProduct = (saleActive: boolean) => ({
+    id: 'h_sale', title: '既存商品', desc: null, emoji: null, imageUrl: null, priceJpyc: 1000,
+    contentKind: 'url', label: 'download', saleActive, contentAvailable: true, createdAt: 1, updatedAt: 1,
+  });
+
+  it.each([
+    { from: true, list: '販売中', after: '販売停止中' },
+    { from: false, list: '販売停止中', after: '販売中' },
+  ])('一覧で販売を $list から替えている途中は保存できず、替わった後の保存は確定した値を送る', async ({ from, list, after }) => {
+    let product = saleProduct(from);
+    const saves: Record<string, unknown>[] = [];
+    let answerToggle: () => void = () => {};
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/store/seller') return response({ ok: true, seller: { name: 'Seller', contact: 'seller@example.com', updatedAt: 1 } });
+      if (url === '/api/store/products/h_sale' && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        if (typeof body.saleActive === 'boolean') product = { ...product, saleActive: body.saleActive };
+        if ('title' in body) {
+          saves.push(body);
+          product = { ...product, title: String(body.title) };
+          return response({ ok: true, product });
+        }
+        // 切り替えはサーバで保存済み・応答だけ遅れる。
+        const snapshot = product;
+        return new Promise<Response>((resolve) => { answerToggle = () => resolve(response({ ok: true, product: snapshot })); });
+      }
+      if (url === '/api/store/products/h_sale') return response({ ok: true, product, content: { kind: 'url', value: 'https://example.com/file' } });
+      return response({ ok: true, products: [product], max: 12 });
+    }));
+
+    renderPanel();
+    fireEvent.click(await screen.findByRole('button', { name: '編集' }));
+    await screen.findByRole('heading', { name: '商品を編集' });
+    fireEvent.change(screen.getByLabelText('商品名'), { target: { value: '書きかけの名前' } });
+    const card = screen.getByRole('button', { name: '編集' }).closest('li')!;
+    fireEvent.click(within(card).getByRole('checkbox', { name: list }));
+    await waitFor(() => expect(product.saleActive).toBe(!from));
+    // 応答が届く前: 保存のボタンは押せず、Enter の送信も送らない (送ったら下の saves に載る)。
+    await waitFor(() => expect(screen.getByRole('button', { name: '変更を保存' })).toBeDisabled());
+    fireEvent.submit(screen.getByLabelText('商品名').closest('form')!);
+
+    await act(async () => { answerToggle(); });
+    await within(card).findByRole('checkbox', { name: after });
+    await waitFor(() => expect(screen.getByRole('button', { name: '変更を保存' })).toBeEnabled());
+    fireEvent.submit(screen.getByLabelText('商品名').closest('form')!);
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0]).toMatchObject({ title: '書きかけの名前', saleActive: !from });
+    expect(product.saleActive).toBe(!from);
+  });
+
+  it('編集の保存の途中は、一覧で販売を切り替えられない', async () => {
+    let product = saleProduct(true);
+    let answerSave: () => void = () => {};
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/store/seller') return response({ ok: true, seller: { name: 'Seller', contact: 'seller@example.com', updatedAt: 1 } });
+      if (url === '/api/store/products/h_sale' && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        product = { ...product, title: String(body.title) };
+        return new Promise<Response>((resolve) => { answerSave = () => resolve(response({ ok: true, product })); });
+      }
+      if (url === '/api/store/products/h_sale') return response({ ok: true, product, content: { kind: 'url', value: 'https://example.com/file' } });
+      return response({ ok: true, products: [product], max: 12 });
+    }));
+
+    renderPanel();
+    fireEvent.click(await screen.findByRole('button', { name: '編集' }));
+    await screen.findByRole('heading', { name: '商品を編集' });
+    fireEvent.change(screen.getByLabelText('商品名'), { target: { value: '新しい名前' } });
+    fireEvent.submit(screen.getByLabelText('商品名').closest('form')!);
+    const card = screen.getByRole('button', { name: '編集' }).closest('li')!;
+    await waitFor(() => expect(within(card).getByRole('checkbox', { name: '販売中' })).toBeDisabled());
+    await act(async () => { answerSave(); });
+    await waitFor(() => expect(within(card).getByRole('checkbox', { name: '販売中' })).toBeEnabled());
+  });
+
+  // 切り替えは一覧で 1 つずつ。2 つ並ぶと isPending は後の 1 つしか見ないので、先の切り替えの途中に保存できてしまう。
+  it('一覧で 1 つの商品の販売を切り替えている途中は、ほかの商品の切り替えとどの編集も押せない', async () => {
+    let first = saleProduct(true);
+    const other = { ...saleProduct(true), id: 'h_other', title: '別の商品' };
+    let answerToggle: () => void = () => {};
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/store/seller') return response({ ok: true, seller: { name: 'Seller', contact: 'seller@example.com', updatedAt: 1 } });
+      if (url === '/api/store/products/h_sale' && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body)) as { saleActive: boolean };
+        first = { ...first, saleActive: body.saleActive };
+        const snapshot = first;
+        return new Promise<Response>((resolve) => { answerToggle = () => resolve(response({ ok: true, product: snapshot })); });
+      }
+      return response({ ok: true, products: [first, other], max: 12 });
+    }));
+
+    renderPanel();
+    const firstCard = (await screen.findByText('既存商品')).closest('li')!;
+    const otherCard = screen.getByText('別の商品').closest('li')!;
+    fireEvent.click(within(firstCard).getByRole('checkbox', { name: '販売中' }));
+    await waitFor(() => expect(within(otherCard).getByRole('checkbox', { name: '販売中' })).toBeDisabled());
+    expect(within(firstCard).getByRole('button', { name: '編集' })).toBeDisabled();
+    expect(within(otherCard).getByRole('button', { name: '編集' })).toBeDisabled();
+    await act(async () => { answerToggle(); });
+    await waitFor(() => expect(within(otherCard).getByRole('checkbox', { name: '販売中' })).toBeEnabled());
+    expect(within(otherCard).getByRole('button', { name: '編集' })).toBeEnabled();
+  });
+
+  // 読み込みの途中に「編集をやめる」と一覧の切り替えが押せるようになる。やめた読み込みの結果 (止める前の値) で編集を
+  // 開かない (開くと、次の保存で止めた販売が戻る)。
+  it('編集の読み込みの途中に「編集をやめる」と、遅れて届いた読み込みで編集を開かない', async () => {
+    const first = { ...saleProduct(false), id: 'h_first', title: '商品A' };
+    let second = { ...saleProduct(true), id: 'h_second', title: '商品B' };
+    const writes: Record<string, unknown>[] = [];
+    let answerLoad: () => void = () => {};
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/store/seller') return response({ ok: true, seller: { name: 'Seller', contact: 'seller@example.com', updatedAt: 1 } });
+      if (url === '/api/store/products/h_second' && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        writes.push(body);
+        if (typeof body.saleActive === 'boolean') second = { ...second, saleActive: body.saleActive };
+        return response({ ok: true, product: second });
+      }
+      if (url === '/api/store/products/h_second') {
+        // サーバは止める前に読んだ。応答だけ遅れる。
+        const snapshot = second;
+        return new Promise<Response>((resolve) => {
+          answerLoad = () => resolve(response({ ok: true, product: snapshot, content: { kind: 'url', value: 'https://example.com/b' } }));
+        });
+      }
+      if (url === '/api/store/products/h_first') return response({ ok: true, product: first, content: { kind: 'url', value: 'https://example.com/a' } });
+      return response({ ok: true, products: [first, second], max: 12 });
+    }));
+
+    renderPanel();
+    const firstCard = (await screen.findByText('商品A')).closest('li')!;
+    const secondCard = screen.getByText('商品B').closest('li')!;
+    fireEvent.click(within(firstCard).getByRole('button', { name: '編集' }));
+    await screen.findByRole('heading', { name: '商品を編集' });
+    fireEvent.click(within(secondCard).getByRole('button', { name: '編集' }));
+    await waitFor(() => expect(within(secondCard).getByRole('checkbox', { name: '販売中' })).toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: '編集をやめる' }));
+    await waitFor(() => expect(within(secondCard).getByRole('checkbox', { name: '販売中' })).toBeEnabled());
+    fireEvent.click(within(secondCard).getByRole('checkbox', { name: '販売中' }));
+    await within(secondCard).findByRole('checkbox', { name: '販売停止中' });
+    expect(second.saleActive).toBe(false);
+
+    await act(async () => { answerLoad(); });
+    await waitFor(() => expect(within(secondCard).getByRole('checkbox', { name: '販売停止中' })).toBeEnabled());
+    expect(screen.queryByRole('heading', { name: '商品を編集' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('商品名')).toHaveValue('');
+    expect(writes).toEqual([{ saleActive: false }]);
+    expect(second.saleActive).toBe(false);
+  });
+
+  // 読み込みの途中に止めると、遅れて届いた読み込み (止める前の値) がフォームに入り、次の保存で販売中に戻る。
+  it('編集の読み込みの途中は、一覧で販売を切り替えられない', async () => {
+    const product = saleProduct(true);
+    let answerLoad: () => void = () => {};
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/store/seller') return response({ ok: true, seller: { name: 'Seller', contact: 'seller@example.com', updatedAt: 1 } });
+      if (url === '/api/store/products/h_sale' && init?.method !== 'PATCH') {
+        return new Promise<Response>((resolve) => {
+          answerLoad = () => resolve(response({ ok: true, product, content: { kind: 'url', value: 'https://example.com/file' } }));
+        });
+      }
+      return response({ ok: true, products: [product], max: 12 });
+    }));
+
+    renderPanel();
+    fireEvent.click(await screen.findByRole('button', { name: '編集' }));
+    const card = screen.getByRole('button', { name: '編集' }).closest('li')!;
+    await waitFor(() => expect(within(card).getByRole('checkbox', { name: '販売中' })).toBeDisabled());
+    await act(async () => { answerLoad(); });
+    await screen.findByRole('heading', { name: '商品を編集' });
+    await waitFor(() => expect(within(card).getByRole('checkbox', { name: '販売中' })).toBeEnabled());
+  });
+
   it('ほかの商品を読み込んでいる間は保存できない・同じ商品の「編集」は前の読み込みの失敗を消す', async () => {
     const base = {
       desc: null, emoji: null, imageUrl: null, priceJpyc: 1000,
