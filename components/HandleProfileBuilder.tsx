@@ -136,6 +136,16 @@ export function HandleProfileBuilder({
   // 編集に入る直前の下書き (未公開の新規入力)。編集をやめたら丸ごと復元し、確認なしの
   // 上書きで作業が消えるのを防ぐ。新規作成モード (editingHandle===null) の間だけ撮る。
   const preEditDraftRef = useRef<typeof draft | null>(null);
+  // 下書きを丸ごと入れ替えた回数 (編集に入る・やめる)。claim panel は公開・競合の再読込を押したときの描画の値 (draftRevision)
+  // を持ち、結果が届いたときに最新の値 (draftOperation・入れ替えの中で同期に進める) と比べる。違えばその結果を今の下書きに
+  // 当てない (入れ替えた後の下書きを、別の @handle の編集として送らない = 受取先の取り違え)。押したときの値を描画から取るのは、
+  // 入れ替えを始めてから描画が確定するまでの間に押されても、画面に出ていた下書きの値と組にするため。
+  const draftOperation = useRef(0);
+  const [draftRevision, setDraftRevision] = useState(0);
+  const markDraftReplaced = () => {
+    draftOperation.current += 1;
+    setDraftRevision(draftOperation.current);
+  };
   const headingRef = useRef<HTMLDivElement>(null);
   const [publishBaseline, dispatchPublishBaseline] = useReducer(
     handlePublishBaselineReducer,
@@ -316,6 +326,7 @@ export function HandleProfileBuilder({
   const onStopEditing = () => {
     // 下書きを入れ替える前に、画像の欄の送信を無効にする (前の下書きに向けた画像を、戻した下書きに入れない)。
     images.draftReplaced();
+    markDraftReplaced();
     setEditingHandle(null);
     onPublishedHandleChange?.(null);
     dispatchPublishBaseline({ type: 'discarded' });
@@ -339,6 +350,7 @@ export function HandleProfileBuilder({
     if (editingHandle === null) preEditDraftRef.current = draft;
     // 下書きを入れ替える前に、画像の欄の送信を無効にする (前の下書きに向けた画像を、読み込んだ @handle に入れない)。
     images.draftReplaced();
+    markDraftReplaced();
     // 公開中の内容を読み込んだので、このタブの見本の印は消す (編集をやめて戻した下書きは、手を入れたものと数える)。
     setLookSeed(null);
     setEditingHandle(handle);
@@ -455,6 +467,7 @@ export function HandleProfileBuilder({
                 }}
                 onImageUploadChange={setImageUploadAvailable}
                 imageUploadBusy={imageBusy}
+                draftRevision={{ rendered: draftRevision, latest: draftOperation }}
               />
             </SectionCard>
           </div>
