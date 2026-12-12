@@ -661,6 +661,207 @@ describe('HandleClaimPanel', () => {
     );
   });
 
+  it('publish 409 conflict で @handle がもう一覧に無い (別のタブで削除) → 再読込で編集を抜ける', async () => {
+    h.isSignedIn = true;
+    let mineReads = 0;
+    const onEdit = vi.fn();
+    const onStopEditing = vi.fn();
+    const fetchMock = vi.fn(
+      async (url: RequestInfo | URL, init?: RequestInit) => {
+        const u = String(url);
+        if (u === '/api/handle' && init?.method === 'POST') {
+          return new Response(JSON.stringify({ ok: false, error: 'conflict' }), {
+            status: 409,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (u === '/api/handle') {
+          mineReads += 1;
+          const handles = mineReads === 1 ? [{ handle: 'alice', config: CONFIG, updatedAt: 200 }] : [];
+          return new Response(JSON.stringify({ ok: true, handles, max: 3 }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(
+          JSON.stringify({ ok: true, available: false, reason: 'taken' }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      },
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    renderPanel(CONFIG, {
+      editingHandle: 'alice',
+      expectedUpdatedAt: 200,
+      onEdit,
+      onStopEditing,
+    });
+    fireEvent.click(await screen.findByRole('button', { name: '公開を更新' }));
+    await waitFor(() =>
+      expect(screen.getByText('別の端末で更新されました。再読込してください。')).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: '再読込' }));
+    await waitFor(() => expect(onStopEditing).toHaveBeenCalledTimes(1));
+    expect(onEdit).not.toHaveBeenCalled();
+    expect(screen.queryByText('別の端末で更新されました。再読込してください。')).toBeNull();
+  });
+
+  it('競合の再読込が一覧を待つ間に別の名前を公開したら、届いた一覧で編集を抜けない', async () => {
+    h.isSignedIn = true;
+    let mineReads = 0;
+    let releaseReload: (() => void) | null = null;
+    const onEdit = vi.fn();
+    const onStopEditing = vi.fn();
+    const posts: string[] = [];
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(url);
+      if (u === '/api/handle' && init?.method === 'POST') {
+        const handle = JSON.parse(String(init.body)).handle as string;
+        posts.push(handle);
+        if (handle === 'alice') return json({ ok: false, error: 'conflict' }, 409);
+        return new Promise<Response>(() => {});
+      }
+      if (u === '/api/handle') {
+        mineReads += 1;
+        if (mineReads <= 2) return json({ ok: true, handles: [{ handle: 'alice', config: CONFIG, updatedAt: 200 }], max: 3 });
+        // 再読込の一覧 (別のタブで alice を削除した後) は、別の名前の公開を押すまで届かない。
+        return new Promise<Response>((resolve) => {
+          releaseReload = () => resolve(json({ ok: true, handles: [], max: 3 }));
+        });
+      }
+      return json({ ok: true, available: true });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPanel(CONFIG, { editingHandle: 'alice', expectedUpdatedAt: 200, onEdit, onStopEditing });
+    fireEvent.click(await screen.findByRole('button', { name: '公開を更新' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '再読込' })).toBeInTheDocument());
+    await waitFor(() => expect(mineReads).toBe(2));
+    fireEvent.click(screen.getByRole('button', { name: '再読込' }));
+    await waitFor(() => expect(releaseReload).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: '新しい @handle を取得' }));
+    fireEvent.change(screen.getByPlaceholderText('alice'), { target: { value: 'carol' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: '公開する' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: '公開する' }));
+    await waitFor(() => expect(posts).toEqual(['alice', 'carol']));
+    releaseReload!();
+    await waitFor(() => expect(mineReads).toBe(3));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(onStopEditing).not.toHaveBeenCalled();
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
+  it('別の名前の「公開する」と古い競合の「再読込」を同じ瞬間に押しても、再読込は編集を抜けない・入り直さない', async () => {
+    h.isSignedIn = true;
+    let mineReads = 0;
+    const onEdit = vi.fn();
+    const onStopEditing = vi.fn();
+    const posts: string[] = [];
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(url);
+      if (u === '/api/handle' && init?.method === 'POST') {
+        const handle = JSON.parse(String(init.body)).handle as string;
+        posts.push(handle);
+        if (handle === 'alice') return json({ ok: false, error: 'conflict' }, 409);
+        return new Promise<Response>(() => {});
+      }
+      if (u === '/api/handle') {
+        mineReads += 1;
+        // 2 回目からは別のタブで alice を削除した後の一覧。
+        const handles = mineReads === 1 ? [{ handle: 'alice', config: CONFIG, updatedAt: 200 }] : [];
+        return json({ ok: true, handles, max: 3 });
+      }
+      return json({ ok: true, available: true });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPanel(CONFIG, { editingHandle: 'alice', expectedUpdatedAt: 200, onEdit, onStopEditing });
+    fireEvent.click(await screen.findByRole('button', { name: '公開を更新' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '再読込' })).toBeInTheDocument());
+    await waitFor(() => expect(mineReads).toBe(2));
+    fireEvent.click(screen.getByRole('button', { name: '新しい @handle を取得' }));
+    fireEvent.change(screen.getByPlaceholderText('alice'), { target: { value: 'carol' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: '公開する' })).toBeEnabled());
+    const reload = screen.getByRole('button', { name: '再読込' });
+    const publishCarol = screen.getByRole('button', { name: '公開する' });
+    // 描き直す前に、両方を押す (再読込は、carol を押す前の描画のもの)。
+    act(() => {
+      publishCarol.click();
+      reload.click();
+    });
+    await waitFor(() => expect(posts).toEqual(['alice', 'carol']));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mineReads).toBe(2);
+    expect(onStopEditing).not.toHaveBeenCalled();
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
+  it('競合の後に断られた公開 (下書きが画面に出ていない) は数えない: 再読込はそのまま動く', async () => {
+    h.isSignedIn = true;
+    let mineReads = 0;
+    let settled = true;
+    const onEdit = vi.fn();
+    const posts: string[] = [];
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(url);
+      if (u === '/api/handle' && init?.method === 'POST') {
+        posts.push(JSON.parse(String(init.body)).handle as string);
+        return json({ ok: false, error: 'conflict' }, 409);
+      }
+      if (u === '/api/handle') {
+        mineReads += 1;
+        return json({ ok: true, handles: [{ handle: 'alice', config: CONFIG, updatedAt: mineReads === 1 ? 200 : 300 }], max: 3 });
+      }
+      return json({ ok: true, available: false, reason: 'taken' });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPanel(CONFIG, { editingHandle: 'alice', expectedUpdatedAt: 200, onEdit, draftSettled: () => settled });
+    fireEvent.click(await screen.findByRole('button', { name: '公開を更新' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '再読込' })).toBeInTheDocument());
+    settled = false;
+    fireEvent.click(screen.getByRole('button', { name: '公開を更新' }));
+    settled = true;
+    expect(posts).toEqual(['alice']);
+    fireEvent.click(screen.getByRole('button', { name: '再読込' }));
+    await waitFor(() => expect(onEdit).toHaveBeenCalledWith('alice', CONFIG, undefined, 300));
+  });
+
+  it('編集中でない @handle の競合で、それが一覧に無くても、編集中の @handle の編集は抜けない', async () => {
+    h.isSignedIn = true;
+    let mineReads = 0;
+    const onEdit = vi.fn();
+    const onStopEditing = vi.fn();
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(url);
+      if (u === '/api/handle' && init?.method === 'POST') return json({ ok: false, error: 'conflict' }, 409);
+      if (u === '/api/handle') {
+        mineReads += 1;
+        return json({ ok: true, handles: [{ handle: 'alice', config: CONFIG, updatedAt: 200 }], max: 3 });
+      }
+      return json({ ok: true, available: true });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPanel(CONFIG, { editingHandle: 'alice', expectedUpdatedAt: 200, onEdit, onStopEditing });
+    await screen.findByRole('button', { name: '公開を更新' });
+    fireEvent.click(screen.getByRole('button', { name: '新しい @handle を取得' }));
+    fireEvent.change(screen.getByPlaceholderText('alice'), { target: { value: 'bob' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: '公開する' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: '公開する' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '再読込' })).toBeInTheDocument());
+    const reads = mineReads;
+    fireEvent.click(screen.getByRole('button', { name: '再読込' }));
+    await waitFor(() => expect(mineReads).toBeGreaterThan(reads));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(onStopEditing).not.toHaveBeenCalled();
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
   it('一覧取得の KV 障害 (502) は「0件」に偽装せずエラー + 再試行を表示', async () => {
     h.isSignedIn = true;
     const fetchMock = vi.fn(async (url: RequestInfo | URL) => {

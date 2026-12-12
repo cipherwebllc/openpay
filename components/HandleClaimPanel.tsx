@@ -123,6 +123,8 @@ type PublishMutationSnapshot = {
   expectedUpdatedAt?: number;
   /** 押したときの描画の、親の下書きの番号 (draftRevision.rendered)。届いた結果を今の下書きに当ててよいかを比べる。 */
   draftRevision?: number;
+  /** 押された公開の通し番号 (publishSeqRef)。競合の「再読込」が、その後に押された公開を知るために使う。 */
+  publishSeq: number;
 };
 
 class HandlePublishError extends Error {
@@ -383,10 +385,18 @@ export function HandleClaimPanel({
   const publishErrorShown =
     publish.isError && (!draftRevision || publish.variables?.draftRevision === draftRevision.rendered);
 
+  // 押された公開の通し番号。競合の「再読込」は、競合した公開が最後に押された公開のときだけ一覧で編集に入り直す・編集を
+  // 抜ける。その後に次の公開 (別の名前の取得など) が押されていたら何もしない (押す前でも、一覧を待つ間でも)。この関数は
+  // 押したときの描画を見ているので、その後の公開を知らない。
+  const publishSeqRef = useRef(0);
+
   const reloadConflictedHandle = async () => {
     const startedRevision = draftRevision?.rendered;
+    const conflictedSeq = publish.variables?.publishSeq;
+    if (conflictedSeq !== publishSeqRef.current) return;
     const refreshed = await mine.refetch();
     if (!refreshed.isSuccess) return;
+    if (publishSeqRef.current !== conflictedSeq) return;
     // 読み直しを待つ間に親が下書きを入れ替えた (別の @handle の編集に入った等) なら、その下書きを競合した @handle の内容で
     // 黙って置き換えない (入れ替えた後の未保存の入力を消さない・届く順で編集対象と下書きをずらさない)。
     if (draftRevision && startedRevision !== draftRevision.latest.current) return;
@@ -394,7 +404,16 @@ export function HandleClaimPanel({
     const latest = refreshed.data?.handles.find(
       (ownedHandle) => ownedHandle.handle === conflictedHandle,
     );
-    if (!latest || !onEdit) return;
+    if (!latest) {
+      // 競合した @handle がもう一覧に無い (別のタブや端末で削除した・サーバは作り直さず競合を返す): 編集を抜ける
+      // (この画面で削除したときと同じ)。抜けないと「再読込」を押しても何も変わらず、消えた @handle の編集のまま残る。
+      if (conflictedHandle === editingHandle) {
+        publish.reset();
+        onStopEditing?.();
+      }
+      return;
+    }
+    if (!onEdit) return;
     setInput(latest.handle);
     setPublished(null);
     onEdit(
@@ -467,12 +486,14 @@ export function HandleClaimPanel({
       : t('barPublish');
   const onPublishClick = () => {
     if (!normalized || !payload || draftStale()) return;
+    publishSeqRef.current += 1;
     onPublishStart?.();
     publish.mutate({
       handle: normalized,
       payload,
       expectedUpdatedAt: normalized === editingHandle ? expectedUpdatedAt : undefined,
       draftRevision: draftRevision?.rendered,
+      publishSeq: publishSeqRef.current,
     });
   };
   // 帯の左: 押せない理由を 1 行 (サインイン / 受取先 / @handle)、押せるときは対象の @handle と状態。
