@@ -195,7 +195,8 @@ function mutateChallenge(
 function createWrapper() {
   const queryClient = new QueryClient({
     defaultOptions: {
-      queries: { retry: false },
+      // 本番 (app/providers.tsx) と同じく、タブに戻っても取り直さない。
+      queries: { retry: false, refetchOnWindowFocus: false },
       mutations: { retry: false },
     },
   });
@@ -1372,6 +1373,408 @@ describe('useHostedStorePurchase: 確定済みの 409・retry の時計・exhaus
         expect(rendered.result.current.phase).toBe('idle');
         expect(rendered.result.current.txHash).toBeNull();
         expect(contentCalls(fetchMock)).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  describe('確定の後の商品の読み直しの打ち切り (60 秒)', () => {
+    /** fake timers の下で review → 署名 → 支払いの 200 (確定) まで進める。 */
+    async function reachProvisioning(
+      result: ReturnType<typeof renderPurchase>['result'],
+    ) {
+      await act(async () => {
+        await result.current.prepare();
+      });
+      await act(async () => {
+        await result.current.purchase();
+      });
+      expect(result.current.phase).toBe('provisioning');
+      expect(result.current.paymentStatus).toBe('confirmed');
+    }
+
+    // 60 秒で最後にもう 1 回読み、まだ用意中 (404) ならすぐ打ち切る。取得の失敗と応答が返らないときは、猶予 10 秒の間も
+    // 定期の取得を続け、読めなければ打ち切る。
+    it.each([
+      ['404 が続く', () => jsonResponse({ ok: false, error: 'not_found' }, 404), 0],
+      [
+        '503 が続く',
+        () => jsonResponse({ ok: false, error: 'storage_unavailable' }, 503),
+        10_000,
+      ],
+      ['通信の失敗が続く', () => Promise.reject(new TypeError('Failed to fetch')), 10_000],
+      ['応答が返らない', HOLD, 10_000],
+    ] as const)(
+      '商品の取得が %s なら、確定から 60 秒で決済済みの問い合わせへ移り、自動の確認を止める (支払いは送り直さない)',
+      async (_label, content, graceMs) => {
+        vi.useFakeTimers();
+        try {
+          const fetchMock = mockRoutes({
+            paid: () => () => jsonResponse(settledPaidBody(), 200),
+            status: () => () => jsonResponse(statusBody('settled'), 200),
+            content,
+          });
+          const { result } = renderPurchase();
+          await reachProvisioning(result);
+
+          await advance(59_000);
+          expect(result.current.phase).toBe('provisioning');
+          await advance(1_500);
+          if (graceMs > 0) {
+            expect(result.current.phase).toBe('provisioning');
+            await advance(graceMs);
+          }
+          expect(result.current.phase).toBe('needs-support');
+          expect(result.current.accessStatus).toBe('needs-support');
+          expect(result.current.needsSupportReason).toBe(
+            'ownership-readback-timeout',
+          );
+          expect(result.current.paymentStatus).toBe('confirmed');
+          expect(result.current.content).toBeNull();
+          expect(result.current.canRetrySignedPayment).toBe(false);
+
+          const contentAt = contentCalls(fetchMock);
+          const statusAt = statusCalls(fetchMock);
+          await advance(30_000);
+          expect(contentCalls(fetchMock)).toBe(contentAt);
+          expect(statusCalls(fetchMock)).toBe(statusAt);
+          expect(paidCalls(fetchMock)).toBe(1);
+          expect(signTypedData).toHaveBeenCalledOnce();
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+
+    it('60 秒より前に商品が読めたら ready になり、後から打ち切らない', async () => {
+      vi.useFakeTimers();
+      try {
+        let content: () => Response = () =>
+          jsonResponse({ ok: false, error: 'storage_unavailable' }, 503);
+        mockRoutes({
+          paid: () => () => jsonResponse(settledPaidBody(), 200),
+          status: () => () => jsonResponse(statusBody('settled'), 200),
+          content: () => content(),
+        });
+        const { result } = renderPurchase();
+        await reachProvisioning(result);
+
+        await advance(30_000);
+        expect(result.current.phase).toBe('provisioning');
+        content = () => jsonResponse(readyContent(), 200);
+        await advance(3_000);
+        expect(result.current.phase).toBe('ready');
+        expect(result.current.content?.value).toBe('paid content');
+
+        await advance(60_000);
+        expect(result.current.phase).toBe('ready');
+        expect(result.current.needsSupportReason).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // 時計が鳴るのが、読めた (または取り消した) 遷移の確定の後で、effect の後片づけの前になる場合 (重い描画の間など)。
+    // 後片づけの clearTimeout が効かない形で、その順を作る。
+    it.each([
+      ['読めた商品', 'ready'],
+      ['取り消した購入 (やり直し)', 'reset'],
+    ] as const)('打ち切りの時計の後片づけが遅れても、%s を問い合わせで上書きしない', async (_label, transition) => {
+      vi.useFakeTimers();
+      try {
+        let content: () => Response = () =>
+          jsonResponse({ ok: false, error: 'storage_unavailable' }, 503);
+        mockRoutes({
+          paid: () => () => jsonResponse(settledPaidBody(), 200),
+          status: () => () => jsonResponse(statusBody('settled'), 200),
+          content: () => content(),
+        });
+        const { result } = renderPurchase();
+        await reachProvisioning(result);
+        await advance(30_000);
+        const clear = vi.spyOn(window, 'clearTimeout').mockImplementation(() => undefined);
+        try {
+          if (transition === 'ready') {
+            content = () => jsonResponse(readyContent(), 200);
+            await advance(3_000);
+            expect(result.current.phase).toBe('ready');
+          } else {
+            act(() => result.current.reset());
+            expect(result.current.phase).toBe('idle');
+          }
+          // 60 秒の時計と、最後の読み直しの猶予 (10 秒) の両方を過ぎるまで。
+          await advance(45_000);
+        } finally {
+          clear.mockRestore();
+        }
+        expect(result.current.phase).toBe(transition === 'ready' ? 'ready' : 'idle');
+        expect(result.current.needsSupportReason).toBeNull();
+        if (transition === 'ready') expect(result.current.content?.value).toBe('paid content');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // タブが隠れている間は定期の取得が止まる (TanStack Query は背景のタブで refetchInterval を飛ばす)。時計だけで決めると、
+    // その間に用意できた商品を「問い合わせ」にする。隠れている間は打ち切らず、見えるようになってから読んで決める。
+    async function setVisibility(state: 'hidden' | 'visible') {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => state,
+      });
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+      });
+    }
+
+    it.each([
+      ['読めれば ready', 'ready'],
+      ['読めなければ問い合わせへ', 'needs-support'],
+    ] as const)(
+      'タブが隠れている間に 60 秒を過ぎても打ち切らず、見えるようになってから読む (%s)',
+      async (_label, outcome) => {
+        vi.useFakeTimers();
+        try {
+          let content: () => Response = () =>
+            jsonResponse({ ok: false, error: 'not_found' }, 404);
+          const fetchMock = mockRoutes({
+            paid: () => () => jsonResponse(settledPaidBody(), 200),
+            status: () => () => jsonResponse(statusBody('settled'), 200),
+            content: () => content(),
+          });
+          const { result } = renderPurchase();
+          await reachProvisioning(result);
+          await advance(10_000);
+          await setVisibility('hidden');
+          // 隠れている間にサーバの用意が終わる (ready のとき)。
+          if (outcome === 'ready') content = () => jsonResponse(readyContent(), 200);
+          const contentWhileHidden = contentCalls(fetchMock);
+          await advance(80_000);
+          expect(contentCalls(fetchMock)).toBe(contentWhileHidden);
+          expect(result.current.phase).toBe('provisioning');
+          expect(result.current.needsSupportReason).toBeNull();
+
+          await setVisibility('visible');
+          await advance(500);
+          expect(result.current.phase).toBe(outcome);
+          if (outcome === 'ready') {
+            expect(result.current.content?.value).toBe('paid content');
+          } else {
+            expect(result.current.needsSupportReason).toBe('ownership-readback-timeout');
+          }
+          expect(paidCalls(fetchMock)).toBe(1);
+        } finally {
+          Reflect.deleteProperty(document, 'visibilityState');
+          vi.useRealTimers();
+        }
+      },
+    );
+
+    it('見えるようになった直後の最後の読み直しが失敗しても、猶予の間の取得で読めれば ready', async () => {
+      vi.useFakeTimers();
+      try {
+        let content: () => Response | Promise<Response> = () =>
+          jsonResponse({ ok: false, error: 'not_found' }, 404);
+        const fetchMock = mockRoutes({
+          paid: () => () => jsonResponse(settledPaidBody(), 200),
+          status: () => () => jsonResponse(statusBody('settled'), 200),
+          content: () => content(),
+        });
+        const { result } = renderPurchase();
+        await reachProvisioning(result);
+        await advance(10_000);
+        await setVisibility('hidden');
+        await advance(80_000);
+        // 戻った直後は通信がまだつながらない (1 回だけ失敗し、その後は読める)。
+        let failed = false;
+        content = () => {
+          if (!failed) {
+            failed = true;
+            return Promise.reject(new TypeError('Failed to fetch'));
+          }
+          return jsonResponse(readyContent(), 200);
+        };
+        const before = contentCalls(fetchMock);
+        await setVisibility('visible');
+        await advance(250);
+        expect(failed).toBe(true);
+        expect(result.current.phase).toBe('provisioning');
+        await advance(3_000);
+        expect(contentCalls(fetchMock)).toBeGreaterThan(before + 1);
+        expect(result.current.phase).toBe('ready');
+        expect(result.current.content?.value).toBe('paid content');
+      } finally {
+        Reflect.deleteProperty(document, 'visibilityState');
+        vi.useRealTimers();
+      }
+    });
+
+    it('オフラインの間に 60 秒を過ぎても打ち切らず、オンラインに戻ってから読む', async () => {
+      vi.useFakeTimers();
+      try {
+        let content: () => Response = () =>
+          jsonResponse({ ok: false, error: 'not_found' }, 404);
+        mockRoutes({
+          paid: () => () => jsonResponse(settledPaidBody(), 200),
+          status: () => () => jsonResponse(statusBody('settled'), 200),
+          content: () => content(),
+        });
+        const { result } = renderPurchase();
+        await reachProvisioning(result);
+        await advance(10_000);
+        Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
+        await act(async () => {
+          window.dispatchEvent(new Event('offline'));
+        });
+        await advance(80_000);
+        expect(result.current.phase).toBe('provisioning');
+        expect(result.current.needsSupportReason).toBeNull();
+
+        content = () => jsonResponse(readyContent(), 200);
+        Reflect.deleteProperty(navigator, 'onLine');
+        await act(async () => {
+          window.dispatchEvent(new Event('online'));
+        });
+        await advance(500);
+        expect(result.current.phase).toBe('ready');
+        expect(result.current.content?.value).toBe('paid content');
+      } finally {
+        Reflect.deleteProperty(navigator, 'onLine');
+        window.dispatchEvent(new Event('online'));
+        vi.useRealTimers();
+      }
+    });
+
+    it('確認中に未確定 (202) へ戻ったら、後の settled から 60 秒を取り直す (戻ったとたんに打ち切らない)', async () => {
+      vi.useFakeTimers();
+      try {
+        let paid = 0;
+        const held: Array<() => void> = [];
+        mockRoutes({
+          paid: () => {
+            paid += 1;
+            if (paid === 1) return () => jsonResponse(settledPaidBody(), 200);
+            const body = paid === 2
+              ? () => jsonResponse(settledPaidBody(), 200)
+              : () => jsonResponse({ ok: true, state: 'pending' }, 202);
+            return () =>
+              new Promise<Response>((resolve) => {
+                held.push(() => resolve(body()));
+              });
+          },
+          status: () => () => jsonResponse(statusBody('settled'), 200),
+          content: () => jsonResponse({ ok: false, error: 'not_found' }, 404),
+        });
+        const { result } = renderPurchase();
+        await reachProvisioning(result);
+        await advance(50_000);
+        const retries: Promise<void>[] = [];
+        await act(async () => {
+          retries.push(result.current.retry(), result.current.retry());
+        });
+        expect(held).toHaveLength(2);
+        await act(async () => {
+          held[0]();
+        });
+        await act(async () => {
+          held[1]();
+        });
+        await act(async () => {
+          await Promise.all(retries);
+        });
+        // status の settled で確定に戻る (ここから 60 秒)。
+        await advance(4_000);
+        expect(result.current.phase).toBe('provisioning');
+        await advance(20_000);
+        expect(result.current.phase).toBe('provisioning');
+        await advance(40_000);
+        expect(result.current.phase).toBe('needs-support');
+        expect(result.current.needsSupportReason).toBe('ownership-readback-timeout');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('60 秒の時点で取得の途中なら、その応答を待つ (直後に届いた商品を捨てない)', async () => {
+      vi.useFakeTimers();
+      try {
+        let answer: () => void = () => undefined;
+        let content: () => Response | Promise<Response> = () =>
+          jsonResponse({ ok: false, error: 'storage_unavailable' }, 503);
+        const fetchMock = mockRoutes({
+          paid: () => () => jsonResponse(settledPaidBody(), 200),
+          status: () => () => jsonResponse(statusBody('settled'), 200),
+          content: () => content(),
+        });
+        const { result } = renderPurchase();
+        await reachProvisioning(result);
+        await advance(57_500);
+        content = () =>
+          new Promise<Response>((resolve) => {
+            answer = () => resolve(jsonResponse(readyContent(), 200));
+          });
+        const before = contentCalls(fetchMock);
+        await advance(2_000);
+        expect(contentCalls(fetchMock)).toBe(before + 1);
+        await advance(1_000);
+        expect(result.current.phase).toBe('provisioning');
+        await act(async () => {
+          answer();
+        });
+        await advance(250);
+        expect(result.current.phase).toBe('ready');
+        expect(result.current.content?.value).toBe('paid content');
+        expect(result.current.needsSupportReason).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('確認中にもう一度確定しても (支払いの再送が 2 つ重なる)、最初の確定から 60 秒で打ち切る', async () => {
+      vi.useFakeTimers();
+      try {
+        let paid = 0;
+        const held: Array<() => void> = [];
+        const fetchMock = mockRoutes({
+          paid: () => {
+            paid += 1;
+            if (paid === 1) return () => jsonResponse(settledPaidBody(), 200);
+            return () =>
+              new Promise<Response>((resolve) => {
+                held.push(() => resolve(jsonResponse(settledPaidBody(), 200)));
+              });
+          },
+          status: () => () => jsonResponse(statusBody('settled'), 200),
+          content: () => jsonResponse({ ok: false, error: 'not_found' }, 404),
+        });
+        const { result } = renderPurchase();
+        await reachProvisioning(result);
+        await advance(30_000);
+        const retries: Promise<void>[] = [];
+        await act(async () => {
+          retries.push(result.current.retry(), result.current.retry());
+        });
+        expect(held).toHaveLength(2);
+        await advance(5_000);
+        await act(async () => {
+          held[0]();
+        });
+        expect(result.current.phase).toBe('provisioning');
+        await advance(5_000);
+        await act(async () => {
+          held[1]();
+        });
+        expect(result.current.phase).toBe('provisioning');
+        await act(async () => {
+          await Promise.all(retries);
+        });
+        // 最初の確定から 60 秒 (延ばさない・止まったままにしない)。
+        await advance(20_500);
+        expect(result.current.phase).toBe('needs-support');
+        expect(result.current.needsSupportReason).toBe('ownership-readback-timeout');
+        expect(paidCalls(fetchMock)).toBe(3);
+        expect(signTypedData).toHaveBeenCalledOnce();
       } finally {
         vi.useRealTimers();
       }

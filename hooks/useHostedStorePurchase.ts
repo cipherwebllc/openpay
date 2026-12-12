@@ -65,6 +65,8 @@ export type {
 const STATUS_POLL_INTERVAL_MS = 3_000;
 const CONTENT_POLL_INTERVAL_MS = 2_000;
 const OWNERSHIP_READ_BACK_TIMEOUT_MS = 60_000;
+/** 60 秒の後の最後の読み直しを待つ上限 (応答が返らないときに「準備中」のまま止めない)。 */
+const OWNERSHIP_READ_BACK_FINAL_READ_GRACE_MS = 10_000;
 const PAYMENT_STATUS_RECOVERY_TIMEOUT_MS = 90_000;
 // 90 秒の確認で決まらなかった後も、確定が遅れた購入 (JPYC の照合は finality を待つので、Polygon の
 // milestone が止まると 90 秒を超える) を拾うための低頻度の確認。上限を過ぎたら止め、問い合わせへ案内する。
@@ -116,7 +118,6 @@ export class HostedStorePurchaseError extends Error {
 
 type ContentReadBack =
   | { state: 'pending' }
-  | { state: 'timed-out' }
   | HostedPurchasedContent
   | HostedProvidedEnded;
 
@@ -419,7 +420,9 @@ export function useHostedStorePurchase({
   ]);
 
   const markConfirmed = useCallback((settledTxHash?: Hex) => {
-    confirmedAtRef.current = Date.now();
+    // 最初の確定の時刻を保つ (同じ購入の 2 回目の確定で 60 秒を延ばさない。確認中に上書きすると、下の打ち切りの時計が
+    // 自分の始めた確認ではないと見て何もせず、「準備中」のまま止まる)。読めた・提供終了・打ち切り・取り消し・未確定で null に戻る。
+    confirmedAtRef.current ??= Date.now();
     indeterminateAtRef.current = null;
     if (settledTxHash) setTxHash(settledTxHash);
     setError(null);
@@ -427,6 +430,9 @@ export function useHostedStorePurchase({
   }, []);
 
   const markIndeterminate = useCallback((cause?: unknown) => {
+    // 確認中の確定を手放す (後で status が settled を返したら、そこから 60 秒を取り直す。古い時刻のままだと、戻ったとたんに
+    // 打ち切り、途中の最後の読み直しの結果が未確定の画面を「問い合わせ」で上書きする)。
+    confirmedAtRef.current = null;
     if (indeterminateAtRef.current === null) {
       indeterminateAtRef.current = Date.now();
     }
@@ -864,6 +870,11 @@ export function useHostedStorePurchase({
     }
   }, [phase, statusQuery.data, markConfirmed]);
 
+  const contentReadEnabled =
+    enabled && quote !== null && sameAddress(address, sessionAddress);
+  // 下の打ち切りの effect が、最後の読み直しの時点の値を見る (effect を張り直さずに)。
+  const contentReadEnabledRef = useRef(contentReadEnabled);
+  contentReadEnabledRef.current = contentReadEnabled;
   const contentQuery = useQuery({
     queryKey: [
       'store',
@@ -886,13 +897,8 @@ export function useHostedStorePurchase({
           credentials: 'same-origin',
         },
       );
-      if (response.status === 404) {
-        const confirmedAt = confirmedAtRef.current;
-        return confirmedAt !== null &&
-          Date.now() - confirmedAt >= OWNERSHIP_READ_BACK_TIMEOUT_MS
-          ? { state: 'timed-out' }
-          : { state: 'pending' };
-      }
+      // 打ち切りは下の時計だけで決める (応答の種類で分けない)。
+      if (response.status === 404) return { state: 'pending' };
       const body = await responseJson(response);
       if (!response.ok) {
         throw new Error(
@@ -903,19 +909,18 @@ export function useHostedStorePurchase({
       }
       return contentReadBackFrom(body, resourceId, quote.intentSalt);
     },
-    enabled:
-      enabled &&
-      phase === 'provisioning' &&
-      quote !== null &&
-      sameAddress(address, sessionAddress),
+    enabled: contentReadEnabled && phase === 'provisioning',
     refetchInterval:
       phase === 'provisioning' ? CONTENT_POLL_INTERVAL_MS : false,
     retry: false,
   });
+  const refetchContent = contentQuery.refetch;
 
   useEffect(() => {
     if (phase !== 'provisioning' || !contentQuery.data) return;
     if (contentQuery.data.state === 'ready') {
+      // この確認は終わった (下の打ち切りの時計を無効にする)。
+      confirmedAtRef.current = null;
       setContent(contentQuery.data);
       setNeedsSupportReason(null);
       setError(null);
@@ -926,16 +931,10 @@ export function useHostedStorePurchase({
       return;
     }
     if (contentQuery.data.state === 'provided-ended') {
+      confirmedAtRef.current = null;
       setContent(null);
       setNeedsSupportReason('provided-ended');
       setError(null);
-      setPhase('needs-support');
-      return;
-    }
-    if (contentQuery.data.state === 'timed-out') {
-      setContent(null);
-      setNeedsSupportReason('ownership-readback-timeout');
-      setError(new Error('ownership_readback_timeout'));
       setPhase('needs-support');
     }
   }, [
@@ -944,6 +943,62 @@ export function useHostedStorePurchase({
     queryClient,
     sessionAddress,
   ]);
+
+  // 確定から 60 秒で商品が読めなければ、決済済みと問い合わせ先を出して自動の確認を止める。時計で決める: 商品の取得の結果
+  // (404・503・通信の失敗) で打ち切りを決めると、404 以外が続く間と、応答が返らない間は「準備中」のまま 2 秒ごとに取り続ける。
+  // 確定の後に status が settled を返しても延ばさない (markConfirmed は最初の確定の時刻を保つ)。
+  // 打ち切る前に最後にもう 1 回読む (読んでから決める): タブが隠れている間とオフラインの間は定期の取得が止まる
+  // (TanStack Query は背景のタブで refetchInterval を飛ばし、オフラインでは取得を止める) ので、時計だけで決めると、
+  // その間に用意できた商品を「問い合わせ」にしてしまう。見えていてオンラインになってから読み、まだ用意中 (404) なら
+  // 打ち切る。取得の失敗と、応答が返らないときは猶予 (FINAL_READ_GRACE) の間も定期の取得を続け、読めなければ打ち切る
+  // (戻った直後のスマホは通信がまだつながらないことがある)。
+  useEffect(() => {
+    if (phase !== 'provisioning') return;
+    const confirmedAt = confirmedAtRef.current;
+    if (confirmedAt === null) return;
+    // 時計や最後の読み直しの結果が届くのが、ほかの遷移 (読めた・提供終了・購入の取り消し・やり直し) の確定の後で、この
+    // effect の後片づけの前になることがある。confirmedAtRef はその遷移の中で同期に null に戻るので、始めた確認がまだ
+    // 続いているときだけ打ち切る (読めた商品や取り消した購入を「問い合わせ」で上書きしない)。
+    const waiting = () => confirmedAtRef.current === confirmedAt;
+    const cutOff = () => {
+      if (!waiting()) return;
+      confirmedAtRef.current = null;
+      setContent(null);
+      setNeedsSupportReason('ownership-readback-timeout');
+      setError(new Error('ownership_readback_timeout'));
+      setPhase('needs-support');
+    };
+    let grace: number | undefined;
+    const finalRead = () => {
+      if (!waiting() || grace !== undefined) return;
+      // 隠れている間とオフラインの間は読まない (visibilitychange・online で呼び直す)。
+      if (document.visibilityState === 'hidden' || !navigator.onLine) return;
+      // refetch は query の enabled を見ないので、定期の取得と同じ条件をここで見る (接続中のウォレットとサインインが
+      // 食い違う間に、サインインの側の商品を読まない)。食い違いは、上の切り替えの effect が購入を取り消すまでの間だけ。
+      if (!contentReadEnabledRef.current) return;
+      grace = window.setTimeout(cutOff, OWNERSHIP_READ_BACK_FINAL_READ_GRACE_MS);
+      // 取得の途中ならその結果を待つ (取り消して読み直さない)。読めた・提供終了は上の effect が扱う。
+      void refetchContent({ cancelRefetch: false }).then((result) => {
+        if (result.isSuccess && result.data.state === 'pending') cutOff();
+      });
+    };
+    const remaining = Math.max(
+      0,
+      OWNERSHIP_READ_BACK_TIMEOUT_MS - (Date.now() - confirmedAt),
+    );
+    const deadline = window.setTimeout(() => {
+      if (!waiting()) return;
+      document.addEventListener('visibilitychange', finalRead);
+      window.addEventListener('online', finalRead);
+      finalRead();
+    }, remaining);
+    return () => {
+      window.clearTimeout(deadline);
+      window.clearTimeout(grace);
+      document.removeEventListener('visibilitychange', finalRead);
+      window.removeEventListener('online', finalRead);
+    };
+  }, [phase, refetchContent]);
 
   const reset = useCallback(() => {
     // broadcast 有無が不明な間に新 quote/signature へ進ませない。解決経路は status と同一header retry。
