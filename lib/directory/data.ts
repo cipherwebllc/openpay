@@ -124,8 +124,11 @@ export const DIRECTORY_ENTRIES = [
     status: 'published',
     // 2026-08-27: 電子決済手段等取引業者に登録 (金融庁登録一覧・第00002号・取扱 USDC)。
     // 取扱開始時期は未発表のため tokens は空のまま (sourced-facts-only)。
+    // 2026-12-13 (第 21 回): 12/11 に始めた Coincheck Pay (USDC を受け取り日本円で導入事業者に付与する決済・寄付受付) は
+    //   changelog と決済の現況行のみ。取引所で USDC の売買や入出庫を始めたとは書いていないので、tokens と supportsUsdc は
+    //   空と false のまま (エントリの事実は不変)。金融庁の一覧 (8/27 現在の版のまま) で登録を再確認
     ...provenance('https://coincheck.com/', 'コインチェック株式会社', 'official', {
-      verifiedAt: '2026-12-07',
+      verifiedAt: '2026-12-13',
       updatedAt: '2026-09-04',
     }),
     facts: {
@@ -638,6 +641,8 @@ export const DIRECTORY_ENTRIES = [
     name: 'Unifi',
     nameJa: '',
     status: 'published',
+    // 2026-12-13 (第 21 回): Unifi mini の AREX の乗車券の販売 (12/08 開始・JPYC かクレジットカードで払う) は changelog のみ。
+    //   その発表は JPYC の決済に使うチェーンを書いていないので、出典 (5/22) の Kaia は再確認していない (verifiedAt は据え置き)
     ...provenance('https://prtimes.jp/main/html/rd/p/000000318.000054018.html', 'LINE NEXT Inc.', 'official', {
       verifiedAt: '2026-10-21',
       updatedAt: '2026-10-21',
@@ -867,8 +872,10 @@ export const DIRECTORY_ENTRIES = [
     // 2026-11-02 (第 12 回): BlackRock・CRB Group・SMBC グループとの提携 (10/27〜10/30) は changelog のみ
     // 2026-11-05 (第 13 回): レンディング残高 100 億円・取扱残高 300 億円の公表 (11/02) は changelog のみ (エントリの事実は不変)
     // 2026-11-18 (第 15 回): SBI ホールディングスとカンボジア国立銀行の MOU (11/13) は changelog のみ (エントリの事実は不変)
+    // 2026-12-13 (第 21 回): アプラスポイントとの交換 (12/10) は changelog のみ。出典のページで発行体・1 JPYSC = 1 円・販売所・
+    //   入出庫は未対応を再確認 (エントリの事実は不変)
     ...provenance('https://www.sbivc.co.jp/jpysc', 'SBI新生信託銀行株式会社', 'official', {
-      verifiedAt: '2026-11-18',
+      verifiedAt: '2026-12-13',
       updatedAt: '2026-10-21',
     }),
     facts: {

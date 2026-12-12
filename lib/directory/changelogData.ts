@@ -2553,6 +2553,190 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
       'ネットスターズ公式サイトのお知らせで再確認: 前回 (2026-12-05) と同じ 2026-11-05〜12-01 の 8 件の見出しのままで、Stablecoin Pay の稼働日・手数料・対応チェーンの変更を伝えるものはない。',
     sourceUrl: 'https://www.netstars.co.jp/',
   },
+  // ── 第 21 回週次更新 (2026-12-13・収集窓 2026-12-07〜12-13) ──
+  {
+    // 合同会社暗号屋の PR TIMES (2026-12-07 09:08)。決済スコープだけに載せ、新しい社と現況行を足す。7/10 の最初の発表
+    // (https://prtimes.jp/main/html/rd/p/000000050.000062107.html・サービスの発表と WebX2026 での展示で、提供を始める日付は
+    // 書いていない) のあと、今回「本番サービスを一般公開」し、招待なしで加盟店の登録を受け付けた。一般公開の前の提供の形と
+    // 日付は本文にないので、7/10 の行は足さない。手数料 5% は加盟店の負担で、購入者への上乗せはない (料金のページ https://stbl-pay.com/fees/)。
+    // 対応チェーンは本文にも料金のページにも書いていないので chains は付けない。
+    date: '2026-12-07',
+    collectedAt: '2026-12-13',
+    scopes: ['stablecoin-payments'],
+    provider: 'STBLpay (Angoya)',
+    changeType: 'added',
+    changeCategory: 'service_launch',
+    assets: ['JPYC'],
+    summary:
+      'Angoya LLC, based in Fukuoka, said it had opened the production service of STBLpay, a stablecoin payment service it first announced in July 2026, to the public and started recruiting merchants. Buyers pay starting from a yen bank transfer (or directly with JPYC if they already hold enough), and merchants receive JPYC in a wallet they manage themselves at the time of payment; JPYC is issued and redeemed by JPYC Inc., and Angoya provides the wallet, checkout screens and other systems. Businesses and sole proprietors that meet the terms can register as merchants without an invitation or credit screening. There are no initial or monthly fees and the payment fee is a flat 5%, which the fee page says is paid by the merchant and not added to the price paid by the buyer. First-time buyers need to open a JPYC EX account and complete identity verification. The service is aimed at e-commerce sites and online services.',
+    summaryJa:
+      '福岡市の合同会社暗号屋が、2026 年 7 月に発表したステーブルコイン決済サービス「すてぶるペイ (STBLpay)」の本番サービスを一般公開し、加盟店の募集を始めたと発表。購入者は日本円の銀行振込を起点に支払い (十分な JPYC の残高があれば振込なしでも払える)、加盟店は決済と同時に JPYC を自分で管理するウォレットで受け取る (JPYC の発行・償還は JPYC 株式会社が行い、暗号屋はウォレットや決済画面などのシステムを提供する)。利用規約の条件を満たす事業者・個人事業主は、招待なし・与信審査なしで加盟店登録ができる。初期費用・月額費用は無料で、決済手数料は一律 5% (料金のページによれば加盟店の負担で、購入者への上乗せはない)。初回の購入者は JPYC EX でのアカウント開設と本人確認が必要。対象は EC サイトやオンラインサービス。',
+    sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000053.000062107.html',
+  },
+  {
+    // x402 株式会社の PR TIMES (2026-12-09 08:10)。決済スコープだけに載せ、新しい社と現況行を足す (同社の AgentPay402 MCP は
+    // 買う側の道具で、EDINET402 はデータを売る側のサービスなので別の社の行にする)。α 版なので現況行の stage は pilot。
+    // JPYC は Polygon・USDC は Solana (本文)。JPYC で払えるのは中心の API (/api/edinet/company/{証券コード}) だけで、ほかの
+    // API は USDC の価格だけが書いてある。12/08 の決済の確認は同社による確認で、利用の件数ではない。対象の基準日は日本語の本文が
+    // 2026-12-07・英語の本文が 2026-12-08 と食い違うので、日本語の本文 (正) に合わせる。
+    date: '2026-12-09',
+    collectedAt: '2026-12-13',
+    scopes: ['stablecoin-payments'],
+    provider: 'EDINET402 (x402 Inc.)',
+    changeType: 'added',
+    changeCategory: 'pilot',
+    assets: ['JPYC', 'USDC'],
+    chains: ['polygon', 'solana'],
+    summary:
+      'x402 Inc. launched the alpha version of EDINET402 on its Onchain Stock Data site, an x402-enabled data API that sells Japanese stock data built from EDINET filings one listed issue at a time, with no account, API key or monthly contract. One call to the main endpoint for a single securities code costs 0.75 JPYC on Polygon or 0.005 USDC on Solana and returns tender offers, large shareholding reports, share buybacks, extraordinary reports and five fiscal years of financials (financials are not included for J-REITs). JPYC payments are currently offered on that endpoint, and the other endpoints list USDC prices only. On 2026-12-08 the company confirmed that data for four issues from different market segments could be bought with JPYC on Polygon through its AgentPay402 MCP, and also confirmed a USDC payment on Solana for Toyota Motor. Coverage is 3,810 listed companies and 61 J-REITs, based on the EDINET code list as of 2026-12-07; during the alpha the company plans to verify payments issue by issue and publish the results. The company states that EDINET402 is not affiliated with the Financial Services Agency, which does not guarantee its content, and that it is not investment advice.',
+    summaryJa:
+      'x402 株式会社が、EDINET の開示書類をもとにした日本株データを銘柄ごとに x402 で買えるデータ API「EDINET402」の α 版を、同社の Onchain Stock Data 上で公開。アカウントの作成・API キーの発行・月額の契約は要らない。中心の API は証券コードを 1 つ指定して 1 回 0.75 JPYC (Polygon) または 0.005 USDC (Solana) で、その銘柄の公開買付・大量保有・自己株買い・臨時報告書・5 期分の財務 (J-REIT は財務を除く) を返す。JPYC で払えるのは今はこの API だけで、ほかの API は USDC の価格だけが書いてある。2026-12-08 に、市場区分の異なる 4 銘柄で、同社の AgentPay402 MCP から Polygon の JPYC で決済してデータを受け取れることを確かめ、トヨタ自動車では Solana の USDC での決済も確かめたとしている。対象は 2026-12-07 時点の EDINET コード一覧で証券コードを持つ上場会社 3,810 社と J-REIT 61 銘柄で、α 版の期間中は銘柄ごとに決済を確かめて結果を公表するとしている。同社は、EDINET402 は金融庁とは関係がなく金融庁が内容を保証するものではないこと、投資助言ではないことを明記している。',
+    sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000010.000188987.html',
+  },
+  {
+    // LINE NEXT の PR TIMES (2026-12-09 12:26)。決済スコープには入れない (旅行者向けの乗車券の販売で、加盟店の決済の提供や
+    // 実証ではない。8/06 の K-Pick と同じ扱い)。JPYC の決済に使うチェーンは発表に書いていない (Unifi の JPYC は Kaia 上だが、
+    // この発表では確かめられない) ので chains は付けない。
+    date: '2026-12-09',
+    collectedAt: '2026-12-13',
+    scopes: ['jpyc-services'],
+    slug: 'unifi',
+    changeType: 'updated',
+    changeCategory: 'update',
+    assets: ['JPYC'],
+    summary:
+      'LINE NEXT said it had started selling tickets for the AREX express train between Incheon International Airport and Seoul Station on 2026-12-08 in Unifi mini, the wallet service it offers in Japan as a LINE mini app, for Japanese users visiting Korea. Tickets are sold in yen (one way is the equivalent of KRW 11,500, so the yen price varies with the exchange rate) and can be paid with JPYC or a credit card. The release does not say which chain is used for JPYC payments.',
+    summaryJa:
+      'LINE NEXT が、日本向けの LINE ミニアプリ版ウォレット「Unifi mini」で、韓国の空港鉄道「AREX」の直通列車 (仁川国際空港〜ソウル駅) の乗車券の販売を 2026-12-08 に始めたと発表。対象は韓国を訪れる日本人で、日本円で販売し (片道 11,500 ウォン相当で、円の価格は為替レートで変わる)、支払いは JPYC かクレジットカード。JPYC の決済に使うチェーンは発表に書いていない。',
+    sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000041.000145432.html',
+  },
+  {
+    // SBI VC トレードのお知らせ (2026-12-10)。決済スコープには入れない (ポイントの交換で、加盟店の決済ではない)。
+    // 「国内初」はアプラスの調べ (発表の注) で、対象は「ポイント交換賞品に JPYSC が登場すること」(クレジットカードのポイントを
+    // JPYC に換えるサービスは 5/26 に記録済みなので、ステーブルコイン一般の国内初とは書かない・Codex レビュー)。同じ日の SBI VC トレード公式 X の JPYSC の貸コインの募集は利回りの案内なので
+    // 載せない。
+    date: '2026-12-10',
+    collectedAt: '2026-12-13',
+    scopes: ['jpyc-services'],
+    slug: 'jpysc',
+    changeType: 'updated',
+    changeCategory: 'update',
+    summary:
+      'Aplus, a credit card company in the SBI Shinsei Bank group, and SBI VC Trade added JPYSC to the rewards for which Aplus card points can be exchanged, starting 2026-12-10: 2,100 points can be exchanged for 2,000 JPYSC per unit. According to Aplus research, this is the first time in Japan that JPYSC, a stablecoin, has appeared as a point exchange reward. Only individual cardholders are eligible, the JPYSC is credited to the VCTRADE service account at SBI VC Trade (the BITPOINT service is not eligible) by the 27th of the month after the request, and JPYSC currently cannot be deposited to or withdrawn from SBI VC Trade.',
+    summaryJa:
+      'アプラス (SBI 新生銀行グループのクレジットカード会社) と SBI VC トレードが、2026-12-10 からアプラスポイントの交換賞品に JPYSC を追加 (2,100 ポイントを 1 口として 2,000 JPYSC)。ポイントの交換賞品にステーブルコインである JPYSC が登場するのは国内初としている (アプラス調べ)。対象は個人のお客さまだけで、進呈先は SBI VC トレードの VCTRADE サービス口座 (BITPOINT サービスは対象外)、進呈は交換申込月の翌月 27 日まで。現在、SBI VC トレードでは JPYSC の入出庫はできない。',
+    sourceUrl: 'https://www.sbivc.co.jp/newsview/xuugl6d1axj',
+  },
+  {
+    // コインチェックのプレスリリース (2026-12-11)。決済スコープに新しい社と現況行を足す (USDC の決済サービスで、JPYC は扱わない)。
+    // 導入第 1 号の即成院 (https://corporate.coincheck.com/press/XX9bjxBZ) と菊川市との協定 (https://corporate.coincheck.com/press/yTiGb3uc)
+    // は同じ日の別の発表だが、同じサービスの話なので、この行にまとめる。日本円での受け取り・手数料 0%・スプレッドは
+    // サービスのページ (https://corporate.coincheck.com/partners/pay/lp) による。対応チェーンはどれにも書いていない。
+    date: '2026-12-11',
+    collectedAt: '2026-12-13',
+    scopes: ['stablecoin-payments'],
+    provider: 'Coincheck Pay (Coincheck)',
+    changeType: 'added',
+    changeCategory: 'service_launch',
+    assets: ['USDC'],
+    summary:
+      'Coincheck launched Coincheck Pay on 2026-12-11, a QR code payment and donation service in USDC that it provides as a registered Electronic Payment Instruments Exchange Service Provider. It starts with offerings at shrines and temples and is meant to extend later to in-store payments, where the business only needs to put up a QR code; payers use an external wallet and do not need a Coincheck account, while the business needs a Coincheck corporate account and must apply and pass Coincheck screening (service page). According to the service page (https://corporate.coincheck.com/partners/pay/lp), Coincheck converts the USDC received into yen and credits it to the business, with no initial fee and a 0% payment fee, but the business bears the spread between the Coincheck rate and the market rate. The first user is Sokujoin, a temple in Higashiyama, Kyoto, which started accepting offerings in USDC, mainly from foreign visitors, as actual operation rather than a pilot. Coincheck also signed an agreement with Kikugawa City, Shizuoka, to study accepting disaster donations from overseas in USDC through Coincheck Pay; the timing is to be decided. The announcements do not name the supported chains.',
+    summaryJa:
+      'コインチェックが、電子決済手段等取引業の登録業者として提供する USDC の QR コード決済・寄付受付サービス「Coincheck Pay」を 2026-12-11 に開始。まず寺社の賽銭の受付から始め、将来は実店舗の決済にも広げる想定で、その場合も導入事業者は QR コードを置くだけで導入できる。支払う側は Coincheck の口座が要らず外部のウォレットから払えるが、導入事業者は Coincheck の暗号資産取引口座 (法人) を開設し、利用を申し込んで同社の審査を通る必要がある (サービスのページ)。サービスのページ (https://corporate.coincheck.com/partners/pay/lp) によれば、受け取った USDC は Coincheck が日本円に交換して導入事業者に付与し、初期費用は 0 円・決済手数料は 0% で、Coincheck の為替レートと市場の実勢レートの差 (スプレッド) は導入事業者の負担。導入第 1 号は京都市東山区の寺院・即成院で、主に訪日外国人観光客からの賽銭を USDC で受け付ける (実証ではなく実際の運用)。静岡県菊川市とは、災害時に海外から USDC で寄付を受け付ける仕組みを Coincheck Pay で検討する協定を結んだ (導入時期は今後決める)。対応チェーンはどの発表にも書いていない。',
+    sourceUrl: 'https://corporate.coincheck.com/press/8ZYvx2sY',
+  },
+  {
+    // 同じ発表を JPYC Service Monitor のコインチェックの行にも載せる (エントリの事実は変えない = changelog のみ。取引所で
+    // USDC の売買を始めたとは書いていないので、エントリの tokens と supportsUsdc は空と false のまま)。このスコープでは
+    // 新しいサービスの開始も update で記録してきた (9/30 の αU wallet と同じ)。
+    date: '2026-12-11',
+    collectedAt: '2026-12-13',
+    scopes: ['jpyc-services'],
+    slug: 'coincheck',
+    changeType: 'updated',
+    changeCategory: 'update',
+    assets: ['USDC'],
+    summary:
+      'Coincheck launched Coincheck Pay on 2026-12-11, a QR code payment and donation service in USDC that it provides as a registered Electronic Payment Instruments Exchange Service Provider (No. 00002). Payers send USDC and the business receives yen; the same-day releases on Sokujoin and Kikugawa City add that payers need no Coincheck account and can pay from an external wallet. The first user is Sokujoin, a temple in Kyoto, for offerings mainly from foreign visitors, and Coincheck also agreed with Kikugawa City, Shizuoka, to study accepting disaster donations from overseas in USDC.',
+    summaryJa:
+      'コインチェックが、電子決済手段等取引業の登録業者 (第00002号) として提供する USDC の QR コード決済・寄付受付サービス「Coincheck Pay」を 2026-12-11 に開始。支払う側は USDC を送り、導入事業者は日本円で受け取る (同じ日の即成院と菊川市の発表によれば、支払う側は Coincheck の口座が要らず外部のウォレットから払える)。導入第 1 号は京都の即成院 (主に訪日外国人観光客からの賽銭) で、静岡県菊川市とは災害時に海外から USDC で寄付を受け付ける仕組みの検討で協定を結んだ。',
+    sourceUrl: 'https://corporate.coincheck.com/press/8ZYvx2sY',
+  },
+  // ── 第 21 回週次更新の verified (2026-12-13) ──
+  {
+    date: '2026-12-13',
+    collectedAt: '2026-12-13',
+    scopes: ['jpyc-services'],
+    slug: 'coincheck',
+    changeType: 'verified',
+    assets: ['USDC'],
+    summary:
+      'Re-verified the FSA register of Electronic Payment Instruments Exchange Service Providers: the published register checked on 2026-12-13 was still the version as of 2026-08-27 and listed two providers, SBI VC Trade (No. 00001) and Coincheck (No. 00002, USDC).',
+    summaryJa:
+      '金融庁の電子決済手段等取引業者登録一覧で再確認: 2026-12-13 に確認した公表の一覧は令和 8 年 8 月 27 日現在の版のままで、掲載は SBI VC トレード (第00001号) とコインチェック (第00002号・USDC) の 2 社。',
+    sourceUrl: 'https://www.fsa.go.jp/menkyo/menkyoj/denshikessaisyudan.pdf',
+  },
+  {
+    date: '2026-12-13',
+    collectedAt: '2026-12-13',
+    scopes: ['stablecoin-payments'],
+    provider: 'HashPort (Osaka Pref. subsidy)',
+    changeType: 'verified',
+    assets: ['JPYC', 'USDC'],
+    summary:
+      'Re-verified on the Osaka Prefecture page (last updated date still 2026-11-30; the notice dated 2026-11-30 for the Fintech Forum in OSAKA event on 2026-12-11, where HashPort, Mina Wallet, Mi&T and SBI XDC Network APAC were listed to present cases, is unchanged, and nothing about the event has been added since) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified still 2026-11-11; the text was re-read on 2026-12-13): HashPort pilot schedule (an assumed one week or more between January and March 2027) unchanged.',
+    summaryJa:
+      '大阪府公式ページ (更新日は 2026-11-30 のまま。HashPort・マイナウォレット・Mi&T・SBI XDC Network APAC が事例を紹介する 2026-12-11 のイベント「Fintech Forum in OSAKA」の告知 (11/30 付) はそのままで、イベントについての追記はない) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新は 2026-11-11 のまま・2026-12-13 に本文を読み直した) で再確認: HashPort の実証の予定 (2027 年 1〜3 月の間で 1 週間以上を想定) に変更なし。',
+    sourceUrl:
+      'https://www.pref.osaka.lg.jp/o020060/kikaku/osaka-kokusaikinyu/senkuteki_hojokin.html',
+  },
+  {
+    // 12/11 のフォーラムでマイナウォレットが説明したという通天閣の実証 (2027 年 1 月中旬〜2 月末・JPYC と USDC・stera) は、
+    // 報道 (NADA NEWS ほか) とフォーラムでの発言だけで、マイナウォレットの公式の発表 (お知らせの一覧の最新は 12/02) が無いので
+    // 書かない (公式の発表が出たら記録する)。
+    date: '2026-12-13',
+    collectedAt: '2026-12-13',
+    scopes: ['stablecoin-payments'],
+    provider: 'Mina Wallet / Sumitomo Mitsui Card (Osaka Pref. subsidy)',
+    changeType: 'verified',
+    assets: ['JPYC', 'USDC'],
+    summary:
+      'Re-verified on the Osaka Prefecture page (last updated date still 2026-11-30; the notice dated 2026-11-30 for the Fintech Forum in OSAKA event on 2026-12-11, where HashPort, Mina Wallet, Mi&T and SBI XDC Network APAC were listed to present cases, is unchanged, and nothing about the event has been added since) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified still 2026-11-11; the text was re-read on 2026-12-13): Mina Wallet / Sumitomo Mitsui Card pilot schedule (around October 2026 to February 2027, a few days to about a month) unchanged.',
+    summaryJa:
+      '大阪府公式ページ (更新日は 2026-11-30 のまま。HashPort・マイナウォレット・Mi&T・SBI XDC Network APAC が事例を紹介する 2026-12-11 のイベント「Fintech Forum in OSAKA」の告知 (11/30 付) はそのままで、イベントについての追記はない) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新は 2026-11-11 のまま・2026-12-13 に本文を読み直した) で再確認: マイナウォレット / 三井住友カードの実証の予定 (2026 年 10 月〜2027 年 2 月頃の間で数日〜1 か月程度) に変更なし。',
+    sourceUrl:
+      'https://www.pref.osaka.lg.jp/o020060/kikaku/osaka-kokusaikinyu/senkuteki_hojokin.html',
+  },
+  {
+    // Mi&T の PR TIMES の一覧 (company_id 187870) の最新は 2026-11-11 のまま。府のページの「実証開始公表」の欄の Mi&T の期間
+    // (11/16〜2027 年 3 月中旬を予定) は現況行 (startedAt・plannedPeriod) と同じ。5 店舗程度は交付決定事業一覧の計画の規模。
+    date: '2026-12-13',
+    collectedAt: '2026-12-13',
+    scopes: ['stablecoin-payments'],
+    provider: 'Mi&T (Osaka Pref. subsidy)',
+    changeType: 'verified',
+    assets: ['JPYC'],
+    summary:
+      'Re-verified on the Osaka Prefecture page (last updated date still 2026-11-30; the notice dated 2026-11-30 for the Fintech Forum in OSAKA event on 2026-12-11, where HashPort, Mina Wallet, Mi&T and SBI XDC Network APAC were listed to present cases, is unchanged, and nothing about the event has been added since) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified still 2026-11-11; the text was re-read on 2026-12-13): Mi&T pilot schedule unchanged (from 2026-11-16 to mid-March 2027 as listed in the section on started pilots on the page; the planned scale of about five shops in the award list); no new Mi&T release after 2026-11-11 on its PR TIMES list (https://prtimes.jp/main/html/searchrlp/company_id/187870).',
+    summaryJa:
+      '大阪府公式ページ (更新日は 2026-11-30 のまま。HashPort・マイナウォレット・Mi&T・SBI XDC Network APAC が事例を紹介する 2026-12-11 のイベント「Fintech Forum in OSAKA」の告知 (11/30 付) はそのままで、イベントについての追記はない) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新は 2026-11-11 のまま・2026-12-13 に本文を読み直した) で再確認: Mi&T の実証の予定 (ページの実証開始の公表の欄で 2026-11-16〜2027 年 3 月中旬を予定・交付決定事業一覧の計画で 5 店舗程度) に変更なし。Mi&T の PR TIMES の一覧 (https://prtimes.jp/main/html/searchrlp/company_id/187870) に 2026-11-11 のあとの新しい発表はない。',
+    sourceUrl:
+      'https://www.pref.osaka.lg.jp/o020060/kikaku/osaka-kokusaikinyu/senkuteki_hojokin.html',
+  },
+  {
+    // トップページのお知らせ (最新 8 件) で確かめた。前回 (12/07) と同じ 8 件で、増えたものはない。
+    date: '2026-12-13',
+    collectedAt: '2026-12-13',
+    scopes: ['stablecoin-payments'],
+    provider: 'NetStars Stablecoin Pay',
+    changeType: 'verified',
+    assets: ['JPYC', 'USDT'],
+    summary:
+      'Re-verified on the news section of the NetStars website: the list still shows the same eight news headlines dated 2026-11-05 through 2026-12-01 as at the previous check on 2026-12-07, and none of them reports a change to the launch date, fees or supported chains of Stablecoin Pay.',
+    summaryJa:
+      'ネットスターズ公式サイトのお知らせで再確認: 前回 (2026-12-07) と同じ 2026-11-05〜12-01 の 8 件の見出しのままで、Stablecoin Pay の稼働日・手数料・対応チェーンの変更を伝えるものはない。',
+    sourceUrl: 'https://www.netstars.co.jp/',
+  },
 ];
 
 // ディレクトリ初期公開日。baseline の 'added' はこの固定日に立てる — entry.updatedAt 由来に

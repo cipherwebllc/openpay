@@ -143,7 +143,8 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     plannedPeriod: '2027-01..2027-03',
     sourceUrl: OSAKA_SUBSIDY_URL,
     // 2026-12-07 (第 20 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
-    verifiedAt: '2026-12-07',
+    // 2026-12-13 (第 21 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
+    verifiedAt: '2026-12-13',
   },
   {
     provider: 'Mina Wallet / Sumitomo Mitsui Card (Osaka Pref. subsidy)',
@@ -161,7 +162,8 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     plannedPeriod: '2026-10..2027-02',
     sourceUrl: OSAKA_SUBSIDY_URL,
     // 2026-12-07 (第 20 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
-    verifiedAt: '2026-12-07',
+    // 2026-12-13 (第 21 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
+    verifiedAt: '2026-12-13',
   },
   {
     provider: 'Mi&T (Osaka Pref. subsidy)',
@@ -188,7 +190,8 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     // 2026-12-05 (第 19 回): 府のページ (更新日 11/30 のまま) と PR TIMES の一覧 (最新 11/11 のまま) で再確認。12/02 からの
     // 公式 X の学生向けの 500 JPYC の配布は販促なので項目に入れない。項目の値は変わらない。
     // 2026-12-07 (第 20 回): 府のページ (更新日 11/30 のまま) と PR TIMES の一覧 (最新 11/11 のまま) で再確認。項目の値は変わらない。
-    verifiedAt: '2026-12-07',
+    // 2026-12-13 (第 21 回): 府のページ (更新日 11/30 のまま) と PR TIMES の一覧 (最新 11/11 のまま) で再確認。項目の値は変わらない。
+    verifiedAt: '2026-12-13',
   },
   {
     // 2026-09-04 の第 2 回週次更新で追跡開始 (発表は 2026-07-13・backfill)。
@@ -212,7 +215,8 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     // 2026-12-05 (第 19 回): 公式サイトのお知らせ (11/05〜12/01 の 8 件・増えたのは 12/01 のエンジョイジャパンとの提携だけで
     // ステーブルコインに触れない) で再確認。項目の値は変わらない。
     // 2026-12-07 (第 20 回): 公式サイトのお知らせ (前回と同じ 11/05〜12/01 の 8 件) で再確認。項目の値は変わらない。
-    verifiedAt: '2026-12-07',
+    // 2026-12-13 (第 21 回): 公式サイトのお知らせ (前回と同じ 11/05〜12/01 の 8 件) で再確認。項目の値は変わらない。
+    verifiedAt: '2026-12-13',
   },
   {
     // 2026-09-29 の第 6 回週次更新で追跡開始 (発表は 2026-01-28 の PR TIMES・backfill)。
@@ -374,5 +378,77 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     plannedPeriod: null,
     sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000104.000031324.html',
     verifiedAt: '2026-12-01',
+  },
+  {
+    // 2026-12-13 の第 21 回週次更新で追跡開始。合同会社暗号屋のステーブルコイン決済「すてぶるペイ」。最初の発表は 2026-07-10 の
+    // PR TIMES (https://prtimes.jp/main/html/rd/p/000000050.000062107.html) なので announcedAt は 7/10。12/07 の PR TIMES で
+    // 「本番サービスを一般公開」し招待なしで加盟店の登録を受け付けたので stage は commercial。公開した日付は本文に書いていない
+    // (「一般公開し、加盟店の募集を開始しました」だけ) ので startedAt は null (クリプタクトの行と同じ・Codex レビュー)。加盟店は決済と同時に JPYC を自分のウォレットで受け取り、円への精算は
+    // 書いていない (円にするのは加盟店が JPYC EX で償還する・料金のページ) ので settlementCurrency は null (Mi&T の行と同じ)。
+    // 手数料は一律 5% で加盟店の負担 (料金のページ https://stbl-pay.com/fees/・国内の加盟店は消費税込み・国外の加盟店は消費税が
+    // かからない = NetStars の行の '0.98% (tax-exempt)' と同じく税の扱いを括弧で補う・Fable の監査)。対象は EC サイトやオンラインサービスで、加盟店はサーバーから API で決済を作り、返ってきた決済ページ
+    // (checkoutUrl) へ利用者を移す (加盟店向けのガイド https://stbl-pay.com/docs/) ので integrations は api と ec
+    // (Codex レビュー)。対応チェーンと対象地域は本文にも料金のページにも書いていない。
+    provider: 'STBLpay (Angoya)',
+    eventKeys: ['STBLpay (Angoya)'],
+    stage: 'commercial',
+    assets: ['JPYC'],
+    chains: [],
+    settlementCurrency: null,
+    merchantFee: '5% (tax-inclusive in Japan)',
+    integrations: ['api', 'ec'],
+    posIntegration: null,
+    region: null,
+    announcedAt: '2026-07-10',
+    startedAt: null,
+    plannedPeriod: null,
+    sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000053.000062107.html',
+    verifiedAt: '2026-12-13',
+  },
+  {
+    // 2026-12-13 の第 21 回週次更新で追跡開始 (発表は 2026-12-09 の PR TIMES・α 版の提供を開始)。日本株の開示データを銘柄ごとに
+    // x402 で売るデータ API の α 版なので stage は pilot。公開した日付は本文に書いていない (「公開しました」だけで、11/27 の
+    // AgentPay402 MCP の "today launched" と違う) ので startedAt は null (Codex レビュー)。同じ x402 株式会社の AgentPay402 MCP (買う側の道具) とは別の行。
+    // JPYC は Polygon・USDC は Solana (本文)。integrations は、利用者が API の利用料を 1 回ごとに払う型なので api。
+    // 同社自身が売り手で受け取る側なので、精算通貨・加盟店手数料は null。対象地域の記載はない。
+    provider: 'EDINET402 (x402 Inc.)',
+    eventKeys: ['EDINET402 (x402 Inc.)'],
+    stage: 'pilot',
+    assets: ['JPYC', 'USDC'],
+    chains: ['polygon', 'solana'],
+    settlementCurrency: null,
+    merchantFee: null,
+    integrations: ['api'],
+    posIntegration: null,
+    region: null,
+    announcedAt: '2026-12-09',
+    startedAt: null,
+    plannedPeriod: null,
+    sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000010.000188987.html',
+    verifiedAt: '2026-12-13',
+  },
+  {
+    // 2026-12-13 の第 21 回週次更新で追跡開始 (発表と開始は 2026-12-11 のコインチェックのプレスリリース)。USDC の QR コード決済・
+    // 寄付受付で、導入第 1 号の即成院は「実証実験ではなく実際の運用」(同日の別の発表) なので stage は commercial。
+    // 精算通貨・手数料はサービスのページ (https://corporate.coincheck.com/partners/pay/lp): 受け取った USDC を Coincheck が
+    // 日本円に交換して導入事業者に付与・決済手数料 0%・Coincheck の為替レートと市場の実勢レートの差 (スプレッド) は導入事業者の
+    // 負担 (NetStars の行の '0.98% (tax-exempt)' と同じく括弧で補う)。今は寺社の賽銭の受付で、参拝者がその場で賽銭箱の脇の
+    // QR コードを読み取って払う (即成院の発表) = 店頭の QR と同じ対面の受け取りなので integrations は in-store (将来は実店舗の
+    // 決済にも広げる想定)。POS との連携は書いていない。対応チェーンはどの発表にも書いていない。
+    provider: 'Coincheck Pay (Coincheck)',
+    eventKeys: ['Coincheck Pay (Coincheck)'],
+    stage: 'commercial',
+    assets: ['USDC'],
+    chains: [],
+    settlementCurrency: 'JPY',
+    merchantFee: '0% (FX spread borne by merchant)',
+    integrations: ['in-store'],
+    posIntegration: null,
+    region: 'Japan',
+    announcedAt: '2026-12-11',
+    startedAt: '2026-12-11',
+    plannedPeriod: null,
+    sourceUrl: 'https://corporate.coincheck.com/press/8ZYvx2sY',
+    verifiedAt: '2026-12-13',
   },
 ];
