@@ -76,7 +76,7 @@ describe('createPaymentMonitorEnvelope', () => {
     expect(env.changes.some((c) => c.provider === 'Aegis')).toBe(false);
   });
 
-  it('スコープ分離 (逆): 決済専用イベントは JPYC Service Monitor に載らない — 8/01 以降の delta は 83 件', () => {
+  it('スコープ分離 (逆): 決済専用イベントは JPYC Service Monitor に載らない — 8/01 以降の delta は 87 件', () => {
     const jpyc = createServiceMonitorEnvelope(
       { changedSince: '2026-08-01', limit: SERVICE_MONITOR_MAX_LIMIT },
       {},
@@ -111,10 +111,12 @@ describe('createPaymentMonitorEnvelope', () => {
     // + 第 18 回 (12/01 記録) の 1 件 (12/01 coincheck verified) = 77 件
     // + 第 19 回 (12/05 記録) の 4 件 (12/02 kaia × マイナウォレットの覚書・12/04 jpyc-ex の償還上限の変更・12/05 jpyc の
     //   外部連携システムの障害の発表・12/05 coincheck verified) = 81 件
-    // + 第 20 回 (12/07 記録) の 2 件 (12/05 jpyc-ex の外部連携システムの障害の解消・12/07 coincheck verified) = 83 件。
+    // + 第 20 回 (12/07 記録) の 2 件 (12/05 jpyc-ex の外部連携システムの障害の解消・12/07 coincheck verified) = 83 件
+    // + 第 21 回 (12/13 記録) の 4 件 (12/09 unifi の AREX の乗車券・12/10 jpysc のアプラスポイントとの交換・12/11 coincheck の
+    //   Coincheck Pay の開始・12/13 coincheck verified) = 87 件。
     // 決済スコープ専用のイベント (8/10 DG SPS launch・大阪府採択・Mi&T・各回の verified・backfill など) が混ざれば
     // この件数より増え、slug の無いイベントも入る = スコープ分離の証明 (下の slug の検査と合わせて見る)。
-    expect(jpyc.changes).toHaveLength(83);
+    expect(jpyc.changes).toHaveLength(87);
     expect(jpyc.changes.every((c) => c.slug !== undefined)).toBe(true);
     // 応答に内部ルーティング用 scopes を漏らさない。
     expect(jpyc.changes[0]).not.toHaveProperty('scopes');
@@ -148,8 +150,10 @@ describe('createPaymentMonitorEnvelope', () => {
     //   12/01 クリプタクトの追加・verified 4 件 (大阪府 3 社・NetStars)) = 76 件
     // + 第 19 回 (12/05 記録) の verified 4 件 (大阪府 3 社・NetStars) = 80 件
     // + 第 20 回 (12/07 記録) の verified 4 件 (大阪府 3 社・NetStars) = 84 件
+    // + 第 21 回 (12/13 記録) の 7 件 (12/07 すてぶるペイ・12/09 EDINET402・12/11 Coincheck Pay の追加・verified 4 件
+    //   (大阪府 3 社・NetStars)) = 91 件
     // (以前の backfill 3 件 = TIS/DG 実証/JCB は collectedAt が無く date < 8/10 なので含まない)
-    expect(delta.changes).toHaveLength(84);
+    expect(delta.changes).toHaveLength(91);
     expect(delta.changes[0].date).toBe('2026-08-10');
     // 並びは実効日順なので、date が cursor より古い backfill が混ざる (collectedAt は必ず cursor 以降)。
     expect(delta.changes.every((c) => (c.collectedAt ?? c.date) >= '2026-08-10')).toBe(true);
@@ -564,14 +568,16 @@ describe('createPaymentMonitorEnvelope.providers (事業者の現況行)', () =>
     // + 第 17 回 (11/29 記録) の 3 件 (NetStars × Midnight Foundation・WEA JAPAN の MOU・verified 2 件) = 68 イベント
     // + 第 18 回 (12/01 記録) の 7 件 (AgentPay402 MCP の追加と JPYC の追加・クリプタクトの追加・verified 4 件) = 75 イベント
     // + 第 19 回 (12/05 記録) の verified 4 件 (大阪府 3 社・NetStars) = 79 イベント
-    // + 第 20 回 (12/07 記録) の verified 4 件 (大阪府 3 社・NetStars) = 83 イベント。
+    // + 第 20 回 (12/07 記録) の verified 4 件 (大阪府 3 社・NetStars) = 83 イベント
+    // + 第 21 回 (12/13 記録) の 7 件 (すてぶるペイ・EDINET402・Coincheck Pay の追加・verified 4 件) = 90 イベント。
     // 現況行は大阪 3 社 + NetStars + 第 6 回の 3 社 (HashPort Wallet for Biz・MisePay・ローソン)
     // + 第 7 回の αU wallet + 第 12 回の TISI / CARDNET + 第 15 回の DG SPS (8/10 の開始は 8/26 より前なので、11/10 の
-    // Arc 対応で初めて入る) + 第 16 回の日本直販 + 第 18 回の AgentPay402 MCP・クリプタクト の 13 社分 (第 8〜11 回・
-    // 第 13〜14 回・第 17 回・第 19〜20 回のイベントは既存の社なので増えない)
-    expect(delta.changes).toHaveLength(83);
-    // 日本直販・AgentPay402 MCP・クリプタクトは対象地域を書いていないので region は null (sort では文字列 'null' として末尾に並ぶ)。
-    expect(delta.providers.map((p) => p.region).sort()).toEqual(['Japan', 'Japan', 'Japan', 'Japan', 'Japan', 'Japan', 'Japan', 'Osaka', 'Osaka', 'Osaka', null, null, null]);
+    // Arc 対応で初めて入る) + 第 16 回の日本直販 + 第 18 回の AgentPay402 MCP・クリプタクト + 第 21 回のすてぶるペイ・
+    // EDINET402・Coincheck Pay の 16 社分 (第 8〜11 回・第 13〜14 回・第 17 回・第 19〜20 回のイベントは既存の社なので増えない)
+    expect(delta.changes).toHaveLength(90);
+    // 日本直販・AgentPay402 MCP・クリプタクト・すてぶるペイ・EDINET402 は対象地域を書いていないので region は null
+    // (sort では文字列 'null' として末尾に並ぶ)。Coincheck Pay は Japan。
+    expect(delta.providers.map((p) => p.region).sort()).toEqual(['Japan', 'Japan', 'Japan', 'Japan', 'Japan', 'Japan', 'Japan', 'Japan', 'Osaka', 'Osaka', 'Osaka', null, null, null, null, null]);
     // 第 2 回週次更新: 現況が変わった社は changelog の diffs と行の値が一致する (同一 PR の掟)。
     const mit = delta.providers.find((p) => p.provider.startsWith('Mi&T'))!;
     expect(mit.merchantFee).toBe('1.0%');
