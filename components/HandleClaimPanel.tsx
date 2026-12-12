@@ -167,6 +167,7 @@ export function HandleClaimPanel({
   barSlots = [],
   onImageUploadChange,
   imageUploadBusy = false,
+  missingMethods = false,
   draftRevision,
   draftSettled,
   onPublishStart,
@@ -208,6 +209,8 @@ export function HandleClaimPanel({
   onImageUploadChange?: (available: boolean) => void;
   /** 画像をアップロード中 (親の画像の欄)。届く前に公開すると画像が抜けるので、その間は公開を止める。 */
   imageUploadBusy?: boolean;
+  /** 受取先は決まっているが、受け取る方法が 1 つも無い (payload が null の理由)。帯の理由を受取先と取り違えない。 */
+  missingMethods?: boolean;
   /**
    * 親が下書きを丸ごと入れ替えた回数 (編集に入る・やめる)。rendered = この描画の値 (押したときに持つ)・latest = 最新の値
    * (入れ替えの中で同期に進む)。公開・競合の再読込を押したときの値と、結果が届いたときの最新の値が違えば、その結果を今の
@@ -226,6 +229,7 @@ export function HandleClaimPanel({
 }) {
   const { isConnected, address } = useAccount();
   const t = useTranslations('HandleClaim');
+  const tp = useTranslations('HandleProfile');
   const { isSignedIn, sessionAddress } = useSiweSession();
   const origin = useOrigin();
   const qc = useQueryClient();
@@ -502,7 +506,9 @@ export function HandleClaimPanel({
     : limitOnly
       ? t('barReasonPick')
       : !config
-      ? t('barReasonReceiver')
+      ? missingMethods
+        ? tp('atLeastOneMethod')
+        : t('barReasonReceiver')
       : !validation.ok
         ? t('barReasonHandle')
         : imageUploadBusy

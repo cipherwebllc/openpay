@@ -383,6 +383,9 @@ describe('この画面で組めない記録 (表せない受け取る方法だ�
     await editAlice();
     // 公開の時刻 (記録の更新時刻) が出る = 更新時刻を持っている。
     await waitFor(() => expect(screen.getByTestId('published-status').querySelector('time[datetime]')).not.toBeNull());
+    // 受け取る方法が 0 件 (受取先はある) なので、帯の理由は受け取る方法。
+    expect(screen.getAllByText('受取方法を 1 つ以上選んでください。').length).toBeGreaterThan(0);
+    expect(screen.queryByText('受取先を設定すると公開できます')).toBeNull();
     fireEvent.click(screen.getAllByRole('button', { name: /^(設定|Settings)$/ })[0]);
     fireEvent.click(screen.getByRole('checkbox', { name: 'JPYC (Polygon)' }));
     await waitFor(() => expect(updateButtons()[0]).toBeEnabled());

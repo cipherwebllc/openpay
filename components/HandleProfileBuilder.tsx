@@ -473,6 +473,7 @@ export function HandleProfileBuilder({
               ) : null}
               <HandleClaimPanel
                 payload={publishPayload}
+                missingMethods={!!effectiveReceiver && methods.length === 0}
                 publishBlockedReason={inactivePublishedArc ? tb('arcPublishDisabled') : callbackUrlError}
                 onEdit={onEditExisting}
                 editingHandle={editingHandle}
