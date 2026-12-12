@@ -248,7 +248,7 @@ export function HandleProfileBuilder({
   );
 
   const inactivePublishedArc = !isArcTipEnabled() &&
-    !!activeBaseline?.payload.config.methods.some((m) => m.chain === 'arc');
+    !!activeBaseline?.payload?.config.methods.some((m) => m.chain === 'arc');
   const capableMethods = methods.filter((m) => resolveTipCapability(m.token, m.chain).ok);
   const previewWithChain = needsChainDisambiguation(capableMethods);
 
@@ -393,7 +393,10 @@ export function HandleProfileBuilder({
       arcTip: isArcTipEnabled(),
     });
     setLoadedMethodsDiffer(!!loadedPayload && methodDetailsDiffer(loadedPayload.config.methods, c.methods));
-    if (loadedPayload && typeof updatedAt === 'number') {
+    // 読み込んだ記録をこの画面の形に組めない (この画面で表せない受け取る方法だけ等) ときも、記録の更新時刻は捨てない。
+    // 捨てると次の公開が時刻なしで送られ、いつも競合になり (更新できない)、公開の途中に削除されたら作り直す。組める下書き
+    // になれば公開中と必ず違うので、未公開の変更として扱う (hasUnpublishedHandleChanges)。
+    if (typeof updatedAt === 'number') {
       dispatchPublishBaseline({
         type: 'loaded',
         snapshot: { handle, payload: loadedPayload, updatedAt },
@@ -420,7 +423,7 @@ export function HandleProfileBuilder({
   const publicHandleUrl = editingHandle
     ? getPublicHandleUrl(origin, editingHandle)
     : '';
-  const publishedName = activeBaseline?.payload.config.name;
+  const publishedName = activeBaseline?.payload?.config.name;
   const xShareText = editingHandle
     ? publishedName
       ? t('shareTextNamed', { name: publishedName, handle: editingHandle })

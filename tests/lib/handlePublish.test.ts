@@ -347,6 +347,19 @@ describe('handle publish baseline state machine', () => {
     expect(hasUnpublishedHandleChanges(state, 'alice', editedAfterSend)).toBe(true);
   });
 
+  it('この画面で組めない記録も更新時刻を持ち、組める下書きになったら dirty (組めないうちは非dirty)', () => {
+    const state = handlePublishBaselineReducer(EMPTY_HANDLE_PUBLISH_BASELINE, {
+      type: 'loaded',
+      snapshot: { handle: 'alice', payload: null, updatedAt: 100 },
+    });
+    expect(state.baseline?.updatedAt).toBe(100);
+    expect(hasUnpublishedHandleChanges(state, 'alice', null)).toBe(false);
+    const built = buildPublishPayload(draft({ name: 'Alice' }), OPTIONS)!;
+    expect(hasUnpublishedHandleChanges(state, 'alice', built)).toBe(true);
+    // 別の @handle の編集には効かない。
+    expect(hasUnpublishedHandleChanges(state, 'bob', built)).toBe(false);
+  });
+
   it('heading の trim 同値は非dirty、編集・追加・削除・並替は dirty', () => {
     const links = [
       { kind: 'heading', label: 'Projects', emoji: '📌' },

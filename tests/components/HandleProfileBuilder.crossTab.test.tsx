@@ -373,6 +373,28 @@ describe('編集中の @handle が別のタブで削除されていたとき', (
   });
 });
 
+describe('この画面で組めない記録 (表せない受け取る方法だけ) の編集', () => {
+  it('読み込んだ記録の更新時刻を捨てず、受け取る方法を選んで更新すると時刻つきで送る', async () => {
+    handles = [
+      { handle: 'alice', config: { to: ALICE_TO, name: 'Alice', methods: [{ token: 'usdc', chain: 'polygon' }] }, updatedAt: 10 },
+      owned('bob', BOB_TO, 'Bob'),
+    ];
+    renderBuilder();
+    await editAlice();
+    // 公開の時刻 (記録の更新時刻) が出る = 更新時刻を持っている。
+    await waitFor(() => expect(screen.getByTestId('published-status').querySelector('time[datetime]')).not.toBeNull());
+    fireEvent.click(screen.getAllByRole('button', { name: /^(設定|Settings)$/ })[0]);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'JPYC (Polygon)' }));
+    await waitFor(() => expect(updateButtons()[0]).toBeEnabled());
+    fireEvent.click(updateButtons()[0]);
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({ handle: 'alice', expectedUpdatedAt: 10, config: { to: ALICE_TO, name: 'Alice' } });
+    // この画面が送るのは、画面で選んだ受け取る方法だけ (表せない USDC の Polygon は外れる・混ざった記録と同じ)。
+    const sent = (posts[0].config as { methods: Array<{ token: string; chain: string }> }).methods;
+    expect(sent.map((m) => `${m.token}:${m.chain}`)).toEqual(['jpyc:polygon']);
+  });
+});
+
 describe('開き直したとき (再読み込み・タブの切り替え) と共有の下書き', () => {
   it('自動で編集に入って更新したら、共有の下書きは書き換えず、開き直すと編集していた @handle の編集に戻る', async () => {
     handles = [owned('alice', ALICE_TO, 'Alice')];
