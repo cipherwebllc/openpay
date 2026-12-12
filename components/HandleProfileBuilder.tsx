@@ -61,6 +61,14 @@ import { PreviewSection } from './handle-profile-builder/PreviewSection';
 import { ProfileSection } from './handle-profile-builder/ProfileSection';
 import { PageLink } from './handle-profile-builder/PageLink';
 import { ReceiveSection, ReceiveSettingsSheet } from './handle-profile-builder/ReceiveSection';
+import { safeGet, safeRemove, safeSet } from '@/lib/storage';
+
+// この端末で公開して編集していた @handle (共有の下書きとは別のキー)。共有の下書きには編集の内容を書かないので、編集して公開した
+// 後に開き直すと、共有の下書きは公開中と違い、下書きの比べ方では自動で編集に戻らない (古い内容が新規作成の形で出る)。公開が成功
+// したら付け、編集をやめたら外す (編集に入っただけでは付けない: 新規作成の入力の途中で「編集」に入り、公開せずに開き直したら、
+// その入力を新規作成のまま見せる)。持っている @handle が 1 つでこの印と同じなら自動で編集に入る (今の下書きは退避され、編集を
+// やめれば戻る)。
+const EDITING_HANDLE_KEY = 'openpay:handle-profile-editing:v1';
 
 type MethodKind = { token: string; chain: string };
 
@@ -97,7 +105,20 @@ export function HandleProfileBuilder({
   const locale = useLocale();
   // 画像をアップロード中の欄 (アバター・カバー・リンクの行)。1 つでもあれば公開を止め、別のタブの下書きを取り込まない。
   const { busy: imageBusy, setBusy: setImageBusy } = useImageBusyKeys();
-  const { settings: draft, setSettings, hydrated } = useHandleProfileDraft(imageBusy);
+  // 下書きは複数のタブで共有する (新規作成の下書き)。@handle を編集している間と、新しい @handle の公開を待つ間は、このタブだけの
+  // 下書きにして、その内容を共有の下書きに書かず、別のタブの下書きも取り込まない (共有の下書きには「どの @handle の下書きか」が
+  // 無く、別のタブの別の @handle の受取先が混ざったまま公開を更新してしまう)。hooks/useLocalStorageSettings の own (共有の下書き
+  // には、編集に入る前の新規作成の下書きを退避として書く)。編集中の未公開の変更は再読み込みやタブの切り替えで残らない。
+  const {
+    settings: draft,
+    setSettings,
+    hydrated,
+    enterOwn,
+    holdOwn,
+    leaveOwn,
+    releaseOwn,
+    settled,
+  } = useHandleProfileDraft(imageBusy);
   // 画像の欄 (アップロード) を出すか: 持ち主の GET /api/handle の imageUpload (段階・権限・設定がそろったとき) を、その GET を
   // 読む HandleClaimPanel が知らせる。下書きを読み込むまでは出さない (読み込みで下書きが入れ替わるため)。false なら今の URL の欄。
   const [imageUploadAvailable, setImageUploadAvailable] = useState(false);
@@ -133,9 +154,10 @@ export function HandleProfileBuilder({
     editingRef.current = handle;
     setEditingHandleState(handle);
   };
-  // 編集に入る直前の下書き (未公開の新規入力)。編集をやめたら丸ごと復元し、確認なしの
-  // 上書きで作業が消えるのを防ぐ。新規作成モード (editingHandle===null) の間だけ撮る。
-  const preEditDraftRef = useRef<typeof draft | null>(null);
+  // 新規作成から「編集」で入ったか。そうなら、編集をやめたときに編集に入る直前の下書き (未公開の新規入力・hook が退避した下書き)
+  // を丸ごと戻し、確認なしの上書きで作業が消えるのを防ぐ。新しい @handle の公開の成功から編集に移ったときは、新規作成の空の下書き
+  // に戻す (公開した内容は @handle に残っている)。
+  const restorePreEditRef = useRef(false);
   // 下書きを丸ごと入れ替えた回数 (編集に入る・やめる)。claim panel は公開・競合の再読込を押したときの描画の値 (draftRevision)
   // を持ち、結果が届いたときに最新の値 (draftOperation・入れ替えの中で同期に進める) と比べる。違えばその結果を今の下書きに
   // 当てない (入れ替えた後の下書きを、別の @handle の編集として送らない = 受取先の取り違え)。押したときの値を描画から取るのは、
@@ -294,14 +316,17 @@ export function HandleProfileBuilder({
   }, [hydrated, lookPending, draft, connected, lookSeed, setSettings, setLookSeed]);
 
   // 戻ってきた人: 持っている @handle (1 つだけのとき) の編集に自動で入ってよいか。この端末の下書きがまだ既定のまま
-  // か、公開中の内容から組み直した下書きとすべての項目で同じ (前に編集へ入った後の再読み込み・タブを戻ったとき)
-  // なら、入っても失うものが無い。公開に載らない入力途中の値 (空の URL のリンク行・ENS 名の受取先) も比べるので、
-  // それが残っている下書きでは入らない (受取先の解決を待たずに決まる)。
+  // か、公開中の内容から組み直した下書きとすべての項目で同じなら、入っても失うものが無い。公開に載らない入力途中の値
+  // (空の URL のリンク行・ENS 名の受取先) も比べるので、それが残っている下書きでは入らない (受取先の解決を待たずに決まる)。
+  // この端末でその @handle を公開して編集していた (EDITING_HANDLE_KEY・編集して公開した後の再読み込み・タブを戻ったとき) ときも入る
+  // (今の下書きは退避され、編集をやめれば戻る)。
   // 見本のテーマと色を入れるかが決まるまでは渡さない: HandleClaimPanel は判定が false でも「試した」にして二度と試さない
   // ので、入れる前の下書きで判定させない (入れた後なら、見本の値のままの下書きは手付かずと数える)。
   const canAutoEdit = hydrated && editingHandle === null && !lookPending
-    ? (c: HandleTipConfig, p?: HandleProfile) =>
-      isPristineProfileDraft(draft, connected, lookSeed) || sameProfileDraft(draftFromPublished(c, p), draft)
+    ? (c: HandleTipConfig, p: HandleProfile | undefined, handle: string) =>
+      isPristineProfileDraft(draft, connected, lookSeed) ||
+      sameProfileDraft(draftFromPublished(c, p), draft) ||
+      safeGet<string | null>(EDITING_HANDLE_KEY, null) === handle
     : undefined;
 
   if (!env.enableHandles) return null;
@@ -321,8 +346,8 @@ export function HandleProfileBuilder({
     }
   };
 
-  // 編集をやめて新規作成へ。編集前の下書きがあれば復元 (作業を消さない)。スナップショットが
-  // 無い (= 直接新規作成中に呼ばれた等) ときだけ既定へ (受取先は使い回せるので保持)。
+  // 編集をやめて新規作成へ。「編集」で入ったなら、編集に入る直前の下書きを戻す (作業を消さない)。新しい @handle の公開の
+  // 成功から編集に移ったときは既定へ (受取先は使い回せるので保持)。
   const onStopEditing = () => {
     // 下書きを入れ替える前に、画像の欄の送信を無効にする (前の下書きに向けた画像を、戻した下書きに入れない)。
     images.draftReplaced();
@@ -330,13 +355,12 @@ export function HandleProfileBuilder({
     setEditingHandle(null);
     onPublishedHandleChange?.(null);
     dispatchPublishBaseline({ type: 'discarded' });
-    const snapshot = preEditDraftRef.current;
-    preEditDraftRef.current = null;
-    if (snapshot) {
-      setSettings(() => snapshot);
-    } else {
-      setSettings((s) => ({ ...DEFAULT_PROFILE_DRAFT, to: s.to }));
-    }
+    const restorePreEdit = restorePreEditRef.current;
+    restorePreEditRef.current = false;
+    safeRemove(EDITING_HANDLE_KEY);
+    // 戻す元は、このタブだけの下書きにした時の下書き (受取先も)。編集中の @handle の受取先を新規作成の下書きに持ち込まない
+    // (共有の下書きに書かれ、別のタブの新しい @handle の受取先になる)。
+    leaveOwn((stashed) => (restorePreEdit ? stashed : { ...DEFAULT_PROFILE_DRAFT, to: stashed.to }));
   };
 
   const onEditExisting = (
@@ -345,9 +369,9 @@ export function HandleProfileBuilder({
     p?: HandleProfile,
     updatedAt?: number,
   ) => {
-    // 新規作成モードから編集に入る初回のみ、現在の下書きを退避 (編集→別編集の連続では
-    // 退避済みの「編集前」を保ったまま上書きしない)。
-    if (editingHandle === null) preEditDraftRef.current = draft;
+    // 新規作成モードから編集に入る初回のみ、編集をやめたときに今の下書きを戻す (退避は hook が行い、編集→別編集の連続では
+    // 退避済みの「編集前」を保つ)。
+    if (editingHandle === null) restorePreEditRef.current = true;
     // 下書きを入れ替える前に、画像の欄の送信を無効にする (前の下書きに向けた画像を、読み込んだ @handle に入れない)。
     images.draftReplaced();
     markDraftReplaced();
@@ -362,7 +386,7 @@ export function HandleProfileBuilder({
     // 公開中の受取先を読み込んだので、受け取りのカードは入力欄ではなく要約に戻す。
     if (c.to.trim()) setReceiverInline(false);
     const loadedDraft = draftFromPublished(c, p);
-    setSettings(() => loadedDraft);
+    enterOwn(loadedDraft);
     const loadedPayload = buildPublishPayload(loadedDraft, {
       receiver: loadedReceiver,
       enableJpycAvalanche: env.enableJpycAvalanche,
@@ -459,15 +483,27 @@ export function HandleProfileBuilder({
                 canAutoEdit={canAutoEdit}
                 barSlots={[mobileBarSlot, desktopBarSlot]}
                 onPublished={(snapshot: PublishedHandleSnapshot) => {
+                  safeSet(EDITING_HANDLE_KEY, snapshot.handle);
                   setEditingHandle(snapshot.handle);
                   onPublishedHandleChange?.(snapshot.handle);
                   dispatchPublishBaseline({ type: 'published', snapshot });
                   // 今この画面が公開した形なので、食い違いは無い。
                   setLoadedMethodsDiffer(false);
                 }}
+                onPublishStart={() => {
+                  // 新しい @handle の公開: 送る下書きをこのタブだけのものにする (成功すると、この下書きのまま編集に移る)。編集中の
+                  // @handle の更新は、もうこのタブだけの下書き。
+                  if (editingRef.current === null) holdOwn();
+                }}
+                onPublishEnd={() => {
+                  // 成功は onPublished (編集対象が入る) の後に呼ばれる。編集に移った後は、このタブだけの下書きのまま。新しい
+                  // @handle の公開が失敗した (編集に移っていない) ときだけ、新規作成の下書きの同期に戻す。
+                  if (editingRef.current === null) releaseOwn();
+                }}
                 onImageUploadChange={setImageUploadAvailable}
                 imageUploadBusy={imageBusy}
                 draftRevision={{ rendered: draftRevision, latest: draftOperation }}
+                draftSettled={settled}
               />
             </SectionCard>
           </div>

@@ -166,6 +166,9 @@ export function HandleClaimPanel({
   onImageUploadChange,
   imageUploadBusy = false,
   draftRevision,
+  draftSettled,
+  onPublishStart,
+  onPublishEnd,
 }: {
   payload: HandlePublishPayload | null;
   publishBlockedReason?: string;
@@ -190,8 +193,8 @@ export function HandleClaimPanel({
   /** 編集をやめる (「管理」から)・編集中の handle を削除したときにも呼ぶ (親の編集モードを解除)。 */
   onStopEditing?: () => void;
   /** 持っている @handle が 1 つだけのとき、そのレコードの編集に確認なしで入ってよいか (親が下書きと比べて、失うものが
-   *  無いときだけ true)。戻ってきた人に空の新規取得画面を見せない。未指定 = 自動では入らない。 */
-  canAutoEdit?: (config: HandleTipConfig, profile?: HandleProfile) => boolean;
+   *  無いとき・この端末でその @handle を公開して編集していたときだけ true)。戻ってきた人に空の新規取得画面を見せない。未指定 = 自動では入らない。 */
+  canAutoEdit?: (config: HandleTipConfig, profile: HandleProfile | undefined, handle: string) => boolean;
   /** 公開ボタンの帯を描く場所 (スマホの下部バー・PC のプレビュー下)。同じ公開処理をどこからでも押せるように。 */
   barSlots?: ReadonlyArray<HTMLElement | null>;
   /** 公開成功後、mutation 変数の送信 snapshot を親の baseline にする。 */
@@ -209,6 +212,15 @@ export function HandleClaimPanel({
    * 下書きに当てない (入れ替えた後の下書きの編集対象と基準を、別の @handle に戻さない)。未指定 = 比べない。
    */
   draftRevision?: { rendered: number; latest: { readonly current: number } };
+  /**
+   * 下書きの更新がすべて画面に出ているか (親の下書きの hook の settled)。false の間に押された公開・編集に入る・やめるは受け付けない。
+   * 未指定 = 比べない。
+   */
+  draftSettled?: () => boolean;
+  /** 公開を送る直前 (親は送る下書きを別のタブから切り離す)。onPublishEnd と対で呼ぶ。 */
+  onPublishStart?: () => void;
+  /** 公開の結果が届いた (成功は onPublished の後)。送った後に下書きを入れ替えていたら呼ばない (入れ替えた親が own を決めている)。 */
+  onPublishEnd?: () => void;
 }) {
   const { isConnected, address } = useAccount();
   const t = useTranslations('HandleClaim');
@@ -325,8 +337,10 @@ export function HandleClaimPanel({
         payload: snapshot.payload,
         updatedAt: json.updatedAt,
       });
+      onPublishEnd?.();
     },
-    onError: async (error) => {
+    onError: async (error, snapshot) => {
+      if (!draftRevision || snapshot.draftRevision === draftRevision.latest.current) onPublishEnd?.();
       if (!isConflictError(error)) return;
       setPublished(null);
       // editor の baseline は進めず、一覧だけ最新 record へ更新する。ユーザが明示的に
@@ -357,6 +371,12 @@ export function HandleClaimPanel({
       }
     },
   });
+
+  // 下書きの更新 (入れ替え・別のタブの取り込み・保存の完了・入力) が画面に出る前に押された古い画面のボタンか。公開と、下書きを
+  // 入れ替える操作は、古い画面からは受け付けない: 公開は画面の下書きを送り、親は state の下書きをこのタブだけのものにして公開の後に
+  // 結び付けるので、両者が違うと、送っていない受取先 (前面に戻って取り込んだ別のタブの受取先) のまま公開を更新する。編集に入る・
+  // やめるは、入れ替えた後の下書きを前の画面の操作で入れ替え直す (戻した下書きが消える)。画面に出てから押し直せば受け付ける。
+  const draftStale = () => !!draftSettled && !draftSettled();
 
   // 公開の失敗 (競合を含む) は、送ったときの下書きのものだけ出す。別の下書きに入れ替えた後も残すと、競合の「再読込」が
   // 前に送った @handle の内容で今の下書き (未保存の入力) を置き換える。
@@ -399,7 +419,7 @@ export function HandleClaimPanel({
     const handles = mine.data?.handles ?? [];
     if (handles.length !== 1) return;
     const only = handles[0];
-    if (!canAutoEdit(only.config, only.profile)) return;
+    if (!canAutoEdit(only.config, only.profile, only.handle)) return;
     setInput(only.handle);
     setPublished(null);
     onEdit(only.handle, only.config, only.profile, only.updatedAt);
@@ -445,15 +465,16 @@ export function HandleClaimPanel({
     : ownedNames.includes(normalized)
       ? t('barUpdate')
       : t('barPublish');
-  const onPublishClick = () =>
-    normalized &&
-    payload &&
+  const onPublishClick = () => {
+    if (!normalized || !payload || draftStale()) return;
+    onPublishStart?.();
     publish.mutate({
       handle: normalized,
       payload,
       expectedUpdatedAt: normalized === editingHandle ? expectedUpdatedAt : undefined,
       draftRevision: draftRevision?.rendered,
     });
+  };
   // 帯の左: 押せない理由を 1 行 (サインイン / 受取先 / @handle)、押せるときは対象の @handle と状態。
   const barReason = !isSignedIn
     ? t('barReasonSignIn')
@@ -518,7 +539,9 @@ export function HandleClaimPanel({
       {!isSignedIn && editingHandle !== null && onStopEditing ? (
         <button
           type="button"
-          onClick={onStopEditing}
+          onClick={() => {
+            if (!draftStale()) onStopEditing();
+          }}
           // 公開の応答を待つ間は押せない (遅れて届いた成功が編集に戻すと、退避した下書きはもう使い切っている)。
           disabled={publish.isPending}
           className={`${QUIET_ACTION} mt-1 text-slate-500 underline underline-offset-2 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-50`}
@@ -587,6 +610,7 @@ export function HandleClaimPanel({
                           // 公開の途中は別の @handle の編集に入らない (「編集をやめる」と同じ・結果が届く前に下書きを入れ替えない)。
                           disabled={publish.isPending}
                           onClick={() => {
+                            if (draftStale()) return;
                             // 入力欄を編集対象 handle に合わせる (update が正しい handle を
                             // 狙うため)。同時に親へ config/profile の prefill を通知。
                             setInput(o.handle);
@@ -728,7 +752,9 @@ export function HandleClaimPanel({
                   {onStopEditing && (
                     <button
                       type="button"
-                      onClick={onStopEditing}
+                      onClick={() => {
+                        if (!draftStale()) onStopEditing();
+                      }}
                       disabled={publish.isPending}
                       className={`${ROW_ACTION} border border-slate-200 bg-white font-semibold text-slate-700 hover:border-brand hover:text-brand disabled:cursor-not-allowed disabled:opacity-50`}
                     >

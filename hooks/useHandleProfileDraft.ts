@@ -211,6 +211,8 @@ const SYNC_RULES: SettingsSyncRules<HandleProfileDraft> = {
 /**
  * holdImport = 画像をアップロード中 (プロフの画像の欄)。その間は別のタブの下書きを取り込まず、終わってから 1 度取り込む
  * (hooks/useLocalStorageSettings)。取り込みはリンクの行を作り直すので、途中で取り込むと、送り始めた行が分からなくなる。
+ * 返り値の enterOwn・holdOwn・leaveOwn・releaseOwn は、@handle の編集と公開の待ちの間、下書きをこのタブだけのものにする
+ * (components/HandleProfileBuilder・別のタブの別の @handle の受取先を混ぜない)。settled は、画面に出ていない更新があるかを返す。
  */
 export function useHandleProfileDraft(holdImport = false) {
   return useLocalStorageSettings<HandleProfileDraft>(
