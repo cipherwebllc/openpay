@@ -280,8 +280,12 @@ function SignedInSellerPanel({
     },
   });
 
+  // 「編集をやめる」で、途中の読み込みの結果を捨てる (reset() は画面の状態から外すだけで、届いた結果の onSuccess は動く)。
+  // 捨てないと、やめた後に一覧で販売を止めた商品の、止める前の値で編集が開き、次の保存で販売中に戻る。
+  const loadGeneration = useRef(0);
   const loadProduct = useMutation({
     gcTime: 0,
+    onMutate: () => loadGeneration.current,
     mutationFn: async (id: string) => {
       const detail = await requestJson<ProductDetailResponse>(
         `/api/store/products/${id}`,
@@ -294,7 +298,8 @@ function SignedInSellerPanel({
       }
       return { ...detail, content: detail.content };
     },
-    onSuccess: ({ product, content }) => {
+    onSuccess: ({ product, content }, _id, startedGeneration) => {
+      if (startedGeneration !== loadGeneration.current) return;
       setEditingId(product.id);
       setEditingProductState({
         saleActive: product.saleActive,
@@ -411,16 +416,27 @@ function SignedInSellerPanel({
           }),
         },
       ),
-    onSuccess: async (_data, _variables, startedAddress) => {
+    onSuccess: async (_data, variables, startedAddress) => {
       if (activeAddress.current !== startedAddress) return refreshMountedOwner('products', startedAddress);
-      const refreshed = await productsQuery.refetch();
-      if (refreshed.isSuccess) {
+      const clearEditor = () => {
         setEditingId(null);
         setEditingProductState(null);
         setFormSession((current) => current + 1);
         setProductForm(emptyForm);
-        setProductSaved(true);
         setEditorOpen(false);
+      };
+      // 新しい商品はサーバに作れた (201)。一覧の読み直しを待たずにフォームを空に戻し、保存できたと出す: 読み直しが
+      // 失敗したときに新規のフォームを残すと、「再試行」の後にもう一度押した登録が同じ商品をもう 1 つ作る (作った商品は
+      // 一覧に出る)。読み直しの後には出し直さない (その間に書き始めた次の商品の下書きに「保存しました」を並べない)。
+      // 編集の保存は今までどおり、読み直せたときだけ戻す (失敗したら入力を残して保存し直せる)。
+      if (variables.id === null) {
+        clearEditor();
+        setProductSaved(true);
+      }
+      const refreshed = await productsQuery.refetch();
+      if (refreshed.isSuccess && variables.id !== null) {
+        clearEditor();
+        setProductSaved(true);
       }
     },
   });
@@ -475,6 +491,7 @@ function SignedInSellerPanel({
     setEditorOpen(false);
     setFormSession((current) => current + 1);
     setProductForm(emptyForm);
+    loadGeneration.current += 1;
     loadProduct.reset();
     saveProduct.reset();
   };
@@ -550,6 +567,7 @@ function SignedInSellerPanel({
         cancelEdit={cancelEdit}
         saveProduct={saveProduct}
         loadProduct={loadProduct}
+        saleTogglePending={toggleSale.isPending}
         listingAssistant={sellerQuery.data?.listingAssistant === true}
         imageUpload={sellerQuery.data?.imageUpload === true}
         formSession={formSession}
@@ -561,6 +579,9 @@ function SignedInSellerPanel({
           // ほかの商品を読み込んでいる間は保存しない (読み込みが先に終わると、遅れて届いた保存の成功が
           // 後から開いた商品のフォームを空に戻す)。ボタンも同じ条件で止めている (Enter での送信もここで止める)。
           if (loadProduct.isPending) return;
+          // 一覧で販売を切り替えている途中は保存しない (ボタンも止めている・ProductEditorSection の saleTogglePending)。
+          // 切り替えは一覧で 1 つずつにしてあるので、isPending が途中の切り替えを表す (ProductListSection)。
+          if (toggleSale.isPending) return;
           if (isLicense && !validLicenseForm(productForm, productForm.priceJpyc)) {
             setLicenseValidationError(true);
             return;
