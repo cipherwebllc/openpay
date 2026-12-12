@@ -121,6 +121,8 @@ type PublishMutationSnapshot = {
   handle: string;
   payload: HandlePublishPayload;
   expectedUpdatedAt?: number;
+  /** 押したときの描画の、親の下書きの番号 (draftRevision.rendered)。届いた結果を今の下書きに当ててよいかを比べる。 */
+  draftRevision?: number;
 };
 
 class HandlePublishError extends Error {
@@ -163,6 +165,7 @@ export function HandleClaimPanel({
   barSlots = [],
   onImageUploadChange,
   imageUploadBusy = false,
+  draftRevision,
 }: {
   payload: HandlePublishPayload | null;
   publishBlockedReason?: string;
@@ -200,6 +203,12 @@ export function HandleClaimPanel({
   onImageUploadChange?: (available: boolean) => void;
   /** 画像をアップロード中 (親の画像の欄)。届く前に公開すると画像が抜けるので、その間は公開を止める。 */
   imageUploadBusy?: boolean;
+  /**
+   * 親が下書きを丸ごと入れ替えた回数 (編集に入る・やめる)。rendered = この描画の値 (押したときに持つ)・latest = 最新の値
+   * (入れ替えの中で同期に進む)。公開・競合の再読込を押したときの値と、結果が届いたときの最新の値が違えば、その結果を今の
+   * 下書きに当てない (入れ替えた後の下書きの編集対象と基準を、別の @handle に戻さない)。未指定 = 比べない。
+   */
+  draftRevision?: { rendered: number; latest: { readonly current: number } };
 }) {
   const { isConnected, address } = useAccount();
   const t = useTranslations('HandleClaim');
@@ -302,6 +311,10 @@ export function HandleClaimPanel({
     onSuccess: (json, snapshot) => {
       qc.invalidateQueries({ queryKey: MY_HANDLES_ROOT_KEY });
       qc.invalidateQueries({ queryKey: ['handle-availability'] });
+      // 送った後に親が下書きを入れ替えた (公開の途中に編集中の @handle を削除して編集をやめた等) なら、この結果は今の下書きの
+      // ものではない。親へ渡すと、入れ替えた後の下書き (別の受取先) のまま編集対象と基準が公開した @handle に戻り、次の
+      // 「公開を更新」がその @handle の受取先を書き換える。一覧は上で読み直す。
+      if (draftRevision && snapshot.draftRevision !== draftRevision.latest.current) return;
       // 入力は消さず「いま @handle を編集している」状態に遷移する (続けて微調整できる)。
       setPublished({
         handle: snapshot.handle,
@@ -345,9 +358,18 @@ export function HandleClaimPanel({
     },
   });
 
+  // 公開の失敗 (競合を含む) は、送ったときの下書きのものだけ出す。別の下書きに入れ替えた後も残すと、競合の「再読込」が
+  // 前に送った @handle の内容で今の下書き (未保存の入力) を置き換える。
+  const publishErrorShown =
+    publish.isError && (!draftRevision || publish.variables?.draftRevision === draftRevision.rendered);
+
   const reloadConflictedHandle = async () => {
+    const startedRevision = draftRevision?.rendered;
     const refreshed = await mine.refetch();
     if (!refreshed.isSuccess) return;
+    // 読み直しを待つ間に親が下書きを入れ替えた (別の @handle の編集に入った等) なら、その下書きを競合した @handle の内容で
+    // 黙って置き換えない (入れ替えた後の未保存の入力を消さない・届く順で編集対象と下書きをずらさない)。
+    if (draftRevision && startedRevision !== draftRevision.latest.current) return;
     const conflictedHandle = publish.variables?.handle;
     const latest = refreshed.data?.handles.find(
       (ownedHandle) => ownedHandle.handle === conflictedHandle,
@@ -430,6 +452,7 @@ export function HandleClaimPanel({
       handle: normalized,
       payload,
       expectedUpdatedAt: normalized === editingHandle ? expectedUpdatedAt : undefined,
+      draftRevision: draftRevision?.rendered,
     });
   // 帯の左: 押せない理由を 1 行 (サインイン / 受取先 / @handle)、押せるときは対象の @handle と状態。
   const barReason = !isSignedIn
@@ -453,7 +476,7 @@ export function HandleClaimPanel({
   const bar = (
     <div className="flex items-center gap-3">
       <div className="min-w-0 flex-1">
-        {publish.isError && !publish.isPending ? (
+        {publishErrorShown && !publish.isPending ? (
           // 帯から押して失敗したとき、理由 (競合・取得失敗) は「あなたのページ」のカードに出す。帯は気づける 1 行だけ。
           <p role="alert" className="line-clamp-2 text-sm font-medium text-red-600">{t('barError')}</p>
         ) : barReason ? (
@@ -561,6 +584,8 @@ export function HandleClaimPanel({
                       {onEdit && !isEditing && (
                         <button
                           type="button"
+                          // 公開の途中は別の @handle の編集に入らない (「編集をやめる」と同じ・結果が届く前に下書きを入れ替えない)。
+                          disabled={publish.isPending}
                           onClick={() => {
                             // 入力欄を編集対象 handle に合わせる (update が正しい handle を
                             // 狙うため)。同時に親へ config/profile の prefill を通知。
@@ -568,7 +593,7 @@ export function HandleClaimPanel({
                             setPublished(null);
                             onEdit(o.handle, o.config, o.profile, o.updatedAt);
                           }}
-                          className={`${ROW_ACTION} border border-slate-200 bg-white font-semibold text-slate-700 hover:border-brand hover:text-brand`}
+                          className={`${ROW_ACTION} border border-slate-200 bg-white font-semibold text-slate-700 hover:border-brand hover:text-brand disabled:cursor-not-allowed disabled:opacity-50`}
                         >
                           {t('edit')}
                         </button>
@@ -729,7 +754,7 @@ export function HandleClaimPanel({
             {publishBlockedReason && (
               <p role="alert" className="mt-2 text-xs text-red-600">{publishBlockedReason}</p>
             )}
-            {publish.isError && (
+            {publishErrorShown && (
               isConflictError(publish.error) ? (
                 <div className="mt-2 text-xs text-red-600">
                   <span>{t('conflictError')}</span>{' '}
