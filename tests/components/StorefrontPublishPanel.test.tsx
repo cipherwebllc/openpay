@@ -2,7 +2,7 @@
 // 固定URL 表示 / 公開済み表示 / メニュー未充足の無効化。env/useSiweSession/useOrigin/fetch をモック。
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderWithIntl } from '../_helpers/i18n';
 import type { StorefrontParts } from '@/lib/mobileOrder';
@@ -185,6 +185,33 @@ describe('StorefrontPublishPanel', () => {
     renderPanel();
     fireEvent.click(await readyButton('公開する'));
     expect(await screen.findByRole('alert')).toHaveTextContent('公開に失敗しました。時間をおいて再度お試しください。');
+  });
+
+  it('公開が 409 (別の端末で更新・削除した) なら「時間をおいて」ではなく再読込を案内し、自動では読み直さない', async () => {
+    let reads = 0;
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return { ok: false, status: 409, json: async () => ({ ok: false, error: 'conflict' }) };
+      reads += 1;
+      return { ok: true, status: 200, json: async () => ({ handles: [{ handle: 'shop', config: CFG, updatedAt: 100 }] }) };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = renderPanel({ qc });
+    fireEvent.click(await readyButton('公開する'));
+    // カードと帯の両方。
+    await waitFor(() => expect(screen.getAllByText('別の端末で更新されました。再読込してください。')).toHaveLength(2));
+    expect(within(view.slot).getByRole('alert')).toHaveTextContent('別の端末で更新されました。再読込してください。');
+    expect(screen.queryByText(/時間をおいて再度お試しください/)).toBeNull();
+    // 読み直すと、この画面に残った選択や上書きが最新の記録に重なるので、自動では読み直さない。
+    await new Promise((r) => setTimeout(r, 0));
+    expect(reads).toBe(1);
+    // 開き直すまで押せない。通信が戻ったときなどに一覧が読み直されても押せないまま。
+    expect(screen.getByRole('button', { name: '公開する' })).toBeDisabled();
+    await act(async () => {
+      await qc.invalidateQueries();
+    });
+    await waitFor(() => expect(reads).toBe(2));
+    expect(screen.getByRole('button', { name: '公開する' })).toBeDisabled();
   });
 
   it('公開に失敗した後に直すところ (値引き) ができたら、帯は前の失敗より先にその理由を出す', async () => {

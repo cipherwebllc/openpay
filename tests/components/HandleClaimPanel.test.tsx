@@ -427,6 +427,26 @@ describe('HandleClaimPanel', () => {
     expect(within(slot).getByRole('button', { name: '公開する' })).toBeDisabled();
   });
 
+  it('受取先はあるが受け取る方法が 0 件なら、帯の理由は受け取る方法 (受取先と取り違えない)', async () => {
+    h.isSignedIn = true;
+    stubMine([]);
+    const slot = document.createElement('div');
+    document.body.appendChild(slot);
+    renderPanel(null, { barSlots: [slot], missingMethods: true });
+    expect(await within(slot).findByText('受取方法を 1 つ以上選んでください。')).toBeInTheDocument();
+    expect(within(slot).queryByText('受取先を設定すると公開できます')).toBeNull();
+    expect(within(slot).getByRole('button', { name: '公開する' })).toBeDisabled();
+  });
+
+  it('受取先が無いときの帯の理由は今までどおり受取先', async () => {
+    h.isSignedIn = true;
+    stubMine([]);
+    const slot = document.createElement('div');
+    document.body.appendChild(slot);
+    renderPanel(null, { barSlots: [slot] });
+    expect(await within(slot).findByText('受取先を設定すると公開できます')).toBeInTheDocument();
+  });
+
   it('publish (新規): POST body に handle/config/profile・成功メッセージ + onPublished', async () => {
     h.isSignedIn = true;
     const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {

@@ -85,6 +85,7 @@ export function StorefrontPublishPanel({
   imageUploadBusy?: boolean;
 }) {
   const t = useTranslations('MobileOrder');
+  const tc = useTranslations('HandleClaim');
   const locale = useLocale();
   const session = useSiweSession();
   const { isSignedIn, sessionAddress } = session;
@@ -211,7 +212,9 @@ export function StorefrontPublishPanel({
           expectedUpdatedAt: selectedHandle.updatedAt,
         }),
       });
-      if (!ok) throw new Error(typeof json.error === 'string' ? json.error : `http_${status}`);
+      if (!ok) {
+        throw Object.assign(new Error(typeof json.error === 'string' ? json.error : `http_${status}`), { status });
+      }
       return {
         json,
         publishedHandle: selectedHandle.handle,
@@ -243,6 +246,13 @@ export function StorefrontPublishPanel({
       qc.invalidateQueries({ queryKey: MY_HANDLES_ROOT_KEY });
     },
   });
+  // 409 = 送った更新時刻が古い (別の端末・タブで @handle を更新した・削除した)。この画面は前面に戻っても一覧を読み
+  // 直さない (アプリ全体で refetchOnWindowFocus: false) ので、待っても直らない。「時間をおいて」ではなく再読込を
+  // 案内し、開き直すまで公開を押せなくする (canPublish)。自動では読み直さない: 読み直すと、この画面に残った選択
+  // (お店の既定の選択・掲載の上書き) と受取先の上書きが最新の記録に重なり、押し直しで別の端末の変更 (受取先・掲載の
+  // 取り下げ) を黙って戻す。開き直せば画面の状態ごと最新になる (お店の下書きは親がこの端末に保存している)。
+  const publishConflict = publish.isError && (publish.error as { status?: number }).status === 409;
+  const publishErrorText = publishConflict ? tc('conflictError') : t('publishError');
 
   if (!env.enableHandles) return null;
 
@@ -275,8 +285,11 @@ export function StorefrontPublishPanel({
   const publishedAccepting = selectedHandle?.storefront
     ? selectedHandle.storefront.acceptingOrders !== false
     : null;
+  // 409 の後は開き直すまで押せない (この画面の選択・上書きと古い記録のまま送り直さない。通信が戻ったときなどの
+  // 読み直しで最新の記録に重なっても、押し直しで別の端末の変更を戻さない)。
   const canPublish =
-    isSignedIn && !!storefront && !!selectedHandle && !publish.isPending && !blockedReason && !imageUploadBusy;
+    isSignedIn && !!storefront && !!selectedHandle && !publish.isPending && !blockedReason && !imageUploadBusy &&
+    !publishConflict;
   const publishLabel = publish.isPending
     ? t('publishing')
     : selectedHandle?.storefront
@@ -543,7 +556,7 @@ export function StorefrontPublishPanel({
               ))}
             {/* 公開ボタンは帯 (スマホは画面下・PC はプレビューの下) から押す (同じ処理)。 */}
             {!storefront && <p className="text-xs text-amber-700">{t('publishNeedMenu')}</p>}
-            {publish.isError && <p className="text-xs text-red-600">{t('publishError')}</p>}
+            {publish.isError && <p className="text-xs text-red-600">{publishErrorText}</p>}
           </div>
         )}
       </section>
@@ -562,7 +575,7 @@ export function StorefrontPublishPanel({
                   <p className="truncate text-sm font-medium text-slate-500">{barReason ?? blockedReason}</p>
                 ) : publish.isError && !publish.isPending ? (
                   // 帯から押して失敗したとき、画面の上のカードの文言だけでは気づけないので帯にも出す。
-                  <p role="alert" className="line-clamp-2 text-sm font-medium text-red-600">{t('publishError')}</p>
+                  <p role="alert" className="line-clamp-2 text-sm font-medium text-red-600">{publishErrorText}</p>
                 ) : barReason ? (
                   <p className="truncate text-sm font-medium text-slate-500">{barReason}</p>
                 ) : receiverWillChange && receiver && selectedHandle ? (
