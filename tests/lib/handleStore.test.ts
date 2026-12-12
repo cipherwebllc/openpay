@@ -293,6 +293,24 @@ describe('reserveOrUpdateHandle', () => {
     expect(res.record?.profile).toBeUndefined();
   });
 
+  it('expectedUpdatedAt つきで記録が無い (読み込んだ後に削除された) → conflict で作り直さない', async () => {
+    const res = await reserveOrUpdateHandle({ ...base, expectedUpdatedAt: 42 });
+    expect(res.status).toBe('conflict');
+    expect(kv.kvEval).not.toHaveBeenCalled();
+    expect(store.values.has('handle:alice')).toBe(false);
+    expect(store.lists.get('wallet:handles:' + OWNER.toLowerCase())).toBeUndefined();
+    // expectedUpdatedAt の無い新規の取得は今までどおり作る。
+    expect((await reserveOrUpdateHandle(base)).status).toBe('created');
+  });
+
+  it('expectedUpdatedAt つきで記録が壊れている → claim に進まず taken (読んだ後の削除で作り直さない)', async () => {
+    setExisting('not-json');
+    const res = await reserveOrUpdateHandle({ ...base, expectedUpdatedAt: 42 });
+    expect(res.status).toBe('taken');
+    expect(kv.kvEval).not.toHaveBeenCalled();
+    expect(store.values.get('handle:alice')).toBe('not-json');
+  });
+
   it('既存 & 同 owner だが CAS で owner 変化 (value!=1) → taken', async () => {
     setExisting(recJson(OWNER, 42));
     kv.kvEval.mockResolvedValue({ ok: true, value: 0 });

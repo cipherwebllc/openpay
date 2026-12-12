@@ -350,6 +350,29 @@ describe('下書きを入れ替えた直後の古い画面のボタン', () => {
   });
 });
 
+describe('編集中の @handle が別のタブで削除されていたとき', () => {
+  it('公開が競合 (409) になり、再読込で編集を抜けて編集前の下書きに戻る (印も外れる)', async () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ to: DRAFT_TO, name: 'Draft' }));
+    renderBuilder();
+    await editAlice();
+    await renameAndUpdate('Alice 2', 1);
+    handles = [owned('alice', ALICE_TO, 'Alice 2', 11), owned('bob', BOB_TO, 'Bob')];
+    await answer(0, { ok: true, handle: 'alice', status: 'updated', updatedAt: 11 });
+    expect(localStorage.getItem('openpay:handle-profile-editing:v1')).toContain('alice');
+    // 別のタブで alice を削除した (サーバは作り直さず、競合を返す)。
+    handles = [owned('bob', BOB_TO, 'Bob')];
+    await renameAndUpdate('Alice 3', 2);
+    expect(posts[1]).toMatchObject({ handle: 'alice', expectedUpdatedAt: 11 });
+    await answer(1, { ok: false, error: 'conflict' }, 409);
+    fireEvent.click(await screen.findByRole('button', { name: HC.reload }));
+    await waitFor(() => expect(nameInput()).toHaveValue('Draft'));
+    expect(screen.queryByRole('button', { name: HC.reload })).toBeNull();
+    expect(screen.queryByRole('button', { name: HC.barUpdate })).toBeNull();
+    expect(localStorage.getItem('openpay:handle-profile-editing:v1')).toBeNull();
+    expect(stored()).toMatchObject({ name: 'Draft', to: DRAFT_TO });
+  });
+});
+
 describe('開き直したとき (再読み込み・タブの切り替え) と共有の下書き', () => {
   it('自動で編集に入って更新したら、共有の下書きは書き換えず、開き直すと編集していた @handle の編集に戻る', async () => {
     handles = [owned('alice', ALICE_TO, 'Alice')];

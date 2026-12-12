@@ -258,6 +258,18 @@ describe('CAS_UPDATE (real Lua)', () => {
 });
 
 describe('RELEASE_HANDLE (real Lua)', () => {
+  it('削除の後に届いた更新 (expectedUpdatedAt つき) は作り直さない: conflict で record・所有 index・掲載を書かない', async () => {
+    await claim('alice', { storefront: LISTED });
+    expect(await releaseHandle({ handle: 'alice', owner: OWNER })).toBe('released');
+    const evals = h.evals;
+    expect(await update('alice', 1_000, LISTED)).toEqual({ status: 'conflict' });
+    expect(h.evals).toBe(evals);
+    expect(store.strings.has('handle:alice')).toBe(false);
+    expect(store.lists.get(OWNER_INDEX) ?? []).toEqual([]);
+    expect(agentIndex()).toEqual([]);
+    expect(summary('alice')).toBeUndefined();
+  });
+
   it('owner 一致 (大文字小文字を問わない) なら handle・所有 index・live・掲載 index・summary をまとめて消す', async () => {
     await claim('alice', { storefront: LISTED });
     store.lists.set(OWNER_INDEX, ['bob', 'alice']);

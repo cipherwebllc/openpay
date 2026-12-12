@@ -220,6 +220,8 @@ export type ReserveResult =
  * handle を予約 (新規) または更新 (所有者のみ)。
  * - 既存 & 別 owner → 'taken' / 既存 & 同 owner + updatedAt 一致 → 設定更新。
  * - 既存 & 同 owner でも expectedUpdatedAt 欠落/不一致 → 'conflict'。
+ * - 記録が読めないのに expectedUpdatedAt あり → 作り直さない: キーが無い (読み込んだ後に削除された) なら 'conflict'・
+ *   壊れた記録なら 'taken' (claim に進まない)。
  * - 新規 → EVAL で存在確認・所有数上限・保存・index 追記・旧 live 状態失効を atomic に行う。
  */
 export async function reserveOrUpdateHandle(input: {
@@ -299,6 +301,14 @@ export async function reserveOrUpdateHandle(input: {
     if (cas.value === 3) return { status: 'updated', record, listing: 'delisted' };
     if (cas.value === -3) return { status: 'conflict' };
     return { status: 'taken' }; // 0/-1/-2: read 後に owner が変わった/消えた
+  }
+
+  // 更新として送られた (expectedUpdatedAt つき) のに記録のキーが無い = 読み込んだ後に削除された (公開の途中に一覧で
+  // 削除・別のタブや端末で削除)。新規として作ると、削除した @handle が送った受取先のまま黙って戻り、支払いを受け付ける。
+  // 作らずに競合を返す (取り直すなら新規の取得から送る)。壊れた記録 (キーはある) は今までと同じ taken を、claim に進まずに
+  // 返す (claim に進むと、読んだ後に削除が入ったとき同じく作り直す)。
+  if (expectedUpdatedAt !== undefined) {
+    return { status: existingRes.value === null ? 'conflict' : 'taken' };
   }
 
   // 予約語の追加を既存 owner の更新/解放へ波及させず、新規 claim のみ拒否する。
