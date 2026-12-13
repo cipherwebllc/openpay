@@ -52,7 +52,9 @@ const pathOf = (resource) => {
 const listingOf = (row) => (typeof row.listingId === 'string' && row.listingId !== '' ? row.listingId : null);
 const productKey = (row) => {
   const listing = listingOf(row);
-  return listing === null ? pathOf(row.resource) : `listing:${listing}`;
+  // 2 種類のキーを名前空間で分ける (resource が `data:listing:<id>` の行の pathname が `listing:<id>` になり、
+  // 掲載 ID のキーと重ならないように)。キーは集計にだけ使い、表示には出ない。
+  return listing === null ? `path:${pathOf(row.resource)}` : `listing:${listing}`;
 };
 // 渡した行の商品ごとの表示 (出てきた順)。掲載 ID つきの商品は、渡した行に出てきた「固定のパス + *」と掲載 ID。
 // 表示は渡した行だけから作る: 購入者の欄に、その人が使っていないパス (ほかの購入者の行のパス) を出さない。

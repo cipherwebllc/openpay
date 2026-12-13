@@ -152,12 +152,15 @@ async function withReviewedRule(input: SettleLedgerEntry): Promise<SettleLedgerE
 
 /** 1 行を追記する。失敗しても throw しない (付帯処理の隔離)。 */
 export async function recordSettleLedger(rawInput: SettleLedgerEntry): Promise<void> {
+  // 月バケットは、帰属の確認 (KV の読み取りの待ち) の前に決める。待ちが月末をまたいでも、12/31 の行を
+  // 翌月のバケットに入れない (main と同じ「記録を始めた時刻の月」)。
+  const month = settleLedgerMonth();
   const input = await withReviewedRule(rawInput);
   const entry: SettleLedgerEntry = input.resource.length > SETTLE_LEDGER_RESOURCE_MAX_CHARS
     ? { ...input, resource: input.resource.slice(0, SETTLE_LEDGER_RESOURCE_MAX_CHARS) }
     : input;
   try {
-    const result = await kvLpush(settleLedgerKey(settleLedgerMonth()), JSON.stringify(entry), {
+    const result = await kvLpush(settleLedgerKey(month), JSON.stringify(entry), {
       trimStart: 0,
       trimStop: SETTLE_LEDGER_MAX - 1,
       ttlSec: SETTLE_LEDGER_TTL_SEC,

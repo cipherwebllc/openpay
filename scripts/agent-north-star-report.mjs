@@ -93,7 +93,8 @@ const listingOf = (row) => (typeof row.listingId === 'string' && row.listingId !
 function productLabels(list) {
   const products = new Map();
   for (const r of list) {
-    const key = r.listing === null ? r.path : `listing:${r.listing}`;
+    // パスと掲載 ID のキーを名前空間で分ける (scripts/settle-ledger-report.mjs と同じ理由)。
+    const key = r.listing === null ? `path:${r.path}` : `listing:${r.listing}`;
     const cur = products.get(key) ?? { listing: r.listing, path: r.path, prefixes: new Set() };
     if (r.listing !== null) cur.prefixes.add(`${r.path.slice(0, r.path.lastIndexOf('/') + 1)}*`);
     products.set(key, cur);

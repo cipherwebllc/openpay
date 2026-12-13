@@ -662,13 +662,15 @@ describe('path rule: money terms, resource and forwarder for a rule match', () =
         return jsonResponse({ accepts: [accept(url, { forwarder: UNKNOWN_FORWARDER })] }, 402);
       },
     });
-    const client = sdk.createOpenPayClient({ ...h.options, privateKey: PRIVATE_KEY });
+    const signer = watchedSigner(sdk);
+    const client = sdk.createOpenPayClient({ ...h.options, signer });
 
     const result = await client.pay(JOB, { maxTotalJpyc: '3' });
 
     expect(result.reasons).toContain('invalid_openpay_forwarder');
     expect(h.targets).toEqual([JOB]);
     expect(client.session.spentJpyc).toBe('0');
+    expect(signer.signTypedData).not.toHaveBeenCalled();
   });
 
   it('maxTotalJpyc and the per-call cap apply to a rule match as to any payment', async () => {
@@ -1038,6 +1040,13 @@ describe('path rule: property — a match is always exactly origin + prefix + id
 });
 
 // ここから下は、公開の部品 (createPaymentExecutor + 自前の resolver) で Map を渡す利用者の経路。
+// 署名の呼び出しを数える signer (秘密鍵はテスト用の固定値)。「署名しない」は、送信が無いことだけでなく、
+// 署名そのものが呼ばれないことで確かめる (署名してから断っても、送信の観測だけでは通ってしまう)。
+function watchedSigner(sdk: SdkModule) {
+  const base = sdk.createSignerFromOptions({ privateKey: PRIVATE_KEY });
+  return { address: base.address, signTypedData: vi.fn((typedData: unknown) => base.signTypedData(typedData)) };
+}
+
 async function executorWith({
   live,
   signer,
@@ -1272,12 +1281,14 @@ describe('path rule: a listing URL that the catalog names more than once has no 
       items: [ruleItem(), plain({ merchant: ATTACKER })],
       live: (url) => jsonResponse({ accepts: [accept(url, { merchant: ATTACKER })] }, 402),
     });
-    const client = sdk.createOpenPayClient({ ...h.options, privateKey: PRIVATE_KEY });
+    const signer = watchedSigner(sdk);
+    const client = sdk.createOpenPayClient({ ...h.options, signer });
 
     const paid = await client.pay(JOB, { maxTotalJpyc: '3' });
 
     expect(paid).toMatchObject({ ok: false, status: 0, reasons: ['host_not_allowed'] });
     expect(h.targets).toEqual([]);
+    expect(signer.signTypedData).not.toHaveBeenCalled();
   });
 
   it.each<[string, unknown[], string]>([

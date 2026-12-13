@@ -124,6 +124,31 @@ describe('settleLedger と審査済みの型: 切り詰め', () => {
   });
 });
 
+describe('settleLedger と審査済みの型: 月バケット', () => {
+  it('帰属の確認 (KV の読み取り) の待ちが月末をまたいでも、記録を始めた月のバケットに書く', async () => {
+    process.env.X402_REVIEWED_PATH_RULES = CONFIG;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-31T23:59:59.000Z'));
+      kv.kvGet.mockImplementation(async () => {
+        // 読み取りに 2 秒かかって失敗し、その間に年が明けた。
+        vi.setSystemTime(new Date('2027-01-01T00:00:01.000Z'));
+        throw new Error('kv timeout');
+      });
+
+      await recordSettleLedger({ ...ENTRY, at: '2026-12-31T23:59:59.000Z' });
+
+      expect(kv.kvGet).toHaveBeenCalledTimes(1);
+      expect(kv.kvLpush.mock.calls[0][0]).toBe('x402:settle:ledger:2026-12');
+      // 帰属は確かめられなかったので、切り詰めた行を掲載 ID なしで書く。
+      expect(row()).toMatchObject({ resource: TRUNCATED, pathTag: tagOf(JOB) });
+      expect('listingId' in row()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('settleLedger と審査済みの型: 型の公開を止めたあとも切り詰める', () => {
   it('retired の型: 公開は止まっているが、遅れて届いた settle は切り詰め、その掲載の売上に数える', async () => {
     process.env.X402_REVIEWED_PATH_RULES = JSON.stringify([{ ...RULE, retired: true }]);

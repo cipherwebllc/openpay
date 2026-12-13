@@ -13,7 +13,9 @@ const SELLER = '0xaAaAaAaaAaAaAaaAaAAAAAAAAaaaAaAaAaaAaaAa';
 const OTHER = '0x9999999999999999999999999999999999999999';
 const FORWARDER = '0x752B7AaD0089286EB7b553d84D05233d80c9FCB4';
 const FEE_RECEIVER = '0x428483d2bd5E9f0e9f8E9f8e9F8E9F8E9f8e9F8e';
-const JPYC_AMOY = '0x00000000000000000000000000000000000Ca11a';
+// SDK が払える JPYC (lib/tokens.ts の JPYC_V3_ADDRESS)。チェックサムの通らない値だと env の読み取りが既定の
+// アドレスに落ち、設定どおりに出ているかを試せない。
+const JPYC_AMOY = '0xE7C3D8C9a439feDe00D2600032D5dB0Be71C3c29';
 const ORIGIN = 'https://tools.appfav.test';
 const PREFIX = '/api/v1/pay/web-diff-1/';
 const SAMPLE = `${ORIGIN}${PREFIX}job_SAMPLE0000000000000000`;
@@ -143,6 +145,7 @@ describe('public discovery item with a reviewed rule', () => {
   it('the SDK reads the served item as a usable rule and quotes another job URL with the listed terms', async () => {
     const configured = await load(CONFIG);
     const item = JSON.parse(JSON.stringify(configured.publicDiscoveryItem(listing()))) as { accepts: Array<Record<string, unknown>> };
+    expect(item.accepts[0].asset).toBe(JPYC_AMOY);
     const sdk = (await import(pathToFileURL(resolve('packages/x402-sdk/src/index.mjs')).href)) as {
       createOpenPayClient: (options: Record<string, unknown>) => { quote: (url: string) => Promise<Record<string, unknown>> };
     };

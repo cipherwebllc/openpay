@@ -155,5 +155,35 @@
   "stdout": "{\n \"ledgerStart\": \"2026-09\",\n \"privateListLoaded\": true,\n \"privateListCount\": 1,\n \"reports\": [\n  {\n   \"month\": \"2026-09\",\n   \"northStar\": 2,\n   \"firstTimers\": 2,\n   \"repeat7d\": 2,\n   \"repeat7dPending\": 0,\n   \"agentSettles\": {\n    \"external\": 7,\n    \"firstParty\": 0,\n    \"unknownPayer\": 0\n   },\n   \"store\": {\n    \"externalBuyers\": 0,\n    \"externalSettles\": 0\n   },\n   \"buyers\": [\n    {\n     \"payer\": \"0xaaaa000000000000000000000000000000000001\",\n     \"firstAt\": \"2026-09-01T00:00:00.000Z\",\n     \"firstThisMonth\": true,\n     \"settlesThisMonth\": 3,\n     \"repeat7d\": \"yes\",\n     \"resources\": [\n      \"/api/v1/pay/web-diff-1/* | /api/v1/pay/web-diff-one/* (listing 3f2c1d9e-0a1b-4c2d-8e3f-123456789abc)\"\n     ]\n    },\n    {\n     \"payer\": \"0xbbbb000000000000000000000000000000000002\",\n     \"firstAt\": \"2026-09-04T00:00:00.000Z\",\n     \"firstThisMonth\": true,\n     \"settlesThisMonth\": 4,\n     \"repeat7d\": \"yes\",\n     \"resources\": [\n      \"/api/v1/pay/web-diff-1/* (listing 3f2c1d9e-0a1b-4c2d-8e3f-123456789abc)\",\n      \"/api/v1/pay/web-diff-4/* (listing 7a7a7a7a-0a1b-4c2d-8e3f-123456789abc)\",\n      \"/api/v1/pay/web-diff-1/job_Zz\",\n      \"/paid/translate\"\n     ]\n    }\n   ]\n  }\n ]\n}\n",
   "stderr": "",
   "status": 0
+ },
+ {
+  "name": "a path that reads like a listing key (data:listing:<id>) is not merged into that listing",
+  "script": "agent-north-star-report.mjs",
+  "args": [
+   "2026-09",
+   "--json"
+  ],
+  "env": {
+   "FIRST_PARTY_PRIVATE_WALLETS_FILE": "report-cli/first-party-private.json"
+  },
+  "replies": [
+   {
+    "command": [
+     "LRANGE",
+     "x402:settle:ledger:2026-09",
+     "0",
+     "-1"
+    ],
+    "body": {
+     "result": [
+      "{\"at\": \"2026-09-01T00:00:00Z\", \"source\": \"jpyc-facilitator\", \"network\": \"eip155:137\", \"resource\": \"https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab\", \"payer\": \"0xAAAA000000000000000000000000000000000001\", \"payTo\": \"0x00000000000000000000000000000000000000A1\", \"amount\": \"2\", \"asset\": \"JPYC\", \"fee\": \"1\", \"tx\": \"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"listingId\": \"abc\"}",
+      "{\"at\": \"2026-09-02T00:00:00Z\", \"source\": \"jpyc-facilitator\", \"network\": \"eip155:137\", \"resource\": \"data:listing:abc\", \"payer\": \"0xAAAA000000000000000000000000000000000001\", \"payTo\": \"0x00000000000000000000000000000000000000A1\", \"amount\": \"2\", \"asset\": \"JPYC\", \"fee\": \"1\", \"tx\": \"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
+     ]
+    }
+   }
+  ],
+  "stdout": "{\n \"ledgerStart\": \"2026-09\",\n \"privateListLoaded\": true,\n \"privateListCount\": 1,\n \"reports\": [\n  {\n   \"month\": \"2026-09\",\n   \"northStar\": 1,\n   \"firstTimers\": 1,\n   \"repeat7d\": 1,\n   \"repeat7dPending\": 0,\n   \"agentSettles\": {\n    \"external\": 2,\n    \"firstParty\": 0,\n    \"unknownPayer\": 0\n   },\n   \"store\": {\n    \"externalBuyers\": 0,\n    \"externalSettles\": 0\n   },\n   \"buyers\": [\n    {\n     \"payer\": \"0xaaaa000000000000000000000000000000000001\",\n     \"firstAt\": \"2026-09-01T00:00:00.000Z\",\n     \"firstThisMonth\": true,\n     \"settlesThisMonth\": 2,\n     \"repeat7d\": \"yes\",\n     \"resources\": [\n      \"/api/v1/pay/web-diff-1/* (listing abc)\",\n      \"listing:abc\"\n     ]\n    }\n   ]\n  }\n ]\n}\n",
+  "stderr": "",
+  "status": 0
  }
 ]
