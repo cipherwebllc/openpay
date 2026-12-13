@@ -838,16 +838,18 @@ export function QrGenerator() {
   // 下部バーは幅が狭いので短い言い方 (「受取先が未設定」・会計画面の要約と同じ言葉)。右の会計パネルは指示の文。
   const notReadyText = notReadyKey ? t(`notReadyShort.${notReadyKey}`) : null;
   // 会計バーの理由を押したら直す欄へ (受取先の欄・金額・値引きの欄・components/NotReadyHint.tsx)。
-  const jumpToNotReady = notReadyKey
-    ? () =>
-        jumpToField(
-          notReadyKey === 'discount'
-            ? discount.inputRef.current
-            : notReadyKey === 'receiver'
-              ? firstInputUnder('qr-receiver-inline-heading')
-              : firstInputUnder('qr-amount-heading'),
-        )
-    : undefined;
+  // 受取先の欄は読み込みの後に出るので、出るまでは押せる案内にしない (押しても動かない案内を出さない)。
+  const jumpToNotReady =
+    !notReadyKey || (notReadyKey === 'receiver' && !receiverInline)
+      ? undefined
+      : () =>
+          jumpToField(
+            notReadyKey === 'discount'
+              ? discount.inputRef.current
+              : notReadyKey === 'receiver'
+                ? firstInputUnder('qr-receiver-inline-heading')
+                : firstInputUnder('qr-amount-heading'),
+          );
 
   // モバイル: grid-cols-1 (= minmax(0,1fr)) を明示しないと単一列が auto track となり、下部固定バー
   // (nowrap の「QRコードを表示する」+ 金額) の max-content まで広がって横はみ出す。

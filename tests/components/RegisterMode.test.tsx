@@ -723,6 +723,13 @@ describe('RegisterMode', () => {
       await user.type(receiver, VALID);
       await user.click(await within(bar()).findByRole('button', { name: '商品が未選択' }));
       expect(screen.getByRole('heading', { name: '商品' })).toHaveFocus();
+      // 入れかけの自由入力 (名前だけ・行は閉じた) なら、商品の一覧ではなくその行を開いて単価の欄へ。
+      await user.click(screen.getByRole('button', { name: '自由入力' }));
+      await user.type(screen.getByPlaceholderText('例: コーヒー'), 'ケーキ');
+      await user.click(screen.getByRole('button', { name: /ケーキ/, expanded: true }));
+      expect(screen.queryByPlaceholderText('例: コーヒー')).toBeNull();
+      await user.click(within(bar()).getByRole('button', { name: '商品が未選択' }));
+      expect(screen.getByPlaceholderText('0')).toHaveFocus();
     } finally {
       delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     }
