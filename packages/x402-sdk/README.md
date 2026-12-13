@@ -627,12 +627,21 @@ such characters is covered, and the same URL with `?x=1`, a trailing `/`, or a
   `MAX_SUPPORTED_TIMEOUT_SECONDS`, or a total that does not fit a uint256).
 - A listing URL that the catalog names more than once has no rule. Its exact
   URL is matched as before, with the terms of the last item.
+- A catalog item that has no usable accept (for example `accepts: []`) is not
+  in the Map, so it does not keep its URL out of another listing's rule. If
+  that URL fits a rule, it is paid as that rule's listing, and only when the
+  live 402 matches that listing's terms.
 - A rule exists only on a plain DNS host name (not an IP address, a single
   label or a name with a trailing dot), and only while its listing is in the
   catalog Map: if you filter the Map that `resolveCatalogListings` returns,
   removing a listing removes its rule. `pay()` looks once more immediately
   before it sends the signed request; with a daily limit, an amount reserved
   for a payment that is then not sent stays counted for that day.
+- If you pass your own resolver, keep each Map it returns unchanged while a
+  payment that uses it is in progress, and return a new Map instead of
+  editing one in place (the resolvers in this SDK do so). The look before
+  sending is not atomic: a change to the Map after it, for example while the
+  signed request's host name is being resolved, is not seen.
 - The live 402 must match the listing field by field
   (`catalog_accept_mismatch`), and its `resource` must equal the requested URL
   character for character (`resource_mismatch`).
