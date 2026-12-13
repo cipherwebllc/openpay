@@ -100,6 +100,15 @@ if (dsn) {
       // (tests/instrumentation-client.test.ts が検査) ので実シグナルは落ちない。文全体に固定するのは、
       // 同じ文を Details: に含む viem の TransactionExecutionError (自前の決済失敗の報告) を落とさないため。
       /^(?:Error: )?UnknownError: The user denied permission to access the database\.$/,
+      // IndexedDB の保存先 (backing store) を開けない訪問 (Chrome の文言)。上の 2 つと同じく、開いただけで
+      // ウォレット SDK が IndexedDB を開き、失敗が受け止められずに onunhandledrejection へ漏れる。Chrome は
+      // プロファイルの保存先が壊れている・書けない・容量が無いときにこの文言を返す。2026-12-14 mainnet 実観測:
+      // トップ (/:locale)・1 件・HeadlessChrome 93 / Linux (2021 年の版の自動巡回)・
+      // "UnknownError: Internal error opening backing store for indexedDB.open."。端末側の状態で自前のバグ
+      // ではなく、自前コードは IndexedDB を使わない (tests/instrumentation-client.test.ts が検査) ので実シグナルは
+      // 落ちない。UA (Headless) では落とさない: AI エージェントのヘッドレスブラウザで起きる自前の失敗は残したい。
+      // 文全体に固定するのは、同じ文を Details: に含む viem の TransactionExecutionError を落とさないため。
+      /^(?:Error: )?UnknownError: Internal error opening backing store for indexedDB\.open\.$/,
       // iPhone のアプリ内ブラウザ (WKWebView) で、アプリ側が差し込んだスクリプトがネイティブへ
       // WebKit の message handler で送ったメッセージの返事を待つ間に、利用者がアプリ内ブラウザを
       // 閉じた (WKWebView が破棄された) ときの拒否。2026-09-23 mainnet 実観測: /:locale/create・
