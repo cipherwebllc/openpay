@@ -14,6 +14,7 @@
 //   税額は税込金額からの内税の目安 (記帳補助)。最終的な会計処理は会計ソフト・税理士側で確認。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useTranslations } from 'next-intl';
 import { useQuery } from '@tanstack/react-query';
 import { formatUnits, getAddress, type Address } from 'viem';
@@ -81,6 +82,7 @@ import { useDiscountInput } from '@/hooks/useDiscountInput';
 import { categoryColorClasses } from '@/lib/categoryColor';
 import type { ShopLiveState } from '@/lib/shopLive';
 import { fetchMyHandles, myHandlesQueryKey } from '@/lib/handleMine';
+import { NotReadyHint, firstInputUnder, jumpToField } from './NotReadyHint';
 
 type CartLine = {
   id: string;
@@ -778,6 +780,28 @@ function RegisterModeContent({
   const notReady = notReadyKey ? t(`notReady.${notReadyKey}`) : null;
   // 下部バーは幅が狭いので短い言い方 (「受取先が未設定」・会計画面の要約と同じ言葉)。
   const notReadyShort = notReadyKey ? t(`notReadyShort.${notReadyKey}`) : null;
+  // 会計バーの理由を押したら直す欄へ (受取先の欄・商品・値引きの欄・components/NotReadyHint.tsx)。
+  // 受取先の欄は読み込みの後に出るので、出るまでは押せる案内にしない (押しても動かない案内を出さない)。
+  // 商品が 0 件でも、入れかけの行 (自由入力の名前か単価が空) があれば、その行を開いて空の欄へ (商品の一覧ではない)。
+  const unfinishedLine = notReadyKey === 'items' ? lines.find((x) => !x.valid)?.l : undefined;
+  const jumpToNotReady =
+    !notReadyKey || (notReadyKey === 'receiver' && !receiverInline)
+      ? undefined
+      : notReadyKey === 'items' && unfinishedLine
+        ? () => {
+            // 開いた行の欄へクリックの中で focus する (iPhone のキーボード) ので、開くのを先に描く。
+            flushSync(() => setOpenLineId(unfinishedLine.id));
+            const field = unfinishedLine.name.trim() ? 'price' : 'name';
+            jumpToField(document.getElementById(`cart-line-${unfinishedLine.id}-${field}`));
+          }
+        : () =>
+            jumpToField(
+              notReadyKey === 'discount'
+                ? discount.inputRef.current
+                : notReadyKey === 'receiver'
+                  ? firstInputUnder('register-receiver-inline-heading')
+                  : document.getElementById('register-products-heading'),
+            );
   const lineCount = cart.reduce((n, l) => n + l.quantity, 0);
   const qrDisabled = !checkoutUrl || device.busy || storeDeviceNotReady;
   const qrLabel = sdSaleBlocked ? t('storeDevice.showNormalQr') : t('showQr');
@@ -820,7 +844,7 @@ function RegisterModeContent({
             </div>
             <div className="px-5 pb-5 pt-4">
               <div className="mb-3 flex items-center justify-between gap-2">
-                <h2 id="register-products-heading" className="text-sm font-semibold text-slate-700">
+                <h2 id="register-products-heading" tabIndex={-1} className="text-sm font-semibold text-slate-700">
                   {t('presetsLabel')}
                 </h2>
                 {/* 文字だけのボタンは after: で押せる範囲を上下に広げ (高さ 44px)、見た目は変えない。 */}
@@ -1155,7 +1179,7 @@ function RegisterModeContent({
         <div className="min-w-0 flex-1">
           {/* 押せないときは見出しを外し、短い理由だけを出す。 */}
           {notReadyShort ? (
-            <div className="truncate text-sm font-medium text-slate-500">{notReadyShort}</div>
+            <NotReadyHint text={notReadyShort} onJump={jumpToNotReady} />
           ) : (
             <>
               <div className="text-[11px] text-slate-500">{t('total')}</div>

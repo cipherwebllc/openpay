@@ -1670,12 +1670,12 @@ describe('QrGenerator の pin (生成物の完全一致は採り直さない・D
           ],
         },
         "enFresh": {
-          "all": "65385251c8f1721f03a879332e2fb4c6f46437a2649973ad7c8d769b89fec11d",
+          "all": "5157e833921c3695809f8876925aa67c98b7b4e4e8bc065eed8578e72b2a2ce1",
           "parts": [
             "div 77d610789dd9 ",
             "div c225cc8e4e29 No shop nameNo r",
             "aside e432f1338d73 Amount—Show QR c",
-            "div 4b481618cc35 No receiver setS",
+            "div 40f8a617f897 No receiver setS",
           ],
         },
         "enModal": {
@@ -1698,21 +1698,21 @@ describe('QrGenerator の pin (生成物の完全一致は採り直さない・D
           ],
         },
         "freshEmpty": {
-          "all": "a786acb95436cef2fbf18afa7a6687be6086ef692df8154463a148090fa7b646",
+          "all": "7ef8290e69c9fabb481997c39cdfab858edb9faef1218e3fc5ea29f82af3234c",
           "parts": [
             "div 77d610789dd9 ",
             "div 559fe21c9ded 店名未設定受取先が未設定JPYC",
             "aside 1a4e0aab7a49 請求金額—QRコードを表示する受",
-            "div 9491363e27ea 受取先が未設定QRコードを表示す",
+            "div 2acc4861108b 受取先が未設定QRコードを表示す",
           ],
         },
         "freshReceiverTyped": {
-          "all": "dfff2f4eaa189ebaebcaaea54ffd1d8e6a490eaefbcf35d6fa2ab13a842c47a0",
+          "all": "00eb8b7f1727634fda3db9af4b34a4be52a9ab0dd1c1f21317315e46775114fa",
           "parts": [
             "div 77d610789dd9 ",
             "div 15bfa82559b9 店名未設定0x8335…2913",
             "aside 3fcd31b86f55 請求金額—QRコードを表示する金",
-            "div 739ef6dfdbb0 金額が未入力QRコードを表示する",
+            "div 2f5b821527bb 金額が未入力QRコードを表示する",
           ],
         },
         "freshSettingsSheet": {

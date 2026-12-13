@@ -1992,6 +1992,30 @@ describe('QrGenerator', () => {
       await waitFor(() => expect(within(bar()).getByText('請求金額')).toBeInTheDocument());
     });
 
+    it('下部バーの理由を押すと直す欄へ動いて入力できる (受取先の欄 → 金額・2026-12-13 本番で通した結果)', async () => {
+      // jsdom は scrollIntoView を持たない。
+      const scroll = vi.fn();
+      Element.prototype.scrollIntoView = scroll as unknown as Element['scrollIntoView'];
+      try {
+        const user = userEvent.setup();
+        render(<QrGenerator />);
+        const bar = () =>
+          screen
+            .getAllByRole('button', { name: 'QRコードを表示する' })
+            .map((b) => b.parentElement!)
+            .find((el) => el.className.includes('sticky'))!;
+        await user.click(await within(bar()).findByRole('button', { name: '受取先が未設定' }));
+        const receiver = screen.getByPlaceholderText(/0x\.\.\./);
+        expect(receiver).toHaveFocus();
+        await user.type(receiver, VALID);
+        await user.click(await within(bar()).findByRole('button', { name: '金額が未入力' }));
+        expect(qrAmountInput()).toHaveFocus();
+        expect(scroll.mock.instances.at(-1)).toBe(qrAmountInput());
+      } finally {
+        delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      }
+    });
+
     it('QR の画面の受取先は「支払先」として出す (お客様の支払い画面と同じ言葉)', async () => {
       const user = userEvent.setup();
       render(<QrGenerator />);

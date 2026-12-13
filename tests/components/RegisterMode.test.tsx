@@ -704,6 +704,37 @@ describe('RegisterMode', () => {
     await waitFor(() => expect(within(bar()).getByText('合計')).toBeInTheDocument());
   });
 
+  it('下部バーの理由を押すと直す欄へ動いて入力できる (受取先の欄 → 商品の見出し・2026-12-13 本番で通した結果)', async () => {
+    // jsdom は scrollIntoView を持たない。
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll as unknown as Element['scrollIntoView'];
+    try {
+      const user = userEvent.setup();
+      render(<RegisterMode />); // receiver 未 seed
+      const bar = () =>
+        screen
+          .getAllByRole('button', { name: 'QRコードを表示する' })
+          .map((b) => b.parentElement!)
+          .find((el) => el.className.includes('sticky'))!;
+      await user.click(await within(bar()).findByRole('button', { name: '受取先が未設定' }));
+      const receiver = screen.getByPlaceholderText(/0x\.\.\./);
+      expect(receiver).toHaveFocus();
+      expect(scroll.mock.instances[0]).toBe(receiver);
+      await user.type(receiver, VALID);
+      await user.click(await within(bar()).findByRole('button', { name: '商品が未選択' }));
+      expect(screen.getByRole('heading', { name: '商品' })).toHaveFocus();
+      // 入れかけの自由入力 (名前だけ・行は閉じた) なら、商品の一覧ではなくその行を開いて単価の欄へ。
+      await user.click(screen.getByRole('button', { name: '自由入力' }));
+      await user.type(screen.getByPlaceholderText('例: コーヒー'), 'ケーキ');
+      await user.click(screen.getByRole('button', { name: /ケーキ/, expanded: true }));
+      expect(screen.queryByPlaceholderText('例: コーヒー')).toBeNull();
+      await user.click(within(bar()).getByRole('button', { name: '商品が未選択' }));
+      expect(screen.getByPlaceholderText('0')).toHaveFocus();
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
   it('税額も桁区切り・英語の点数は単数/複数 (1 item / 2 items)', async () => {
     const user = userEvent.setup();
     seedReceiver();
