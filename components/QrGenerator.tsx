@@ -81,6 +81,7 @@ import {
 import { storePaysActive, storePaysRequested } from '@/lib/storePaysMode';
 import { saveStoreDeviceSaleSnapshot } from '@/lib/storeDeviceSaleSnapshot';
 import { groupAmountDigits, truncateAmount } from '@/lib/amount';
+import { firstInputUnder, jumpToField } from './NotReadyHint';
 
 // 「お店がガス代を肩代わりして送る」(flag 裏) の部品は選んだときだけ読み込む (ガス用ウォレットの鍵の扱い = viem の
 // アカウント部品を、使わない店の初回の読み込みに載せない)。QR の画面の中の状態表示は qr-generator/PaymentQrModal。
@@ -836,6 +837,17 @@ export function QrGenerator() {
   const notReadyKey = payUrl ? null : qrNotReadyKey(amountInputValid, receiverValid, discount.invalid);
   // 下部バーは幅が狭いので短い言い方 (「受取先が未設定」・会計画面の要約と同じ言葉)。右の会計パネルは指示の文。
   const notReadyText = notReadyKey ? t(`notReadyShort.${notReadyKey}`) : null;
+  // 会計バーの理由を押したら直す欄へ (受取先の欄・金額・値引きの欄・components/NotReadyHint.tsx)。
+  const jumpToNotReady = notReadyKey
+    ? () =>
+        jumpToField(
+          notReadyKey === 'discount'
+            ? discount.inputRef.current
+            : notReadyKey === 'receiver'
+              ? firstInputUnder('qr-receiver-inline-heading')
+              : firstInputUnder('qr-amount-heading'),
+        )
+    : undefined;
 
   // モバイル: grid-cols-1 (= minmax(0,1fr)) を明示しないと単一列が auto track となり、下部固定バー
   // (nowrap の「QRコードを表示する」+ 金額) の max-content まで広がって横はみ出す。
@@ -1046,6 +1058,7 @@ export function QrGenerator() {
         fiatHint={fiatHint}
         setQrModalOpen={openQrModal}
         {...(storeShowQrBlocked !== undefined ? { showQrBlocked: storeShowQrBlocked } : {})}
+        onNotReadyJump={jumpToNotReady}
       />
       </div>
     </>

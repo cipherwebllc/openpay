@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { useTranslations } from 'next-intl';
 import { QrCode as QrCodeIcon } from 'lucide-react';
+import { NotReadyHint } from '../NotReadyHint';
 import type { TokenDeployment } from '@/lib/tokens';
 import type { Mode } from './QrAmountSection';
 
@@ -136,6 +137,7 @@ export function QrMobileBar({
   fiatHint,
   setQrModalOpen,
   showQrBlocked,
+  onNotReadyJump,
 }: {
   payUrl: string;
   amount: string;
@@ -148,6 +150,8 @@ export function QrMobileBar({
   setQrModalOpen: Dispatch<SetStateAction<boolean>>;
   /** 「QRコードを表示する」を押せない理由 (理由は本文側に出す)。省略時は今のまま。 */
   showQrBlocked?: string;
+  /** 押せない理由を押したときに直す欄へ動かす (components/NotReadyHint.tsx)。 */
+  onNotReadyJump?: (() => void) | undefined;
 }) {
   const t = useTranslations('QrGenerator');
   const bottomBarRef = useRef<HTMLDivElement>(null);
@@ -187,7 +191,7 @@ export function QrMobileBar({
             )}
           </div>
         ) : (
-          <div className="truncate text-sm font-medium text-slate-500">{notReady}</div>
+          <NotReadyHint text={notReady ?? ''} onJump={notReady ? onNotReadyJump : undefined} />
         )}
       </div>
       <button

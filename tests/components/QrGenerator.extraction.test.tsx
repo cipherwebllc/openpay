@@ -389,9 +389,9 @@ describe('R11b: generated payment URL fixtures', () => {
 // 同日 Codex の指摘: 説明の冒頭 (ja) を「ガス代用のトークンを用意せずに」に。ja の設定のシートを開く 9 節の sheet と full だけ更新。
 const DOM_BASELINE: Record<string, string> = {
   'fresh-ja/empty':
-    'shape=2/3/3/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=ab22f9ef234c receiver=0997d0084f56 accounting=bfa5137e0d24 preview=1a4e0aab7a49 bar=9491363e27ea full=c20263222921',
+    'shape=2/3/3/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=ab22f9ef234c receiver=0997d0084f56 accounting=bfa5137e0d24 preview=1a4e0aab7a49 bar=2acc4861108b full=e37621775722',
   'fresh-ja/receiver-typed':
-    'shape=2/3/3/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=820f27bded71 receiver=a6f5968c386e accounting=bfa5137e0d24 preview=3fcd31b86f55 bar=739ef6dfdbb0 full=7e5c79deba6e',
+    'shape=2/3/3/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=820f27bded71 receiver=a6f5968c386e accounting=bfa5137e0d24 preview=3fcd31b86f55 bar=2f5b821527bb full=e4fa404e2733',
   'fresh-ja/amount':
     'shape=2/3/3/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=93e6d6cc6b1b receiver=a6f5968c386e accounting=bfa5137e0d24 preview=99b871383cb3 bar=6bdf93b197f0 full=71782f2b61c6',
   'fresh-ja/advanced':
@@ -401,9 +401,9 @@ const DOM_BASELINE: Record<string, string> = {
   'fresh-ja/modal':
     'shape=2/4/3/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=8939c2829318 accounting=bfa5137e0d24 left2=f0506b8ca563 preview=a3758a9929a3 modal=23d6d5faa7b0 bar=ed7e724d0a8d full=e5f0038f29a7',
   'fresh-en/empty':
-    'shape=2/3/3/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=757bd55e51df receiver=87c1858e2180 accounting=d9b3ab6c3442 preview=e432f1338d73 bar=4b481618cc35 full=c234d40fda19',
+    'shape=2/3/3/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=757bd55e51df receiver=87c1858e2180 accounting=d9b3ab6c3442 preview=e432f1338d73 bar=40f8a617f897 full=4bfd466614ce',
   'fresh-en/receiver-typed':
-    'shape=2/3/3/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=2081c93cb1fd receiver=e54d98ce5088 accounting=d9b3ab6c3442 preview=ed60ab2dd260 bar=9fa734137b5c full=3f4b203bcd51',
+    'shape=2/3/3/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=2081c93cb1fd receiver=e54d98ce5088 accounting=d9b3ab6c3442 preview=ed60ab2dd260 bar=b9534bdd19e6 full=18e6924e3e1d',
   'fresh-en/amount':
     'shape=2/3/3/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=a90e88fadead receiver=e54d98ce5088 accounting=d9b3ab6c3442 preview=b419161ef24a bar=684cc53ba128 full=a486b0a8ae94',
   'fresh-en/advanced':
@@ -413,9 +413,9 @@ const DOM_BASELINE: Record<string, string> = {
   'fresh-en/modal':
     'shape=2/4/3/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=1fcf67174fb9 accounting=d9b3ab6c3442 left2=3e04971c2b53 preview=6e9095c6e7c5 modal=862dfa3ca82c bar=e93e13762e55 full=95a0f29771de',
   'seeded/collapsed':
-    'shape=2/3/2/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=c8d80863ea33 accounting=69bfc02ea7d2 preview=3fcd31b86f55 bar=739ef6dfdbb0 full=7efae473e6b7',
+    'shape=2/3/2/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=c8d80863ea33 accounting=69bfc02ea7d2 preview=3fcd31b86f55 bar=2f5b821527bb full=76b1bf26e74b',
   'seeded/step2-open':
-    'shape=2/4/2/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=c8d80863ea33 accounting=69bfc02ea7d2 preview=3fcd31b86f55 sheet=5cbcc9d54fa7 bar=739ef6dfdbb0 full=376131743909',
+    'shape=2/4/2/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=c8d80863ea33 accounting=69bfc02ea7d2 preview=3fcd31b86f55 sheet=5cbcc9d54fa7 bar=2f5b821527bb full=e8cc6300afc0',
   'seeded/advanced-split':
     'shape=2/4/2/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=664a3ae6180d accounting=69bfc02ea7d2 preview=99b871383cb3 sheet=5cbcc9d54fa7 bar=6bdf93b197f0 full=13ca36191339',
   'seeded/quick-editor':
@@ -447,11 +447,11 @@ const DOM_BASELINE: Record<string, string> = {
   'free/advanced':
     'shape=2/4/2/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=9aad4167f65b accounting=b3e4e84c744e preview=2cc76e1c1637 sheet=4b18e44a496b bar=26fa70486c48 full=e685c16059e6',
   'invalid/invalid':
-    'shape=2/3/3/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=ab22f9ef234c receiver=54ee173bcf60 accounting=e0802dec1343 preview=1a4e0aab7a49 bar=9491363e27ea full=f39a0a21159b',
+    'shape=2/3/3/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=ab22f9ef234c receiver=54ee173bcf60 accounting=e0802dec1343 preview=1a4e0aab7a49 bar=2acc4861108b full=1c2ea53758b1',
   'generating/generating':
     'shape=2/3/2/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=93e6d6cc6b1b accounting=204cf9727b36 preview=22857315cdab bar=9e4e78357c1b full=33dfd7672369',
   'usage-fee/mismatch':
-    'shape=2/4/2/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=820f27bded71 accounting=513b0e5509c7 preview=3fcd31b86f55 sheet=dfcfcda7691d bar=739ef6dfdbb0 full=44be6fe9b278',
+    'shape=2/4/2/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=820f27bded71 accounting=513b0e5509c7 preview=3fcd31b86f55 sheet=dfcfcda7691d bar=2f5b821527bb full=7150c3fa7882',
   'watch/watching':
     'shape=2/4/3/0 offline=77d610789dd9 grid=bf14446808c6 left=f91415023c7f amount=7f84484f533d accounting=e84eb05202fc left2=f0506b8ca563 preview=21a611c68df2 modal=607ef235d929 bar=7ec07a0f813b full=2766f3b591a3',
   'watch/received':

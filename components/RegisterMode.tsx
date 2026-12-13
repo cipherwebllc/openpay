@@ -81,6 +81,7 @@ import { useDiscountInput } from '@/hooks/useDiscountInput';
 import { categoryColorClasses } from '@/lib/categoryColor';
 import type { ShopLiveState } from '@/lib/shopLive';
 import { fetchMyHandles, myHandlesQueryKey } from '@/lib/handleMine';
+import { NotReadyHint, firstInputUnder, jumpToField } from './NotReadyHint';
 
 type CartLine = {
   id: string;
@@ -778,6 +779,17 @@ function RegisterModeContent({
   const notReady = notReadyKey ? t(`notReady.${notReadyKey}`) : null;
   // 下部バーは幅が狭いので短い言い方 (「受取先が未設定」・会計画面の要約と同じ言葉)。
   const notReadyShort = notReadyKey ? t(`notReadyShort.${notReadyKey}`) : null;
+  // 会計バーの理由を押したら直す欄へ (受取先の欄・商品・値引きの欄・components/NotReadyHint.tsx)。
+  const jumpToNotReady = notReadyKey
+    ? () =>
+        jumpToField(
+          notReadyKey === 'discount'
+            ? discount.inputRef.current
+            : notReadyKey === 'receiver'
+              ? firstInputUnder('register-receiver-inline-heading')
+              : document.getElementById('register-products-heading'),
+        )
+    : undefined;
   const lineCount = cart.reduce((n, l) => n + l.quantity, 0);
   const qrDisabled = !checkoutUrl || device.busy || storeDeviceNotReady;
   const qrLabel = sdSaleBlocked ? t('storeDevice.showNormalQr') : t('showQr');
@@ -820,7 +832,7 @@ function RegisterModeContent({
             </div>
             <div className="px-5 pb-5 pt-4">
               <div className="mb-3 flex items-center justify-between gap-2">
-                <h2 id="register-products-heading" className="text-sm font-semibold text-slate-700">
+                <h2 id="register-products-heading" tabIndex={-1} className="text-sm font-semibold text-slate-700">
                   {t('presetsLabel')}
                 </h2>
                 {/* 文字だけのボタンは after: で押せる範囲を上下に広げ (高さ 44px)、見た目は変えない。 */}
@@ -1155,7 +1167,7 @@ function RegisterModeContent({
         <div className="min-w-0 flex-1">
           {/* 押せないときは見出しを外し、短い理由だけを出す。 */}
           {notReadyShort ? (
-            <div className="truncate text-sm font-medium text-slate-500">{notReadyShort}</div>
+            <NotReadyHint text={notReadyShort} onJump={jumpToNotReady} />
           ) : (
             <>
               <div className="text-[11px] text-slate-500">{t('total')}</div>
