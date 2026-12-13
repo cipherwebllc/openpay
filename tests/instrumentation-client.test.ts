@@ -279,10 +279,38 @@ describe('instrumentation-client telemetry hooks', () => {
     );
   });
 
+  it('ignoreErrors が IndexedDB の保存先を開けない訪問 (Chrome の文言) を落とす', async () => {
+    await import('@/instrumentation-client');
+    const options = sentry.init.mock.calls[0][0] as { ignoreErrors: RegExp[] };
+    const matches = (msg: string) => options.ignoreErrors.some((re) => re.test(msg));
+    // 2026-12-14 mainnet 実観測 (トップ・HeadlessChrome 93 / Linux・DOMException code 0)
+    expect(matches('UnknownError: Internal error opening backing store for indexedDB.open.')).toBe(true);
+    expect(matches('Error: UnknownError: Internal error opening backing store for indexedDB.open.')).toBe(
+      true,
+    );
+    // 同じ文を Details: に含む決済の失敗 (viem の TransactionExecutionError の形) は残す
+    expect(
+      matches(
+        'TransactionExecutionError: An unknown RPC error occurred.\n\n' +
+          'Details: UnknownError: Internal error opening backing store for indexedDB.open.\n' +
+          'Version: viem@2.0.0',
+      ),
+    ).toBe(false);
+    // 両端のアンカー: 前に別の文がある・後ろに続きがあるものは残す
+    expect(
+      matches('Error: Checkout failed: UnknownError: Internal error opening backing store for indexedDB.open.'),
+    ).toBe(false);
+    expect(
+      matches('UnknownError: Internal error opening backing store for indexedDB.open. while saving the order'),
+    ).toBe(false);
+    // 似て非なる実シグナルは落とさない
+    expect(matches('UnknownError: Internal error opening the order store')).toBe(false);
+  });
+
   // 上の環境由来フィルタが自前の失敗を隠さない前提: 自前コードはこれらのブラウザ機能を使わない。
   // 使い始めたらテストが落ちるので、そのときは該当フィルタを見直す。
   it.each([
-    ['IndexedDB (容量不足フィルタ・サイトのデータの拒否フィルタ)', /\bindexedDB\b/],
+    ['IndexedDB (容量不足フィルタ・サイトのデータの拒否フィルタ・保存先を開けないフィルタ)', /\bindexedDB\b/],
     ['WKWebView のネイティブ宛てメッセージ (WKWebView 破棄フィルタ)', /\bmessageHandlers\b/],
     ['拡張機能 API (runtime.sendMessage フィルタ)', /\b(?:chrome|browser)\.runtime\b/],
     // フィルタ自身 (instrumentation-client.ts の正規表現) は除いて、自前のエラー文言に使っていないことを見る。
@@ -296,6 +324,7 @@ describe('instrumentation-client telemetry hooks', () => {
       /denied permission to access the database/,
     ],
     ['容量不足の文言 (容量不足フィルタ)', /database or disk is full/],
+    ['IndexedDB の保存先の文言 (保存先を開けないフィルタ)', /opening backing store/],
   ])('自前コードは %s を使わない', (_label, pattern) => {
     const users = ownSourceFiles()
       .filter((file) => file !== 'instrumentation-client.ts')
