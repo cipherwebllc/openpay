@@ -11,6 +11,7 @@
 - The MCP server cannot tell whose job a URL is. The `x402_pay` description now says to pay a per-job URL only if that seller's own API returned it for a request you made. Tool names and input schemas are unchanged.
 - New environment variable `CATALOG_PATTERN_TRUST` (default `true`).
 - Raise the `openpay-x402-sdk` range from `^0.10.1` to `^0.13.0`. This also brings in SDK 0.10.5 (the byte cap on seller responses that 0.20.2 relies on; new installs already resolved to it), 0.11.x and 0.12.0, whose other changes are in seller-side APIs this server does not call.
+- README: the setup examples now pin `openpay-x402-mcp@0.21`.
 
 ## 0.20.2 — 2026-10-30
 
