@@ -1,8 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.21.0 — 2026-12-13
 
-- Raise the `openpay-x402-sdk` floor from `^0.10.1` to `^0.10.5` (the version with the byte cap on seller responses that 0.20.2 relies on). New installs already resolved to 0.10.5; this makes the minimum explicit and keeps the lockfile and the declared range in step.
+**Behaviour change, on by default (from `openpay-x402-sdk` 0.13.0):** `x402_quote` and `x402_pay` now accept a URL that is not itself in the catalog when it fits the path rule of a listing OpenPay has reviewed. The OpenPay catalog carries no rule until OpenPay adds one, so nothing changes until then. Set `CATALOG_PATTERN_TRUST=false` to keep exact URL matching only.
+
+- A reviewed listing may carry `pathRule: { prefix, idPrefix, idLength }`. It then also covers URLs on the same origin whose path is `prefix` followed by `idPrefix` and exactly `idLength` characters of `[A-Za-z0-9_-]` (https, no port, query or fragment). This is for sellers whose payment URL differs per job. An exact catalog URL and a host in `ALLOWED_HOSTS` behave as before; a URL that fits no rule is still refused as `host_not_allowed` before any request to it.
+- For a URL admitted by a rule, the live 402 must match the listing field by field, its `resource` must equal the requested URL character for character, and only the forwarders built into the SDK are accepted.
+- `discovery_search` shows `pathRule` and adds `resourceIsExample: true` for a listing whose rule the SDK would use: a well-formed rule with no unknown field, on a listing whose own `resource` fits it, whose payment terms the SDK can pay, on a host the SDK would request, and whose URL appears once in the catalog. Its `resource` is then one example of the covered URLs, not the URL of your job. A rule the SDK would refuse is not shown, and items without a rule are unchanged. The list does not reflect your own trust settings, the 200-rule cap or rules that overlap; `x402_quote` gives the answer for a given URL.
+- `x402_quote` and `x402_pay` results carry `catalogMatch: 'exact' | 'pattern'` when the catalog (not `ALLOWED_HOSTS`) admitted the URL.
+- The MCP server cannot tell whose job a URL is. The `x402_pay` description now says to pay a per-job URL only if that seller's own API returned it for a request you made. Tool names and input schemas are unchanged.
+- New environment variable `CATALOG_PATTERN_TRUST` (default `true`).
+- Raise the `openpay-x402-sdk` range from `^0.10.1` to `^0.13.0`. This also brings in SDK 0.10.5 (the byte cap on seller responses that 0.20.2 relies on; new installs already resolved to it), 0.11.x and 0.12.0, whose other changes are in seller-side APIs this server does not call.
+- README: the setup examples now pin `openpay-x402-mcp@0.21`.
 
 ## 0.20.2 — 2026-10-30
 

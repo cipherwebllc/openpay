@@ -85,6 +85,26 @@ const pathOf = (resource) => {
     return resource || '(unknown)';
   }
 };
+// 審査済みの掲載の型で買われた行 (listingId つき・resource の末尾は切り詰めた ID) は、掲載 ID を商品のキーにする
+// (scripts/settle-ledger-report.mjs と同じ。パスは表示にだけ使う)。listingId の無い行は今までどおりパス。
+const listingOf = (row) => (typeof row.listingId === 'string' && row.listingId !== '' ? row.listingId : null);
+// 渡した行 (1 人の購入者の、その月の行) の商品ごとの表示 (出てきた順)。掲載 ID つきの商品は、渡した行に
+// 出てきた「固定のパス + *」と掲載 ID。ほかの購入者・ほかの月の行のパスは出さない。
+function productLabels(list) {
+  const products = new Map();
+  for (const r of list) {
+    // パスと掲載 ID のキーを名前空間で分ける (scripts/settle-ledger-report.mjs と同じ理由)。
+    const key = r.listing === null ? `path:${r.path}` : `listing:${r.listing}`;
+    const cur = products.get(key) ?? { listing: r.listing, path: r.path, prefixes: new Set() };
+    if (r.listing !== null) cur.prefixes.add(`${r.path.slice(0, r.path.lastIndexOf('/') + 1)}*`);
+    products.set(key, cur);
+  }
+  return [...products.values()].map((product) =>
+    product.listing === null
+      ? product.path
+      : `${[...product.prefixes].join(' | ')} (listing ${product.listing})`,
+  );
+}
 const isJpyc = (r) => r.source === 'jpyc-facilitator' || (r.source == null && r.asset === 'JPYC');
 const short = (addr) => `${addr.slice(0, 6)}…${addr.slice(-4)}`;
 
@@ -106,6 +126,7 @@ for (const month of history) {
       month: new Date(at).toISOString().slice(0, 7),
       payer: r.payer ? String(r.payer).toLowerCase() : null,
       path: pathOf(r.resource),
+      listing: listingOf(r),
     });
   }
 }
@@ -144,7 +165,7 @@ const reports = months.map((month) => {
       firstThisMonth,
       settlesThisMonth: monthRows.length,
       repeat7d: firstThisMonth ? repeatStatus(all) : null,
-      resources: [...new Set(monthRows.map((r) => r.path))],
+      resources: productLabels(monthRows),
     };
   });
   const firstTimers = buyers.filter((b) => b.firstThisMonth);

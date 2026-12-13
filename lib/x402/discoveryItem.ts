@@ -5,6 +5,7 @@ import { warnThrottled } from '@/lib/warnThrottle';
 import type { X402Resource } from './registry';
 import { createJpycPaymentRequirements } from './requirements';
 import { x402FacilitatorConfig } from './facilitatorConfig';
+import { publicPathRuleFor } from './reviewedPathRules';
 
 function updatedAtIso(value: number | undefined): string | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
@@ -53,9 +54,13 @@ function discoveryItem(r: X402Resource, requirementsFailedWarn: RequirementsFail
     }
   }
   const updatedAt = updatedAtIso(r.updatedAt);
+  // 審査済みの掲載の型 (lib/x402/reviewedPathRules.ts)。設定 (X402_REVIEWED_PATH_RULES) が空なら常に null で、
+  // 応答は 1 バイトも変わらない。条件を満たさない掲載は、型なしの普通の掲載としてそのまま出る。
+  const pathRule = publicPathRuleFor(r);
   return {
     id: r.id,
     resource: r.url,
+    ...(pathRule ? { pathRule } : {}),
     ...(r.title ? { title: r.title } : {}),
     ...(r.trigger ? { trigger: r.trigger } : {}),
     description: r.description,

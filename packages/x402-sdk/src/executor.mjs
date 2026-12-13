@@ -7,6 +7,7 @@ import {
 } from './payment.mjs';
 import {
   evaluatePaymentGuards,
+  findCatalogListing,
   REASONS,
   recordSuccessfulPayment,
   safeErrorMessage,
@@ -105,6 +106,23 @@ function firstAccept(body) {
   return body.accepts[0];
 }
 
+// How the catalog admitted the URL: 'exact' (a listing's own URL) or 'pattern' (a reviewed
+// listing's path rule). Absent when the host is in ALLOWED_HOSTS or nothing admitted the URL.
+function catalogMatchField(guard) {
+  return guard.catalogMatch === 'exact' || guard.catalogMatch === 'pattern'
+    ? { catalogMatch: guard.catalogMatch }
+    : {};
+}
+
+// A refusal after the target was fetched reports how the catalog admitted the URL for that fetch,
+// whatever the guard that refuses finds by then (the listing may have been removed, or an exact
+// listing for the URL added, in between): the seller has been contacted that way.
+function withAccessMatch(guard, access) {
+  return access.catalogMatch === null
+    ? guard
+    : { ...guard, catalogMatch: access.catalogMatch };
+}
+
 function quoteShape(url, status, guard) {
   return {
     url,
@@ -117,6 +135,7 @@ function quoteShape(url, status, guard) {
     network: guard.summary?.network ?? null,
     asset: guard.summary?.asset ?? null,
     description: undefined,
+    ...catalogMatchField(guard),
   };
 }
 
@@ -177,11 +196,6 @@ function cancelUnsentSessionReservation(session, id) {
 function confirmSessionReservation(session, id, amountAtomic) {
   recordSuccessfulPayment(session, amountAtomic);
   reservationLedger(session).delete(id);
-}
-
-function catalogAcceptForUrl(parsedUrl, catalogListings) {
-  if (!(catalogListings instanceof Map)) return undefined;
-  return catalogListings.get(parsedUrl.toString());
 }
 
 function utcDate(value) {
@@ -380,6 +394,7 @@ export function createPaymentExecutor({
         ok: false,
         parsedUrl: null,
         catalogListings: null,
+        catalogMatch: null,
         reasons: [REASONS.invalidUrl],
       };
     }
@@ -387,14 +402,22 @@ export function createPaymentExecutor({
       parsedUrl.hostname.toLowerCase(),
     );
     let catalogListings = null;
-    let catalogListed = false;
+    // 'exact' | 'pattern' when the catalog (not ALLOWED_HOSTS) is what admits the URL.
+    let catalogMatch = null;
     if (!hostAllowed && config.catalogTrust) {
       catalogListings = await resolveCatalogListings();
-      catalogListed =
-        catalogAcceptForUrl(parsedUrl, catalogListings) !== undefined;
+      // The same function the pre-sign guard uses, still before any request to the target: a URL
+      // that is neither a listing's exact URL nor inside exactly one reviewed path rule is never
+      // fetched.
+      catalogMatch =
+        findCatalogListing(url, parsedUrl, config, catalogListings, {
+          allowPattern: true,
+        })?.via ?? null;
     }
     const reasons = [];
-    if (!hostAllowed && !catalogListed) reasons.push(REASONS.hostNotAllowed);
+    if (!hostAllowed && catalogMatch === null) {
+      reasons.push(REASONS.hostNotAllowed);
+    }
     if (parsedUrl.protocol !== 'https:') {
       reasons.push(REASONS.unsupportedScheme);
     }
@@ -402,6 +425,7 @@ export function createPaymentExecutor({
       ok: reasons.length === 0,
       parsedUrl,
       catalogListings,
+      catalogMatch,
       reasons,
     };
   }
@@ -455,6 +479,7 @@ export function createPaymentExecutor({
         status: response.status,
         ok: false,
         reasons: ['expected_402_with_accepts'],
+        ...catalogMatchField(access),
       };
     }
     const body = await readChallengeJson(response);
@@ -465,6 +490,7 @@ export function createPaymentExecutor({
         status: response.status,
         ok: false,
         reasons: ['expected_402_with_accepts'],
+        ...catalogMatchField(access),
       };
     }
     const dailySpend = dailyLimitEnabled ? await loadDailySpend() : null;
@@ -478,7 +504,7 @@ export function createPaymentExecutor({
       },
       access.catalogListings,
     );
-    return quoteShape(url, response.status, guard);
+    return quoteShape(url, response.status, withAccessMatch(guard, access));
   }
 
   async function quote(url) {
@@ -509,6 +535,7 @@ export function createPaymentExecutor({
         status: response.status,
         ok: false,
         reasons: ['expected_402_with_accepts'],
+        ...catalogMatchField(access),
       };
     }
     const body = await readChallengeJson(response);
@@ -519,6 +546,7 @@ export function createPaymentExecutor({
         status: response.status,
         ok: false,
         reasons: ['expected_402_with_accepts'],
+        ...catalogMatchField(access),
       };
     }
     let dailySpend = dailyLimitEnabled ? await loadDailySpend() : null;
@@ -538,7 +566,9 @@ export function createPaymentExecutor({
     );
     let guard = initialGuard.guard;
     const catalogListings = initialGuard.catalogListings;
-    if (!guard.ok) return quoteShape(url, response.status, guard);
+    if (!guard.ok) {
+      return quoteShape(url, response.status, withAccessMatch(guard, access));
+    }
 
     const authorization = createAuthorization(
       signer.address,
@@ -577,7 +607,9 @@ export function createPaymentExecutor({
       signerAvailable: signer !== null,
       catalogListings,
     });
-    if (!guard.ok) return quoteShape(url, response.status, guard);
+    if (!guard.ok) {
+      return quoteShape(url, response.status, withAccessMatch(guard, access));
+    }
 
     if (
       dailyLimitEnabled &&
@@ -588,7 +620,7 @@ export function createPaymentExecutor({
       return rejectedQuote(
         url,
         response.status,
-        guard,
+        withAccessMatch(guard, access),
         REASONS.dailyAuthorizationCrossesUtcDay,
       );
     }
@@ -597,7 +629,7 @@ export function createPaymentExecutor({
       return rejectedQuote(
         url,
         response.status,
-        guard,
+        withAccessMatch(guard, access),
         REASONS.sessionLimitExceeded,
       );
     }
@@ -613,10 +645,42 @@ export function createPaymentExecutor({
         return rejectedQuote(
           url,
           response.status,
-          guard,
+          withAccessMatch(guard, access),
           reserved.reason === 'limit_exceeded'
             ? REASONS.dailyLimitExceeded
             : REASONS.dailySpendUnavailable,
+        );
+      }
+    }
+
+    // Last look before the signed authorization leaves this process, for a URL admitted by a
+    // path rule. The daily reservation above awaits a store, and the catalog Map belongs to the
+    // caller: a listing withdrawn (or changed) in that time must not be paid. This is the same
+    // guard as above with the counters taken out, because this payment's own reservations are
+    // already in them; every other input is unchanged, so it can only fail on the catalog.
+    // A URL admitted as a listing's exact URL is sent as before.
+    if (guard.catalogMatch === 'pattern') {
+      const beforeSend = evaluatePaymentGuards({
+        url,
+        accept,
+        config,
+        sessionSpentAtomic: 0n,
+        dailySpentAtomic: dailyLimitEnabled ? 0n : null,
+        maxTotalJpyc,
+        requireMaxTotal: true,
+        requireSigner: true,
+        signerAvailable: signer !== null,
+        catalogListings,
+      });
+      if (!beforeSend.ok) {
+        // The signature has not left this process, so the session reservation is released. The
+        // daily store has no way to take a reservation back (its total only grows): that amount
+        // stays counted against today's limit, which errs on the side of spending less.
+        cancelUnsentSessionReservation(session, reservation.id);
+        return quoteShape(
+          url,
+          response.status,
+          withAccessMatch(beforeSend, access),
         );
       }
     }
@@ -657,6 +721,7 @@ export function createPaymentExecutor({
         txHash: settlement === SETTLEMENT.verified ? receipt.transaction : null,
         authorizationNonce: reservation.id,
         note: `The payment authorization was sent, but the seller's response exceeded maxPaidBodyBytes (${maxPaidBodyBytes}) and was discarded. Check settlement, txHash or the authorization nonce on chain before paying again.`,
+        ...catalogMatchField(guard),
       };
     }
     return {
@@ -664,6 +729,7 @@ export function createPaymentExecutor({
       body: unlockedBody,
       receipt,
       settlement,
+      ...catalogMatchField(guard),
     };
   }
 

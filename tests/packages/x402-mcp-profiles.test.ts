@@ -62,17 +62,19 @@ const X402_ONLY_TOOL_NAMES = [
   'wallet_prove',
 ];
 // 0.17.2 は order_summary の説明だけ更新。既存ツールの名前/schema/他の説明は個別 JSON byte で固定する。
+// 0.21.0 は discovery_search と x402_pay の説明に、審査済みの掲載の型 (pathRule) の文を足した (名前・inputSchema は同じ)。
+// その 2 つと、2 つを含む並びの hash だけを採り直した (x402_quote・order 系・wallet 系の hash は変わらない)。
 const TOOL_WIRE_SHA256_BY_NAME: Record<string, string> = {
-  discovery_search: '1ce53ff7e79c852648523c001bd24d80f058ba301f8447929fbb0a6efdb4bc2c',
+  discovery_search: 'e510933f1ef307368f80dd116ed323d5ced89b37a76ab93abdd995a99f4fcb79',
   x402_quote: 'bb80a4c7bdaa1751437ad8d7cd86268091a23becac5a06001cbaa6fcd149c6f4',
-  x402_pay: 'a2c601b6c390236a99b21d8282bb1fcdbbb0655aabe6d2fcb5a05d1d349fe59e',
+  x402_pay: 'cabc3e7b2367db402eb01fe1f81237a97eb588dc68549c2eed26b39ea5ae1cec',
   order_menu: '673539c538de4eeba81d58b515bbbcf370b56b8fad26b036c4a0cfd2495a23bb',
   order_quote: 'a0f961d3da2f0eaea6b6c52716eacd4203d27da74663617321315826a25e6c00',
   order_summary: 'f987d2d6fa521dd2ea0e0249d802e16007a237db1da4404bab5f615c87444795',
   createOrderLink: 'b11cc5e7b90aa7454c5c98863f328aec1751bdc116cab6ff4d3b3911cb5d3747',
 };
 const X402_FIRST_NINE_TOOLS_WIRE_SHA256 =
-  '08ca08c898ddc13342f7383c65dbecc32d7957d13e6cf8f5f09a124ebfd8e768';
+  '09129777f95fae90faff98b7b21db6b0e2cef10884762d6dec6d0dba5a251685';
 const V0150_WALLET_WIRE_SHA256_BY_NAME: Record<string, string> = {
   wallet_init: '2da9fbf1180d4659b6aec499c97fa62d26c96f8a3ee348a4b751b1891c5ff616',
   wallet_status: '8471c1a7a5ae8a7c810c58312df9ce41d8ca07d1ac7f9a95fab7155c99cf8907',
@@ -108,13 +110,13 @@ describe('x402-mcp tool profiles', () => {
     // 0.17.2 changes only order_summary guidance. Pin that intentional change in each
     // prefix and retain the independent wallet/history/prove fences unchanged.
     expect(createHash('sha256').update(JSON.stringify(TOOLS.slice(0, 11))).digest('hex'))
-      .toBe('c677f3e571e09b97fbb9c6a0df1e4a37c91985010928b9a4159c57ca573d9abe');
+      .toBe('831b1f5a1122c6b09e130d931859ea883a48c1a5be74974c691c6bbaa2be4638');
     expect(createHash('sha256').update(JSON.stringify(TOOLS.slice(0, 12))).digest('hex'))
-      .toBe('14e7649db023b69c229d6e50dba8d14e8b9b4c2330bb0a00168b80f4f78532ae');
+      .toBe('02b510ade1cfec25f3b1eeeb91f9401029a1b5dfcf066d0c0cbc25fe78e06fb6');
     expect(createHash('sha256').update(JSON.stringify(TOOLS.find((tool) => tool.name === 'wallet_history'))).digest('hex'))
       .toBe('0281e2104895945e15138517ed8ac86bcdbc89bf87ffc62d0cb0c88bf7fe8ab8');
     expect(createHash('sha256').update(JSON.stringify(TOOLS)).digest('hex'))
-      .toBe('c4fb70879228102219e89f6ea1cd5558ac2c733b5b99ead0dd1fbe245b0ceaa3');
+      .toBe('b40b927f099a5b3ca61229908c966368728614a606c9b038b87763f53817b203');
     expect(createHash('sha256').update(JSON.stringify(TOOLS.at(-1))).digest('hex'))
       .toBe('6bba82553811e02d8d9165419cd8614bf39e4ff2d3237a0f4860eb0fc42bfa9e');
     expect(

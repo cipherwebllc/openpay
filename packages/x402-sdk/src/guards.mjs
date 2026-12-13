@@ -8,6 +8,11 @@ import {
   readSignerMode,
   SIGNER_MODES,
 } from './signer.mjs';
+import {
+  MAX_CATALOG_PATTERNS,
+  matchPathRule,
+  parsePathRule,
+} from './pathRule.mjs';
 
 export const JPYC_DECIMALS = 18;
 export const DEFAULT_MAX_PER_CALL_JPYC = '10';
@@ -25,6 +30,14 @@ export const DEFAULT_ALLOWED_HOSTS = 'open-pay.jp';
 // accept と照合する catalogAcceptConsistent (catalog_accept_mismatch) と、本設定と無関係に
 // 常に効く金額の防御 (per-call/session/maxTotalJpyc)。CATALOG_TRUST=false で無効化できる。
 export const DEFAULT_CATALOG_TRUST = true;
+// Path rules (default ON, only meaningful while catalog trust is ON): a listing that OpenPay has
+// reviewed may carry a `pathRule`, and a URL that is no listing's exact URL but fits exactly one rule
+// (same origin, the rule's fixed path, one identifier of the rule's prefix and length, no query)
+// is then admitted with that listing's accept. The live accept must still equal the listed accept
+// field by field, its `resource` must be the requested URL character for character, and a rule
+// match never admits a forwarder outside SUPPORTED_JPYC_FORWARDERS.
+// CATALOG_PATTERN_TRUST=false keeps exact URL matching only.
+export const DEFAULT_CATALOG_PATTERN_TRUST = true;
 export const DEFAULT_DISCOVERY_URL = 'https://open-pay.jp/api/discovery';
 
 export const REASONS = {
@@ -215,6 +228,10 @@ export function readMoneyConfig(env = process.env) {
       env.CATALOG_TRUST === undefined || env.CATALOG_TRUST === ''
         ? DEFAULT_CATALOG_TRUST
         : env.CATALOG_TRUST === 'true',
+    catalogPatternTrust:
+      env.CATALOG_PATTERN_TRUST === undefined || env.CATALOG_PATTERN_TRUST === ''
+        ? DEFAULT_CATALOG_PATTERN_TRUST
+        : env.CATALOG_PATTERN_TRUST === 'true',
   };
 }
 
@@ -249,6 +266,12 @@ export function parseClientOptions(options = {}) {
   ) {
     throw new Error('catalogTrust must be a boolean');
   }
+  if (
+    options.catalogPatternTrust !== undefined &&
+    typeof options.catalogPatternTrust !== 'boolean'
+  ) {
+    throw new Error('catalogPatternTrust must be a boolean');
+  }
 
   return {
     signerMode:
@@ -279,6 +302,8 @@ export function parseClientOptions(options = {}) {
         : parseJpycToAtomic(options.maxDailyJpyc, 'MAX_DAILY_JPYC'),
     allowedHosts: parseAllowedHosts(options.allowedHosts),
     catalogTrust: options.catalogTrust ?? DEFAULT_CATALOG_TRUST,
+    catalogPatternTrust:
+      options.catalogPatternTrust ?? DEFAULT_CATALOG_PATTERN_TRUST,
     discoveryUrl: requireDiscoveryUrl(
       nonEmpty(options.discoveryUrl) ?? DEFAULT_DISCOVERY_URL,
       'DISCOVERY_URL',
@@ -435,6 +460,131 @@ function catalogAcceptConsistent(liveRawAccept, listedRawAccept) {
   }
 }
 
+const CATALOG_PATTERN_KEYS = ['idLength', 'idPrefix', 'origin', 'prefix', 'resource'];
+
+// One entry of `catalogListings.patterns`, checked again at the point of use: the public primitives
+// accept a hand-built Map, so nothing built elsewhere is taken on trust here. An entry is usable
+// only when it has exactly the known fields (an unknown field may narrow the rule, and dropping it
+// would trust more URLs than its author meant), its rule is well formed, and its own listing URL
+// (`resource`) is itself a URL the rule covers.
+function checkedCatalogPattern(entry) {
+  if (!isObject(entry) || Array.isArray(entry)) return null;
+  const keys = Object.keys(entry).sort();
+  if (
+    keys.length !== CATALOG_PATTERN_KEYS.length ||
+    keys.some((key, index) => key !== CATALOG_PATTERN_KEYS[index])
+  ) {
+    return null;
+  }
+  if (typeof entry.origin !== 'string' || typeof entry.resource !== 'string') {
+    return null;
+  }
+  const rule = parsePathRule({
+    prefix: entry.prefix,
+    idPrefix: entry.idPrefix,
+    idLength: entry.idLength,
+  });
+  if (rule === null) return null;
+  const pattern = { origin: entry.origin, ...rule };
+  let parsedResource;
+  try {
+    parsedResource = new URL(entry.resource);
+  } catch {
+    return null;
+  }
+  if (!matchPathRule(entry.resource, parsedResource, pattern)) return null;
+  return { pattern, resource: entry.resource };
+}
+
+// Whether the listing behind a rule can be paid at all: its accept passes the same validation a
+// live accept must pass for the listing's own URL, names that URL character for character, uses a
+// forwarder built into this SDK (a rule never admits another one), asks for no longer an
+// authorization than this SDK ever signs (the absolute limit, not the buyer's own, lower one:
+// that one is a budget and is reported after the quote like the other budgets), and names a total
+// that an authorization can carry (a uint256). A URL inside the rule of a listing that fails this
+// could only be refused after the seller had been contacted, so it is refused before.
+const MAX_UINT256 = 2n ** 256n - 1n;
+function patternListingUsable(listedAccept, resource) {
+  const validation = validateAcceptForPayment(listedAccept, resource);
+  if (!validation.ok || listedAccept.resource !== resource) return false;
+  const { openpay } = validation.accept.extra;
+  return (
+    openpay.forwarder === SUPPORTED_JPYC_FORWARDERS[validation.accept.network] &&
+    validation.accept.maxTimeoutSeconds <= MAX_SUPPORTED_TIMEOUT_SECONDS &&
+    openpay.merchantValue + openpay.feeValue <= MAX_UINT256
+  );
+}
+
+// The Map key a rule entry's `resource` stands for, or the string itself when it is no URL.
+function patternResourceKey(resource) {
+  try {
+    return new URL(resource).toString();
+  } catch {
+    return resource;
+  }
+}
+
+// The single place that decides which catalog listing, if any, covers a URL. Both the pre-fetch
+// admission (executor `targetAccess`) and the pre-sign guard (`evaluatePaymentGuards`) call it, so
+// the two cannot disagree. `parsedUrl` must be `new URL(rawUrl)`.
+//   1. Catalog trust off, or no catalog: null.
+//   2. The URL is a listing's exact URL: { accept, via: 'exact' }. Rules are not consulted.
+//   3. With `allowPattern`, unless `config.catalogPatternTrust === false`: the URL fits exactly one
+//      path rule whose listing is still in the Map: { accept, via: 'pattern' }, with the accept the
+//      Map holds for that listing now. A rule whose listing was removed from the Map (`delete`,
+//      `clear`, a filtered copy that kept `patterns`) no longer exists.
+//   4. Otherwise null, also when two or more rules fit (an ambiguous URL is treated as unlisted)
+//      and when the one listing's accept is not payable as it stands.
+export function findCatalogListing(
+  rawUrl,
+  parsedUrl,
+  config,
+  catalogListings,
+  { allowPattern = false } = {},
+) {
+  if (!config?.catalogTrust || !(catalogListings instanceof Map)) return null;
+  if (!(parsedUrl instanceof URL)) return null;
+  const exact = catalogListings.get(parsedUrl.toString());
+  if (exact !== undefined) return { accept: exact, via: 'exact' };
+  if (!allowPattern || config.catalogPatternTrust === false) return null;
+  const patterns = catalogListings.patterns;
+  if (!Array.isArray(patterns) || patterns.length > MAX_CATALOG_PATTERNS) {
+    return null;
+  }
+  // A listing URL named by two rule entries has no rule: each entry would borrow the one accept
+  // the Map holds for that URL. (resolveCatalogListings never builds such a Map; a hand-built or
+  // merged one can.) Every entry that names the URL counts, also one that is itself unusable
+  // (an unknown field, a malformed rule, another spelling of the URL): which of the two was meant
+  // for the accept in the Map cannot be told from here.
+  const checkedEntries = [];
+  const timesNamed = new Map();
+  for (const entry of patterns) {
+    if (isObject(entry) && typeof entry.resource === 'string') {
+      const key = patternResourceKey(entry.resource);
+      timesNamed.set(key, (timesNamed.get(key) ?? 0) + 1);
+    }
+    const checked = checkedCatalogPattern(entry);
+    if (checked !== null) checkedEntries.push(checked);
+  }
+  let matched = null;
+  for (const checked of checkedEntries) {
+    if (
+      timesNamed.get(checked.resource) !== 1 ||
+      !matchPathRule(rawUrl, parsedUrl, checked.pattern)
+    ) {
+      continue;
+    }
+    const accept = catalogListings.get(checked.resource);
+    if (accept === undefined) continue;
+    if (matched !== null) return null;
+    matched = { accept, resource: checked.resource };
+  }
+  if (matched === null || !patternListingUsable(matched.accept, matched.resource)) {
+    return null;
+  }
+  return { accept: matched.accept, via: 'pattern' };
+}
+
 function parseMaxTotalArg(value, reasons) {
   if (value === undefined || value === null) {
     reasons.push(REASONS.maxTotalRequired);
@@ -461,6 +611,7 @@ export function evaluatePaymentGuards({
   signerAvailable = false,
   // Map<string, rawAccept> | null。カタログ信頼用に呼び出し側が解決した「掲載 URL → 掲載 accept
   // (OpenPay サーバー生成の権威値)」。URL 一致で支払いを許可し、accept を bait-and-switch 照合に使う。
+  // resolveCatalogListings が返す Map には、審査済みの掲載の型 (path rule) が `patterns` として付く。
   catalogListings = null,
 }) {
   const reasons = [];
@@ -478,27 +629,42 @@ export function evaluatePaymentGuards({
         )
       : 0;
   const parsedUrl = parseHttpUrl(url, 'url');
-  let catalogAcceptMatches = false;
+  // 'exact' | 'pattern' | null。ALLOWED_HOSTS ではなくカタログ信頼で通した URL にだけ入る。
+  let catalogMatch = null;
+  // 未知の forwarder を許してよいのは、掲載の URL そのもの (完全一致) の accept と一致したときだけ。
+  let exactListingAcceptMatches = false;
   if (parsedUrl === null) {
     reasons.push(REASONS.invalidUrl);
   } else {
     const hostAllowed = config.allowedHosts.includes(parsedUrl.hostname.toLowerCase());
-    // catalog admission は完全一致だけ。query-free 掲載を任意 query へ広げると、
-    // GET 副作用を持つ未掲載の URL へ buyer を到達させる波及が残る。
-    let listedAccept;
-    if (config.catalogTrust && catalogListings instanceof Map) {
-      listedAccept = catalogListings.get(parsedUrl.toString());
-    }
-    const catalogListed = listedAccept !== undefined;
-    catalogAcceptMatches =
-      catalogListed && catalogAcceptConsistent(accept, listedAccept);
+    // catalog admission は完全一致が先。query-free 掲載を任意 query へ広げると、GET 副作用を持つ
+    // 未掲載の URL へ buyer を到達させる波及が残るので、それは今もしない。完全一致で見つからず、
+    // ALLOWED_HOSTS のホストでもない URL に限り、OpenPay が審査した掲載の型 (固定のパス + 固定長の
+    // ID 1 つ・query なし) にちょうど 1 つ合えば、その掲載の accept を使う (findCatalogListing)。
+    const listing = findCatalogListing(url, parsedUrl, config, catalogListings, {
+      allowPattern: !hostAllowed,
+    });
+    const catalogListed = listing !== null;
+    const catalogAcceptMatches =
+      catalogListed && catalogAcceptConsistent(accept, listing.accept);
+    exactListingAcceptMatches = catalogAcceptMatches && listing.via === 'exact';
     if (!hostAllowed && !catalogListed) {
       reasons.push(REASONS.hostNotAllowed);
     } else if (!hostAllowed && catalogListed) {
+      catalogMatch = listing.via;
       // ALLOWED_HOSTS 直 (open-pay.jp) はサーバー権威ゆえ照合不要。catalog trust 経由 (第三者
       // ドメイン) でのみ、ライブ accept が掲載 accept と金銭フィールドまで一致するか照合する。
       if (!catalogAcceptMatches) {
         reasons.push(REASONS.catalogAcceptMismatch);
+      }
+      // 型で通した URL は掲載の URL そのものではないので、ライブの resource が要求 URL と 1 文字も
+      // 違わないことを求める。下の addResourceReason は fragment と空の `?` を区別せず、facilitator の
+      // 予約は resource を文字列で比べるため、ここで食い違いを残すと別の URL の支払いに化けうる。
+      if (
+        listing.via === 'pattern' &&
+        !(isObject(accept) && accept.resource === url)
+      ) {
+        reasons.push(REASONS.resourceMismatch);
       }
     }
   }
@@ -508,9 +674,11 @@ export function evaluatePaymentGuards({
   if (acceptValidation.accept !== null) {
     const knownForwarder =
       SUPPORTED_JPYC_FORWARDERS[acceptValidation.accept.network];
+    // 型の一致は forwarder の信頼を広げない: 既知の forwarder 以外は、完全一致の掲載と照合できた
+    // ときだけ許す。
     if (
       acceptValidation.accept.extra.openpay.forwarder !== knownForwarder &&
-      !catalogAcceptMatches
+      !exactListingAcceptMatches
     ) {
       reasons.push(REASONS.invalidOpenpayForwarder);
     }
@@ -570,6 +738,7 @@ export function evaluatePaymentGuards({
     reasons: unique(reasons),
     accept: acceptValidation.accept,
     summary: acceptValidation.summary,
+    ...(catalogMatch === null ? {} : { catalogMatch }),
   };
 }
 

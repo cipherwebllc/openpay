@@ -125,6 +125,12 @@ interface ClientCommonOptions {
   spendStore?: SpendStore;
   allowedHosts?: string;
   catalogTrust?: boolean;
+  /**
+   * Default `true`. With catalog trust on, a URL that is no listing's exact URL but fits exactly
+   * one reviewed listing's `pathRule` is payable with that listing's terms. `false` keeps exact
+   * URL matching only.
+   */
+  catalogPatternTrust?: boolean;
   discoveryUrl?: string;
   fetchImpl?: typeof globalThis.fetch;
   lookup?: PaymentLookup;
@@ -186,6 +192,12 @@ export interface RuntimeConfig {
   maxTimeoutSeconds?: number;
   allowedHosts: string[];
   catalogTrust: boolean;
+  /**
+   * Whether path rules of reviewed listings are honoured. Optional so existing consumers that
+   * construct RuntimeConfig manually remain source-compatible; absent is read as `true`, and it
+   * has no effect while `catalogTrust` is `false`.
+   */
+  catalogPatternTrust?: boolean;
   discoveryUrl: string;
 }
 
@@ -206,6 +218,12 @@ export interface DiscoveryItem {
   /** One line describing when an agent should buy this resource (optional). */
   trigger?: string;
   resource: string;
+  /**
+   * Present only on listings OpenPay has reviewed for per-job payment URLs. The listing then also
+   * covers every URL on the origin of `resource` whose path is `prefix` followed by `idPrefix` and
+   * exactly `idLength` characters of `[A-Za-z0-9_-]`, with no query. `resource` is one such URL.
+   */
+  pathRule?: PathRule;
   description?: string;
   category?: string;
   priceJpyc?: string;
@@ -217,6 +235,50 @@ export interface DiscoveryItem {
   verifiedAt?: number | null;
   [key: string]: unknown;
 }
+
+/** The path rule of a reviewed catalog listing (see `DiscoveryItem.pathRule`). */
+export interface PathRule {
+  /** Fixed path: starts and ends with `/`, 1 to 15 segments of `[A-Za-z0-9._~-]{1,64}`. */
+  prefix: string;
+  /** Fixed start of the identifier: 0 to 16 characters of `[A-Za-z0-9_-]`. */
+  idPrefix: string;
+  /** Number of `[A-Za-z0-9_-]` characters after `idPrefix`: an integer from 16 to 64. */
+  idLength: number;
+}
+
+/** A path rule bound to the origin of its listing's own URL. */
+export interface PathPattern extends PathRule {
+  /** `new URL(listing.resource).origin`; must satisfy `isPathRuleOrigin`. */
+  origin: string;
+}
+
+/**
+ * `true` when a path rule may be bound to `origin`: `https://` followed by a lower-case DNS name of
+ * two or more labels whose last label starts with a letter. An IP address, a single label such as
+ * `localhost`, a trailing dot, a port, a path, user info and upper-case or Unicode spellings are
+ * refused. A rule on any other origin matches nothing.
+ */
+export function isPathRuleOrigin(origin: unknown): boolean;
+
+/** A catalog with more path rules than this is read as having none (exact URLs still match). */
+export const MAX_CATALOG_PATTERNS: 200;
+/**
+ * Returns a frozen copy of a well-formed rule, or `null`. A rule with a missing, mistyped or
+ * unknown field is refused.
+ */
+export function parsePathRule(rule: unknown): Readonly<PathRule> | null;
+/**
+ * `true` only when `rawUrl`, exactly as written, is `pattern.origin + pattern.prefix +
+ * pattern.idPrefix` followed by `pattern.idLength` characters of `[A-Za-z0-9_-]`: https, no
+ * userinfo, port, query or fragment, and no spelling that URL parsing would rewrite.
+ * `parsedUrl` must be `new URL(rawUrl)`. The pattern is assumed to come from `parsePathRule`;
+ * `false` when `pattern.origin` does not satisfy `isPathRuleOrigin`.
+ */
+export function matchPathRule(
+  rawUrl: string,
+  parsedUrl: URL,
+  pattern: PathPattern,
+): boolean;
 
 export interface DiscoveryEnvelope {
   x402Version: number;
@@ -261,13 +323,27 @@ export interface GuardedQuote {
   network: string | null;
   asset: Address | null;
   description?: string;
+  /**
+   * See `CatalogMatch`. Absent when the host is in `allowedHosts` or the URL was not admitted. A
+   * refusal after the seller was contacted reports how the URL was admitted for that first
+   * request, whatever the catalog Map holds by then.
+   */
+  catalogMatch?: CatalogMatch;
 }
+
+/**
+ * How the catalog admitted a URL whose host is not in `allowedHosts`: `exact` when the URL is a
+ * listing's own URL, `pattern` when it fits a reviewed listing's `pathRule`.
+ */
+export type CatalogMatch = 'exact' | 'pattern';
 
 export interface InvalidChallengeQuote {
   url: string;
   status: number;
   ok: false;
   reasons: ['expected_402_with_accepts'];
+  /** See `CatalogMatch`. Absent when the host is in `allowedHosts`. */
+  catalogMatch?: CatalogMatch;
 }
 
 export type QuoteResult = GuardedQuote | InvalidChallengeQuote;
@@ -296,6 +372,8 @@ export interface PaymentResult {
    * read the same way as `receipt_unavailable`: no settlement was proven.
    */
   settlement?: SettlementStatus;
+  /** See `CatalogMatch`. Absent when the host is in `allowedHosts`. */
+  catalogMatch?: CatalogMatch;
 }
 
 /**
@@ -776,6 +854,7 @@ export const DEFAULT_MAX_TIMEOUT_SECONDS: 600;
 export const MAX_SUPPORTED_TIMEOUT_SECONDS: 1200;
 export const DEFAULT_ALLOWED_HOSTS: 'open-pay.jp';
 export const DEFAULT_CATALOG_TRUST: true;
+export const DEFAULT_CATALOG_PATTERN_TRUST: true;
 export const DEFAULT_DISCOVERY_URL: 'https://open-pay.jp/api/discovery';
 export const REASONS: {
   invalidUrl: 'invalid_url';
@@ -875,6 +954,8 @@ export interface GuardResult {
   reasons: string[];
   accept: NormalizedPaymentRequirements | null;
   summary: AcceptSummary | null;
+  /** Set by `evaluatePaymentGuards` only; see `CatalogMatch`. */
+  catalogMatch?: CatalogMatch;
 }
 
 export function parseJpycToAtomic(value: JpycAmount, label: string): bigint;
@@ -915,8 +996,25 @@ export function evaluatePaymentGuards(options: {
   requirePrivateKey?: boolean;
   requireSigner?: boolean;
   signerAvailable?: boolean;
-  catalogListings?: Map<string, unknown> | null;
+  catalogListings?: CatalogListings | null;
 }): GuardResult;
+/**
+ * The catalog listing that covers a URL, or `null`. An exact URL match wins and never consults
+ * path rules. With `allowPattern` (and unless `config.catalogPatternTrust === false`) a URL that
+ * fits exactly one rule in `catalogListings.patterns` returns `via: 'pattern'` with the accept the
+ * Map holds now for that rule's own listing URL (`pattern.resource`). A rule whose listing is no
+ * longer in the Map does not exist; a URL that fits two or more rules is treated as unlisted; and
+ * a rule whose listing accept is not itself payable (malformed, another URL, unsupported asset, a
+ * forwarder outside `SUPPORTED_JPYC_FORWARDERS`) covers nothing. `parsedUrl` must be
+ * `new URL(rawUrl)`. This only finds the listing: `evaluatePaymentGuards` still has to pass.
+ */
+export function findCatalogListing(
+  rawUrl: string,
+  parsedUrl: URL,
+  config: Pick<RuntimeConfig, 'catalogTrust' | 'catalogPatternTrust'>,
+  catalogListings: CatalogListings | null | undefined,
+  options?: { allowPattern?: boolean },
+): { accept: unknown; via: CatalogMatch } | null;
 export function redactSensitiveText(
   text: unknown,
   secrets?: Array<string | null | undefined>,
@@ -952,8 +1050,27 @@ export function createSignerFromOptions(
 ): PaymentSigner | null;
 
 export const CATALOG_CACHE_MS: number;
+/**
+ * One reviewed listing's path rule, as kept on `CatalogListings`. It has exactly these five fields
+ * (an entry with any other field is ignored) and no accept of its own.
+ */
+export interface CatalogPattern extends PathPattern {
+  /** The listing's own URL: a key of the Map, and itself a URL the rule covers. */
+  resource: string;
+}
+/**
+ * Exact listing URL → listed accept. The Map that `resolveCatalogListings` returns also carries
+ * the path rules of reviewed listings as a read-only, non-enumerable `patterns` property; a
+ * hand-built Map without it matches exact URLs only. A rule is used only while its `resource` is
+ * still a key of the Map, with the accept stored there: removing a listing removes its rule.
+ * A URL the catalog names more than once gets no rule, and entries of `patterns` that name the
+ * same `resource` are all ignored (an entry that is itself malformed counts too).
+ */
+export type CatalogListings = Map<string, unknown> & {
+  readonly patterns?: readonly CatalogPattern[];
+};
 export interface CatalogCache {
-  listings: Map<string, unknown> | null;
+  listings: CatalogListings | null;
   cachedAt: number;
 }
 export function createCatalogCache(): CatalogCache;
@@ -964,14 +1081,14 @@ export function resolveCatalogListings(options: {
   requestTimeoutMs?: number;
   now?: () => number;
   cache?: CatalogCache;
-}): Promise<Map<string, unknown> | null>;
+}): Promise<CatalogListings | null>;
 export function createCatalogResolver(options: {
   config: Pick<RuntimeConfig, 'catalogTrust' | 'discoveryUrl'>;
   fetchImpl?: typeof globalThis.fetch;
   lookup?: PaymentLookup;
   requestTimeoutMs?: number;
   now?: () => number;
-}): () => Promise<Map<string, unknown> | null>;
+}): () => Promise<CatalogListings | null>;
 
 export interface PaymentExecutor {
   quote(url: string): Promise<QuoteResult>;
@@ -991,7 +1108,7 @@ export function createPaymentExecutor(options: {
   requestTimeoutMs?: number;
   nowSec?: () => number;
   now?: () => Date | number;
-  resolveCatalogListings?: () => Promise<Map<string, unknown> | null>;
+  resolveCatalogListings?: () => Promise<CatalogListings | null>;
   resolveReceiptSigner?: ReceiptSignerResolver;
   /** Default `DEFAULT_MAX_PAID_BODY_BYTES`; must be a positive integer. */
   maxPaidBodyBytes?: number;

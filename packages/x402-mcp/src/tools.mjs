@@ -12,6 +12,10 @@ import {
   SIGNER_MODES,
   SUPPORTED_JPYC_ASSETS,
 } from 'openpay-x402-sdk';
+// 掲載の型 (path rule) の検査は SDK 0.13.0 から。名前を指定して import すると、それより古い SDK が入った
+// 環境 (SDK の公開前の CI・古い node_modules) で、このファイル全体が読み込めなくなる。名前空間で受けて、
+// 関数が無ければ型を出さない (その SDK は型で払うこともできないので、表示と支払いが食い違わない)。
+import * as openpaySdk from 'openpay-x402-sdk';
 import { join } from 'node:path';
 import { encodeFunctionData, erc20Abi } from 'viem';
 import { createWallet, loadWallet, walletDirectory } from './keystore.mjs';
@@ -25,7 +29,8 @@ const TOOL_DEFINITIONS = [
   {
     name: 'discovery_search',
     profiles: ['x402'],
-    description: 'Search OpenPay x402 JPYC resources without paying.',
+    description:
+      'Search OpenPay x402 JPYC resources without paying. An item with `pathRule` covers per-job URLs on the same host: `prefix` followed by `idPrefix` and exactly `idLength` characters. Its `resource` is one example of such a URL (`resourceIsExample: true`), not the URL of your job.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -52,7 +57,7 @@ const TOOL_DEFINITIONS = [
     name: 'x402_pay',
     profiles: ['x402'],
     description:
-      'Pay an OpenPay forwarder-split x402 URL after all local money guards pass. Only when the agent itself holds a funded key and auto-pays (x402, buyer covers the ~1% fee). For human-pays, use order_summary + createOrderLink instead.',
+      'Pay an OpenPay forwarder-split x402 URL after all local money guards pass. Only when the agent itself holds a funded key and auto-pays (x402, buyer covers the ~1% fee). For human-pays, use order_summary + createOrderLink instead. Some catalog listings also cover per-job URLs under a fixed path (`pathRule`). Pay such a URL only if that seller\'s own API returned it to you for a request you made.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -306,7 +311,7 @@ function itemText(item) {
     .toLowerCase();
 }
 
-function summarizeDiscoveryItem(item) {
+function summarizeDiscoveryItem(item, pathRuleSdk, listedOnce) {
   const accept = Array.isArray(item.accepts) ? item.accepts[0] : undefined;
   const openpay = isObject(accept?.extra) ? accept.extra.openpay : undefined;
   const merchantValue = isObject(openpay) ? openpay.merchantValue : undefined;
@@ -325,6 +330,9 @@ function summarizeDiscoveryItem(item) {
   return {
     ...optionalString(item, 'id'),
     resource: item.resource,
+    // 審査済みの掲載の型 (固定のパス + 固定長の ID)。あるときだけ出し、resource がその型の一例
+    // (自分のジョブの URL ではない) だと分かる印を足す。払えるかどうかを決めるのは SDK のガード。
+    ...(listedOnce ? pathRuleFields(item, pathRuleSdk) : {}),
     ...optionalString(item, 'title'),
     description: item.description,
     // いつ使うか (出品者が書いた 1 行)・ドキュメント・利用条件・更新日 (ISO)・自動の再検証を最後に通った日 (ISO)。
@@ -341,6 +349,73 @@ function summarizeDiscoveryItem(item) {
     ...optionalString(item, 'verifiedAt'),
     ...(item.official === true ? { official: true } : {}),
   };
+}
+
+// カタログの pathRule を出すのは、SDK がその型で実際に通す掲載だけ。SDK が x402_quote / x402_pay で使うのと同じ
+// 2 つの判定に、型の中の別の URL (見本) を通して確かめる: URL とホストの事前検査 (parseSafePaymentUrl。
+// `.internal`・`.local` などの内向きのホストはここで落ちる) と、この掲載 1 件のカタログでの照合
+// (findCatalogListing)。通らないのは、形の違う型・知らない項目のある型・resource が自分の型に合わない掲載・
+// 型を置けない origin・SDK が要求を送らないホスト・accepts が空か払えない形の掲載。
+// SDK が断る型を「審査済みの見本」と見せると、払えない URL を AI に試させる。出すのは 3 項目だけ。
+// カタログが同じ URL を 2 回以上載せているときも出さない (SDK はその URL の型を使わない。resourceKeyCounts)。
+// 見ないもの: 2 つの型の重なり・200 件の上限と、利用者の設定 (CATALOG_TRUST・CATALOG_PATTERN_TRUST)。
+// その場合も、払えるかどうかを決めるのは x402_quote / x402_pay の SDK のガード。
+function pathRuleFields(item, sdk) {
+  const { parsePathRule, findCatalogListing, parseSafePaymentUrl } = sdk;
+  if (
+    typeof parsePathRule !== 'function' ||
+    typeof findCatalogListing !== 'function' ||
+    typeof parseSafePaymentUrl !== 'function'
+  ) {
+    return {};
+  }
+  if (typeof item.resource !== 'string') return {};
+  if (!Array.isArray(item.accepts) || item.accepts.length === 0) return {};
+  const rule = parsePathRule(item.pathRule);
+  if (rule === null) return {};
+  try {
+    const parsed = new URL(item.resource);
+    const listings = new Map([[parsed.toString(), item.accepts[0]]]);
+    listings.patterns = [{ origin: parsed.origin, ...rule, resource: item.resource }];
+    // 見本は、掲載の URL そのもの (完全一致で通る) とは別の URL にする。
+    const usable = ['A', 'B'].some((char) => {
+      const probe = `${parsed.origin}${rule.prefix}${rule.idPrefix}${char.repeat(rule.idLength)}`;
+      if (probe === item.resource) return false;
+      const safe = parseSafePaymentUrl(probe);
+      if (safe === null) return false;
+      const found = findCatalogListing(probe, safe, { catalogTrust: true }, listings, {
+        allowPattern: true,
+      });
+      return found !== null && found.via === 'pattern';
+    });
+    if (!usable) return {};
+  } catch {
+    return {};
+  }
+  return {
+    pathRule: { prefix: rule.prefix, idPrefix: rule.idPrefix, idLength: rule.idLength },
+    resourceIsExample: true,
+  };
+}
+
+// カタログの中で、各 URL (SDK の Map のキーと同じ正規化) が何回出てくるか。SDK の取り込みと同じ数え方:
+// accepts の有無に関わらず、resource が URL として読める項目を数える。
+function resourceKeyCounts(items) {
+  const counts = new Map();
+  for (const item of items) {
+    const key = resourceKey(item);
+    if (key !== null) counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function resourceKey(item) {
+  if (!isObject(item) || typeof item.resource !== 'string') return null;
+  try {
+    return new URL(item.resource).toString();
+  } catch {
+    return null;
+  }
 }
 
 function optionalString(item, key) {
@@ -399,6 +474,9 @@ export function createToolRuntime({
   // CLI child process injection for tests; never installs or launches another signer.
   kovaExecFile,
   metamaskExecFile,
+  // 掲載の型の検査に使う SDK の関数 (parsePathRule・findCatalogListing・parseSafePaymentUrl)。既定は入っている SDK。テストは、公開前の
+  // SDK の実装を渡して表示を確かめる。
+  pathRuleSdk = openpaySdk,
 } = {}) {
   if (profile !== 'order' && profile !== 'x402') {
     throw new Error(`invalid profile: ${profile}`);
@@ -894,11 +972,15 @@ export function createToolRuntime({
     if (!res.ok || !isObject(body) || !Array.isArray(body.items)) {
       return { ok: false, status: res.status, error: 'discovery_unavailable' };
     }
+    // 絞り込みの前の、カタログ全体で数える (検索で片方だけが残っても、重複は重複)。
+    const timesListed = resourceKeyCounts(body.items);
     const items = body.items
       .filter((item) => isObject(item))
       .filter((item) => (category ? String(item.category).toLowerCase() === category : true))
       .filter((item) => (query ? itemText(item).includes(query) : true))
-      .map(summarizeDiscoveryItem);
+      .map((item) =>
+        summarizeDiscoveryItem(item, pathRuleSdk, timesListed.get(resourceKey(item)) === 1),
+      );
     return { ok: true, count: items.length, items };
   }
 

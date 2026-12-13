@@ -1,0 +1,1057 @@
+{
+ "_comment": "Shared table for the path rule of reviewed x402 listings. The SDK (packages/x402-sdk/src/pathRule.mjs) and the server (lib/x402/reviewedPathRules.ts) must both give these answers. urlGroups: does the URL, exactly as written, fit the rule. ruleShapes: is { prefix, idPrefix, idLength } a well-formed rule. origins: may a rule be bound to this origin at all (valid: the URL origin + originRule.prefix + originRule.idLength characters fits the rule on that origin; not valid: nothing fits a rule on that origin).",
+ "urlGroups": [
+  {
+   "rule": {
+    "origin": "https://tools.appfav.net",
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "cases": [
+    {
+     "name": "the listing shape",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": true
+    },
+    {
+     "name": "another identifier",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_0123456789012345678901",
+     "match": true
+    },
+    {
+     "name": "identifier of only _ and -",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job__-_-_-_-_-_-_-_-_-_-_-",
+     "match": true
+    },
+    {
+     "name": "query",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv?x=1",
+     "match": false
+    },
+    {
+     "name": "empty query",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv?",
+     "match": false
+    },
+    {
+     "name": "fragment",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv#a",
+     "match": false
+    },
+    {
+     "name": "empty fragment",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv#",
+     "match": false
+    },
+    {
+     "name": "trailing slash",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv/",
+     "match": false
+    },
+    {
+     "name": "extra segment after the identifier",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv/cancel",
+     "match": false
+    },
+    {
+     "name": "identifier one short",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStU",
+     "match": false
+    },
+    {
+     "name": "identifier one long",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUvx",
+     "match": false
+    },
+    {
+     "name": "no identifier",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/",
+     "match": false
+    },
+    {
+     "name": "identifier prefix only",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_",
+     "match": false
+    },
+    {
+     "name": "identifier without its prefix",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "identifier without its prefix, same total length",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/Ab_dEf-hIjKlMnOpQrStUvabcd",
+     "match": false
+    },
+    {
+     "name": "upper-case identifier prefix",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/Job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "other identifier prefix",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job-Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "dot in the identifier",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIj.lMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "tilde in the identifier",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIj~lMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "plus in the identifier",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIj+lMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "colon in the identifier",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIj:lMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "semicolon parameter in the identifier",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIj;lMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "percent-encoded slash in the identifier",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hI%2FMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "percent-encoded dots in the identifier",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-h%2e%2eOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "percent-encoded letter in the identifier",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hI%41MnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "percent-encoded space in the identifier",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hI%20MnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "raw space in the identifier",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIj lMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "non-ASCII letter in the identifier",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIjélMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "percent-encoded letter in the identifier prefix",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/%6Aob_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "percent-encoded letter in the fixed path",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-%31/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "another listing path",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-4/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "fixed path in another case",
+     "url": "https://tools.appfav.net/api/v1/pay/Web-Diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "fixed path as a prefix of a longer segment",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-10/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "extra segment before the identifier",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/x/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "empty segment before the identifier",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1//job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "shorter fixed path",
+     "url": "https://tools.appfav.net/api/v1/pay/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "dot segments that resolve to the listing shape",
+     "url": "https://tools.appfav.net/api/v1/pay/x/../web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "single dot segment",
+     "url": "https://tools.appfav.net/api/v1/pay/./web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "percent-encoded dot segment",
+     "url": "https://tools.appfav.net/api/v1/pay/x/%2e%2e/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "backslash separators",
+     "url": "https://tools.appfav.net\\api\\v1\\pay\\web-diff-1\\job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "upper-case host",
+     "url": "https://TOOLS.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "upper-case scheme",
+     "url": "HTTPS://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "default port written out",
+     "url": "https://tools.appfav.net:443/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "other port",
+     "url": "https://tools.appfav.net:8443/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "empty port",
+     "url": "https://tools.appfav.net:/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "http",
+     "url": "http://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "user name",
+     "url": "https://x@tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "user name and password",
+     "url": "https://x:y@tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "empty user info",
+     "url": "https://@tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "host with a trailing dot",
+     "url": "https://tools.appfav.net./api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "other host",
+     "url": "https://evil.example/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "subdomain of the host",
+     "url": "https://a.tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "host as a prefix of another host",
+     "url": "https://tools.appfav.net.evil.example/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "host in the user info of another host",
+     "url": "https://tools.appfav.net@evil.example/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "single slash after the scheme",
+     "url": "https:/tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "leading space",
+     "url": " https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "trailing space",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv ",
+     "match": false
+    },
+    {
+     "name": "trailing newline",
+     "url": "https://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv\n",
+     "match": false
+    },
+    {
+     "name": "tab inside the path",
+     "url": "https://tools.appfav.net/api/v1/pay/web-\tdiff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "not a URL",
+     "url": "job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "path only",
+     "url": "/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    },
+    {
+     "name": "empty string",
+     "url": "",
+     "match": false
+    },
+    {
+     "name": "other scheme",
+     "url": "ftp://tools.appfav.net/api/v1/pay/web-diff-1/job_Ab_dEf-hIjKlMnOpQrStUv",
+     "match": false
+    }
+   ]
+  },
+  {
+   "rule": {
+    "origin": "https://xn--bcher-kva.example",
+    "prefix": "/pay/",
+    "idPrefix": "",
+    "idLength": 16
+   },
+   "cases": [
+    {
+     "name": "punycode host as listed",
+     "url": "https://xn--bcher-kva.example/pay/0123456789abcdef",
+     "match": true
+    },
+    {
+     "name": "Unicode spelling of the same host",
+     "url": "https://bücher.example/pay/0123456789abcdef",
+     "match": false
+    },
+    {
+     "name": "upper-case punycode host",
+     "url": "https://XN--BCHER-KVA.example/pay/0123456789abcdef",
+     "match": false
+    },
+    {
+     "name": "empty identifier prefix, one short",
+     "url": "https://xn--bcher-kva.example/pay/0123456789abcde",
+     "match": false
+    },
+    {
+     "name": "empty identifier prefix, one long",
+     "url": "https://xn--bcher-kva.example/pay/0123456789abcdefg",
+     "match": false
+    }
+   ]
+  },
+  {
+   "rule": {
+    "origin": "https://seller.example",
+    "prefix": "/a.b/c~d/e-f_g/",
+    "idPrefix": "0123456789abcdef",
+    "idLength": 64
+   },
+   "cases": [
+    {
+     "name": "longest identifier and identifier prefix",
+     "url": "https://seller.example/a.b/c~d/e-f_g/0123456789abcdefxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "match": true
+    },
+    {
+     "name": "longest identifier, one short",
+     "url": "https://seller.example/a.b/c~d/e-f_g/0123456789abcdefxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "match": false
+    },
+    {
+     "name": "longest identifier, one long",
+     "url": "https://seller.example/a.b/c~d/e-f_g/0123456789abcdefxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "match": false
+    },
+    {
+     "name": "fixed path with a percent-encoded tilde",
+     "url": "https://seller.example/a.b/c%7Ed/e-f_g/0123456789abcdefxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "match": false
+    }
+   ]
+  }
+ ],
+ "ruleShapes": [
+  {
+   "name": "the Appfav shape",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": true
+  },
+  {
+   "name": "one segment",
+   "rule": {
+    "prefix": "/a/",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": true
+  },
+  {
+   "name": "fifteen segments",
+   "rule": {
+    "prefix": "/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": true
+  },
+  {
+   "name": "64-character segment",
+   "rule": {
+    "prefix": "/ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss/",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": true
+  },
+  {
+   "name": "every allowed punctuation",
+   "rule": {
+    "prefix": "/a.b/c~d/e-f_g/",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": true
+  },
+  {
+   "name": "segment of three dots",
+   "rule": {
+    "prefix": "/.../",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": true
+  },
+  {
+   "name": "empty identifier prefix",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": "",
+    "idLength": 22
+   },
+   "valid": true
+  },
+  {
+   "name": "16-character identifier prefix",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": "0123456789abcdef",
+    "idLength": 22
+   },
+   "valid": true
+  },
+  {
+   "name": "identifier length 16",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": "job_",
+    "idLength": 16
+   },
+   "valid": true
+  },
+  {
+   "name": "identifier length 64",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": "job_",
+    "idLength": 64
+   },
+   "valid": true
+  },
+  {
+   "name": "prefix without trailing slash",
+   "rule": {
+    "prefix": "/api/v1/pay",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "prefix without leading slash",
+   "rule": {
+    "prefix": "api/v1/pay/",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "root prefix",
+   "rule": {
+    "prefix": "/",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "double slash only",
+   "rule": {
+    "prefix": "//",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "empty prefix",
+   "rule": {
+    "prefix": "",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "empty segment",
+   "rule": {
+    "prefix": "/a//b/",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "single dot segment",
+   "rule": {
+    "prefix": "/a/./b/",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "double dot segment",
+   "rule": {
+    "prefix": "/a/../b/",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "percent sign",
+   "rule": {
+    "prefix": "/a%2Fb/",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "space",
+   "rule": {
+    "prefix": "/a b/",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "query",
+   "rule": {
+    "prefix": "/a/?x=1/",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "fragment",
+   "rule": {
+    "prefix": "/a/#x/",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "backslash",
+   "rule": {
+    "prefix": "/a\\b/",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "colon parameter",
+   "rule": {
+    "prefix": "/:id/",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "asterisk",
+   "rule": {
+    "prefix": "/a/*/",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "non-ASCII letter",
+   "rule": {
+    "prefix": "/café/",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "trailing newline",
+   "rule": {
+    "prefix": "/a/\n",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "sixteen segments",
+   "rule": {
+    "prefix": "/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "65-character segment",
+   "rule": {
+    "prefix": "/sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss/",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "absolute URL as prefix",
+   "rule": {
+    "prefix": "https://evil.example/a/",
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "prefix is a number",
+   "rule": {
+    "prefix": 1,
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "prefix is null",
+   "rule": {
+    "prefix": null,
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "prefix is an array",
+   "rule": {
+    "prefix": [
+     "/a/"
+    ],
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "17-character identifier prefix",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": "0123456789abcdefg",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "identifier prefix with a slash",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": "job/",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "identifier prefix with a dot",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": "job.",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "identifier prefix with a percent sign",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": "job%",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "identifier prefix with a tilde",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": "job~",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "identifier prefix is null",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": null,
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "identifier prefix is a number",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": 4,
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "identifier length 15",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": "job_",
+    "idLength": 15
+   },
+   "valid": false
+  },
+  {
+   "name": "identifier length 65",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": "job_",
+    "idLength": 65
+   },
+   "valid": false
+  },
+  {
+   "name": "identifier length 0",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": "job_",
+    "idLength": 0
+   },
+   "valid": false
+  },
+  {
+   "name": "negative identifier length",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": "job_",
+    "idLength": -22
+   },
+   "valid": false
+  },
+  {
+   "name": "fractional identifier length",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": "job_",
+    "idLength": 22.5
+   },
+   "valid": false
+  },
+  {
+   "name": "identifier length as a string",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": "job_",
+    "idLength": "22"
+   },
+   "valid": false
+  },
+  {
+   "name": "identifier length is null",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": "job_",
+    "idLength": null
+   },
+   "valid": false
+  },
+  {
+   "name": "identifier length is true",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": "job_",
+    "idLength": true
+   },
+   "valid": false
+  },
+  {
+   "name": "missing prefix",
+   "rule": {
+    "idPrefix": "job_",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "missing identifier prefix",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idLength": 22
+   },
+   "valid": false
+  },
+  {
+   "name": "missing identifier length",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": "job_"
+   },
+   "valid": false
+  },
+  {
+   "name": "unknown field",
+   "rule": {
+    "prefix": "/api/v1/pay/web-diff-1/",
+    "idPrefix": "job_",
+    "idLength": 22,
+    "expiresAt": "2027-01-01T00:00:00Z"
+   },
+   "valid": false
+  }
+ ],
+ "originRule": {
+  "prefix": "/pay/",
+  "idPrefix": "",
+  "idLength": 16
+ },
+ "origins": [
+  {
+   "name": "a plain host",
+   "origin": "https://seller.example",
+   "valid": true
+  },
+  {
+   "name": "a subdomain",
+   "origin": "https://tools.appfav.net",
+   "valid": true
+  },
+  {
+   "name": "four labels",
+   "origin": "https://a.b.c.example",
+   "valid": true
+  },
+  {
+   "name": "a two-letter last label",
+   "origin": "https://seller.co.jp",
+   "valid": true
+  },
+  {
+   "name": "Punycode",
+   "origin": "https://xn--bcher-kva.example",
+   "valid": true
+  },
+  {
+   "name": "a hyphen inside a label",
+   "origin": "https://a-b.example",
+   "valid": true
+  },
+  {
+   "name": "a label that starts with a digit",
+   "origin": "https://1a.example",
+   "valid": true
+  },
+  {
+   "name": "a label of 63 characters",
+   "origin": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example",
+   "valid": true
+  },
+  {
+   "name": "http",
+   "origin": "http://seller.example",
+   "valid": false
+  },
+  {
+   "name": "a trailing dot",
+   "origin": "https://seller.example.",
+   "valid": false
+  },
+  {
+   "name": "an IPv4 address",
+   "origin": "https://93.184.216.34",
+   "valid": false
+  },
+  {
+   "name": "an IPv6 address",
+   "origin": "https://[2001:db8::1]",
+   "valid": false
+  },
+  {
+   "name": "a single label",
+   "origin": "https://localhost",
+   "valid": false
+  },
+  {
+   "name": "a numeric last label",
+   "origin": "https://seller.123",
+   "valid": false
+  },
+  {
+   "name": "a hexadecimal last label",
+   "origin": "https://example.0x7f",
+   "valid": false
+  },
+  {
+   "name": "a last label that starts with a digit",
+   "origin": "https://seller.1com",
+   "valid": false
+  },
+  {
+   "name": "the default port",
+   "origin": "https://seller.example:443",
+   "valid": false
+  },
+  {
+   "name": "another port",
+   "origin": "https://seller.example:8443",
+   "valid": false
+  },
+  {
+   "name": "a trailing slash",
+   "origin": "https://seller.example/",
+   "valid": false
+  },
+  {
+   "name": "a path",
+   "origin": "https://seller.example/pay",
+   "valid": false
+  },
+  {
+   "name": "a query",
+   "origin": "https://seller.example?x=1",
+   "valid": false
+  },
+  {
+   "name": "a fragment",
+   "origin": "https://seller.example#x",
+   "valid": false
+  },
+  {
+   "name": "user info",
+   "origin": "https://user@seller.example",
+   "valid": false
+  },
+  {
+   "name": "an upper-case host",
+   "origin": "https://Seller.example",
+   "valid": false
+  },
+  {
+   "name": "an upper-case scheme",
+   "origin": "HTTPS://seller.example",
+   "valid": false
+  },
+  {
+   "name": "a Unicode host",
+   "origin": "https://bücher.example",
+   "valid": false
+  },
+  {
+   "name": "an underscore",
+   "origin": "https://a_b.example",
+   "valid": false
+  },
+  {
+   "name": "an empty label",
+   "origin": "https://a..example",
+   "valid": false
+  },
+  {
+   "name": "a wildcard",
+   "origin": "https://*.example.com",
+   "valid": false
+  },
+  {
+   "name": "a label that starts with a hyphen",
+   "origin": "https://-a.example",
+   "valid": false
+  },
+  {
+   "name": "a label that ends with a hyphen",
+   "origin": "https://a-.example",
+   "valid": false
+  },
+  {
+   "name": "a label of 64 characters",
+   "origin": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example",
+   "valid": false
+  },
+  {
+   "name": "a host of 254 characters",
+   "origin": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.exam",
+   "valid": false
+  },
+  {
+   "name": "a leading space",
+   "origin": " https://seller.example",
+   "valid": false
+  },
+  {
+   "name": "a trailing space",
+   "origin": "https://seller.example ",
+   "valid": false
+  },
+  {
+   "name": "a scheme only",
+   "origin": "https://",
+   "valid": false
+  },
+  {
+   "name": "an empty string",
+   "origin": "",
+   "valid": false
+  }
+ ]
+}

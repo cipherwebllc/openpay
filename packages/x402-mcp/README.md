@@ -30,7 +30,7 @@ gh skill install cipherwebllc/openpay openpay-agent
 ### Install / run
 
 ```bash
-npx --yes --package=openpay-x402-mcp@0.20 -- openpay-order-mcp
+npx --yes --package=openpay-x402-mcp@0.21 -- openpay-order-mcp
 ```
 
 ### Claude Desktop
@@ -40,7 +40,7 @@ npx --yes --package=openpay-x402-mcp@0.20 -- openpay-order-mcp
   "mcpServers": {
     "openpay-order": {
       "command": "npx",
-      "args": ["--yes", "--package=openpay-x402-mcp@0.20", "--", "openpay-order-mcp"]
+      "args": ["--yes", "--package=openpay-x402-mcp@0.21", "--", "openpay-order-mcp"]
     }
   }
 }
@@ -53,7 +53,7 @@ npx --yes --package=openpay-x402-mcp@0.20 -- openpay-order-mcp
   "mcpServers": {
     "openpay-order": {
       "command": "npx",
-      "args": ["--yes", "--package=openpay-x402-mcp@0.20", "--", "openpay-order-mcp"]
+      "args": ["--yes", "--package=openpay-x402-mcp@0.21", "--", "openpay-order-mcp"]
     }
   }
 }
@@ -67,7 +67,7 @@ This profile needs no `BUYER_PRIVATE_KEY`. It exposes four tools: `find_shops`,
 ### Install / run
 
 ```bash
-npx openpay-x402-mcp@0.20
+npx openpay-x402-mcp@0.21
 ```
 
 ### Claude Desktop
@@ -77,7 +77,7 @@ npx openpay-x402-mcp@0.20
   "mcpServers": {
     "openpay-x402": {
       "command": "npx",
-      "args": ["openpay-x402-mcp@0.20"],
+      "args": ["openpay-x402-mcp@0.21"],
       "env": {
         "SIGNER_MODE": "keystore",
         "MAX_PER_CALL_JPYC": "10",
@@ -96,7 +96,7 @@ npx openpay-x402-mcp@0.20
   "mcpServers": {
     "openpay-x402": {
       "command": "npx",
-      "args": ["openpay-x402-mcp@0.20"],
+      "args": ["openpay-x402-mcp@0.21"],
       "env": {
         "SIGNER_MODE": "keystore",
         "MAX_PER_CALL_JPYC": "10",
@@ -136,7 +136,7 @@ from strands import Agent
 from strands.tools.mcp import MCPClient
 
 openpay = MCPClient(lambda: stdio_client(StdioServerParameters(
-    command="npx", args=["-y", "openpay-x402-mcp@0.20"],
+    command="npx", args=["-y", "openpay-x402-mcp@0.21"],
     env={...},  # same env as the Claude examples above
 )))
 
@@ -174,7 +174,7 @@ The x402 profile exposes 13 tools; the order profile exposes 4.
 | `wallet_status` | x402 | No | `{}`: signer address/error, Polygon JPYC balance/source, effective limits/spend, allowed hosts, catalog trust, and funding URL. |
 | `wallet_history` | x402 | No | `{limit?: 1..50}` (default 10): recent local purchase attempts, outcomes, verified receipt amounts, and coverage. Incomplete local history; no totals or proof of payment. |
 | `wallet_prove` | x402 | No | `{}`: sign a five-minute, single-use link to bind the Agent to a signed-in OpenPay account for server-side purchase history. Keystore/env-key only; do not share the link. |
-| `discovery_search` | x402 | No | Search `DISCOVERY_URL` (`query` matches resource, title, description, when-to-use and category) and show resource, title, description, when-to-use (`trigger`), category, price, fee, total, network, and — when the catalog has them — `id`, `docsUrl`, `license`, `updatedAt` / `verifiedAt` (ISO) and `official`. |
+| `discovery_search` | x402 | No | Search `DISCOVERY_URL` (`query` matches resource, title, description, when-to-use and category) and show resource, title, description, when-to-use (`trigger`), category, price, fee, total, network, and — when the catalog has them — `id`, `docsUrl`, `license`, `updatedAt` / `verifiedAt` (ISO), `official`, and `pathRule` with `resourceIsExample: true` (the listing covers per-job URLs; see "Catalog admission" under Environment). |
 | `x402_quote` | x402 | No | Fetch a 402 challenge and report whether local guards would allow payment. |
 | `x402_pay` | x402 | Yes | Sign and retry with `X-PAYMENT` only after all guards pass. Requires `maxTotalJpyc`. |
 | `order_menu` | order, x402 | No | Read an OpenPay `@handle` shop's public mobile-order menu (`{handle}`): item ids, names, prices, and `hasOptions`. No key needed. |
@@ -233,14 +233,42 @@ Ordering flow (autonomous): `find_shops` → `order_menu` → pick items → `or
 | `MAX_DAILY_JPYC` | `MAX_SESSION_JPYC` in keystore/kova/metamask; unset otherwise | Per-UTC-day cap that **survives restarts**. Immediately before `X-PAYMENT` is sent, the amount is reserved under an exclusive file lock in `~/.openpay-x402/spend.json` (keystore/kova/metamask use `OPENPAY_X402_HOME/spend.json` when set). Non-2xx/timeout reservations are retained because settlement may already have occurred; unreadable or unwritable state fails closed. |
 | `MAX_TIMEOUT_SECONDS` | `600` | Reject seller-declared authorization lifetimes above this many seconds. Configurable from `1` to the facilitator ceiling of `1200`; the value is never silently clamped. |
 | `CATALOG_TRUST` | `true` | When true, exact URLs listed in the OpenPay discovery catalog are payable without editing `ALLOWED_HOSTS`. Before signing, the live `accepts` fetched from a catalog URL is checked field-by-field (asset / timeout / forwarder / merchant / fee receiver / amounts) against the catalog listing (server-authored), so a third-party domain cannot bait-and-switch a different destination or authorization lifetime; mismatches are refused (`catalog_accept_mismatch`). Money caps still apply. Set `false` for strict manual allowlisting. |
+| `CATALOG_PATTERN_TRUST` | `true` | Only with `CATALOG_TRUST`. When true, a URL that is not itself in the catalog is payable if it fits exactly one reviewed listing's `pathRule` (see "Catalog admission" below). Set `false` to keep exact URL matching only. |
 | `ALLOWED_HOSTS` | `open-pay.jp` | Comma-separated bare host allowlist. `x402_quote` still works outside the list but returns `host_not_allowed`. |
 | `OPENPAY_X402_HOME` | `~/.openpay-x402` | Absolute path only. Storage directory override: keystore uses `wallet.json` and the daily spend ledger `spend.json`; kova and metamask use `spend.json` without creating a keystore; all signer modes use `purchases.jsonl` and `purchases.1.jsonl` for history. A relative path returns `wallet_home_not_absolute` from `wallet_init`, `wallet_status`, `wallet_history`, and keystore `wallet_prove` while discovery remains available. Kova and MetaMask reject a relative path at startup. Does not relocate env-key / Steward spend storage. |
 | `POLYGON_RPC_URL` | unset | Optional read-only `wallet_status` RPC. SDK outbound URL/host checks reject private/link-local addresses, `.internal`, and URL credentials; validated DNS addresses are pinned for the built-in transport. Explicit exception: HTTP on `localhost` / `127.0.0.1`. No public RPC default, redirects rejected, 5-second timeout including DNS and body reads. Never accepted as a tool argument. |
 | `DISCOVERY_URL` | `https://open-pay.jp/api/discovery` | Catalog used by `discovery_search`. |
 | `OPENPAY_ORIGIN` | `https://open-pay.jp` | `wallet_prove` challenge origin, bind-link origin and signed audience. Independent of `DISCOVERY_URL`. Unset or blank uses the default; surrounding whitespace is trimmed. Must be an HTTPS origin with no credentials, path, query or fragment (a trailing slash is accepted). Only override for a trusted deployment that verifies this same audience. |
 
-Catalog admission is exact URL only, including the query string. A query
-variant needs its own listing or an explicitly allowlisted host.
+**Catalog admission.** A catalog listing covers its exact URL, including the
+query string. A query variant needs its own listing or an explicitly
+allowlisted host.
+
+There is one exception, for sellers whose payment URL differs per job. A
+listing that OpenPay has reviewed can carry a `pathRule`
+(`{ prefix, idPrefix, idLength }`). It then also covers URLs on the same origin
+whose path is `prefix` followed by one identifier: `idPrefix` plus exactly
+`idLength` characters of `[A-Za-z0-9_-]`. The URL must be https, with no port,
+query or fragment, and anything else is refused as `host_not_allowed` before it
+is fetched. Sellers cannot add a rule themselves. For such a URL the live 402
+must match the listing field by field, its `resource` must be the requested URL
+character for character, and only the forwarders built into the SDK are
+accepted. `x402_quote` and `x402_pay` report which way a URL was admitted as
+`catalogMatch` (`exact` or `pattern`).
+
+The rule says which URLs a listing covers, not whose job a URL is. Pay a
+per-job URL only when that seller's own API returned it for a request you made:
+if you pay a job someone else created, you lose that payment and they can read
+the result. `discovery_search` marks such listings with `pathRule` and
+`resourceIsExample: true`; the listed `resource` is one example of the covered
+URLs. It shows a rule only when the SDK would use it: a rule that is malformed,
+has an unknown field, or does not cover its own listing's `resource` is left
+out, and so is the rule of a listing with no payment terms, with terms the
+SDK cannot pay, on a host the SDK never requests (such as `.internal` or
+`.local` names), or whose URL appears more than once in the catalog. The
+list does not reflect your own `CATALOG_TRUST` / `CATALOG_PATTERN_TRUST`
+settings, the 200-rule cap or rules that overlap: `x402_quote` gives the
+answer for a given URL.
 
 A listing means the URL passed OpenPay's automated probe at registration and
 its periodic re-checks. The probe looks at the response (not readable for free,
@@ -366,7 +394,7 @@ public EVM address in Kova, for example with `kova wallet info`, and use it as
 `KOVA_AGENT_ADDRESS`; never export or paste a private key. Address lookup in
 Kova's agent-mode JSON remains unverified; MCP does not attempt automatic lookup.
 
-Register `npx --yes openpay-x402-mcp@0.20` with an MCP-capable
+Register `npx --yes openpay-x402-mcp@0.21` with an MCP-capable
 host. Example JSON configuration (replace the wallet name and public address,
 and use the limits agreed with the person):
 
@@ -375,7 +403,7 @@ and use the limits agreed with the person):
   "mcpServers": {
     "openpay-x402": {
       "command": "npx",
-      "args": ["--yes", "openpay-x402-mcp@0.20"],
+      "args": ["--yes", "openpay-x402-mcp@0.21"],
       "env": {
         "SIGNER_MODE": "kova",
         "KOVA_WALLET": "<existing Kova wallet name>",
@@ -502,7 +530,7 @@ Register the MCP with a host using the public address and agreed limits:
   "mcpServers": {
     "openpay-x402": {
       "command": "npx",
-      "args": ["--yes", "openpay-x402-mcp@0.20"],
+      "args": ["--yes", "openpay-x402-mcp@0.21"],
       "env": {
         "SIGNER_MODE": "metamask",
         "METAMASK_AGENT_ADDRESS": "<server wallet public EVM address>",
@@ -574,7 +602,7 @@ Use this explicit mode to avoid pasting a private key into MCP configuration:
   "mcpServers": {
     "openpay-x402": {
       "command": "npx",
-      "args": ["--yes", "openpay-x402-mcp@0.20"],
+      "args": ["--yes", "openpay-x402-mcp@0.21"],
       "env": {
         "SIGNER_MODE": "keystore",
         "MAX_PER_CALL_JPYC": "10",
