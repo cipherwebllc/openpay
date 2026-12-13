@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.21.0 — unreleased
+## 0.21.0 — 2026-12-13
 
 **Behaviour change, on by default (from `openpay-x402-sdk` 0.13.0):** `x402_quote` and `x402_pay` now accept a URL that is not itself in the catalog when it fits the path rule of a listing OpenPay has reviewed. The OpenPay catalog carries no rule until OpenPay adds one, so nothing changes until then. Set `CATALOG_PATTERN_TRUST=false` to keep exact URL matching only.
 

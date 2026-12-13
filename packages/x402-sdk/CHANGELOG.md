@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.13.0 — unreleased
+## 0.13.0 — 2026-12-13
 
 **Behaviour change, on by default:** the buyer now pays a URL that is not itself
 in the catalog when it fits the path rule of a listing OpenPay has reviewed.
