@@ -645,7 +645,8 @@ such characters is covered, and the same URL with `?x=1`, a trailing `/`, or a
   before any request). A seller response that is not a usable 402, for example
   the 404 of a job that does not exist, carries it too. A refusal after the
   seller was contacted reports how the URL was admitted for that first
-  request.
+  request. A completed `pay()` reports what the checks at signing found; the
+  last look before sending can stop a payment but does not change this field.
 
 A rule tells the SDK which URLs a listing covers. It does not tell the SDK
 whose job a URL is. Pay a per-job URL only when the seller's own API returned

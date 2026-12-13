@@ -265,7 +265,10 @@ URLs. It shows a rule only when the SDK would use it: a rule that is malformed,
 has an unknown field, or does not cover its own listing's `resource` is left
 out, and so is the rule of a listing with no payment terms, with terms the
 SDK cannot pay, on a host the SDK never requests (such as `.internal` or
-`.local` names), or whose URL appears more than once in the catalog.
+`.local` names), or whose URL appears more than once in the catalog. The
+list does not reflect your own `CATALOG_TRUST` / `CATALOG_PATTERN_TRUST`
+settings, the 200-rule cap or rules that overlap: `x402_quote` gives the
+answer for a given URL.
 
 A listing means the URL passed OpenPay's automated probe at registration and
 its periodic re-checks. The probe looks at the response (not readable for free,
