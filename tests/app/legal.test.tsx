@@ -503,11 +503,14 @@ describe('Legal pages', () => {
       expect(main.textContent).toContain(LEGAL_ENTITY.siteUrl);
     });
 
-    it('電話番号は施行規則 23 条 exception の文言で記載 (請求あり次第開示)', () => {
+    // 電話番号の表示を省略できる根拠は特商法第 11 条ただし書 (条件は施行規則第 25 条)。施行規則第 23 条は表示事項の
+    // 一覧で項に分かれず、省略の根拠ではない (2026-12-14 に e-Gov の現行の条文で確認して直した)。
+    it('電話番号は特商法第 11 条ただし書の文言で記載 (請求があれば遅滞なく電子メールで開示)', () => {
       renderWithIntl(<TokuteiPage />, { locale: 'ja' });
       const main = screen.getByRole('main');
-      expect(main.textContent).toMatch(/第 23 条/);
-      expect(main.textContent).toMatch(/遅滞なく/);
+      expect(main.textContent).toMatch(/特定商取引法第 11 条ただし書/);
+      expect(main.textContent).toMatch(/ご請求いただいた場合は、[^。]*遅滞なく電子メールにより開示/);
+      expect(main.textContent).not.toMatch(/施行規則第 ?23 ?条|第 ?1 ?項第 ?2 ?号/);
     });
 
     it('en: h1 が Business Disclosure、phone exception 文言は英訳', () => {
@@ -519,8 +522,9 @@ describe('Legal pages', () => {
         }),
       ).toBeInTheDocument();
       const main = screen.getByRole('main');
-      expect(main.textContent).toMatch(/Article 23/);
-      expect(main.textContent).toMatch(/without delay/);
+      expect(main.textContent).toMatch(/proviso to Article 11 of the Specified Commercial Transaction Act/);
+      expect(main.textContent).toMatch(/If you request it, [^.]*by email without delay/);
+      expect(main.textContent).not.toMatch(/Article 23|Paragraph 1, Item 2/);
     });
 
     it('最終更新日が LEGAL_ENTITY.tokuteiEffectiveDate と一致', () => {
@@ -554,9 +558,9 @@ describe('Legal pages', () => {
       expect(dd.firstChild?.textContent).toBe(t('rows.price.value'));
       expect(m.Tokutei.rows.price.value).not.toMatch(/<link>|\/pricing|料金のページ|Pricing page/);
       expect(link.closest('span')!.textContent).toBe(m.Tokutei.priceSeeAlso.replace(/<\/?link>/g, ''));
-      // リンクの追加は改定ではないので、最終更新日は前回の改定日のまま (今は 2026-11-07 の「売上をほかのウォレットへ移す」の改定案・
-      // 施行日は仮置きで点灯日に確定する)。
-      expect(LEGAL_ENTITY.tokuteiEffectiveDate).toBe('2026-11-07');
+      // リンクの追加は改定ではないので、最終更新日は前回の改定日のまま (今は 2026-12-14 の、電話番号を省略する根拠の
+      // 条文の直し)。
+      expect(LEGAL_ENTITY.tokuteiEffectiveDate).toBe('2026-12-14');
       expect(screen.getByText(new RegExp(`${updated}:\\s*${LEGAL_ENTITY.tokuteiEffectiveDate}`))).toBeInTheDocument();
     });
 
@@ -840,7 +844,8 @@ describe('Legal pages', () => {
       //   足す (施行日は仮置き・flag の点灯日で確定する・DEPLOY_CHECKLIST §18.2)。プライバシーも同日 (下)。
       // 2026-11-20 改定: 第 14 条（アップロードした画像）を新設 (Terms とプライバシーだけ・特商法・免責は据置)。
       expect(LEGAL_ENTITY.termsEffectiveDate).toBe('2026-11-20');
-      expect(LEGAL_ENTITY.tokuteiEffectiveDate).toBe('2026-11-07');
+      // 2026-12-14: 特商法だけ、電話番号を省略する根拠の条文を直した (施行規則第 23 条 → 法第 11 条ただし書)。
+      expect(LEGAL_ENTITY.tokuteiEffectiveDate).toBe('2026-12-14');
       expect(LEGAL_ENTITY.disclaimerEffectiveDate).toBe('2026-11-07');
       // 2026-09-10 改定案: 保護配布のチケット情報の第三者提供を追記。
       // 2026-10-13: 外部送信規律の公表 (3-3 外部送信について)・委託先の追加でプライバシーだけ改定。
