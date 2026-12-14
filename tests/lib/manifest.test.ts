@@ -9,6 +9,15 @@ describe('app/manifest.ts (PWA manifest)', () => {
     expect(m.scope).toBe('/');
   });
 
+  it('id は "/" で、入れ済みの PWA と同じ id (https://open-pay.jp/) に解決される', () => {
+    // Web App Manifest の id は start_url の origin を基準に解決する。id が無かった
+    // ころの PWA は start_url (2026-04-26 から '/') = https://open-pay.jp/ を id として
+    // 入っている。ここが別の値に解決されると、同じ OpenPay が別アプリとして重複する。
+    const startUrl = new URL(m.start_url!, 'https://open-pay.jp/manifest.webmanifest');
+    expect(m.id).toBe('/');
+    expect(new URL(m.id!, startUrl.origin).href).toBe('https://open-pay.jp/');
+  });
+
   it('display=standalone (ホーム画面追加時に独立アプリ風)', () => {
     expect(m.display).toBe('standalone');
   });

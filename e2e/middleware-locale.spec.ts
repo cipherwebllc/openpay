@@ -66,6 +66,10 @@ test.describe('middleware: next-intl locale prefix / redirect', () => {
     const response = await page.goto('/manifest.webmanifest');
     expect(response?.status()).toBe(200);
     expect(response?.headers()['content-type']).toMatch(/manifest|json/);
+    // 別のサイトの <install manifest="…"> がこの URL を直に取りに来る。転送なしで返し、
+    // id を書いておく (id の無い manifest は DataError で断られる)。
+    expect(response?.request().redirectedFrom()).toBeNull();
+    expect(((await response!.json()) as { id?: string }).id).toBe('/');
   });
 
   test('/api/log/payment は middleware を bypass (matcher 除外)。GET は 405', async ({

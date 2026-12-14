@@ -2,6 +2,12 @@ import type { MetadataRoute } from 'next';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
+    // 別のサイトの <install manifest="…"> (Web Install API) は、id を書いていない
+    // manifest を DataError で断る。'/' は start_url '/' から決まる今の id
+    // (https://open-pay.jp/) と同じ値なので、入れ済みの PWA は別アプリにならない。
+    // id を変えると別アプリとして重複するので、この値は変えない (start_url を変える
+    // ときも id は '/' のまま)。
+    id: '/',
     name: 'OpenPay',
     short_name: 'OpenPay',
     description:
