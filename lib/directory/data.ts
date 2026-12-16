@@ -127,8 +127,9 @@ export const DIRECTORY_ENTRIES = [
     // 2026-12-13 (第 21 回): 12/11 に始めた Coincheck Pay (USDC を受け取り日本円で導入事業者に付与する決済・寄付受付) は
     //   changelog と決済の現況行のみ。取引所で USDC の売買や入出庫を始めたとは書いていないので、tokens と supportsUsdc は
     //   空と false のまま (エントリの事実は不変)。金融庁の一覧 (8/27 現在の版のまま) で登録を再確認
+    // 2026-12-17 (第 22 回): 金融庁の一覧 (8/27 現在の版のまま) で登録を再確認 (エントリの事実は不変)
     ...provenance('https://coincheck.com/', 'コインチェック株式会社', 'official', {
-      verifiedAt: '2026-12-13',
+      verifiedAt: '2026-12-17',
       updatedAt: '2026-09-04',
     }),
     facts: {

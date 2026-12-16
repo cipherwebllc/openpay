@@ -144,7 +144,8 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     sourceUrl: OSAKA_SUBSIDY_URL,
     // 2026-12-07 (第 20 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
     // 2026-12-13 (第 21 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
-    verifiedAt: '2026-12-13',
+    // 2026-12-17 (第 22 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
+    verifiedAt: '2026-12-17',
   },
   {
     provider: 'Mina Wallet / Sumitomo Mitsui Card (Osaka Pref. subsidy)',
@@ -163,7 +164,8 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     sourceUrl: OSAKA_SUBSIDY_URL,
     // 2026-12-07 (第 20 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
     // 2026-12-13 (第 21 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
-    verifiedAt: '2026-12-13',
+    // 2026-12-17 (第 22 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
+    verifiedAt: '2026-12-17',
   },
   {
     provider: 'Mi&T (Osaka Pref. subsidy)',
@@ -191,7 +193,8 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     // 公式 X の学生向けの 500 JPYC の配布は販促なので項目に入れない。項目の値は変わらない。
     // 2026-12-07 (第 20 回): 府のページ (更新日 11/30 のまま) と PR TIMES の一覧 (最新 11/11 のまま) で再確認。項目の値は変わらない。
     // 2026-12-13 (第 21 回): 府のページ (更新日 11/30 のまま) と PR TIMES の一覧 (最新 11/11 のまま) で再確認。項目の値は変わらない。
-    verifiedAt: '2026-12-13',
+    // 2026-12-17 (第 22 回): 府のページ (更新日 11/30 のまま) と PR TIMES の一覧 (最新 11/11 のまま) で再確認。項目の値は変わらない。
+    verifiedAt: '2026-12-17',
   },
   {
     // 2026-09-04 の第 2 回週次更新で追跡開始 (発表は 2026-07-13・backfill)。
@@ -216,7 +219,9 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     // ステーブルコインに触れない) で再確認。項目の値は変わらない。
     // 2026-12-07 (第 20 回): 公式サイトのお知らせ (前回と同じ 11/05〜12/01 の 8 件) で再確認。項目の値は変わらない。
     // 2026-12-13 (第 21 回): 公式サイトのお知らせ (前回と同じ 11/05〜12/01 の 8 件) で再確認。項目の値は変わらない。
-    verifiedAt: '2026-12-13',
+    // 2026-12-17 (第 22 回): 公式サイトのお知らせ (11/06〜12/15 の 8 件・増えたのは 12/15 の StarPay-Biz for Hotel への不正アクセスの
+    // お知らせだけで、決済や精算は別のシステムで影響なしとしている) で再確認。項目の値は変わらない。
+    verifiedAt: '2026-12-17',
   },
   {
     // 2026-09-29 の第 6 回週次更新で追跡開始 (発表は 2026-01-28 の PR TIMES・backfill)。
@@ -450,5 +455,53 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     plannedPeriod: null,
     sourceUrl: 'https://corporate.coincheck.com/press/8ZYvx2sY',
     verifiedAt: '2026-12-13',
+  },
+  {
+    // 2026-12-17 の第 22 回週次更新で追跡開始 (発表と開始は 2026-12-14 のデジタルガレージのニュースリリース・本文「2026年12月14日より
+    // 実施します」)。松屋銀座の一部の売場での店頭決済の実証なので stage は pilot・integrations は in-store。region は Japan
+    // (店舗は東京都中央区銀座だが、都内 2 店舗のローソンの実証の行と同じく国で書く)。期間は 2026-12-14〜2027-02-28 (本文の表)。対象チェーンは本文の表と
+    // JCB の実証の案内ページ (https://sc-payment.com/proofofconcept・2026-12-17 に確認) で一致: USDC は Arc / Base / Polygon・
+    // JPYC は Polygon。JCB は利用者のステーブルコインを受け取り、後日加盟店へ「法定通貨」で支払う (本文) が、円とは書いていない
+    // ので settlementCurrency は null。専用決済端末と CPS のアプリ・ゲートウェイを使うと書くが、POS との連携は書いていない。
+    // 手数料は書いていない。2/19 の DG・JCB・りそな HD の実証とは発表も参加社も別なので、別の行にする。
+    provider: 'Digital Garage / JCB / CPS / Matsuya',
+    eventKeys: ['Digital Garage / JCB / CPS / Matsuya'],
+    stage: 'pilot',
+    assets: ['USDC', 'JPYC'],
+    chains: ['arc', 'base', 'polygon'],
+    settlementCurrency: null,
+    merchantFee: null,
+    integrations: ['in-store'],
+    posIntegration: null,
+    region: 'Japan',
+    announcedAt: '2026-12-14',
+    startedAt: '2026-12-14',
+    plannedPeriod: '2026-12..2027-02',
+    sourceUrl: 'https://www.garage.co.jp/pr/release/20261214/',
+    verifiedAt: '2026-12-17',
+  },
+  {
+    // 2026-12-17 の第 22 回週次更新で追跡開始 (発表は 2026-12-16 の PR TIMES)。JPYC (Polygon) と USDC (Base) で支援を受ける
+    // 購入型・寄付型のクラウドファンディングで、「正式展開し、掲載募集を開始」なので stage は commercial。その日付は本文に
+    // 書いていないので startedAt は null (すてぶるペイの行と同じ)。オーナーは支援の成立と同時に支援額の 90% を JPYC / USDC で
+    // 自分のウォレットに受け取り、円への精算は書いていないので settlementCurrency は null。merchantFee は通常プロジェクト
+    // (購入型) の利用料 10% (税込) で、対象を括弧で補う (Codex レビュー・災害支援募金の 0% はクロスパ自身が主催する募金のもの・オーナーが任意に設定する 1〜50% の
+    // 紹介報酬は利用料と別でオーナーが紹介者へ払う)。支援はウェブサイトの上で行うので integrations は ec。会社は神戸市だが、
+    // 対象地域は書いていない (日本語と英語の表示) ので region は null。
+    provider: 'CrowdBoost (ClosePa)',
+    eventKeys: ['CrowdBoost (ClosePa)'],
+    stage: 'commercial',
+    assets: ['JPYC', 'USDC'],
+    chains: ['polygon', 'base'],
+    settlementCurrency: null,
+    merchantFee: '10% (tax-inclusive, reward-based projects)',
+    integrations: ['ec'],
+    posIntegration: null,
+    region: null,
+    announcedAt: '2026-12-16',
+    startedAt: null,
+    plannedPeriod: null,
+    sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000007.000134208.html',
+    verifiedAt: '2026-12-17',
   },
 ];
