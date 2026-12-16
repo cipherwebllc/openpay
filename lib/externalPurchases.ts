@@ -25,7 +25,7 @@ export type ExternalPurchase = {
 export const FIRST_PARTY_WALLETS: readonly string[] = firstPartyWallets.map(({ address }) => address);
 
 /** 集計時点 (週次更新で進める)。 */
-export const EXTERNAL_PURCHASES_AS_OF = '2026-12-12';
+export const EXTERNAL_PURCHASES_AS_OF = '2026-12-16';
 
 export const EXTERNAL_PURCHASES: readonly ExternalPurchase[] = [
   { chain: 'base', date: '2026-07-19', amount: '0.01', asset: 'USDC', payer: '0x7e571e959cc7c75ccdd2eac24f8775ea2eaa2f09', tx: '0xdea66bfcd77d7c439774b344b64b5750b111b71a3fb23eaee6c24a6947eeed53' },
@@ -157,6 +157,10 @@ export const EXTERNAL_PURCHASES: readonly ExternalPurchase[] = [
   { chain: 'base', date: '2026-12-08', amount: '0.001', asset: 'USDC', payer: '0xeda6e1203f26d0e68a0d57c10317ae03a093d776', tx: '0x6e3c615e34750abba03deb35231667119b54119d33599f4ade1fefc8dcb5ceee' },
   { chain: 'base', date: '2026-12-08', amount: '0.001', asset: 'USDC', payer: '0xa1d1c0cf717402ff3651aa4873ccf96410b01978', tx: '0x8540988856948dd9f1bbced41549758ba82edd15ed20d34bf932382985934b10' },
   { chain: 'base', date: '2026-12-11', amount: '0.001', asset: 'USDC', payer: '0x54e163e9b8edda194d83f46add921bfa5fc5f4e0', tx: '0xf5e8d7bf2fe9f6af9a9475af714fff5734b9c6bdc6f00f27858544244983cf74' },
+  { chain: 'base', date: '2026-12-14', amount: '0.001', asset: 'USDC', payer: '0x9d42eba8868cfd38a50ba615ee0cf903f1bbece9', tx: '0x249ae22508e960c2fd41673f4cf7605803ddd70cdd20bcfef7a0dfb79c6acd1c' },
+  { chain: 'base', date: '2026-12-14', amount: '0.001', asset: 'USDC', payer: '0x9d42eba8868cfd38a50ba615ee0cf903f1bbece9', tx: '0xfdee2517026782e030d63285546e3b99b08a001a5b8c3a7a327d243d0be83e55' },
+  { chain: 'base', date: '2026-12-15', amount: '0.01', asset: 'USDC', payer: '0x34f8878ae60edd48f0d6ce500654c407b7d6dd53', tx: '0x8863247f11589e83090beb59e430843bd5398bc05f0f8f720c95c09e15465bbd' },
+  { chain: 'base', date: '2026-12-15', amount: '0.01', asset: 'USDC', payer: '0x8ec901f7e2710163387d70950f680f1ea2269d15', tx: '0x3bec3bd768f4712b86b47ca2f31612702b1a84925bb7dfcf1c64427e7d5dcd80' },
 ];
 
 export function externalPurchaseSummary(rows: readonly ExternalPurchase[] = EXTERNAL_PURCHASES): {

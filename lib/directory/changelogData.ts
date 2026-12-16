@@ -2737,6 +2737,121 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
       'ネットスターズ公式サイトのお知らせで再確認: 前回 (2026-12-07) と同じ 2026-11-05〜12-01 の 8 件の見出しのままで、Stablecoin Pay の稼働日・手数料・対応チェーンの変更を伝えるものはない。',
     sourceUrl: 'https://www.netstars.co.jp/',
   },
+  // ── 第 22 回週次更新 (2026-12-17・収集窓 2026-12-13〜12-17) ──
+  {
+    // デジタルガレージのニュースリリース (2026-12-14・同じ本文が PR TIMES https://prtimes.jp/main/html/rd/p/000000497.000023393.html
+    // にもある)。決済スコープだけに載せ、新しい社と現況行を足す (2/19 の DG・JCB・りそな HD の実証や 8/03 のローソンの実証と
+    // 同じ扱い)。対象チェーンは本文の表 (「実証実験当日までに対象チェーンは変更となる可能性」の注つき) と、JCB の実証の案内
+    // ページ (https://sc-payment.com/proofofconcept・2026-12-17 に確認) で一致した。加盟店への支払いは本文が「法定通貨」とだけ
+    // 書くので、円とは書かない。DG の役割は DG SPS の提供と技術サポートで、DG SPS 自体が JPYC や Polygon に対応したとは
+    // 書いていないので、dg-sps の現況行とエントリは変えない。
+    date: '2026-12-14',
+    collectedAt: '2026-12-17',
+    scopes: ['stablecoin-payments'],
+    provider: 'Digital Garage / JCB / CPS / Matsuya',
+    changeType: 'added',
+    changeCategory: 'pilot',
+    assets: ['USDC', 'JPYC'],
+    chains: ['arc', 'base', 'polygon'],
+    summary:
+      'Digital Garage, JCB, Canal Payment Service (CPS) and Matsuya signed a basic agreement and are running an in-store stablecoin payment pilot at the Matsuya Ginza department store from 2026-12-14 to 2027-02-28, in some sections of the store (the international boutiques on floors 1 and 2, jewelry and watches on floor 4, & SLEEP on floor 6 and Table Joy on floor 7, with some sections excluded). It is open to individual users from Japan and abroad, mainly foreign visitors, and users are to be identity-verified, for example by eKYC. The payer shows a barcode of their wallet address on a smartphone and store staff read it with a dedicated payment terminal (consumer-presented mode). Accepted stablecoins are USDC on Arc, Base and Polygon and JPYC on Polygon, and the supported wallets are Coinbase Wallet (USDC on Base only) and MetaMask. The release said the chains could change before the pilot day; the JCB guide page for the pilot (https://sc-payment.com/proofofconcept), checked on 2026-12-17, lists the same assets and chains and requires prior registration with identity verification. JCB provides the stablecoin payment service, receives the stablecoins from users and later pays the merchant in fiat currency; Digital Garage provides its DG Stablecoin Payment Service platform and technical support; CPS provides the payment terminal app and the gateway to the JCB service; and Matsuya provides the store.',
+    summaryJa:
+      'デジタルガレージ・JCB・キャナルペイメントサービス (CPS)・松屋の 4 社が基本合意書を結び、百貨店「松屋銀座」の店頭でステーブルコインを用いた決済の実証実験を 2026-12-14 から 2027-02-28 まで実施。対象は銀座店の一部の売場 (1・2 階インターナショナルブティック・4 階宝飾時計・6 階＆スリープ・7 階テーブルジョイ。一部の売場は対象外) で、訪日外国人を中心に、国内の利用者を含む国内外の個人を対象とし、利用者には eKYC 等による本人確認を実施する予定。利用者がスマートフォンに表示したウォレットアドレスのバーコードを、店頭の専用決済端末で読み取る CPM 方式。対象は USDC (Arc・Base・Polygon) と JPYC (Polygon) で、対応ウォレットは Coinbase Wallet (Base の USDC のみ) と MetaMask。本文は当日までに対象チェーンが変わる可能性があるとしていたが、2026-12-17 に確認した JCB の実証の案内ページ (https://sc-payment.com/proofofconcept) も同じ銘柄とチェーンで、事前の利用登録と本人確認が必要としている。JCB がステーブルコイン決済サービスを提供し、利用者のステーブルコインを受け取って後日加盟店へ法定通貨で支払う。デジタルガレージは決済基盤 DG Stablecoin Payment Service の提供と技術サポート、CPS は決済端末用アプリと JCB のサービスにつなぐゲートウェイ、松屋は店舗環境を担う。',
+    sourceUrl: 'https://www.garage.co.jp/pr/release/20261214/',
+  },
+  {
+    // 株式会社クロスパの PR TIMES (2026-12-16 09:22)。決済スコープだけに載せ、新しい社と現況行を足す (購入型・寄付型の
+    // クラウドファンディングで、支援金を JPYC / USDC で受け取る。投資・融資・利益分配の金融型ではないと本文が明記)。
+    // 「正式展開し、掲載募集を開始」の日付は本文に無い (すてぶるペイと同じ) ので、現況行の startedAt は null。利用料 10% (税込) は
+    // 通常プロジェクト (購入型) のもので、0% はクロスパが主催する災害支援募金 (寄付型)。紹介報酬はオーナーが別に払うもので、利用料とは別。
+    date: '2026-12-16',
+    collectedAt: '2026-12-17',
+    scopes: ['stablecoin-payments'],
+    provider: 'CrowdBoost (ClosePa)',
+    changeType: 'added',
+    changeCategory: 'service_launch',
+    assets: ['JPYC', 'USDC'],
+    chains: ['polygon', 'base'],
+    summary:
+      'ClosePa Co., Ltd., based in Kobe, officially launched CrowdBoost, a crowdfunding platform where supporters back projects with JPYC on Polygon or USDC on Base, and started accepting projects from owners. It covers reward-based projects (all-in) and disaster relief donations, and the company states that it is not investment, lending or profit-sharing crowdfunding. For regular projects the release says CrowdBoost does not hold the funds (non-custodial): when a pledge is completed, 90% of it is sent automatically to the wallet of the owner and a 10% fee (tax included) to CrowdBoost. Disaster relief donations run by CrowdBoost carry a 0% fee. CrowdBoost pays the gas for eligible pledges, so supporters do not need POL or ETH, and supporters use a self-custody wallet such as MetaMask. Owners can set a referral reward of 1% to 50% of the pledge amount before the fee, which they send to referrers themselves. The site can be shown in Japanese or English.',
+    summaryJa:
+      '神戸市の株式会社クロスパが、JPYC (Polygon) と USDC (Base) でプロジェクトを支援できるクラウドファンディング「CrowdBoost」を正式に展開し、プロジェクトオーナーの掲載の募集を始めた。購入型 (All-in 方式) と災害支援の寄付型に対応し、投資・融資・利益分配を目的とした金融型ではないと明記している。通常プロジェクトは運営が支援金を預からない「ノンカストディアル型」で、支援の成立と同時に、支援額の 90% がオーナーの受取ウォレットへ、利用料 10% (税込) が CrowdBoost へ自動で振り分けて送られる。CrowdBoost が主催する災害支援募金の利用料は 0%。対象となる支援のガス代は CrowdBoost が負担し、支援者は POL や ETH を用意しなくてよい (ウォレットは MetaMask などの自己管理型)。オーナーは支援額 (利用料控除前) の 1〜50% の紹介報酬を任意に設定でき、紹介者へはオーナーが直接送る。サイトは日本語と英語の表示を切り替えられる。',
+    sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000007.000134208.html',
+  },
+  // ── 第 22 回週次更新の verified (2026-12-17) ──
+  {
+    date: '2026-12-17',
+    collectedAt: '2026-12-17',
+    scopes: ['jpyc-services'],
+    slug: 'coincheck',
+    changeType: 'verified',
+    assets: ['USDC'],
+    summary:
+      'Re-verified the FSA register of Electronic Payment Instruments Exchange Service Providers: the published register checked on 2026-12-17 was still the version as of 2026-08-27 and listed two providers, SBI VC Trade (No. 00001) and Coincheck (No. 00002, USDC).',
+    summaryJa:
+      '金融庁の電子決済手段等取引業者登録一覧で再確認: 2026-12-17 に確認した公表の一覧は令和 8 年 8 月 27 日現在の版のままで、掲載は SBI VC トレード (第00001号) とコインチェック (第00002号・USDC) の 2 社。',
+    sourceUrl: 'https://www.fsa.go.jp/menkyo/menkyoj/denshikessaisyudan.pdf',
+  },
+  {
+    date: '2026-12-17',
+    collectedAt: '2026-12-17',
+    scopes: ['stablecoin-payments'],
+    provider: 'HashPort (Osaka Pref. subsidy)',
+    changeType: 'verified',
+    assets: ['JPYC', 'USDC'],
+    summary:
+      'Re-verified on the Osaka Prefecture page (last updated date still 2026-11-30; the notice dated 2026-11-30 for the Fintech Forum in OSAKA event on 2026-12-11 is unchanged, and nothing about the event has been added since) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified still 2026-11-11; the text was re-read on 2026-12-17): HashPort pilot schedule (an assumed one week or more between January and March 2027) unchanged.',
+    summaryJa:
+      '大阪府公式ページ (更新日は 2026-11-30 のまま。2026-12-11 のイベント「Fintech Forum in OSAKA」の告知 (11/30 付) はそのままで、イベントについての追記はない) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新は 2026-11-11 のまま・2026-12-17 に本文を読み直した) で再確認: HashPort の実証の予定 (2027 年 1〜3 月の間で 1 週間以上を想定) に変更なし。',
+    sourceUrl:
+      'https://www.pref.osaka.lg.jp/o020060/kikaku/osaka-kokusaikinyu/senkuteki_hojokin.html',
+  },
+  {
+    // 通天閣の実証 (12/11 のフォーラムでの発言と報道) は、今回の収集窓でもマイナウォレットの公式の発表が見つからないので
+    // 書かない (第 21 回と同じ・公式の発表が出たら記録する)。
+    date: '2026-12-17',
+    collectedAt: '2026-12-17',
+    scopes: ['stablecoin-payments'],
+    provider: 'Mina Wallet / Sumitomo Mitsui Card (Osaka Pref. subsidy)',
+    changeType: 'verified',
+    assets: ['JPYC', 'USDC'],
+    summary:
+      'Re-verified on the Osaka Prefecture page (last updated date still 2026-11-30; the notice dated 2026-11-30 for the Fintech Forum in OSAKA event on 2026-12-11 is unchanged, and nothing about the event has been added since) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified still 2026-11-11; the text was re-read on 2026-12-17): Mina Wallet / Sumitomo Mitsui Card pilot schedule (around October 2026 to February 2027, a few days to about a month) unchanged.',
+    summaryJa:
+      '大阪府公式ページ (更新日は 2026-11-30 のまま。2026-12-11 のイベント「Fintech Forum in OSAKA」の告知 (11/30 付) はそのままで、イベントについての追記はない) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新は 2026-11-11 のまま・2026-12-17 に本文を読み直した) で再確認: マイナウォレット / 三井住友カードの実証の予定 (2026 年 10 月〜2027 年 2 月頃の間で数日〜1 か月程度) に変更なし。',
+    sourceUrl:
+      'https://www.pref.osaka.lg.jp/o020060/kikaku/osaka-kokusaikinyu/senkuteki_hojokin.html',
+  },
+  {
+    date: '2026-12-17',
+    collectedAt: '2026-12-17',
+    scopes: ['stablecoin-payments'],
+    provider: 'Mi&T (Osaka Pref. subsidy)',
+    changeType: 'verified',
+    assets: ['JPYC'],
+    summary:
+      'Re-verified on the Osaka Prefecture page (last updated date still 2026-11-30; the notice dated 2026-11-30 for the Fintech Forum in OSAKA event on 2026-12-11 is unchanged, and nothing about the event has been added since) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified still 2026-11-11; the text was re-read on 2026-12-17): Mi&T pilot schedule unchanged (from 2026-11-16 to mid-March 2027 as listed in the section on started pilots on the page; the planned scale of about five shops in the award list); no new Mi&T release after 2026-11-11 on its PR TIMES list (https://prtimes.jp/main/html/searchrlp/company_id/187870).',
+    summaryJa:
+      '大阪府公式ページ (更新日は 2026-11-30 のまま。2026-12-11 のイベント「Fintech Forum in OSAKA」の告知 (11/30 付) はそのままで、イベントについての追記はない) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新は 2026-11-11 のまま・2026-12-17 に本文を読み直した) で再確認: Mi&T の実証の予定 (ページの実証開始の公表の欄で 2026-11-16〜2027 年 3 月中旬を予定・交付決定事業一覧の計画で 5 店舗程度) に変更なし。Mi&T の PR TIMES の一覧 (https://prtimes.jp/main/html/searchrlp/company_id/187870) に 2026-11-11 のあとの新しい発表はない。',
+    sourceUrl:
+      'https://www.pref.osaka.lg.jp/o020060/kikaku/osaka-kokusaikinyu/senkuteki_hojokin.html',
+  },
+  {
+    // トップページのお知らせ (最新 8 件) で確かめた。前回 (12/13) から増えたのは 12/15 のお知らせ 1 件 (法人向けの請求・支払い
+    // 業務管理サービス「StarPay-Biz for Hotel」への不正アクセス・https://www.netstars.co.jp/notification/20031/) だけで、
+    // そのお知らせは StarPay や他の DX プロダクトとは別のシステムで、決済や精算は影響を受けていないとしている。
+    date: '2026-12-17',
+    collectedAt: '2026-12-17',
+    scopes: ['stablecoin-payments'],
+    provider: 'NetStars Stablecoin Pay',
+    changeType: 'verified',
+    assets: ['JPYC', 'USDT'],
+    summary:
+      'Re-verified on the news section of the NetStars website: the latest eight headlines now run from 2026-11-06 to 2026-12-15. The only item added since the previous check on 2026-12-13 is a 2026-12-15 notice about unauthorized access to StarPay-Biz for Hotel, a billing and payment management service for corporate customers; the notice says that system is separate from the StarPay payment service and that payments and settlement were not affected. None of the headlines reports a change to the launch date, fees or supported chains of Stablecoin Pay.',
+    summaryJa:
+      'ネットスターズ公式サイトのお知らせで再確認: 最新 8 件の見出しは 2026-11-06〜12-15 になった。前回 (2026-12-13) から増えたのは、法人向けの請求・支払い業務管理サービス「StarPay-Biz for Hotel」への不正アクセスについての 12/15 のお知らせ 1 件だけで、そのお知らせは対象のシステムが決済サービス StarPay とは別のもので、決済や精算は影響を受けていないとしている。Stablecoin Pay の稼働日・手数料・対応チェーンの変更を伝える見出しはない。',
+    sourceUrl: 'https://www.netstars.co.jp/',
+  },
 ];
 
 // ディレクトリ初期公開日。baseline の 'added' はこの固定日に立てる — entry.updatedAt 由来に
