@@ -485,7 +485,7 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     // 購入型・寄付型のクラウドファンディングで、「正式展開し、掲載募集を開始」なので stage は commercial。その日付は本文に
     // 書いていないので startedAt は null (すてぶるペイの行と同じ)。オーナーは支援の成立と同時に支援額の 90% を JPYC / USDC で
     // 自分のウォレットに受け取り、円への精算は書いていないので settlementCurrency は null。merchantFee は通常プロジェクト
-    // (購入型) の利用料 10% (税込) (災害支援募金の 0% はクロスパ自身が主催する募金のもの・オーナーが任意に設定する 1〜50% の
+    // (購入型) の利用料 10% (税込) で、対象を括弧で補う (Codex レビュー・災害支援募金の 0% はクロスパ自身が主催する募金のもの・オーナーが任意に設定する 1〜50% の
     // 紹介報酬は利用料と別でオーナーが紹介者へ払う)。支援はウェブサイトの上で行うので integrations は ec。会社は神戸市だが、
     // 対象地域は書いていない (日本語と英語の表示) ので region は null。
     provider: 'CrowdBoost (ClosePa)',
@@ -494,7 +494,7 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     assets: ['JPYC', 'USDC'],
     chains: ['polygon', 'base'],
     settlementCurrency: null,
-    merchantFee: '10% (tax-inclusive)',
+    merchantFee: '10% (tax-inclusive, reward-based projects)',
     integrations: ['ec'],
     posIntegration: null,
     region: null,
