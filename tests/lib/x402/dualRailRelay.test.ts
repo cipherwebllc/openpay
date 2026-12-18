@@ -502,6 +502,41 @@ describe('dualRailRelay verify/settle', () => {
     });
   });
 
+  describe('別のゾーンの Worker の要求の CF-Worker をログに残す (回数の制限は変えない)', () => {
+    const workerHeaders = {
+      'x-vercel-forwarded-for': '173.245.48.10',
+      'cf-connecting-ip': '2a06:98c0:3600::103',
+      'cf-worker': 'appfav.net',
+    };
+
+    it('requirements と verify / settle の両方で残し、応答は変えない', async () => {
+      const info = vi.spyOn(logger, 'info');
+      const reqs = await handleDualRailRequirements(
+        new Request('https://open-pay.jp/api/x402/relay/requirements?resourceId=res-1', { headers: workerHeaders }),
+      );
+      expect(reqs.status).toBe(200);
+      expect(info).toHaveBeenCalledWith('net.cross_zone_worker', { route: 'requirements', cfWorker: 'appfav.net' });
+
+      facilitatorReplies(200, { isValid: true, payer: '0xabc' });
+      const res = await handleDualRailRelay(
+        new Request('https://open-pay.jp/api/x402/relay/verify', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...workerHeaders },
+          body: JSON.stringify({ resourceId: 'res-1', paymentHeader: v1Header() }),
+        }),
+        'verify',
+      );
+      expect(res.status).toBe(200);
+      expect(info).toHaveBeenCalledWith('net.cross_zone_worker', { route: 'relay', cfWorker: 'appfav.net' });
+    });
+
+    it('ふつうの要求では残さない', async () => {
+      const info = vi.spyOn(logger, 'info');
+      await handleDualRailRequirements(reqGet('res-1'));
+      expect(info).not.toHaveBeenCalledWith('net.cross_zone_worker', expect.anything());
+    });
+  });
+
   describe('EXTENSION-RESPONSES (Bazaar の受け付け状態) を出品者へ写す', () => {
     it('settle 成功: CDP のヘッダを同じ値で写し、判定 body は変えず、Bazaar の状態をログに残す', async () => {
       const info = vi.spyOn(logger, 'info');
