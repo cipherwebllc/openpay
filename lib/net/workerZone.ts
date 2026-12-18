@@ -27,11 +27,11 @@ export function observeCrossZoneWorker(req: Request): WorkerZoneObservation | nu
 }
 
 /**
- * 別のゾーンの Worker から来た要求の CF-Worker をログに残す (info)。それ以外の要求では何もしない。
- * ログの量は、この IP に掛かる Cloudflare の回数の制限 (全部の Worker で 10 秒に 50 回) で上が決まる。
+ * 別のゾーンの Worker から来た要求の CF-Worker をログに残す (logger.record = 本番の log level でも落とさない)。
+ * それ以外の要求では何もしない。ログの量は、この IP に掛かる Cloudflare の回数の制限 (全部の Worker で 10 秒に 50 回) で上が決まる。
  */
 export function logCrossZoneWorker(req: Request, route: string): void {
   const seen = observeCrossZoneWorker(req);
   if (seen === null) return;
-  logger.info('net.cross_zone_worker', { route, cfWorker: seen.cfWorker });
+  logger.record('net.cross_zone_worker', { route, cfWorker: seen.cfWorker });
 }

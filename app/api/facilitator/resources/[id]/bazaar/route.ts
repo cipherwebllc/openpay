@@ -111,7 +111,8 @@ export async function PUT(req: Request, { params }: Params): Promise<NextRespons
     logger.warn('x402.facilitator.bazaar_meta_save_failed', { id, merchant: session.address });
     return json(503, { error: 'storage_unavailable' });
   }
-  logger.info('x402.facilitator.bazaar_meta_saved', {
+  // logger.record: 出品者が CDP に送る内容を変えた記録を本番に残す (保存 1 回に 1 行・枠は出品者ごとの書き込みの制限)。
+  logger.record('x402.facilitator.bazaar_meta_saved', {
     id,
     merchant: session.address,
     discoverable: meta.discoverable,

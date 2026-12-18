@@ -62,12 +62,12 @@ describe('observeCrossZoneWorker', () => {
 });
 
 describe('logCrossZoneWorker', () => {
-  it('別のゾーンの Worker の要求だけを info で残す', () => {
-    const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
+  it('別のゾーンの Worker の要求だけを logger.record で残す (本番の log level でも落ちない)', () => {
+    const recordLog = vi.spyOn(logger, 'record').mockImplementation(() => {});
     logCrossZoneWorker(viaCloudflare(CF_CROSS_ZONE_WORKER_IP, { 'cf-worker': 'appfav.net' }), 'requirements');
-    expect(info).toHaveBeenCalledWith('net.cross_zone_worker', { route: 'requirements', cfWorker: 'appfav.net' });
-    info.mockClear();
+    expect(recordLog).toHaveBeenCalledWith('net.cross_zone_worker', { route: 'requirements', cfWorker: 'appfav.net' });
+    recordLog.mockClear();
     logCrossZoneWorker(viaCloudflare('203.0.113.5', { 'cf-worker': 'appfav.net' }), 'requirements');
-    expect(info).not.toHaveBeenCalled();
+    expect(recordLog).not.toHaveBeenCalled();
   });
 });
