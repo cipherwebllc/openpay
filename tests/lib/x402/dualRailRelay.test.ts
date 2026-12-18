@@ -523,7 +523,7 @@ describe('dualRailRelay verify/settle', () => {
     });
   });
 
-  describe('別のゾーンの Worker の要求の CF-Worker をログに残す (回数の制限は変えない)', () => {
+  describe('別のゾーンの Worker の要求: CF-Worker をログに残し、verify / settle の枠はゾーンごとに数える', () => {
     const workerHeaders = {
       'x-vercel-forwarded-for': '173.245.48.10',
       'cf-connecting-ip': '2a06:98c0:3600::103',
@@ -555,6 +555,49 @@ describe('dualRailRelay verify/settle', () => {
       const recordLog = vi.spyOn(logger, 'record');
       await handleDualRailRequirements(reqGet('res-1'));
       expect(recordLog).not.toHaveBeenCalledWith('net.cross_zone_worker', expect.anything());
+    });
+
+    const verifyFrom = (headers: Record<string, string>) =>
+      handleDualRailRelay(
+        new Request('https://open-pay.jp/api/x402/relay/verify', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...headers },
+          body: JSON.stringify({ resourceId: 'res-1', paymentHeader: v1Header() }),
+        }),
+        'verify',
+      );
+
+    it('Worker の verify はゾーン (小文字) の枠で数え、IP の枠は使わない', async () => {
+      facilitatorReplies(200, { isValid: true, payer: '0xabc' });
+      const res = await verifyFrom({ ...workerHeaders, 'cf-worker': 'AppFav.net' });
+      expect(res.status).toBe(200);
+      expect(checkIpRateLimit).toHaveBeenCalledExactlyOnceWith('x402-dual-rail-zone', 'appfav.net', 60, 60);
+    });
+
+    it('ゾーンの枠を使い切ったら 429 (応答は IP の枠と同じ)', async () => {
+      state.rateLimited = true;
+      const res = await verifyFrom(workerHeaders);
+      expect(res.status).toBe(429);
+      expect(await res.json()).toEqual({ error: 'rate_limited' });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('Worker の IP でも CF-Worker が無い・ゾーン名の形でない → 今までどおり IP の枠', async () => {
+      for (const headers of [
+        { 'x-vercel-forwarded-for': '173.245.48.10', 'cf-connecting-ip': '2a06:98c0:3600::103' },
+        { ...workerHeaders, 'cf-worker': 'bad zone:name' },
+      ]) {
+        vi.mocked(checkIpRateLimit).mockClear();
+        facilitatorReplies(200, { isValid: true, payer: '0xabc' });
+        await verifyFrom(headers);
+        expect(vi.mocked(checkIpRateLimit).mock.calls[0]?.[0]).toBe('x402-dual-rail');
+      }
+    });
+
+    it('Cloudflare を通らずに Worker の IP と CF-Worker を名乗る要求 → ゾーンの枠にならない', async () => {
+      facilitatorReplies(200, { isValid: true, payer: '0xabc' });
+      await verifyFrom({ ...workerHeaders, 'x-vercel-forwarded-for': '198.51.100.7' });
+      expect(vi.mocked(checkIpRateLimit).mock.calls[0]?.[0]).toBe('x402-dual-rail');
     });
   });
 

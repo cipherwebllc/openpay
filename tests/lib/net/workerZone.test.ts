@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { logger } from '@/lib/logger';
 import {
   CF_CROSS_ZONE_WORKER_IP,
+  crossZoneWorkerZone,
   logCrossZoneWorker,
   observeCrossZoneWorker,
 } from '@/lib/net/workerZone';
@@ -69,5 +70,30 @@ describe('logCrossZoneWorker', () => {
     recordLog.mockClear();
     logCrossZoneWorker(viaCloudflare('203.0.113.5', { 'cf-worker': 'appfav.net' }), 'requirements');
     expect(recordLog).not.toHaveBeenCalled();
+  });
+});
+
+describe('crossZoneWorkerZone (回数の制限の数え先)', () => {
+  it('別のゾーンの Worker → ゾーン名を小文字で返す', () => {
+    expect(crossZoneWorkerZone(viaCloudflare(CF_CROSS_ZONE_WORKER_IP, { 'cf-worker': 'GetBits.net' }))).toBe('getbits.net');
+    expect(crossZoneWorkerZone(viaCloudflare(CF_CROSS_ZONE_WORKER_IP, { 'cf-worker': 'dwebxr.workers.dev' }))).toBe(
+      'dwebxr.workers.dev',
+    );
+  });
+
+  it('CF-Worker が無い・ゾーン名の形でない → null (IP の枠に戻る)', () => {
+    expect(crossZoneWorkerZone(viaCloudflare(CF_CROSS_ZONE_WORKER_IP))).toBeNull();
+    for (const bad of ['bad zone', 'a:b', 'a/b', '']) {
+      expect(crossZoneWorkerZone(viaCloudflare(CF_CROSS_ZONE_WORKER_IP, { 'cf-worker': bad }))).toBeNull();
+    }
+  });
+
+  it('ふつうの利用者・Cloudflare を通らない名乗り → null', () => {
+    expect(crossZoneWorkerZone(viaCloudflare('203.0.113.5', { 'cf-worker': 'appfav.net' }))).toBeNull();
+    expect(
+      crossZoneWorkerZone(
+        req({ 'x-vercel-forwarded-for': '198.51.100.7', 'cf-connecting-ip': CF_CROSS_ZONE_WORKER_IP, 'cf-worker': 'appfav.net' }),
+      ),
+    ).toBeNull();
   });
 });
