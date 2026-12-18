@@ -7,6 +7,8 @@
 //   - Bazaar 掲載メタ (resource/extensions) は**当社レジストリの登録値のみ**から注入する。
 //     呼び出し body 由来の URL/description を載せると、他人が任意 URL を我々の CDP 鍵で
 //     カタログ登録できてしまう (catalog poisoning) — その経路を断つのがこのリレーの要。
+//   - CDP が判定と一緒に返す EXTENSION-RESPONSES (Bazaar の受け付け状態) は、同じ値で出品者への応答ヘッダに写す
+//     (判定 body は CDP のまま)。出品者はこのヘッダを買い手へ渡さない (公式の @x402/core も買い手向けからは外す)。
 //
 // ゲート: ENABLE_X402_DUAL_RAIL (server-only・既定 OFF=404) AND enableX402Facilitator
 // (レジストリの親 flag)。動作には X402_VANILLA_FACILITATOR=cdp (CDP 鍵) が必要 (無ければ 503
@@ -41,9 +43,10 @@ import {
 import {
   buildRelayAccepts,
   decodeVanillaPaymentHeaderWithRail,
+  EXTENSION_RESPONSES_HEADER,
   FacilitatorRejectedError,
-  postFacilitator,
   postFacilitatorWithStatus,
+  type FacilitatorExtensionResponses,
   type FacilitatorRail,
   type PreparedAccepts,
 } from './vanillaGate';
@@ -63,6 +66,37 @@ const MAX_RESOURCE_ID = 100;
 
 function noStore(res: NextResponse): NextResponse {
   res.headers.set('Cache-Control', 'no-store');
+  return res;
+}
+
+const EXTENSION_REASON_LOG_MAX = 200;
+
+/**
+ * CDP の EXTENSION-RESPONSES (Bazaar の受け付け状態 success / processing / rejected と rejectedReason など) を、
+ * 同じ値で出品者への応答に写す。出品者が「載った」「断られた (理由)」を知るためのもので、判定 body は変えない。
+ * 運営も断られたことに気づけるよう、Bazaar の状態と理由 (長さを切る) をログに残す。
+ */
+function withExtensionResponses(
+  res: NextResponse,
+  ext: FacilitatorExtensionResponses | undefined,
+  context: { action: 'verify' | 'settle'; resourceId: string },
+): NextResponse {
+  if (!ext) return res;
+  res.headers.set(EXTENSION_RESPONSES_HEADER, ext.header);
+  const bazaar = ext.value.bazaar;
+  const b =
+    typeof bazaar === 'object' && bazaar !== null && !Array.isArray(bazaar)
+      ? (bazaar as Record<string, unknown>)
+      : null;
+  logger.info('x402.dualrail.extension_responses', {
+    ...context,
+    extensions: Object.keys(ext.value).slice(0, 10),
+    bazaarStatus: typeof b?.status === 'string' ? b.status.slice(0, 32) : null,
+    bazaarRejectedReason:
+      typeof b?.rejectedReason === 'string'
+        ? b.rejectedReason.slice(0, EXTENSION_REASON_LOG_MAX)
+        : null,
+  });
   return res;
 }
 
@@ -418,7 +452,7 @@ export async function handleDualRailRelay(
   const facilitatorBody = decoded.body;
 
   try {
-    const judgment = await postFacilitator(`/${action}`, facilitatorBody, {
+    const { body: judgment, extensionResponses } = await postFacilitatorWithStatus(`/${action}`, facilitatorBody, {
       accept: toV2Accept(accepts.v1Caip2),
       // 掲載メタは registry の登録値のみ (catalog poisoning 防止・冒頭コメント参照)。
       resource: {
@@ -427,7 +461,7 @@ export async function handleDualRailRelay(
         ...(usdc.serviceName ? { serviceName: usdc.serviceName } : {}),
       },
       bazaar: buildBazaarQueryExtensionV2(),
-    });
+    }, 'base', { withExtensionResponses: true });
     if (action === 'settle' && judgment.success === true) {
       const transaction =
         typeof judgment.transaction === 'string' ? judgment.transaction : null;
@@ -446,7 +480,10 @@ export async function handleDualRailRelay(
         tx: transaction,
       });
     }
-    return noStore(NextResponse.json(judgment));
+    return withExtensionResponses(noStore(NextResponse.json(judgment)), extensionResponses, {
+      action,
+      resourceId: resource.id,
+    });
   } catch (e) {
     if (e instanceof FacilitatorRejectedError) {
       // facilitator が要求を断った (判定の形でない 4xx)。障害ではないので「使えない」とは記録せず、示した理由を残す。
