@@ -2884,6 +2884,50 @@ PAYMENT-RESPONSE `{success:true, transaction:'904f72e8-f03d-4bd6-9df4-865e7b24d5
 - KV 未設定/障害時の claim は fail-open (§14.6 と同じ)。Arc は Base と違い **on-chain nonce のバックストップが無い**
   (verify が使用済み nonce を通す) が、settle 失敗時は content を返さないため解錠はされない (無駄な content 生成のみ)。
 
+### §14.8a USDC 併売の中継 (Base・`/api/x402/relay/*`) — 止める・鍵を替える
+
+外部の出品者は、USDC (Base) の支払いを OpenPay の中継で CDP に送っている (`usdc` 面のある掲載)。中継を止める、または
+CDP の鍵や facilitator を替える前に、**先に出品者に知らせて、402 から USDC を外してもらう**。
+
+**対象の操作** (どれも env を変えて再デプロイしたときに効く):
+
+| 操作 | 中継の応答 |
+|---|---|
+| `ENABLE_X402_DUAL_RAIL` を外す | 全部 404 `not_found` |
+| `NEXT_PUBLIC_ENABLE_X402_FACILITATOR` を外す | 全部 404 (JPYC の facilitator も止まる・§14.3) |
+| `X402_VANILLA_FACILITATOR` を外す | 503 `relay_unconfigured` (自社の USDC 有料 API の facilitator も `X402_FACILITATOR_URL` に戻る) |
+| `CDP_API_KEY_ID` / `CDP_API_KEY_SECRET` を替える | 古い鍵が先に無効になると 503 `facilitator_unavailable` (CDP の 401) |
+| `X402_NETWORK` を変える | 出品者が持つ支払い条件と合わず 409 `requirements_mismatch` |
+
+- `X402_VANILLA_FACILITATOR=cdp` のまま鍵の env を消さない。起動時に throw し、x402 の設定を読む route が全部動かなくなる
+  (`lib/x402/config.ts` の `parseVanillaFacilitator`)。CDP をやめるときは、先に `X402_VANILLA_FACILITATOR` を外す。
+
+**先に止めてもらう理由**: 買い手の署名 (EIP-3009) は有効期限 (validBefore・`maxTimeoutSeconds` 300 秒) まで使える。
+止めた後の settle は 404・503 `relay_unconfigured` (CDP に送っていない) か、503 `facilitator_unavailable` (送ったかもしれない)
+になる。出品者はオンチェーン (USDC の `authorizationState`) で確かめるまで、その支払いを払われたとも払われていないとも言えない
+(保留になる)。
+
+**手順 (急がないとき)**:
+
+1. USDC 面のある外部の出品者を一覧にする: 公開の一覧 `/api/discovery` で `usdc` を持つ項目から、自社の掲載を除く
+   (公開の一覧に出ていない掲載 = 停止中・hidden には、中継も 404 を返すので対象外)。
+2. 止める日時と理由を、出品者に先に知らせる。出品者の名前と連絡先はこのリポに書かず、`plans/` (git 管理外) に置く。
+3. 出品者から「402 から USDC を外した」と返事が来てから、**5 分以上**待つ (署名の有効期限)。
+4. env を変えて再デプロイし、中継の応答が上の表のとおりかを `curl` で確かめる。
+5. 再開したら、出品者に知らせる。
+
+**CDP の鍵を替えるとき (止めずに入れ替える)**:
+
+1. CDP の画面で新しい鍵を作る。古い鍵はまだ消さない。
+2. Vercel の `CDP_API_KEY_ID` / `CDP_API_KEY_SECRET` を新しい値に替えて、再デプロイする。
+3. 新しい鍵で精算が 1 件通るのを確かめる (自社の USDC 有料 API を `scripts/x402-dual-buyer-example.mjs` で 1 回買う。
+   Vercel のログ `x402.dualrail.settled` か、台帳 `x402:settle:ledger:<YYYY-MM>` でも確かめられる)。
+4. 古い鍵を消すのは、新しいデプロイに Skew Protection Threshold を設定してから、または Maximum Age (4 時間) が過ぎてから。
+   それまでは `x-deployment-id` か `?dpl=` で古いデプロイ (古い鍵の env のまま) が呼ばれうる。
+
+**鍵が漏れたとき**: 待たずに入れ替えて、古い鍵をすぐに消す (新しいデプロイに Threshold を設定する)。その間の settle は
+503 になりうるので、あとで出品者に、その時間帯の支払いをオンチェーンで確かめてもらう。
+
 ### §14.8b 第三者向け Arc (dual-rail relay) — go-live
 
 第三者の出品 (`usdc.arc === true`) に Arc (Circle Gateway・v2 のみ) 面を出す go-live 手順。点灯は user。
