@@ -141,6 +141,19 @@ export function parseVanillaFacilitator(env: {
   return { url: CDP_FACILITATOR_URL, cdpAuth: { keyId, keySecret } };
 }
 
+// CDP Bazaar (x402 の検索カタログ) への宣言をデプロイ全体で止めるスイッチ (X402_BAZAAR_DISCOVERY)。
+// 未設定と 'on' = 今までどおり (宣言のある verify / settle を CDP が索引に載せる)。'off' = CDP に送る paymentPayload に
+// extensions.bazaar を載せない (自社の USDC 有料 API と中継の両方・lib/x402/vanillaGate.ts の postFacilitatorWithStatus)。
+// テストネットのステージングで CDP を使うとき、testnet の URL を索引に載せないために使う (CDP には掲載を消す手段が無く、
+// 載ると精算の無い 30 日まで残る)。402 に出す宣言は変えない (索引は facilitator に送る値から作られる)。
+// 綴りの誤りを「載せる」に倒すと testnet の URL が載るので、未知の値は起動時に throw する (X402_VANILLA_FACILITATOR と同じ)。
+export function parseBazaarDiscovery(value: string | undefined): boolean {
+  const mode = nonEmpty(value);
+  if (mode === undefined || mode === 'on') return true;
+  if (mode === 'off') return false;
+  throw new Error(`X402_BAZAAR_DISCOVERY must be unset, 'on' or 'off' (got: ${mode})`);
+}
+
 // Arc = 第 2 の USDC x402 rail (user 裁定 2026-09-17・plans/arc-x402-gateway.md)。
 // CDP / payai は Arc を settle できないため、Circle Gateway の x402 facilitator を使う:
 //   - 認証不要 (`security: []`)・x402 v2 のみ・署名 domain は USDC でなく GatewayWalletBatched
@@ -233,6 +246,7 @@ const vanillaFacilitator = parseVanillaFacilitator({
   cdpKeyId: process.env.CDP_API_KEY_ID,
   cdpKeySecret: process.env.CDP_API_KEY_SECRET,
 });
+const bazaarDiscovery = parseBazaarDiscovery(process.env.X402_BAZAAR_DISCOVERY);
 // 無効な Base 設定から Arc testnet の accept を配る波及も断つ。
 const arcGateway: ArcGatewayConfig = network === null || payTo === null
   ? { enabled: false }
@@ -248,6 +262,8 @@ export const x402Config = {
   facilitatorUrl,
   /** vanilla USDC gate 専用の facilitator (既定 = facilitatorUrl と同一・cdp 切替可)。 */
   vanillaFacilitator,
+  /** CDP Bazaar への宣言を送るか (X402_BAZAAR_DISCOVERY・既定 true)。 */
+  bazaarDiscovery,
   /** Arc rail (Circle Gateway x402 facilitator)。既定 `{ enabled: false }`。 */
   arcGateway,
   defaultPrice,

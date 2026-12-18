@@ -610,7 +610,8 @@ export async function postFacilitatorWithStatus(
             ...(cdpWire.resource.tags ? { tags: [...cdpWire.resource.tags] } : {}),
             ...(cdpWire.resource.iconUrl ? { iconUrl: cdpWire.resource.iconUrl } : {}),
           },
-          ...(cdpWire.bazaar ? { extensions: { bazaar: cdpWire.bazaar } } : {}),
+          // X402_BAZAAR_DISCOVERY=off のデプロイ (テストネットのステージング) では宣言を送らない (lib/x402/config.ts)。
+          ...(cdpWire.bazaar && x402Config.bazaarDiscovery ? { extensions: { bazaar: cdpWire.bazaar } } : {}),
         },
         paymentRequirements: cdpWire.accept,
       }

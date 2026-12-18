@@ -20,6 +20,7 @@ const configHold = vi.hoisted(() => ({
     url: string;
     cdpAuth?: { keyId: string; keySecret: string };
   },
+  bazaarDiscovery: true,
 }));
 
 vi.mock('@/lib/x402/config', () => ({
@@ -29,6 +30,9 @@ vi.mock('@/lib/x402/config', () => ({
     testMode: false,
     get vanillaFacilitator() {
       return configHold.vanillaFacilitator;
+    },
+    get bazaarDiscovery() {
+      return configHold.bazaarDiscovery;
     },
     // Arc rail は既定 OFF (このファイルは Base 経路の不変性を固定する)。
     arcGateway: { enabled: false },
@@ -124,6 +128,7 @@ beforeEach(() => {
     json: async () => ({ isValid: true, payer: '0xabc', success: true, transaction: '0xtx' }),
   });
   configHold.vanillaFacilitator = { url: 'https://facilitator.payai.network' };
+  configHold.bazaarDiscovery = true;
   kvHold.store.clear();
   kvHold.down = false;
   kvHold.unconfigured = false;
@@ -258,6 +263,31 @@ describe('vanillaGate facilitator 切替', () => {
       expect(sent.paymentPayload.extensions.bazaar.schema.$schema).toBe(
         'https://json-schema.org/draft/2020-12/schema',
       );
+    }
+  });
+
+  it('cdp + X402_BAZAAR_DISCOVERY=off: 宣言のある resource でも extensions を送らない (resource は今までどおり)', async () => {
+    configHold.vanillaFacilitator = {
+      url: 'https://api.cdp.coinbase.com/platform/v2/x402',
+      cdpAuth: { keyId: 'org/key-1', keySecret: ed25519Secret() },
+    };
+    configHold.bazaarDiscovery = false;
+    const req = new Request(RESOURCE.resourceUrl, {
+      headers: { 'x-payment': v1PaymentHeader() },
+    });
+    const res = await handleVanillaPaidGet(
+      req,
+      { ...RESOURCE, outputSchema: { input: { type: 'http', method: 'GET' } } },
+      () => NextResponse.json({ ok: true }),
+    );
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const call of fetchMock.mock.calls) {
+      const sent = JSON.parse((call[1] as { body: string }).body) as {
+        paymentPayload: { resource: { url: string }; extensions?: unknown };
+      };
+      expect(sent.paymentPayload.resource.url).toBe(RESOURCE.resourceUrl);
+      expect(sent.paymentPayload.extensions).toBeUndefined();
     }
   });
 

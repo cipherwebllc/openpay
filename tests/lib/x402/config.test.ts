@@ -198,6 +198,7 @@ describe('lib/x402/config', () => {
       [
         'arcGateway',
         'asset',
+        'bazaarDiscovery',
         'defaultPrice',
         'facilitatorUrl',
         'network',
