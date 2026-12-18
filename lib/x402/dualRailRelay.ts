@@ -27,6 +27,7 @@ import { NextResponse } from 'next/server';
 import { env } from '@/lib/env';
 import { readJsonBodyCapped } from '@/lib/httpBodyCap';
 import { logger } from '@/lib/logger';
+import { logCrossZoneWorker } from '@/lib/net/workerZone';
 import { atomicToHuman, recordSettleLedgerAfterResponse } from '@/lib/x402/settleLedger';
 import { clientIp, hashIpBucket } from '@/lib/net/ipHash';
 import { checkIpRateLimit } from '@/lib/relay/relayGuards';
@@ -121,6 +122,9 @@ function gate(): NextResponse | null {
 }
 
 async function rateLimit(req: Request): Promise<NextResponse | null> {
+  // 別のゾーンの Worker は全部この枠の 1 つの IP を分け合う。ゾーンごとに数える前の確かめとしてログに残すだけ
+  // (lib/net/workerZone.ts・枠は変えない)。
+  logCrossZoneWorker(req, 'relay');
   const allowed = await checkIpRateLimit(
     'x402-dual-rail',
     hashIpBucket(clientIp(req)),
@@ -211,6 +215,7 @@ async function resolveTarget(
 export async function handleDualRailRequirements(req: Request): Promise<NextResponse> {
   const gated = gate();
   if (gated) return gated;
+  logCrossZoneWorker(req, 'requirements');
   // resolveTarget と同じ ID の範囲を先に見る。形の合わない照会は KV を読まずに 400。
   const resourceId = new URL(req.url).searchParams.get('resourceId');
   if (!resourceId || resourceId.length > MAX_RESOURCE_ID) {
