@@ -126,13 +126,21 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
 });
 
-function facilitatorReplies(status: number, body: unknown) {
+function facilitatorReplies(
+  status: number,
+  body: unknown,
+  extraHeaders: Record<string, string> = {},
+) {
   fetchMock.mockResolvedValue(
     new Response(JSON.stringify(body), {
       status,
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...extraHeaders },
     }),
   );
+}
+
+function extensionResponses(value: unknown): string {
+  return Buffer.from(JSON.stringify(value), 'utf8').toString('base64');
 }
 
 describe('dualRailRelay gate', () => {
@@ -354,6 +362,124 @@ describe('dualRailRelay verify/settle', () => {
       amount: '0.005',
       asset: 'USDC',
       tx: '0xtx',
+    });
+  });
+
+  describe('EXTENSION-RESPONSES (Bazaar の受け付け状態) を出品者へ写す', () => {
+    it('settle 成功: CDP のヘッダを同じ値で写し、判定 body は変えず、Bazaar の状態をログに残す', async () => {
+      const info = vi.spyOn(logger, 'info');
+      const header = extensionResponses({ bazaar: { status: 'success' } });
+      facilitatorReplies(
+        200,
+        { success: true, transaction: '0xtx', payer: '0xabc' },
+        { 'EXTENSION-RESPONSES': header },
+      );
+      const res = await handleDualRailRelay(
+        post('settle', { resourceId: 'res-1', paymentHeader: v1Header() }),
+        'settle',
+      );
+      expect(res.status).toBe(200);
+      expect(res.headers.get('EXTENSION-RESPONSES')).toBe(header);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(await res.json()).toEqual({ success: true, transaction: '0xtx', payer: '0xabc' });
+      expect(ledger.record).toHaveBeenCalledTimes(1);
+      expect(info).toHaveBeenCalledWith('x402.dualrail.extension_responses', {
+        action: 'settle',
+        resourceId: 'res-1',
+        extensions: ['bazaar'],
+        bazaarStatus: 'success',
+        bazaarRejectedReason: null,
+      });
+    });
+
+    it('verify の否定判定 (CDP の 4xx 判定 body) でも写し、断られた理由をログに残す', async () => {
+      const info = vi.spyOn(logger, 'info');
+      const reason = 'input does not match schema '.repeat(20);
+      const header = extensionResponses({ bazaar: { status: 'rejected', rejectedReason: reason } });
+      facilitatorReplies(
+        400,
+        { isValid: false, invalidReason: 'invalid_payload' },
+        { 'EXTENSION-RESPONSES': header },
+      );
+      const res = await handleDualRailRelay(
+        post('verify', { resourceId: 'res-1', paymentHeader: v1Header() }),
+        'verify',
+      );
+      expect(res.status).toBe(200);
+      expect(res.headers.get('EXTENSION-RESPONSES')).toBe(header);
+      expect(await res.json()).toEqual({ isValid: false, invalidReason: 'invalid_payload' });
+      expect(info).toHaveBeenCalledWith(
+        'x402.dualrail.extension_responses',
+        expect.objectContaining({
+          action: 'verify',
+          bazaarStatus: 'rejected',
+          bazaarRejectedReason: reason.slice(0, 200),
+        }),
+      );
+    });
+
+    it.each([
+      ['base64 でない', 'not base64!'],
+      ['JSON でない', Buffer.from('not json', 'utf8').toString('base64')],
+      ['オブジェクトでない (配列)', extensionResponses([{ status: 'success' }])],
+      ['大きすぎる', extensionResponses({ bazaar: { status: 'success', pad: 'x'.repeat(4000) } })],
+    ])('%s ヘッダは写さず、判定 body はそのまま返す', async (_label, header) => {
+      const info = vi.spyOn(logger, 'info');
+      facilitatorReplies(
+        200,
+        { success: true, transaction: '0xtx', payer: '0xabc' },
+        { 'EXTENSION-RESPONSES': header },
+      );
+      const res = await handleDualRailRelay(
+        post('settle', { resourceId: 'res-1', paymentHeader: v1Header() }),
+        'settle',
+      );
+      expect(res.status).toBe(200);
+      expect(res.headers.has('EXTENSION-RESPONSES')).toBe(false);
+      expect(await res.json()).toEqual({ success: true, transaction: '0xtx', payer: '0xabc' });
+      expect(ledger.record).toHaveBeenCalledTimes(1);
+      expect(info).not.toHaveBeenCalledWith('x402.dualrail.extension_responses', expect.anything());
+    });
+
+    it('CDP がヘッダを付けないときは何も足さない', async () => {
+      facilitatorReplies(200, { isValid: true, payer: '0xabc' });
+      const res = await handleDualRailRelay(
+        post('verify', { resourceId: 'res-1', paymentHeader: v1Header() }),
+        'verify',
+      );
+      expect(res.status).toBe(200);
+      expect(res.headers.has('EXTENSION-RESPONSES')).toBe(false);
+    });
+
+    it('facilitator の障害 (5xx) では、ヘッダがあっても写さず 503 のまま', async () => {
+      facilitatorReplies(
+        502,
+        { error: 'bad gateway' },
+        { 'EXTENSION-RESPONSES': extensionResponses({ bazaar: { status: 'success' } }) },
+      );
+      const res = await handleDualRailRelay(
+        post('settle', { resourceId: 'res-1', paymentHeader: v1Header() }),
+        'settle',
+      );
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({ error: 'facilitator_unavailable' });
+      expect(res.headers.has('EXTENSION-RESPONSES')).toBe(false);
+      expect(ledger.record).not.toHaveBeenCalled();
+    });
+
+    it('判定の形でない 4xx で断られた verify (200 + isValid:false) には写さない', async () => {
+      facilitatorReplies(
+        400,
+        { errorType: 'invalid_request', errorMessage: 'bad', correlationId: 'c-2' },
+        { 'EXTENSION-RESPONSES': extensionResponses({ bazaar: { status: 'success' } }) },
+      );
+      const res = await handleDualRailRelay(
+        post('verify', { resourceId: 'res-1', paymentHeader: v1Header() }),
+        'verify',
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ isValid: false, invalidReason: 'unexpected_verify_error' });
+      expect(res.headers.has('EXTENSION-RESPONSES')).toBe(false);
     });
   });
 

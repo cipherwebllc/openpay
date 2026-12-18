@@ -515,17 +515,58 @@ export async function postFacilitator(
   return (await postFacilitatorWithStatus(path, body, cdpWire)).body;
 }
 
+/** CDP が verify / settle の応答に付ける、拡張ごとの結果 (例: Bazaar の受け付け状態)。値は base64 の JSON オブジェクト。 */
+export const EXTENSION_RESPONSES_HEADER = 'EXTENSION-RESPONSES';
+// 出品者へ写すのは小さなメタだけ (CDP の Bazaar の結果は status と理由)。上限を超えるものは写さない。
+const MAX_EXTENSION_RESPONSES_HEADER = 4096;
+const EXTENSION_RESPONSES_BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+export type FacilitatorExtensionResponses = {
+  /** 受け取ったヘッダの値そのまま (中継の応答へ同じ値で写す)。 */
+  header: string;
+  value: Record<string, unknown>;
+};
+
+/**
+ * facilitator の EXTENSION-RESPONSES を読む。中継はこれを出品者への応答へそのまま写すので、形の崩れた値・大きすぎる値が
+ * 出品者の読み取りへ波及するのを断つ: base64 の JSON オブジェクトで上限以内のときだけ返し、それ以外は無かったことにする
+ * (判定 body は読み続ける。このヘッダは付帯の情報で、支払いの判定には使わない)。
+ */
+function readExtensionResponses(res: Response): FacilitatorExtensionResponses | undefined {
+  const header = res.headers.get(EXTENSION_RESPONSES_HEADER);
+  if (
+    header === null ||
+    header.length > MAX_EXTENSION_RESPONSES_HEADER ||
+    !EXTENSION_RESPONSES_BASE64.test(header)
+  ) {
+    return undefined;
+  }
+  try {
+    const value: unknown = JSON.parse(Buffer.from(header, 'base64').toString('utf8'));
+    return isRecord(value) ? { header, value } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * postFacilitator と同一のワイヤで、判定 body に **HTTP status** を添えて返す。
  * status が要るのは settle 失敗の broadcast 前後判定 (isFacilitatorPreBroadcastRejection)
  * だけで、ワイヤ・順序・応答は 1 つも変わらない。
+ * `options.withExtensionResponses` を渡した呼び出し (dual-rail の中継) にだけ、判定を返すときに facilitator の
+ * EXTENSION-RESPONSES (読めたもの) を `extensionResponses` に添える。渡さない呼び出し (自社の USDC 有料 API) は従来どおり。
  */
 export async function postFacilitatorWithStatus(
   path: '/verify' | '/settle',
   body: FacilitatorV1Body,
   cdpWire: FacilitatorCdpWire,
   rail: FacilitatorRail = 'base',
-): Promise<{ status: number; body: Record<string, unknown> }> {
+  options: { withExtensionResponses?: boolean } = {},
+): Promise<{
+  status: number;
+  body: Record<string, unknown>;
+  extensionResponses?: FacilitatorExtensionResponses;
+}> {
   if (rail === 'arc-gateway') return postGatewayFacilitator(path, body, cdpWire);
   const { url: baseUrl, cdpAuth } = x402Config.vanillaFacilitator;
   const url = `${baseUrl}${path}`;
@@ -581,7 +622,9 @@ export async function postFacilitatorWithStatus(
     signal: AbortSignal.timeout(FACILITATOR_TIMEOUT_MS),
   });
   const parsed: unknown = await res.json().catch(() => null);
-  if (res.ok && isRecord(parsed)) return { status: res.status, body: parsed };
+  const extensionResponses = options.withExtensionResponses ? readExtensionResponses(res) : undefined;
+  const withExtensions = extensionResponses ? { extensionResponses } : {};
+  if (res.ok && isRecord(parsed)) return { status: res.status, body: parsed, ...withExtensions };
   // CDP は invalid な支払いを 200 でなく 4xx + 正規の判定 body で返す (2026-08-20 本番実測:
   // 400 {isValid:false, invalidReason:'invalid_payload', payer:...})。これは facilitator
   // 障害ではなく「否定判定が出た」状態なので結果として呼び出し側へ返す。
@@ -597,7 +640,7 @@ export async function postFacilitatorWithStatus(
     parsed.isValid !== true &&
     parsed.success !== true
   ) {
-    return { status: res.status, body: parsed };
+    return { status: res.status, body: parsed, ...withExtensions };
   }
   if (cdpAuth && res.status >= 400 && res.status < 500 && !FACILITATOR_4XX_NOT_REJECTION.has(res.status)) {
     throw new FacilitatorRejectedError(path, res.status, facilitatorRejectReason(parsed));
