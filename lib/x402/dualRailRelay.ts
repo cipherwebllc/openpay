@@ -27,7 +27,7 @@ import { NextResponse } from 'next/server';
 import { env } from '@/lib/env';
 import { readJsonBodyCapped } from '@/lib/httpBodyCap';
 import { logger } from '@/lib/logger';
-import { logCrossZoneWorker } from '@/lib/net/workerZone';
+import { crossZoneWorkerZone, logCrossZoneWorker } from '@/lib/net/workerZone';
 import { atomicToHuman, recordSettleLedgerAfterResponse } from '@/lib/x402/settleLedger';
 import { clientIp, hashIpBucket } from '@/lib/net/ipHash';
 import { checkIpRateLimit } from '@/lib/relay/relayGuards';
@@ -123,12 +123,15 @@ function gate(): NextResponse | null {
 }
 
 async function rateLimit(req: Request): Promise<NextResponse | null> {
-  // 別のゾーンの Worker は全部この枠の 1 つの IP を分け合う。ゾーンごとに数える前の確かめとしてログに残すだけ
-  // (lib/net/workerZone.ts・枠は変えない)。
   logCrossZoneWorker(req, 'relay');
+  // 別のゾーンの Worker の要求は CF-Connecting-IP が 1 つの IP なので、IP で数えると全部の Worker が 1 つの枠を
+  // 分け合い、ほかの Worker の大量の要求で出品者の Worker の verify / settle が 429 になる。Worker の要求は
+  // CF-Worker のゾーンごとに数える (lib/net/workerZone.ts)。上限と窓は IP の枠と同じ。ゾーン名は公開の値なので
+  // ハッシュにしない (IP_HASH_SECRET が無い環境でも数える)。
+  const zone = crossZoneWorkerZone(req);
   const allowed = await checkIpRateLimit(
-    'x402-dual-rail',
-    hashIpBucket(clientIp(req)),
+    zone === null ? 'x402-dual-rail' : 'x402-dual-rail-zone',
+    zone ?? hashIpBucket(clientIp(req)),
     RELAY_RATE_LIMIT_MAX,
     RELAY_RATE_LIMIT_WINDOW_SEC,
   );

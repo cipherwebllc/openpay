@@ -2757,6 +2757,12 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
     `x402.discovery.requirements_failed` は抑えない。
   - relay の verify / settle は `x402-dual-rail` の枠 (IP ごとに 60 回 / 60 秒) のままで、requirements を呼ばれても
     この枠は減らない。verify / settle から呼ばれた `x402.dualrail.accepts_failed` は抑えない (失敗のたびに出る)。
+  - 別のゾーンの Cloudflare Worker から来た verify / settle (2026-12-18〜) は、IP でなく `CF-Worker` のゾーンごとに
+    `x402-dual-rail-zone` の枠 (ゾーンごとに 60 回 / 60 秒) で数える。そうした要求は `CF-Connecting-IP` が全部
+    `2a06:98c0:3600::103` になり、IP で数えると全部の Worker が 1 つの枠を分け合うため。`CF-Worker` は Cloudflare が付け、
+    Worker が書いた値は置き換える (12/18 に本番で確認)。`lib/net/workerZone.ts`。呼び出しは本番のログ
+    `net.cross_zone_worker` (logger.record) で、どのゾーンかが見える。Cloudflare の rate limiting の rule は今も IP ごとなので、
+    Worker 全体で 10 秒に 50 回が上限のまま。
 - **チップのリンクの `handle=` (2026-12-01)**: `/tip/<address>?…&handle=<handle>` は、その @handle の記録から小さい写し
   (受取先・アバター・名前) を作って Vercel Data Cache (`unstable_cache`・タグ `tip-handle-card:<handle>`) に 1 時間ためる
   (`lib/tipHandleCard.ts`)。KV は **1 つの handle につき 1 時間に 1 回ほど** (表示の数に比例しない・目安の下限で、Data Cache
