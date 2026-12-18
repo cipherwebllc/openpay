@@ -2,7 +2,7 @@
 // 既定 = 従来 URL のまま挙動不変 / cdp = 鍵必須 (欠けたら fail-loud) / 未知値は throw。
 
 import { describe, it, expect } from 'vitest';
-import { parseVanillaFacilitator } from '@/lib/x402/config';
+import { parseBazaarDiscovery, parseVanillaFacilitator } from '@/lib/x402/config';
 
 const FALLBACK = 'https://facilitator.payai.network';
 
@@ -58,5 +58,23 @@ describe('parseVanillaFacilitator', () => {
         cdpKeySecret: undefined,
       }),
     ).toThrow(/unset or 'cdp'/);
+  });
+});
+
+describe('parseBazaarDiscovery (X402_BAZAAR_DISCOVERY)', () => {
+  it('未設定・空・on → 宣言を送る (今までどおり)', () => {
+    for (const value of [undefined, '', 'on']) {
+      expect(parseBazaarDiscovery(value)).toBe(true);
+    }
+  });
+
+  it('off → 送らない', () => {
+    expect(parseBazaarDiscovery('off')).toBe(false);
+  });
+
+  it('未知の値 → throw (綴りの誤りで testnet の URL を索引に載せない)', () => {
+    for (const value of ['OFF', 'false', '0', 'no', 'disabled']) {
+      expect(() => parseBazaarDiscovery(value)).toThrow(/X402_BAZAAR_DISCOVERY/);
+    }
   });
 });

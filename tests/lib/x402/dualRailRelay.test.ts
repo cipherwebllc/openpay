@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
     | { keyId: string; keySecret: string }
     | undefined,
   rateLimited: false,
+  bazaarDiscovery: true,
   resource: null as unknown,
   // 出品者が登録した Bazaar のメタの読み取り (lib/x402/bazaarMeta.ts)。既定は「登録なし」。
   bazaarRead: { ok: true, meta: null } as unknown,
@@ -37,6 +38,9 @@ vi.mock('@/lib/x402/config', () => ({
     testMode: false,
     get vanillaFacilitator() {
       return { url: 'https://cdp.example', cdpAuth: state.cdpAuth };
+    },
+    get bazaarDiscovery() {
+      return state.bazaarDiscovery;
     },
     arcGateway: { enabled: false },
   },
@@ -129,6 +133,7 @@ beforeEach(() => {
   state.flags.enableX402Facilitator = true;
   state.cdpAuth = { keyId: 'k', keySecret: 's' };
   state.rateLimited = false;
+  state.bazaarDiscovery = true;
   state.resource = record();
   state.bazaarRead = { ok: true, meta: null };
   fetchMock.mockReset();
@@ -336,6 +341,22 @@ describe('dualRailRelay verify/settle', () => {
     expect(wire.paymentPayload.accepted.payTo).toBe(SELLER_USDC);
     expect(wire.paymentPayload.extensions.bazaar).toBeDefined();
     expect(JSON.stringify(wire)).not.toContain('evil.example');
+  });
+
+  it('X402_BAZAAR_DISCOVERY=off: 中継も宣言を送らない (判定・掲載メタはそのまま)', async () => {
+    state.bazaarDiscovery = false;
+    facilitatorReplies(200, { success: true, transaction: '0xtx', payer: '0xabc' });
+    const res = await handleDualRailRelay(
+      post('settle', { resourceId: 'res-1', paymentHeader: v1Header() }),
+      'settle',
+    );
+    expect(res.status).toBe(200);
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const wire = JSON.parse(init.body as string);
+    expect(wire.paymentPayload.extensions).toBeUndefined();
+    expect(wire.paymentPayload.resource.url).toBe('https://seller.example/api/data');
+    expect(wire.paymentPayload.resource.description).toBe('Seller paid data API');
+    expect(ledger.record).toHaveBeenCalledTimes(1);
   });
 
   it('verify: CDP の 4xx 判定 body (isValid:false) も素通し (障害と混同しない)', async () => {
