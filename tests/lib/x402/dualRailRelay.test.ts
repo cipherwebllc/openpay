@@ -531,12 +531,12 @@ describe('dualRailRelay verify/settle', () => {
     };
 
     it('requirements と verify / settle の両方で残し、応答は変えない', async () => {
-      const info = vi.spyOn(logger, 'info');
+      const recordLog = vi.spyOn(logger, 'record');
       const reqs = await handleDualRailRequirements(
         new Request('https://open-pay.jp/api/x402/relay/requirements?resourceId=res-1', { headers: workerHeaders }),
       );
       expect(reqs.status).toBe(200);
-      expect(info).toHaveBeenCalledWith('net.cross_zone_worker', { route: 'requirements', cfWorker: 'appfav.net' });
+      expect(recordLog).toHaveBeenCalledWith('net.cross_zone_worker', { route: 'requirements', cfWorker: 'appfav.net' });
 
       facilitatorReplies(200, { isValid: true, payer: '0xabc' });
       const res = await handleDualRailRelay(
@@ -548,19 +548,19 @@ describe('dualRailRelay verify/settle', () => {
         'verify',
       );
       expect(res.status).toBe(200);
-      expect(info).toHaveBeenCalledWith('net.cross_zone_worker', { route: 'relay', cfWorker: 'appfav.net' });
+      expect(recordLog).toHaveBeenCalledWith('net.cross_zone_worker', { route: 'relay', cfWorker: 'appfav.net' });
     });
 
     it('ふつうの要求では残さない', async () => {
-      const info = vi.spyOn(logger, 'info');
+      const recordLog = vi.spyOn(logger, 'record');
       await handleDualRailRequirements(reqGet('res-1'));
-      expect(info).not.toHaveBeenCalledWith('net.cross_zone_worker', expect.anything());
+      expect(recordLog).not.toHaveBeenCalledWith('net.cross_zone_worker', expect.anything());
     });
   });
 
   describe('EXTENSION-RESPONSES (Bazaar の受け付け状態) を出品者へ写す', () => {
     it('settle 成功: CDP のヘッダを同じ値で写し、判定 body は変えず、Bazaar の状態をログに残す', async () => {
-      const info = vi.spyOn(logger, 'info');
+      const recordLog = vi.spyOn(logger, 'record');
       const header = extensionResponses({ bazaar: { status: 'success' } });
       facilitatorReplies(
         200,
@@ -576,7 +576,7 @@ describe('dualRailRelay verify/settle', () => {
       expect(res.headers.get('cache-control')).toBe('no-store');
       expect(await res.json()).toEqual({ success: true, transaction: '0xtx', payer: '0xabc' });
       expect(ledger.record).toHaveBeenCalledTimes(1);
-      expect(info).toHaveBeenCalledWith('x402.dualrail.extension_responses', {
+      expect(recordLog).toHaveBeenCalledWith('x402.dualrail.extension_responses', {
         action: 'settle',
         resourceId: 'res-1',
         extensions: ['bazaar'],
@@ -586,7 +586,7 @@ describe('dualRailRelay verify/settle', () => {
     });
 
     it('verify の否定判定 (CDP の 4xx 判定 body) でも写し、断られた理由をログに残す', async () => {
-      const info = vi.spyOn(logger, 'info');
+      const recordLog = vi.spyOn(logger, 'record');
       const reason = 'input does not match schema '.repeat(20);
       const header = extensionResponses({ bazaar: { status: 'rejected', rejectedReason: reason } });
       facilitatorReplies(
@@ -601,7 +601,7 @@ describe('dualRailRelay verify/settle', () => {
       expect(res.status).toBe(200);
       expect(res.headers.get('EXTENSION-RESPONSES')).toBe(header);
       expect(await res.json()).toEqual({ isValid: false, invalidReason: 'invalid_payload' });
-      expect(info).toHaveBeenCalledWith(
+      expect(recordLog).toHaveBeenCalledWith(
         'x402.dualrail.extension_responses',
         expect.objectContaining({
           action: 'verify',
@@ -617,7 +617,7 @@ describe('dualRailRelay verify/settle', () => {
       ['オブジェクトでない (配列)', extensionResponses([{ status: 'success' }])],
       ['大きすぎる', extensionResponses({ bazaar: { status: 'success', pad: 'x'.repeat(4000) } })],
     ])('%s ヘッダは写さず、判定 body はそのまま返す', async (_label, header) => {
-      const info = vi.spyOn(logger, 'info');
+      const recordLog = vi.spyOn(logger, 'record');
       facilitatorReplies(
         200,
         { success: true, transaction: '0xtx', payer: '0xabc' },
@@ -631,7 +631,7 @@ describe('dualRailRelay verify/settle', () => {
       expect(res.headers.has('EXTENSION-RESPONSES')).toBe(false);
       expect(await res.json()).toEqual({ success: true, transaction: '0xtx', payer: '0xabc' });
       expect(ledger.record).toHaveBeenCalledTimes(1);
-      expect(info).not.toHaveBeenCalledWith('x402.dualrail.extension_responses', expect.anything());
+      expect(recordLog).not.toHaveBeenCalledWith('x402.dualrail.extension_responses', expect.anything());
     });
 
     it('CDP がヘッダを付けないときは何も足さない', async () => {

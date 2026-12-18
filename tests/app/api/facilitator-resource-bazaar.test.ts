@@ -36,7 +36,7 @@ vi.mock('@/lib/x402/resourceRequestGuards', () => ({
 }));
 vi.mock('@/lib/httpBodyCap', () => ({ readJsonBodyCapped: async () => h.body }));
 vi.mock('@/lib/kv', () => ({ kvGet: async () => h.resourceGet }));
-vi.mock('@/lib/logger', () => ({ logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
+vi.mock('@/lib/logger', () => ({ logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), record: vi.fn() } }));
 vi.mock('@/lib/x402/bazaarMeta', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/x402/bazaarMeta')>()),
   readBazaarMeta: h.read,

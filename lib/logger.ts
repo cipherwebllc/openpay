@@ -78,6 +78,13 @@ function reportToSentry(level: 'warn' | 'error', msg: string, fields?: Fields): 
 
 function emit(level: Level, msg: string, fields?: Fields): void {
   if (ORDER[level] < ORDER[minLevel]) return;
+  write(level, msg, fields);
+  if (level === 'error' || level === 'warn') {
+    reportToSentry(level, msg, fields);
+  }
+}
+
+function write(level: Level, msg: string, fields?: Fields): void {
   // fields の spread を authoritative key (ts / level / msg) より「前」に置く —
   // fields に偶発的に msg / level / ts が混入しても上書きされないようにする
   // (logger.warn('scan.decode_error', { msg: errText }) でイベント名が消えていた
@@ -90,9 +97,6 @@ function emit(level: Level, msg: string, fields?: Fields): void {
         ? console.warn
         : console.log;
   sink(JSON.stringify(entry, replacer));
-  if (level === 'error' || level === 'warn') {
-    reportToSentry(level, msg, fields);
-  }
 }
 
 export const logger = {
@@ -100,4 +104,11 @@ export const logger = {
   info: (msg: string, fields?: Fields) => emit('info', msg, fields),
   warn: (msg: string, fields?: Fields) => emit('warn', msg, fields),
   error: (msg: string, fields?: Fields) => emit('error', msg, fields),
+  /**
+   * 運用の記録: 本番で後から確かめる必要がある、異常ではない出来事 (level は info)。
+   * 本番は NEXT_PUBLIC_LOG_LEVEL で info を落とすので、info では本番のログに残らない。warn にすると Sentry の event になる。
+   * record は level の設定に関係なく console.log に書き、Sentry には送らない。
+   * 量の多い経路には使わない (呼び出し側のコメントで 1 回の何に 1 行か・上限を示す)。
+   */
+  record: (msg: string, fields?: Fields) => write('info', msg, fields),
 };

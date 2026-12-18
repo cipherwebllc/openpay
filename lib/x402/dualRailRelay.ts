@@ -92,7 +92,8 @@ function withExtensionResponses(
     typeof bazaar === 'object' && bazaar !== null && !Array.isArray(bazaar)
       ? (bazaar as Record<string, unknown>)
       : null;
-  logger.info('x402.dualrail.extension_responses', {
+  // logger.record: CDP の掲載の受け付け状態を本番で確かめるため (中継の verify / settle 1 回に 1 行・ヘッダのある応答だけ)。
+  logger.record('x402.dualrail.extension_responses', {
     ...context,
     extensions: Object.keys(ext.value).slice(0, 10),
     bazaarStatus: typeof b?.status === 'string' ? b.status.slice(0, 32) : null,

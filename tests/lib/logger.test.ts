@@ -52,6 +52,14 @@ describe('logger', () => {
     expect(logSpy).not.toHaveBeenCalled();
   });
 
+  it('record は level=warn でも console.log に info として出し、Sentry には送らない (本番で残す運用の記録)', () => {
+    logger.record('ops.event', { id: 'x', msg: 'must not override' });
+    const entry = lastJSON(logSpy);
+    expect(entry).toMatchObject({ level: 'info', msg: 'ops.event', id: 'x' });
+    expect(Sentry.captureMessage).not.toHaveBeenCalled();
+    expect(Sentry.captureException).not.toHaveBeenCalled();
+  });
+
   it('Error オブジェクトは name/message/stack に展開', () => {
     const e = new Error('failure-x');
     logger.error('payment.failed', { error: e });
