@@ -214,6 +214,17 @@ export const EXPLORE_ENTRIES: readonly ExploreEntry[] = [
     badges: ['global'],
     tokens: ['usdc'],
   },
+  {
+    id: 'bitpont',
+    name: 'Bitpont',
+    url: 'https://www.bitpont.com/swap/polygon/usdc/0xe7c3d8c9a439fede00d2600032d5db0be71c3c29/',
+    category: 'dex',
+    description: {
+      ja: 'Polygon 上で USDC から JPYC への交換を見積もり、署名前に手数料と最低受取額を確認できます。',
+      en: 'Get a quote for USDC to JPYC on Polygon and check the fee and minimum amount received before signing.',
+    },
+    tokens: ['jpyc', 'usdc'],
+  },
 
   // ─── dApp (stablecoin 利用サービス) ─────────────────────────────────
   {
