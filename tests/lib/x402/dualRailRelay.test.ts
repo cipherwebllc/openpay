@@ -13,6 +13,8 @@ const state = vi.hoisted(() => ({
     | undefined,
   rateLimited: false,
   resource: null as unknown,
+  // 出品者が登録した Bazaar のメタの読み取り (lib/x402/bazaarMeta.ts)。既定は「登録なし」。
+  bazaarRead: { ok: true, meta: null } as unknown,
 }));
 
 vi.mock('@/lib/env', async (importOriginal) => {
@@ -58,6 +60,11 @@ vi.mock('@/lib/relay/relayGuards', () => ({
   checkIpRateLimit: vi.fn(async () => !state.rateLimited),
 }));
 
+vi.mock('@/lib/x402/bazaarMeta', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/x402/bazaarMeta')>()),
+  readBazaarMeta: vi.fn(async () => state.bazaarRead),
+}));
+
 import {
   handleDualRailRelay,
   handleDualRailRequirements,
@@ -65,6 +72,8 @@ import {
 import { checkIpRateLimit } from '@/lib/relay/relayGuards';
 import { logger } from '@/lib/logger';
 import { getResource } from '@/lib/x402/registry';
+import { readBazaarMeta } from '@/lib/x402/bazaarMeta';
+import { buildBazaarQueryExtensionV2 } from '@/lib/x402/v2';
 
 const SELLER = getAddress('0x1111111111111111111111111111111111111111');
 const SELLER_USDC = getAddress('0x2222222222222222222222222222222222222222');
@@ -121,6 +130,7 @@ beforeEach(() => {
   state.cdpAuth = { keyId: 'k', keySecret: 's' };
   state.rateLimited = false;
   state.resource = record();
+  state.bazaarRead = { ok: true, meta: null };
   fetchMock.mockReset();
   ledger.record.mockReset();
   vi.stubGlobal('fetch', fetchMock);
@@ -362,6 +372,133 @@ describe('dualRailRelay verify/settle', () => {
       amount: '0.005',
       asset: 'USDC',
       tx: '0xtx',
+    });
+  });
+
+  describe('出品者が登録した Bazaar のメタを CDP に送る', () => {
+    async function wireFor(action: 'verify' | 'settle') {
+      facilitatorReplies(200, action === 'verify'
+        ? { isValid: true, payer: '0xabc' }
+        : { success: true, transaction: '0xtx', payer: '0xabc' });
+      const res = await handleDualRailRelay(
+        post(action, { resourceId: 'res-1', paymentHeader: v1Header() }),
+        action,
+      );
+      const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      return { res, wire: JSON.parse(init.body as string) };
+    }
+
+    it.each(['verify', 'settle'] as const)('%s: 登録なし → 今までと同じ wire (登録の description・最小形の宣言)', async (action) => {
+      const { res, wire } = await wireFor(action);
+      expect(res.status).toBe(200);
+      expect(readBazaarMeta).toHaveBeenCalledWith('res-1');
+      expect(wire.paymentPayload.resource).toEqual({
+        url: 'https://seller.example/api/data',
+        description: 'Seller paid data API',
+        mimeType: 'application/json',
+        serviceName: 'Seller Data',
+      });
+      expect(wire.paymentPayload.extensions).toEqual({ bazaar: buildBazaarQueryExtensionV2() });
+    });
+
+    it('登録あり → 説明・tags・出力の例と schema を載せる (URL・受取先・serviceName は登録のまま)', async () => {
+      const output = {
+        example: { state: 'paid', result: { changed: true } },
+        schema: { properties: { state: { type: 'string', const: 'paid' } }, required: ['state'] },
+      };
+      state.bazaarRead = {
+        ok: true,
+        meta: {
+          discoverable: true,
+          description: 'Compares public pages with their previous snapshot.',
+          tags: ['web-diff', 'monitoring'],
+          output,
+          updatedAt: 1,
+        },
+      };
+      const { res, wire } = await wireFor('settle');
+      expect(res.status).toBe(200);
+      expect(wire.paymentPayload.resource).toEqual({
+        url: 'https://seller.example/api/data',
+        description: 'Compares public pages with their previous snapshot.',
+        mimeType: 'application/json',
+        serviceName: 'Seller Data',
+        tags: ['web-diff', 'monitoring'],
+      });
+      expect(wire.paymentPayload.accepted.payTo).toBe(SELLER_USDC);
+      expect(wire.paymentPayload.extensions).toEqual({ bazaar: buildBazaarQueryExtensionV2({ output }) });
+      expect(wire.paymentPayload.extensions.bazaar.info.output).toEqual({ type: 'json', example: output.example });
+    });
+
+    it('説明だけの登録 → 宣言は最小形のまま、説明を差し替える', async () => {
+      state.bazaarRead = { ok: true, meta: { discoverable: true, description: 'Short Bazaar text', updatedAt: 1 } };
+      const { wire } = await wireFor('verify');
+      expect(wire.paymentPayload.resource.description).toBe('Short Bazaar text');
+      expect(wire.paymentPayload.resource.tags).toBeUndefined();
+      expect(wire.paymentPayload.extensions).toEqual({ bazaar: buildBazaarQueryExtensionV2() });
+    });
+
+    it('discoverable: false → 宣言しない (説明も tags も登録の値を使わない)', async () => {
+      state.bazaarRead = {
+        ok: true,
+        meta: { discoverable: false, description: 'unused', tags: ['unused'], updatedAt: 1 },
+      };
+      const { res, wire } = await wireFor('settle');
+      expect(res.status).toBe(200);
+      expect(wire.paymentPayload.extensions).toBeUndefined();
+      expect(wire.paymentPayload.resource.description).toBe('Seller paid data API');
+      expect(wire.paymentPayload.resource.tags).toBeUndefined();
+      expect(ledger.record).toHaveBeenCalledTimes(1);
+    });
+
+    it('メタを読めない → 宣言せずに支払いはそのまま中継し、警告を残す', async () => {
+      state.bazaarRead = { ok: false };
+      const warn = vi.spyOn(logger, 'warn');
+      const { res, wire } = await wireFor('settle');
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ success: true, transaction: '0xtx' });
+      expect(wire.paymentPayload.extensions).toBeUndefined();
+      expect(wire.paymentPayload.resource.description).toBe('Seller paid data API');
+      expect(ledger.record).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith('x402.dualrail.bazaar_meta_unavailable', {
+        resourceId: 'res-1',
+        action: 'settle',
+      });
+    });
+
+    it('requirements はメタを読まない (KV は掲載の 1 回のまま)', async () => {
+      const res = await handleDualRailRequirements(reqGet('res-1'));
+      expect(res.status).toBe(200);
+      expect(readBazaarMeta).not.toHaveBeenCalled();
+    });
+
+    it('rate limit の要求・形の合わない ID ではメタを読まない', async () => {
+      state.rateLimited = true;
+      const limited = await handleDualRailRelay(
+        post('verify', { resourceId: 'res-1', paymentHeader: v1Header() }),
+        'verify',
+      );
+      expect(limited.status).toBe(429);
+      state.rateLimited = false;
+      for (const resourceId of [undefined, '', 'x'.repeat(101), 1]) {
+        const res = await handleDualRailRelay(
+          post('verify', { resourceId, paymentHeader: v1Header() }),
+          'verify',
+        );
+        expect(res.status).toBe(400);
+      }
+      expect(readBazaarMeta).not.toHaveBeenCalled();
+    });
+
+    it('掲載の読み取りと同時に読み始め、掲載が無ければ待たずに 404 (CDP に送らない)', async () => {
+      state.resource = null;
+      const missing = await handleDualRailRelay(
+        post('verify', { resourceId: 'res-1', paymentHeader: v1Header() }),
+        'verify',
+      );
+      expect(missing.status).toBe(404);
+      expect(readBazaarMeta).toHaveBeenCalledWith('res-1');
+      expect(fetchMock).not.toHaveBeenCalled();
     });
   });
 

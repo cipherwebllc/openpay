@@ -7,6 +7,8 @@
 //   - Bazaar 掲載メタ (resource/extensions) は**当社レジストリの登録値のみ**から注入する。
 //     呼び出し body 由来の URL/description を載せると、他人が任意 URL を我々の CDP 鍵で
 //     カタログ登録できてしまう (catalog poisoning) — その経路を断つのがこのリレーの要。
+//     出品者が別に登録した Bazaar のメタ (説明・tags・出力の例と schema・載せない) も、owner だけが書ける
+//     レジストリの値として同じ扱いにする (lib/x402/bazaarMeta.ts・URL は掲載の登録値のまま)。
 //   - CDP が判定と一緒に返す EXTENSION-RESPONSES (Bazaar の受け付け状態) は、同じ値で出品者への応答ヘッダに写す
 //     (判定 body は CDP のまま)。出品者はこのヘッダを買い手へ渡さない (公式の @x402/core も買い手向けからは外す)。
 //
@@ -58,6 +60,7 @@ import {
   toV2Accept,
 } from './v2';
 import type { FacilitatorV1Body } from './v2';
+import { readBazaarMeta, relayDiscoveryWire } from './bazaarMeta';
 
 export const RELAY_BODY_MAX_BYTES = 32 * 1024; // v2 支払い封筒 (base64) + 余白
 export const RELAY_RATE_LIMIT_MAX = 60;
@@ -411,6 +414,13 @@ export async function handleDualRailRelay(
     return jsonError(400, 'invalid_body');
   }
   const b = body.value as Record<string, unknown>;
+  // 出品者が登録した Bazaar の掲載メタ (lib/x402/bazaarMeta.ts) を、掲載の読み取りと同時に読み始める。この関数は米国東部
+  // (iad1)・KV は東京にあり、順に読むと verify / settle のたびに KV の往復が 1 回増える。readBazaarMeta は reject しないので、
+  // 下で早く返して待たずに捨てても未処理の reject にならない (掲載が無い要求でも KV を 1 コマンド読む)。
+  const bazaarReadPending =
+    typeof b.resourceId === 'string' && b.resourceId.length > 0 && b.resourceId.length <= MAX_RESOURCE_ID
+      ? readBazaarMeta(b.resourceId)
+      : null;
   const resolved = await resolveTarget(b.resourceId);
   if (!resolved.ok) return resolved.response;
   const { resource, usdc, accepts } = resolved.target;
@@ -450,17 +460,26 @@ export async function handleDualRailRelay(
     return relayArc(action, decoded.body, resolved.target);
   }
   const facilitatorBody = decoded.body;
+  // 登録が無ければ今までどおりの宣言。読めなければ宣言しない (支払いは変わらない・理由は relayDiscoveryWire)。
+  // resolveTarget が通った ID は上の形の検査も通っているので、ここで null は起こらない。
+  const bazaarRead = (await bazaarReadPending) ?? { ok: false as const };
+  if (!bazaarRead.ok) {
+    logger.warn('x402.dualrail.bazaar_meta_unavailable', { resourceId: resource.id, action });
+  }
+  const discovery = relayDiscoveryWire(resource.description, bazaarRead);
 
   try {
     const { body: judgment, extensionResponses } = await postFacilitatorWithStatus(`/${action}`, facilitatorBody, {
       accept: toV2Accept(accepts.v1Caip2),
-      // 掲載メタは registry の登録値のみ (catalog poisoning 防止・冒頭コメント参照)。
+      // 掲載メタは registry と、出品者 (SIWE で確かめた owner) が登録した Bazaar のメタだけ (catalog poisoning 防止・
+      // 冒頭コメント参照)。呼び出し body の値は載せない。
       resource: {
         resourceUrl: resource.url,
-        description: resource.description,
+        description: discovery.description,
         ...(usdc.serviceName ? { serviceName: usdc.serviceName } : {}),
+        ...(discovery.tags ? { tags: discovery.tags } : {}),
       },
-      bazaar: buildBazaarQueryExtensionV2(),
+      ...(discovery.bazaar ? { bazaar: discovery.bazaar } : {}),
     }, 'base', { withExtensionResponses: true });
     if (action === 'settle' && judgment.success === true) {
       const transaction =
