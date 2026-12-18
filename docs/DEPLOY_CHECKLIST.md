@@ -2761,8 +2761,19 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
     `x402-dual-rail-zone` の枠 (ゾーンごとに 60 回 / 60 秒) で数える。そうした要求は `CF-Connecting-IP` が全部
     `2a06:98c0:3600::103` になり、IP で数えると全部の Worker が 1 つの枠を分け合うため。`CF-Worker` は Cloudflare が付け、
     Worker が書いた値は置き換える (12/18 に本番で確認)。`lib/net/workerZone.ts`。呼び出しは本番のログ
-    `net.cross_zone_worker` (logger.record) で、どのゾーンかが見える。Cloudflare の rate limiting の rule は今も IP ごとなので、
-    Worker 全体で 10 秒に 50 回が上限のまま。
+    `net.cross_zone_worker` (logger.record) で、どのゾーンかが見える。
+  - Cloudflare (open-pay.jp・Free プラン) のレート制限ルールは `api-per-ip` の 1 つだけ (`/api/`・`/og/`・IP ごと・
+    10 秒に 50 回・ブロック 10 秒・データセンターごとに数える)。別のゾーンの Worker は全部同じ IP なので、この枠も分け合う。
+    出品者の Worker だけを外すため、カスタムルール `skip-ratelimit-seller-workers` (2026-12-18 作成・順序 1・Skip →
+    すべてのレート制限ルール・一致をログに記録) を置いてある:
+    `(cf.worker.upstream_zone in {"getbits.net"} and starts_with(http.request.uri.path, "/api/x402/relay/"))`。
+    WAF のルールでは `CF-Worker` ヘッダは使えない (ルールの後に付く) ので `cf.worker.upstream_zone` で見る。
+    作成直後に getbits の本番の requirements 2 件が Skip で記録されたことを確かめた (セキュリティ → Analytics → イベント)。
+    - 外した後も、verify / settle にはアプリのゾーンごとの枠 (上の `x402-dual-rail-zone`) が残る。requirements には
+      アプリの制限が無いので、そのゾーンの Worker が止まらずに呼び続けると KV の読み取りが増える (Upstash の日次の数で気づく)。
+    - ゾーンを足すときは、先に本番ログ `net.cross_zone_worker` で、その出品者の `cfWorker` の本当の値を確かめてから
+      `{...}` に足す (Appfav は中継を呼び始めてから確かめる)。運営者のサービス以外のゾーンは足さない。
+    - 外すときはルールを削除するか無効にする (アプリの変更は要らない)。
 - **チップのリンクの `handle=` (2026-12-01)**: `/tip/<address>?…&handle=<handle>` は、その @handle の記録から小さい写し
   (受取先・アバター・名前) を作って Vercel Data Cache (`unstable_cache`・タグ `tip-handle-card:<handle>`) に 1 時間ためる
   (`lib/tipHandleCard.ts`)。KV は **1 つの handle につき 1 時間に 1 回ほど** (表示の数に比例しない・目安の下限で、Data Cache
