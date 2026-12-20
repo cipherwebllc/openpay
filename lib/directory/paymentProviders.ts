@@ -145,7 +145,8 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     // 2026-12-07 (第 20 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
     // 2026-12-13 (第 21 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
     // 2026-12-17 (第 22 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
-    verifiedAt: '2026-12-17',
+    // 2026-12-20 (第 23 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま・本文も前回と同じ) で再確認。項目の値は変わらない。
+    verifiedAt: '2026-12-20',
   },
   {
     provider: 'Mina Wallet / Sumitomo Mitsui Card (Osaka Pref. subsidy)',
@@ -165,7 +166,8 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     // 2026-12-07 (第 20 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
     // 2026-12-13 (第 21 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
     // 2026-12-17 (第 22 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
-    verifiedAt: '2026-12-17',
+    // 2026-12-20 (第 23 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま・本文も前回と同じ) で再確認。項目の値は変わらない。
+    verifiedAt: '2026-12-20',
   },
   {
     provider: 'Mi&T (Osaka Pref. subsidy)',
@@ -194,7 +196,8 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     // 2026-12-07 (第 20 回): 府のページ (更新日 11/30 のまま) と PR TIMES の一覧 (最新 11/11 のまま) で再確認。項目の値は変わらない。
     // 2026-12-13 (第 21 回): 府のページ (更新日 11/30 のまま) と PR TIMES の一覧 (最新 11/11 のまま) で再確認。項目の値は変わらない。
     // 2026-12-17 (第 22 回): 府のページ (更新日 11/30 のまま) と PR TIMES の一覧 (最新 11/11 のまま) で再確認。項目の値は変わらない。
-    verifiedAt: '2026-12-17',
+    // 2026-12-20 (第 23 回): 府のページ (更新日 11/30 のまま) と PR TIMES の一覧 (最新 11/11 のまま) で再確認。項目の値は変わらない。
+    verifiedAt: '2026-12-20',
   },
   {
     // 2026-09-04 の第 2 回週次更新で追跡開始 (発表は 2026-07-13・backfill)。
@@ -221,7 +224,8 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     // 2026-12-13 (第 21 回): 公式サイトのお知らせ (前回と同じ 11/05〜12/01 の 8 件) で再確認。項目の値は変わらない。
     // 2026-12-17 (第 22 回): 公式サイトのお知らせ (11/06〜12/15 の 8 件・増えたのは 12/15 の StarPay-Biz for Hotel への不正アクセスの
     // お知らせだけで、決済や精算は別のシステムで影響なしとしている) で再確認。項目の値は変わらない。
-    verifiedAt: '2026-12-17',
+    // 2026-12-20 (第 23 回): 公式サイトのお知らせ (前回と同じ 11/06〜12/15 の 8 件) で再確認。項目の値は変わらない。
+    verifiedAt: '2026-12-20',
   },
   {
     // 2026-09-29 の第 6 回週次更新で追跡開始 (発表は 2026-01-28 の PR TIMES・backfill)。
@@ -388,27 +392,35 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     // 2026-12-13 の第 21 回週次更新で追跡開始。合同会社暗号屋のステーブルコイン決済「すてぶるペイ」。最初の発表は 2026-07-10 の
     // PR TIMES (https://prtimes.jp/main/html/rd/p/000000050.000062107.html) なので announcedAt は 7/10。12/07 の PR TIMES で
     // 「本番サービスを一般公開」し招待なしで加盟店の登録を受け付けたので stage は commercial。公開した日付は本文に書いていない
-    // (「一般公開し、加盟店の募集を開始しました」だけ) ので startedAt は null (クリプタクトの行と同じ・Codex レビュー)。加盟店は決済と同時に JPYC を自分のウォレットで受け取り、円への精算は
+    // (「一般公開し、加盟店の募集を開始しました」だけ) ので startedAt は null (クリプタクトの行と同じ・Codex レビュー・第 23 回で 12/07 に)。加盟店は決済と同時に JPYC を自分のウォレットで受け取り、円への精算は
     // 書いていない (円にするのは加盟店が JPYC EX で償還する・料金のページ) ので settlementCurrency は null (Mi&T の行と同じ)。
     // 手数料は一律 5% で加盟店の負担 (料金のページ https://stbl-pay.com/fees/・国内の加盟店は消費税込み・国外の加盟店は消費税が
     // かからない = NetStars の行の '0.98% (tax-exempt)' と同じく税の扱いを括弧で補う・Fable の監査)。対象は EC サイトやオンラインサービスで、加盟店はサーバーから API で決済を作り、返ってきた決済ページ
-    // (checkoutUrl) へ利用者を移す (加盟店向けのガイド https://stbl-pay.com/docs/) ので integrations は api と ec
-    // (Codex レビュー)。対応チェーンと対象地域は本文にも料金のページにも書いていない。
+    // (checkoutUrl) へ利用者を移す (加盟店向けのガイド https://stbl-pay.com/docs/) ので integrations は api と ec (第 23 回で in-store を追加)
+    // (Codex レビュー)。対象地域は本文にも料金のページにも書いていない。
+    // 2026-12-20 (第 23 回): 対応チェーンは 12/07 の本文と料金のページに無かったが、加盟店向けガイドの用語集
+    // (https://stbl-pay.com/docs/reference/glossary/・ページに日付なし) が「STBLpay が使うブロックチェーン」を Polygon とし、
+    // 利用者のウォレットと加盟店の受取ウォレットがここにあると書いているので chains を polygon にした (確認の行・diffs なし)。
+    // 同じ日にトップページ (https://stbl-pay.com/) とプレスキット (https://stbl-pay.com/press/・更新日 12/12) が「2026年12月7日に
+    // 一般提供を開始しました」と書いているのを確かめたので startedAt を 12/07 に (発表が明示した開始日を入れる MisePay・Mi&T と同じ)。
+    // トップページは「お店のレジでは、QR を読んで残高から払えます (常連さん向け)」「QR なら、サイトへの組み込みなしで、お店に貼って
+    // 始められます」とも書くので integrations に in-store を足した (POS との連携は書いていないので posIntegration は null のまま)。
+    // 出典は chains の根拠の用語集に (DG SPS の行の前例・12/07 の発表は changelog の added の行に残る)。Codex レビュー。
     provider: 'STBLpay (Angoya)',
     eventKeys: ['STBLpay (Angoya)'],
     stage: 'commercial',
     assets: ['JPYC'],
-    chains: [],
+    chains: ['polygon'],
     settlementCurrency: null,
     merchantFee: '5% (tax-inclusive in Japan)',
-    integrations: ['api', 'ec'],
+    integrations: ['api', 'ec', 'in-store'],
     posIntegration: null,
     region: null,
     announcedAt: '2026-07-10',
-    startedAt: null,
+    startedAt: '2026-12-07',
     plannedPeriod: null,
-    sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000053.000062107.html',
-    verifiedAt: '2026-12-13',
+    sourceUrl: 'https://stbl-pay.com/docs/reference/glossary/',
+    verifiedAt: '2026-12-20',
   },
   {
     // 2026-12-13 の第 21 回週次更新で追跡開始 (発表は 2026-12-09 の PR TIMES・α 版の提供を開始)。日本株の開示データを銘柄ごとに
