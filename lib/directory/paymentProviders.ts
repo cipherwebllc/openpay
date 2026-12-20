@@ -392,11 +392,11 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     // 2026-12-13 の第 21 回週次更新で追跡開始。合同会社暗号屋のステーブルコイン決済「すてぶるペイ」。最初の発表は 2026-07-10 の
     // PR TIMES (https://prtimes.jp/main/html/rd/p/000000050.000062107.html) なので announcedAt は 7/10。12/07 の PR TIMES で
     // 「本番サービスを一般公開」し招待なしで加盟店の登録を受け付けたので stage は commercial。公開した日付は本文に書いていない
-    // (「一般公開し、加盟店の募集を開始しました」だけ) ので startedAt は null (クリプタクトの行と同じ・Codex レビュー)。加盟店は決済と同時に JPYC を自分のウォレットで受け取り、円への精算は
+    // (「一般公開し、加盟店の募集を開始しました」だけ) ので startedAt は null (クリプタクトの行と同じ・Codex レビュー・第 23 回で 12/07 に)。加盟店は決済と同時に JPYC を自分のウォレットで受け取り、円への精算は
     // 書いていない (円にするのは加盟店が JPYC EX で償還する・料金のページ) ので settlementCurrency は null (Mi&T の行と同じ)。
     // 手数料は一律 5% で加盟店の負担 (料金のページ https://stbl-pay.com/fees/・国内の加盟店は消費税込み・国外の加盟店は消費税が
     // かからない = NetStars の行の '0.98% (tax-exempt)' と同じく税の扱いを括弧で補う・Fable の監査)。対象は EC サイトやオンラインサービスで、加盟店はサーバーから API で決済を作り、返ってきた決済ページ
-    // (checkoutUrl) へ利用者を移す (加盟店向けのガイド https://stbl-pay.com/docs/) ので integrations は api と ec
+    // (checkoutUrl) へ利用者を移す (加盟店向けのガイド https://stbl-pay.com/docs/) ので integrations は api と ec (第 23 回で in-store を追加)
     // (Codex レビュー)。対象地域は本文にも料金のページにも書いていない。
     // 2026-12-20 (第 23 回): 対応チェーンは 12/07 の本文と料金のページに無かったが、加盟店向けガイドの用語集
     // (https://stbl-pay.com/docs/reference/glossary/・ページに日付なし) が「STBLpay が使うブロックチェーン」を Polygon とし、
