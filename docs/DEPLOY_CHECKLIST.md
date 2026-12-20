@@ -2411,7 +2411,9 @@ Polygon (mainnet) / Amoy (testnet)。
      matched は、署名済みの本文から求めた支払いの記録がこの token のもので、記録した取引のレシート (hash が一致) が成功し、
      その中にこの nonce の Settled があるときだけ (`state:'settled'`・`txHash` は記録した取引)。それ以外
      (記録なし・token 違い・別の取引で確定・revert・未確定・30 分の期限切れ・KV/RPC の失敗) は token なしと
-     同じ答えに `unmatched`。token が無い本文の応答は従来どおり。売り手 (x402-jpyc-gateway 等) は、settle が
+     同じ答えに `unmatched`。読む順は、本文の署名・fee の確かめ → この token の記録の照合 → (matched でなければ)
+     token なしと同じオンチェーンの解決 (matched のときは冪等の記録・authorizationState・取引の探索を読まない)。
+     token が無い本文の応答は従来どおり。売り手 (x402-jpyc-gateway 等) は、settle が
      202・応答なしだった要求の回答を `matched` のときだけ渡してよい (`settled` だけでは自分の settle が送った
      決済か分からない)。
    - facilitator server/routes、SDK、MCP の **wire rollout 順序に制約はない**:
