@@ -2403,11 +2403,12 @@ Polygon (mainnet) / Amoy (testnet)。
      あり、その resource または明示 token が食い違う場合だけ追加防御として拒否する。
    - `/settle` は、verify の token で予約を使い (consume が `consumed`)、しかも冪等の鍵を取って自分で取引を
      送ったときだけ、「token ↔ 送った取引の hash」を支払い (chainId / from / nonce) ごとに 30 分残す
-     (`x402fac:binding:v1:`・送った直後に書き、poll が置き換えの hash を見たら書き直す)。replay・予約なし・
-     予約 KV 障害・token なしでは書かない。書けなくても settle の応答と HTTP の状態は変えない
-     (warn `x402.facilitator.settle_binding_unrecorded` / `relay.forwarder.relay_hash_hook_failed`)。
+     (`x402fac:binding:v1:`・送った直後 (poll の前) に 1 回だけ書き、poll の後の置き換えの hash では書き直さない =
+     置き換えの取引で確定したら unmatched)。replay・予約なし・予約 KV 障害・token なしでは書かない。書けなくても
+     settle の応答と HTTP の状態は変えない
+     (warn `x402.facilitator.settle_binding_unrecorded` / `relay.forwarder.submitted_hash_hook_failed`)。
    - `/status` は本文に `reservationToken` があるときだけ `reservation: 'matched' | 'unmatched'` を足す。
-     matched は、署名済みの本文から求めた支払いの記録がこの token のもので、記録した取引のレシートが成功し、
+     matched は、署名済みの本文から求めた支払いの記録がこの token のもので、記録した取引のレシート (hash が一致) が成功し、
      その中にこの nonce の Settled があるときだけ (`state:'settled'`・`txHash` は記録した取引)。それ以外
      (記録なし・token 違い・別の取引で確定・revert・未確定・30 分の期限切れ・KV/RPC の失敗) は token なしと
      同じ答えに `unmatched`。token が無い本文の応答は従来どおり。売り手 (x402-jpyc-gateway 等) は、settle が

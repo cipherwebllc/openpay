@@ -71,6 +71,7 @@ async function receiptMatchesSettlement(
   merchantValue: bigint,
   feeReceiver: Address,
   feeValue: bigint,
+  requireSameHash = false,
 ): Promise<boolean> {
   const chain = chainObjectForId(chainId);
   if (!chain) return false;
@@ -79,6 +80,11 @@ async function receiptMatchesSettlement(
     transport: transportForChain(chainId),
   });
   const receipt = await client.getTransactionReceipt({ hash: txHash });
+  // reservationToken の matched だけが求める (token なしの解決は従来どおり見ない)。RPC が別の取引のレシートを
+  // 返しても、記録した取引の hash で matched と答えないようにする。
+  if (requireSameHash && receipt.transactionHash.toLowerCase() !== txHash.toLowerCase()) {
+    return false;
+  }
   if (receipt.status !== 'success') return false;
 
   return hasMatchingForwarderSettlement(
@@ -100,6 +106,7 @@ async function receiptMatchesSettlementOrFalse(
   merchantValue: bigint,
   feeReceiver: Address,
   feeValue: bigint,
+  requireSameHash = false,
 ): Promise<boolean> {
   try {
     return await receiptMatchesSettlement(
@@ -112,6 +119,7 @@ async function receiptMatchesSettlementOrFalse(
       merchantValue,
       feeReceiver,
       feeValue,
+      requireSameHash,
     );
   } catch {
     return false;
@@ -315,6 +323,7 @@ async function boundSettlementTxHash(
     params.merchantValue,
     params.feeReceiver,
     params.feeValue,
+    true,
   );
   return matches ? binding.txHash : null;
 }

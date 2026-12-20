@@ -70,10 +70,11 @@ export type SettleViaForwarderInput = {
   // route 別の冪等名前空間 ('relay:idem:' / 'x402fac:idem:')。rate-limit / 日次予算は relayGuards 内で
   // 共有キー。recover の入口跨ぎ共有 claim (relay:recover:idem:) は makeRecoverIdempotency が重ねる。
   idemPrefix: string;
-  // 任意。冪等の鍵を取ったこの呼び出しが取引を送り、その hash を冪等の記録に書いた直後に呼ばれる (送った直後と、
-  // poll が確定・revert・置き換えの hash を見たとき)。x402 facilitator の settle だけが、予約の token と送った
-  // 取引を結びつける記録 (lib/x402/facilitatorSettleBinding.ts) を書くために渡す。ほかの入口は渡さない。
-  onRelayHash?: (sent: { chainId: number; from: Address; nonce: Hex; txHash: Hex }) => Promise<void>;
+  // 任意。冪等の鍵を取ったこの呼び出しが取引を送ったときに 1 回だけ、送った取引の hash (relayBroadcast が poll の
+  // 前に冪等の記録へ書く hash = この呼び出しが署名した取引) で呼ばれる。poll の後の確定・revert・置き換えの hash
+  // では呼ばない。x402 facilitator の settle だけが、予約の token と送った取引を結びつける記録
+  // (lib/x402/facilitatorSettleBinding.ts) を書くために渡す。ほかの入口は渡さない。
+  onSubmittedHash?: (sent: { chainId: number; from: Address; nonce: Hex; txHash: Hex }) => Promise<void>;
 };
 
 export async function settleViaForwarder(
@@ -88,7 +89,7 @@ export async function settleViaForwarder(
     callerFeeFloorValue,
     forwarderFor,
     idemPrefix,
-    onRelayHash,
+    onSubmittedHash,
   } = input;
 
   const jpyc = jpycAddressFor(chainId);
@@ -113,16 +114,21 @@ export async function settleViaForwarder(
   // pending 応答で返る = wire に新しいエラーコードを足さない)。
   const idempotency = makeRecoverIdempotency(idemPrefix);
   const { claimIdempotency, releaseIdempotency } = idempotency;
-  // onRelayHash は冪等の記録 (従来どおり先に書く) のあとに呼ぶ。付帯の記録の失敗や例外を、送信済みの取引の
-  // poll と settle の応答 (結果・HTTP の状態) へ波及させないため、ここで止めて観測のログだけ残す。
+  // onSubmittedHash は冪等の記録 (従来どおり先に書く) のあとに呼ぶ。relayBroadcast は送った直後 (poll の前) に
+  // 1 回目の recordRelayHash を呼び、poll の後に確定・revert・置き換えの hash で 2 回目を呼ぶので、1 回目だけを
+  // 渡す (facilitator は self-host 必須 = taskId は常に送った取引の hash)。付帯の記録の失敗や例外を、送信済みの
+  // 取引の poll と settle の応答 (結果・HTTP の状態) へ波及させないため、ここで止めて観測のログだけ残す。
   // 渡されないときは従来の recordRelayHash をそのまま使う (ほかの入口の動きは変えない)。
-  const recordRelayHash: typeof idempotency.recordRelayHash = onRelayHash
+  let submittedHashReported = false;
+  const recordRelayHash: typeof idempotency.recordRelayHash = onSubmittedHash
     ? async (chainId_, from, nonce, txHash) => {
         await idempotency.recordRelayHash(chainId_, from, nonce, txHash);
+        if (submittedHashReported) return;
+        submittedHashReported = true;
         try {
-          await onRelayHash({ chainId: chainId_, from, nonce, txHash });
+          await onSubmittedHash({ chainId: chainId_, from, nonce, txHash });
         } catch (error) {
-          logger.warn('relay.forwarder.relay_hash_hook_failed', { chainId: chainId_, error });
+          logger.warn('relay.forwarder.submitted_hash_hook_failed', { chainId: chainId_, error });
         }
       }
     : idempotency.recordRelayHash;

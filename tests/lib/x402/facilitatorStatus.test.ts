@@ -30,6 +30,7 @@ const h = vi.hoisted(() => ({
     {
       status: 'success' | 'reverted';
       logs: Array<{ address: string; topics: string[]; data: string }>;
+      transactionHash?: Hex;
     }
   >(),
   receiptThrows: false,
@@ -102,7 +103,7 @@ vi.mock('viem', async (importOriginal) => {
     createPublicClient: () => ({
       getTransactionReceipt: async ({ hash }: { hash: Hex }) => {
         if (h.receiptThrows) throw new Error('rpc unavailable');
-        return h.receiptOverrides.get(hash) ?? h.receipt;
+        return { transactionHash: hash, ...(h.receiptOverrides.get(hash) ?? h.receipt) };
       },
     }),
   };
@@ -640,6 +641,21 @@ describe('resolveFacilitatorReservationStatus (reservationToken つきの status
     h.receiptOverrides.set(HASH, {
       status: 'success',
       logs: [settledEvent({ nonce: OTHER_NONCE })],
+    });
+    h.used = true;
+    h.idem = { state: 'missing' };
+    h.logHash = LOG_HASH;
+    expect(
+      await resolveFacilitatorReservationStatus({}, RESERVATION_TOKEN),
+    ).toEqual({ ...BASE, state: 'settled', txHash: LOG_HASH, reservation: 'unmatched' });
+  });
+
+  it('RPC が記録した取引と違う hash のレシートを返したら unmatched', async () => {
+    await bind(RESERVATION_TOKEN, HASH);
+    h.receiptOverrides.set(HASH, {
+      status: 'success',
+      logs: exactSettlementLogs(),
+      transactionHash: LOG_HASH,
     });
     h.used = true;
     h.idem = { state: 'missing' };

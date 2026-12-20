@@ -197,13 +197,14 @@ export async function POST(req: Request): Promise<NextResponse> {
 
   // verify の token でこの settle が予約を使った (consumed) ときだけ、この settle が自分で送った取引を
   // その token に結びつけて残す (status が reservationToken で「この token の settle が送った決済か」を
-  // 答えるため・lib/x402/facilitatorSettleBinding.ts)。replay / missing / unavailable や token なしは
-  // 結びつけない (status は unmatched になる)。書けなくても settle の応答は変えず、ログだけ残す。
+  // 答えるため・lib/x402/facilitatorSettleBinding.ts)。書くのは送った直後 (poll の前) の 1 回だけで、poll の後の
+  // 置き換えの hash では書き直さない。replay / missing / unavailable や token なしは結びつけない
+  // (status は unmatched になる)。書けなくても settle の応答は変えず、ログだけ残す。
   const bindingToken =
     typeof reservationToken === 'string' && reservation.status === 'consumed'
       ? reservationToken
       : null;
-  const onRelayHash =
+  const onSubmittedHash =
     bindingToken === null
       ? undefined
       : async (sent: { chainId: number; from: Address; nonce: Hex; txHash: Hex }) => {
@@ -224,7 +225,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     callerFeeFloorValue: x402FacilitatorConfig.feeFloorWei,
     forwarderFor: configuredJpycForwarderFor,
     idemPrefix: 'x402fac:idem:',
-    ...(onRelayHash ? { onRelayHash } : {}),
+    ...(onSubmittedHash ? { onSubmittedHash } : {}),
   });
 
   switch (result.kind) {

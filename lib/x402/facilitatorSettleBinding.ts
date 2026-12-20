@@ -9,8 +9,10 @@ import { kvGet, kvSet } from '@/lib/kv';
 // status は「この authorization が決済された」までしか答えない。同じ支払いを別の要求・別の入口が先に送ると、
 // あとから来た settle も「送り済み」の 202 を受け取るので、settled だけでは「自分の settle が送った決済か」が
 // 分からない (verify の token を持つ売り手が、1 回の支払いで 2 回答える穴)。そこで、verify の token で予約を
-// 使い (consume が 'consumed')、しかも冪等の鍵を取って自分で送った settle だけが、送った直後にこの記録を書く
-// (書くのは route が settleViaForwarder に渡す onRelayHash)。status は reservationToken が来たときだけ読む。
+// 使い (consume が 'consumed')、しかも冪等の鍵を取って自分で送った settle だけが、送った直後 (poll の前) に 1 回だけ
+// この記録を書く (書くのは route が settleViaForwarder に渡す onSubmittedHash)。poll の後の確定・置き換えの hash では
+// 書き直さない (期限は送った時から 30 分のまま・置き換えの取引で確定したら unmatched = 回答を渡さない側)。
+// status は reservationToken が来たときだけ読む。
 //
 // 鍵は支払い (chainId・from・authorization の nonce) ごと。status は署名済みの本文から求めた支払いで引き、
 // token は記録の中身と突き合わせる (token だけで引かない = 別の支払いの token では一致しない)。
@@ -60,8 +62,7 @@ export function settleBindingKey({ chainId, from, nonce }: BindingIdentity): str
   return `${BINDING_PREFIX}${chainId}:${from.toLowerCase()}:${nonce.toLowerCase()}`;
 }
 
-// 送った取引を token に結びつけて書く。同じ settle が置き換えの取引を見たとき (poll) にも呼ばれ、新しい hash で
-// 上書きする (呼ぶのは冪等の鍵を取った settle だけなので、別の settle の記録を上書きすることはない)。
+// 送った取引を token に結びつけて書く (呼ぶのは冪等の鍵を取って送った settle の 1 回だけ)。
 // 書けたら true。KV の失敗は false で返す (呼出側は settle の応答を変えずに観測のログだけ残す)。
 export async function recordSettleBinding(
   input: BindingIdentity & { token: string; txHash: Hex },

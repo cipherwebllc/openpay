@@ -43,11 +43,15 @@ vi.hoisted(() => {
   process.env.X402_FEE_FLOOR_JPYC = '2';
 });
 
-// broadcast は送った hash を順に返す。poll は 'success' / 'pending' / 'hang' (関数の打ち切り = 応答しない)。
+// broadcast は送った hash を順に返す。poll は 'success' / 'pending' / 'replaced' (同じ relayer の nonce の別の取引 =
+// TX_2 が確定した) / 'hang' (関数の打ち切り = 応答しない)。pollAdvanceSec は poll のあいだに進む KV の時計、
+// onPoll は poll が始まった時に呼ぶ観測。
 const io = vi.hoisted(() => ({
   hashes: [] as Hex[],
   submits: [] as Hex[],
-  pollMode: 'success' as 'success' | 'pending' | 'hang',
+  pollMode: 'success' as 'success' | 'pending' | 'replaced' | 'hang',
+  pollAdvanceSec: 0,
+  onPoll: null as (() => void) | null,
 }));
 
 vi.mock('@/lib/relay/selfHostRelayer', () => ({
@@ -58,8 +62,13 @@ vi.mock('@/lib/relay/selfHostRelayer', () => ({
     return { taskId: hash };
   }),
   pollSelfHost: vi.fn(async (_io: unknown, taskId: string) => {
+    io.onPoll?.();
     if (io.pollMode === 'hang') return new Promise(() => {});
+    kv.now += io.pollAdvanceSec;
     if (io.pollMode === 'pending') return { state: 'pending' as const, txHash: taskId };
+    if (io.pollMode === 'replaced') {
+      return { state: 'pending' as const, txHash: `0x${'b2'.repeat(32)}` };
+    }
     return { state: 'success' as const, txHash: taskId };
   }),
 }));
@@ -104,6 +113,8 @@ const kv = vi.hoisted(() => ({
   counters: new Map<string, number>(),
   // 予約の token ↔ 取引の記録 (x402fac:binding:) への SET だけを失敗 ('fail') か例外 ('throw') にする。
   bindingFault: null as 'fail' | 'throw' | null,
+  // 記録への SET を遅らせる (poll の前に書き終えることを確かめる)。
+  bindingDelayMs: 0,
 }));
 
 vi.mock('@/lib/kv', () => {
@@ -124,6 +135,9 @@ vi.mock('@/lib/kv', () => {
       value: string,
       opts: { nx?: boolean; ttlSec?: number } = {},
     ) => {
+      if (kv.bindingDelayMs > 0 && key.startsWith('x402fac:binding:')) {
+        await new Promise((resolve) => setTimeout(resolve, kv.bindingDelayMs));
+      }
       if (kv.bindingFault && key.startsWith('x402fac:binding:')) {
         if (kv.bindingFault === 'throw') throw new Error('kv boom');
         return { ok: false as const, reason: 'network_error' as const };
@@ -370,9 +384,12 @@ beforeEach(() => {
   kv.values.clear();
   kv.counters.clear();
   kv.bindingFault = null;
+  kv.bindingDelayMs = 0;
   io.hashes = [TX_1, TX_2];
   io.submits.length = 0;
   io.pollMode = 'success';
+  io.pollAdvanceSec = 0;
+  io.onPoll = null;
   chain.executedBy = null;
   chain.receipts.clear();
   consume.mockResolvedValue({ status: 'missing' });
@@ -423,6 +440,56 @@ describe('自分で送った settle は matched になる', () => {
       state: 'settled',
       txHash: TX_1,
       reservation: 'matched',
+    });
+  });
+
+  it('記録は poll が始まる前に書き終わっている (SET が遅くても待つ)', async () => {
+    const params = makeParams();
+    const signature = await signParams(params);
+    consume.mockResolvedValueOnce({ status: 'consumed' });
+    kv.bindingDelayMs = 20;
+    let recordedBeforePoll: boolean | null = null;
+    io.onPoll = () => {
+      recordedBeforePoll = kv.values.has(bindingKeyFor(params));
+    };
+    expect((await settle(params, signature, TOKEN_X)).status).toBe(200);
+    expect(recordedBeforePoll).toBe(true);
+  });
+
+  it('期限は送った時から 30 分 (poll の後に書き直して延ばさない)', async () => {
+    const params = makeParams();
+    const signature = await signParams(params);
+    consume.mockResolvedValueOnce({ status: 'consumed' });
+    io.pollAdvanceSec = 15; // 送ってから確定を見るまで 15 秒
+    const sentAt = kv.now;
+    expect((await settle(params, signature, TOKEN_X)).status).toBe(200);
+    confirm(params, TX_1);
+
+    kv.now = sentAt + 1799;
+    expect((await status(params, signature, TOKEN_X)).body).toMatchObject({
+      reservation: 'matched',
+    });
+    kv.now = sentAt + 1800;
+    expect((await status(params, signature, TOKEN_X)).body).toMatchObject({
+      reservation: 'unmatched',
+    });
+  });
+
+  it('poll が置き換えの取引を見ても記録は書き直さない (置き換えで確定したら unmatched)', async () => {
+    const params = makeParams();
+    const signature = await signParams(params);
+    consume.mockResolvedValueOnce({ status: 'consumed' });
+    io.pollMode = 'replaced';
+    const res = await settle(params, signature, TOKEN_X);
+    expect(res.status).toBe(202);
+    expect(await res.json()).toMatchObject({ errorReason: 'pending', transaction: TX_2 });
+
+    confirm(params, TX_2);
+    expect((await status(params, signature, TOKEN_X)).body).toEqual({
+      ok: true,
+      state: 'settled',
+      txHash: TX_2,
+      reservation: 'unmatched',
     });
   });
 
@@ -634,7 +701,7 @@ describe('記録の書き込みに失敗しても settle の応答は変わら�
     expect(logger.warn).toHaveBeenCalledWith(
       fault === 'fail'
         ? 'x402.facilitator.settle_binding_unrecorded'
-        : 'relay.forwarder.relay_hash_hook_failed',
+        : 'relay.forwarder.submitted_hash_hook_failed',
       expect.objectContaining({ chainId: AMOY }),
     );
 
