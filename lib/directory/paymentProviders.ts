@@ -401,6 +401,11 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     // 2026-12-20 (第 23 回): 対応チェーンは 12/07 の本文と料金のページに無かったが、加盟店向けガイドの用語集
     // (https://stbl-pay.com/docs/reference/glossary/・ページに日付なし) が「STBLpay が使うブロックチェーン」を Polygon とし、
     // 利用者のウォレットと加盟店の受取ウォレットがここにあると書いているので chains を polygon にした (確認の行・diffs なし)。
+    // 同じ日にトップページ (https://stbl-pay.com/) とプレスキット (https://stbl-pay.com/press/・更新日 12/12) が「2026年12月7日に
+    // 一般提供を開始しました」と書いているのを確かめたので startedAt を 12/07 に (発表が明示した開始日を入れる MisePay・Mi&T と同じ)。
+    // トップページは「お店のレジでは、QR を読んで残高から払えます (常連さん向け)」「QR なら、サイトへの組み込みなしで、お店に貼って
+    // 始められます」とも書くので integrations に in-store を足した (POS との連携は書いていないので posIntegration は null のまま)。
+    // 出典は chains の根拠の用語集に (DG SPS の行の前例・12/07 の発表は changelog の added の行に残る)。Codex レビュー。
     provider: 'STBLpay (Angoya)',
     eventKeys: ['STBLpay (Angoya)'],
     stage: 'commercial',
@@ -408,13 +413,13 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     chains: ['polygon'],
     settlementCurrency: null,
     merchantFee: '5% (tax-inclusive in Japan)',
-    integrations: ['api', 'ec'],
+    integrations: ['api', 'ec', 'in-store'],
     posIntegration: null,
     region: null,
     announcedAt: '2026-07-10',
-    startedAt: null,
+    startedAt: '2026-12-07',
     plannedPeriod: null,
-    sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000053.000062107.html',
+    sourceUrl: 'https://stbl-pay.com/docs/reference/glossary/',
     verifiedAt: '2026-12-20',
   },
   {

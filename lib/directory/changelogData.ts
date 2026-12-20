@@ -2858,8 +2858,9 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
   {
     // 合同会社暗号屋の加盟店向けガイドの用語集 (日本語 https://stbl-pay.com/docs/reference/glossary/・英語
     // https://stbl-pay.com/docs/en/reference/glossary/) を 2026-12-20 に開いて確かめた。ページに日付が無いので、変更の発表では
-    // なく確認として載せる (diffs は付けない = 前の値を明示した一次ソースが無い)。第 21 回 (12/13) は 12/07 の発表と料金のページ
-    // だけを見て、対応チェーンは書いていないとしていた。現況行の chains も同じ PR で polygon にする。
+    // なく確認として載せる (diffs は付けない = 前の値を明示した一次ソースが無い)。第 21 回 (12/13) は、12/07 の発表と料金のページに
+    // 対応チェーンの記載がなかったため、chains を空にしていた。同じ日にトップページとプレスキットで一般提供の開始日 (12/07) と
+    // 店頭の QR 払いも確かめたので、現況行の chains・startedAt・integrations を同じ PR で直す (Codex レビュー)。
     date: '2026-12-20',
     collectedAt: '2026-12-20',
     scopes: ['stablecoin-payments'],
@@ -2868,9 +2869,9 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
     assets: ['JPYC'],
     chains: ['polygon'],
     summary:
-      'Re-verified on the glossary of the STBLpay merchant integration guide (https://stbl-pay.com/docs/reference/glossary/, checked on 2026-12-20; the page shows no date): it says Polygon is the blockchain STBLpay uses and that the buyer\'s wallet and the merchant\'s receiving wallet are on it, while noting that JPYC EX itself supports four networks (Ethereum, Polygon, Avalanche and Kaia). The 2026-12-07 release and the fee page did not state the chain.',
+      'Re-verified on the official STBLpay website (checked on 2026-12-20). The glossary of the merchant integration guide (https://stbl-pay.com/docs/reference/glossary/; the page shows no date) says Polygon is the blockchain STBLpay uses and that the buyer\'s wallet and the merchant\'s receiving wallet are on it, while noting that JPYC EX itself supports four networks (Ethereum, Polygon, Avalanche and Kaia). The top page (https://stbl-pay.com/) and the press kit (https://stbl-pay.com/press/, updated 2026-12-12) say general availability began on 2026-12-07. The top page also says that at a shop\'s register a buyer can scan a QR code and pay from their balance (described as being for regular customers), and that a merchant can start with a QR code put up in the shop without integrating anything into a website. The 2026-12-07 release and the fee page stated neither the chain nor a start date.',
     summaryJa:
-      'すてぶるペイの加盟店向け連携ガイドの用語集 (https://stbl-pay.com/docs/reference/glossary/・2026-12-20 に確認・ページに日付はない) で再確認: すてぶるペイが使うブロックチェーンは Polygon で、利用者のウォレットと加盟店の受取ウォレットがここにあると書いている (JPYC EX 自体は Ethereum・Polygon・Avalanche・Kaia の 4 つに対応、とも添えている)。12/07 の発表と料金のページには対応チェーンの記載がなかった。',
+      'すてぶるペイの公式サイトで再確認 (2026-12-20 に確認): 加盟店向け連携ガイドの用語集 (https://stbl-pay.com/docs/reference/glossary/・ページに日付はない) は、すてぶるペイが使うブロックチェーンを Polygon とし、利用者のウォレットと加盟店の受取ウォレットがここにあると書いている (JPYC EX 自体は Ethereum・Polygon・Avalanche・Kaia の 4 つに対応、とも添えている)。トップページ (https://stbl-pay.com/) とプレスキット (https://stbl-pay.com/press/・更新日 2026-12-12) は、2026-12-07 に一般提供を始めたと書いている。トップページは、お店のレジでは QR を読んで残高から払えること (常連さん向け) と、QR ならサイトへの組み込みなしでお店に貼って始められることも書いている。12/07 の発表と料金のページには、対応チェーンも開始日も書いていなかった。',
     sourceUrl: 'https://stbl-pay.com/docs/reference/glossary/',
   },
   // ── 第 23 回週次更新の verified (2026-12-20) ──
