@@ -128,8 +128,9 @@ export const DIRECTORY_ENTRIES = [
     //   changelog と決済の現況行のみ。取引所で USDC の売買や入出庫を始めたとは書いていないので、tokens と supportsUsdc は
     //   空と false のまま (エントリの事実は不変)。金融庁の一覧 (8/27 現在の版のまま) で登録を再確認
     // 2026-12-17 (第 22 回): 金融庁の一覧 (8/27 現在の版のまま) で登録を再確認 (エントリの事実は不変)
+    // 2026-12-20 (第 23 回): 金融庁の一覧 (8/27 現在の版のまま) で登録を再確認 (エントリの事実は不変)
     ...provenance('https://coincheck.com/', 'コインチェック株式会社', 'official', {
-      verifiedAt: '2026-12-17',
+      verifiedAt: '2026-12-20',
       updatedAt: '2026-09-04',
     }),
     facts: {

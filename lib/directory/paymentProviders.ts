@@ -145,7 +145,8 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     // 2026-12-07 (第 20 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
     // 2026-12-13 (第 21 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
     // 2026-12-17 (第 22 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
-    verifiedAt: '2026-12-17',
+    // 2026-12-20 (第 23 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま・本文も前回と同じ) で再確認。項目の値は変わらない。
+    verifiedAt: '2026-12-20',
   },
   {
     provider: 'Mina Wallet / Sumitomo Mitsui Card (Osaka Pref. subsidy)',
@@ -165,7 +166,8 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     // 2026-12-07 (第 20 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
     // 2026-12-13 (第 21 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
     // 2026-12-17 (第 22 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま) で再確認。項目の値は変わらない。
-    verifiedAt: '2026-12-17',
+    // 2026-12-20 (第 23 回): 府のページ (更新日 11/30 のまま) と交付決定事業一覧 (最終更新 11/11 のまま・本文も前回と同じ) で再確認。項目の値は変わらない。
+    verifiedAt: '2026-12-20',
   },
   {
     provider: 'Mi&T (Osaka Pref. subsidy)',
@@ -194,7 +196,8 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     // 2026-12-07 (第 20 回): 府のページ (更新日 11/30 のまま) と PR TIMES の一覧 (最新 11/11 のまま) で再確認。項目の値は変わらない。
     // 2026-12-13 (第 21 回): 府のページ (更新日 11/30 のまま) と PR TIMES の一覧 (最新 11/11 のまま) で再確認。項目の値は変わらない。
     // 2026-12-17 (第 22 回): 府のページ (更新日 11/30 のまま) と PR TIMES の一覧 (最新 11/11 のまま) で再確認。項目の値は変わらない。
-    verifiedAt: '2026-12-17',
+    // 2026-12-20 (第 23 回): 府のページ (更新日 11/30 のまま) と PR TIMES の一覧 (最新 11/11 のまま) で再確認。項目の値は変わらない。
+    verifiedAt: '2026-12-20',
   },
   {
     // 2026-09-04 の第 2 回週次更新で追跡開始 (発表は 2026-07-13・backfill)。
@@ -221,7 +224,8 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     // 2026-12-13 (第 21 回): 公式サイトのお知らせ (前回と同じ 11/05〜12/01 の 8 件) で再確認。項目の値は変わらない。
     // 2026-12-17 (第 22 回): 公式サイトのお知らせ (11/06〜12/15 の 8 件・増えたのは 12/15 の StarPay-Biz for Hotel への不正アクセスの
     // お知らせだけで、決済や精算は別のシステムで影響なしとしている) で再確認。項目の値は変わらない。
-    verifiedAt: '2026-12-17',
+    // 2026-12-20 (第 23 回): 公式サイトのお知らせ (前回と同じ 11/06〜12/15 の 8 件) で再確認。項目の値は変わらない。
+    verifiedAt: '2026-12-20',
   },
   {
     // 2026-09-29 の第 6 回週次更新で追跡開始 (発表は 2026-01-28 の PR TIMES・backfill)。
@@ -393,12 +397,15 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     // 手数料は一律 5% で加盟店の負担 (料金のページ https://stbl-pay.com/fees/・国内の加盟店は消費税込み・国外の加盟店は消費税が
     // かからない = NetStars の行の '0.98% (tax-exempt)' と同じく税の扱いを括弧で補う・Fable の監査)。対象は EC サイトやオンラインサービスで、加盟店はサーバーから API で決済を作り、返ってきた決済ページ
     // (checkoutUrl) へ利用者を移す (加盟店向けのガイド https://stbl-pay.com/docs/) ので integrations は api と ec
-    // (Codex レビュー)。対応チェーンと対象地域は本文にも料金のページにも書いていない。
+    // (Codex レビュー)。対象地域は本文にも料金のページにも書いていない。
+    // 2026-12-20 (第 23 回): 対応チェーンは 12/07 の本文と料金のページに無かったが、加盟店向けガイドの用語集
+    // (https://stbl-pay.com/docs/reference/glossary/・ページに日付なし) が「STBLpay が使うブロックチェーン」を Polygon とし、
+    // 利用者のウォレットと加盟店の受取ウォレットがここにあると書いているので chains を polygon にした (確認の行・diffs なし)。
     provider: 'STBLpay (Angoya)',
     eventKeys: ['STBLpay (Angoya)'],
     stage: 'commercial',
     assets: ['JPYC'],
-    chains: [],
+    chains: ['polygon'],
     settlementCurrency: null,
     merchantFee: '5% (tax-inclusive in Japan)',
     integrations: ['api', 'ec'],
@@ -408,7 +415,7 @@ export const PAYMENT_PROVIDERS: readonly PaymentProviderRecord[] = [
     startedAt: null,
     plannedPeriod: null,
     sourceUrl: 'https://prtimes.jp/main/html/rd/p/000000053.000062107.html',
-    verifiedAt: '2026-12-13',
+    verifiedAt: '2026-12-20',
   },
   {
     // 2026-12-13 の第 21 回週次更新で追跡開始 (発表は 2026-12-09 の PR TIMES・α 版の提供を開始)。日本株の開示データを銘柄ごとに

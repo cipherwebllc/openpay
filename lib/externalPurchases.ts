@@ -25,7 +25,7 @@ export type ExternalPurchase = {
 export const FIRST_PARTY_WALLETS: readonly string[] = firstPartyWallets.map(({ address }) => address);
 
 /** 集計時点 (週次更新で進める)。 */
-export const EXTERNAL_PURCHASES_AS_OF = '2026-12-16';
+export const EXTERNAL_PURCHASES_AS_OF = '2026-12-19';
 
 export const EXTERNAL_PURCHASES: readonly ExternalPurchase[] = [
   { chain: 'base', date: '2026-07-19', amount: '0.01', asset: 'USDC', payer: '0x7e571e959cc7c75ccdd2eac24f8775ea2eaa2f09', tx: '0xdea66bfcd77d7c439774b344b64b5750b111b71a3fb23eaee6c24a6947eeed53' },
@@ -161,6 +161,9 @@ export const EXTERNAL_PURCHASES: readonly ExternalPurchase[] = [
   { chain: 'base', date: '2026-12-14', amount: '0.001', asset: 'USDC', payer: '0x9d42eba8868cfd38a50ba615ee0cf903f1bbece9', tx: '0xfdee2517026782e030d63285546e3b99b08a001a5b8c3a7a327d243d0be83e55' },
   { chain: 'base', date: '2026-12-15', amount: '0.01', asset: 'USDC', payer: '0x34f8878ae60edd48f0d6ce500654c407b7d6dd53', tx: '0x8863247f11589e83090beb59e430843bd5398bc05f0f8f720c95c09e15465bbd' },
   { chain: 'base', date: '2026-12-15', amount: '0.01', asset: 'USDC', payer: '0x8ec901f7e2710163387d70950f680f1ea2269d15', tx: '0x3bec3bd768f4712b86b47ca2f31612702b1a84925bb7dfcf1c64427e7d5dcd80' },
+  { chain: 'base', date: '2026-12-17', amount: '0.01', asset: 'USDC', payer: '0x0db528ad7fb80b3fdbcf0a1a64a267dd7a99c0e0', tx: '0xcca574e104c68a38cf6b1ce9434d03d00088cc4010f89a415069ae091e2f9ecc' },
+  { chain: 'base', date: '2026-12-18', amount: '0.01', asset: 'USDC', payer: '0xeda6e1203f26d0e68a0d57c10317ae03a093d776', tx: '0xe22e001d53fe7ac37244dbf1568c5ce011376cfd52fab1f9f975af7314e1f6c8' },
+  { chain: 'base', date: '2026-12-18', amount: '0.01', asset: 'USDC', payer: '0xeda6e1203f26d0e68a0d57c10317ae03a093d776', tx: '0x6ebd9caaee2c2db9ee38bb2fc218e3a7876f3f3c59a1d72d28372c4c9ff8884c' },
 ];
 
 export function externalPurchaseSummary(rows: readonly ExternalPurchase[] = EXTERNAL_PURCHASES): {
