@@ -31,6 +31,10 @@ import { readIdempotency } from '@/lib/relay/relayGuards';
 import { claimNonceLookupNarrowSearch } from '@/lib/relay/statusLookupBudget';
 import { parseFacilitatorRequest } from '@/lib/x402/facilitatorSettle';
 import { hasMatchingForwarderSettlement } from '@/lib/relay/settlementReceipt';
+import {
+  readSettleBinding,
+  settleBindingTokenMatches,
+} from '@/lib/x402/facilitatorSettleBinding';
 
 export type FacilitatorPaymentStatus =
   | {
@@ -240,4 +244,77 @@ export async function resolveFacilitatorPaymentStatus(
     });
     return { ...base, state: 'indeterminate' };
   }
+}
+
+export type FacilitatorReservationMatch = 'matched' | 'unmatched';
+
+export type FacilitatorReservationStatus =
+  | (Extract<FacilitatorPaymentStatus, { ok: true }> & {
+      reservation: FacilitatorReservationMatch;
+    })
+  | Extract<FacilitatorPaymentStatus, { ok: false }>;
+
+// 本文に reservationToken があるときの status。まず token なしと同じ解決 (resolveFacilitatorPaymentStatus・
+// 署名の確かめを含む) をそのまま行い、そのうえで「verify で受け取ったこの token の settle が送った取引で
+// 決済された」と確かめられたときだけ reservation: 'matched' を付ける。
+// matched の条件: 署名済みの本文から求めた支払い (chainId・from・nonce) の記録が、この token のもので、
+// 記録した取引のレシートが成功し、その中にこの nonce に結びついた Settled がある。そのときは state を settled、
+// txHash を記録した取引にする。それ以外 (記録がない・token が違う・別の取引で確定・revert・未確定・
+// 30 分の期限切れ・KV や RPC の失敗) は token なしと同じ答えに reservation: 'unmatched' を付ける
+// (回答を渡さない側に倒す)。
+export async function resolveFacilitatorReservationStatus(
+  raw: unknown,
+  reservationToken: unknown,
+): Promise<FacilitatorReservationStatus> {
+  const status = await resolveFacilitatorPaymentStatus(raw);
+  if (!status.ok) return status;
+
+  const txHash = await boundSettlementTxHash(raw, reservationToken);
+  if (txHash === null) return { ...status, reservation: 'unmatched' };
+  return {
+    ok: true,
+    chainId: status.chainId,
+    payer: status.payer,
+    state: 'settled',
+    txHash,
+    reservation: 'matched',
+  };
+}
+
+// この token の settle が送った取引で決済されていれば、その取引の hash を返す (なければ null)。
+// 呼ぶのは resolveFacilitatorPaymentStatus が本文の署名・fee を確かめて ok を返した後だけ。
+async function boundSettlementTxHash(
+  raw: unknown,
+  reservationToken: unknown,
+): Promise<Hex | null> {
+  if (typeof reservationToken !== 'string' || reservationToken.length === 0) return null;
+  const parsed = parseFacilitatorRequest(raw);
+  if (!parsed.ok) return null;
+  const { chainId, params } = parsed.parsed;
+  const forwarder = configuredJpycForwarderFor(chainId);
+  if (!forwarder) return null;
+  const nonce = buildForwarderNonce(params, chainId, forwarder);
+
+  // 記録の KV が読めないときは unmatched (渡さない側) に倒し、問い合わせ自体は 200 で返す。
+  // 呼出側は数秒おいて聞き直せるので、ここでは観測のログだけ残す。
+  const binding = await readSettleBinding({ chainId, from: params.from, nonce });
+  if (binding.state === 'unavailable') {
+    logger.warn('x402.facilitator.status.binding_unavailable', { chainId });
+    return null;
+  }
+  if (binding.state !== 'found') return null;
+  if (!settleBindingTokenMatches(binding.token, reservationToken)) return null;
+
+  const matches = await receiptMatchesSettlementOrFalse(
+    chainId,
+    binding.txHash,
+    forwarder,
+    params.from,
+    nonce,
+    params.merchant,
+    params.merchantValue,
+    params.feeReceiver,
+    params.feeValue,
+  );
+  return matches ? binding.txHash : null;
 }

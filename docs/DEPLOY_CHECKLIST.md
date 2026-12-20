@@ -2401,6 +2401,18 @@ Polygon (mainnet) / Amoy (testnet)。
      壊れた record・同じ resource・読み取りの失敗 (KV 障害) は従来どおり `isValid:true`。
    - `/settle` は予約不在・予約 KV 障害なら従来の冪等・nonce 使用済み検証へ進む。KV 上に既存予約が
      あり、その resource または明示 token が食い違う場合だけ追加防御として拒否する。
+   - `/settle` は、verify の token で予約を使い (consume が `consumed`)、しかも冪等の鍵を取って自分で取引を
+     送ったときだけ、「token ↔ 送った取引の hash」を支払い (chainId / from / nonce) ごとに 30 分残す
+     (`x402fac:binding:v1:`・送った直後に書き、poll が置き換えの hash を見たら書き直す)。replay・予約なし・
+     予約 KV 障害・token なしでは書かない。書けなくても settle の応答と HTTP の状態は変えない
+     (warn `x402.facilitator.settle_binding_unrecorded` / `relay.forwarder.relay_hash_hook_failed`)。
+   - `/status` は本文に `reservationToken` があるときだけ `reservation: 'matched' | 'unmatched'` を足す。
+     matched は、署名済みの本文から求めた支払いの記録がこの token のもので、記録した取引のレシートが成功し、
+     その中にこの nonce の Settled があるときだけ (`state:'settled'`・`txHash` は記録した取引)。それ以外
+     (記録なし・token 違い・別の取引で確定・revert・未確定・30 分の期限切れ・KV/RPC の失敗) は token なしと
+     同じ答えに `unmatched`。token が無い本文の応答は従来どおり。売り手 (x402-jpyc-gateway 等) は、settle が
+     202・応答なしだった要求の回答を `matched` のときだけ渡してよい (`settled` だけでは自分の settle が送った
+     決済か分からない)。
    - facilitator server/routes、SDK、MCP の **wire rollout 順序に制約はない**:
      - 新 server + 旧 SDK/MCP: token 無し settle を従来経路で継続する。
      - 旧 server + 新 SDK/MCP: token が返らなくても SDK は従来経路で継続する。
@@ -2462,6 +2474,8 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
    verify が一件だけ settlement capability を得ること。
 3. **settle**: token あり・なしの両方が従来の settle core へ進み、既存予約との resource/token
    不一致だけが 409 `reservation_invalid` になること。実 settle → 成功 tx を explorer で確認。
+   続けて同じ本文に verify の `reservationToken` を足して `/api/facilitator/status` を呼び、
+   `reservation:'matched'` と settle の tx が返ること・別の token では `'unmatched'` になることを確認。
    merchant = 表示額・`FEE_RECEIVER` = 手数料 (max(2,1%)) が同一 tx で着金。
    `recordSettlement` が会計記録。
 4. **receipt**: settle 応答の receipt を `/api/facilitator/verify-receipt` で検証 → `valid:true`・

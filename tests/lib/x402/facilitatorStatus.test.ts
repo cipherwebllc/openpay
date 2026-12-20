@@ -35,6 +35,33 @@ const h = vi.hoisted(() => ({
   receiptThrows: false,
 }));
 
+// 予約の token ↔ 送った取引の記録 (lib/x402/facilitatorSettleBinding.ts) は実物を使い、その下の KV だけを
+// 期限つきの Map にする (now は秒)。
+const kvState = vi.hoisted(() => ({
+  now: 1_000,
+  values: new Map<string, { value: string; expiresAt: number | null }>(),
+  getFails: false,
+}));
+vi.mock('@/lib/kv', () => ({
+  kvGet: vi.fn(async (key: string) => {
+    if (kvState.getFails) return { ok: false as const, reason: 'network_error' };
+    const entry = kvState.values.get(key);
+    if (!entry || (entry.expiresAt !== null && kvState.now >= entry.expiresAt)) {
+      return { ok: true as const, value: null };
+    }
+    return { ok: true as const, value: entry.value };
+  }),
+  kvSet: vi.fn(
+    async (key: string, value: string, opts: { ttlSec?: number } = {}) => {
+      kvState.values.set(key, {
+        value,
+        expiresAt: opts.ttlSec === undefined ? null : kvState.now + opts.ttlSec,
+      });
+      return { ok: true as const, value: 'OK' as const };
+    },
+  ),
+}));
+
 vi.mock('@/lib/relay/statusLookupBudget', () => ({
   claimNonceLookupNarrowSearch: vi.fn(async () => false),
 }));
@@ -87,7 +114,12 @@ import {
 } from '@/lib/relay/relayProvider';
 import { readIdempotency } from '@/lib/relay/relayGuards';
 import { claimNonceLookupNarrowSearch } from '@/lib/relay/statusLookupBudget';
-import { resolveFacilitatorPaymentStatus } from '@/lib/x402/facilitatorStatus';
+import {
+  resolveFacilitatorPaymentStatus,
+  resolveFacilitatorReservationStatus,
+} from '@/lib/x402/facilitatorStatus';
+import { recordSettleBinding } from '@/lib/x402/facilitatorSettleBinding';
+import { logger } from '@/lib/logger';
 
 const PAYER = getAddress('0x1111111111111111111111111111111111111111');
 const TOKEN = getAddress('0x2222222222222222222222222222222222222222');
@@ -200,6 +232,9 @@ beforeEach(() => {
   h.receipt = { status: 'success', logs: exactSettlementLogs() };
   h.receiptOverrides.clear();
   h.receiptThrows = false;
+  kvState.now = 1_000;
+  kvState.values.clear();
+  kvState.getFails = false;
 });
 
 describe('resolveFacilitatorPaymentStatus', () => {
@@ -503,5 +538,178 @@ describe('resolveFacilitatorPaymentStatus', () => {
       ok: true,
       state: 'indeterminate',
     });
+  });
+});
+
+describe('resolveFacilitatorReservationStatus (reservationToken つきの status)', () => {
+  const RESERVATION_TOKEN = `x402r1_${'7'.repeat(64)}`;
+  const OTHER_TOKEN = `x402r1_${'8'.repeat(64)}`;
+  const NONCE = buildForwarderNonce(params, 80002, FORWARDER);
+  const OTHER_PARAMS: ForwarderSettleParams = {
+    ...params,
+    intentSalt: `0x${'9'.repeat(64)}` as Hex,
+  };
+  const OTHER_NONCE = buildForwarderNonce(OTHER_PARAMS, 80002, FORWARDER);
+  const BASE = { ok: true, chainId: 80002, payer: PAYER } as const;
+
+  async function bind(
+    token: string,
+    txHash: Hex,
+    nonce: Hex = NONCE,
+    from: Address = PAYER,
+  ) {
+    expect(
+      await recordSettleBinding({ chainId: 80002, from, nonce, token, txHash }),
+    ).toBe(true);
+  }
+
+  it('この token の settle が送った取引で確定したら matched (txHash は記録した取引)', async () => {
+    await bind(RESERVATION_TOKEN, HASH);
+    h.used = true;
+    h.idem = { state: 'hash', txHash: HASH };
+    expect(
+      await resolveFacilitatorReservationStatus({}, RESERVATION_TOKEN),
+    ).toEqual({ ...BASE, state: 'settled', txHash: HASH, reservation: 'matched' });
+  });
+
+  it('token なしの解決が indeterminate でも、記録した取引のレシートで確かめられれば matched', async () => {
+    await bind(RESERVATION_TOKEN, HASH);
+    h.idem = { state: 'indeterminate' };
+    expect(
+      await resolveFacilitatorReservationStatus({}, RESERVATION_TOKEN),
+    ).toEqual({ ...BASE, state: 'settled', txHash: HASH, reservation: 'matched' });
+  });
+
+  it('記録がない (この token の settle は送っていない) なら、token なしと同じ答えに unmatched', async () => {
+    h.used = true;
+    h.idem = { state: 'hash', txHash: HASH };
+    const plain = await resolveFacilitatorPaymentStatus({});
+    expect(plain).toEqual({ ...BASE, state: 'settled', txHash: HASH });
+    expect(
+      await resolveFacilitatorReservationStatus({}, RESERVATION_TOKEN),
+    ).toEqual({ ...plain, reservation: 'unmatched' });
+  });
+
+  it('記録の token と違う token は unmatched', async () => {
+    await bind(OTHER_TOKEN, HASH);
+    h.used = true;
+    h.idem = { state: 'hash', txHash: HASH };
+    expect(
+      await resolveFacilitatorReservationStatus({}, RESERVATION_TOKEN),
+    ).toEqual({ ...BASE, state: 'settled', txHash: HASH, reservation: 'unmatched' });
+  });
+
+  it('別の支払いの token では matched にならない (記録は署名済みの本文から求めた支払いで引く)', async () => {
+    // 支払い B の settle が B の token で送った記録がある。その取引は A と B をまとめて実行した (A の Settled も入る)
+    // ので、token だけで記録を引くと A の本文 + B の token が matched になってしまう。
+    await bind(OTHER_TOKEN, LOG_HASH, OTHER_NONCE);
+    h.receiptOverrides.set(LOG_HASH, {
+      status: 'success',
+      logs: [settledEvent({ nonce: OTHER_NONCE }), ...exactSettlementLogs()],
+    });
+    h.used = true;
+    h.idem = { state: 'hash', txHash: HASH };
+    // 支払い A の本文に B の token を付けても、A の記録は無いので unmatched。
+    expect(
+      await resolveFacilitatorReservationStatus({}, OTHER_TOKEN),
+    ).toMatchObject({ state: 'settled', txHash: HASH, reservation: 'unmatched' });
+
+    // 支払い A の記録 (A の token) があっても、B の本文に A の token を付ければ B の記録は B の token なので unmatched。
+    await bind(RESERVATION_TOKEN, HASH);
+    h.parsed = parsedWith(OTHER_PARAMS);
+    h.idem = { state: 'missing' };
+    h.used = false;
+    expect(
+      await resolveFacilitatorReservationStatus({}, RESERVATION_TOKEN),
+    ).toEqual({ ...BASE, state: 'unused', reservation: 'unmatched' });
+  });
+
+  it('送った取引が revert し、ほかの取引が同じ authorization を確定させたら unmatched', async () => {
+    await bind(RESERVATION_TOKEN, HASH);
+    h.receiptOverrides.set(HASH, { status: 'reverted', logs: [] });
+    h.used = true;
+    h.idem = { state: 'hash', txHash: HASH };
+    h.logHash = LOG_HASH;
+    expect(
+      await resolveFacilitatorReservationStatus({}, RESERVATION_TOKEN),
+    ).toEqual({ ...BASE, state: 'settled', txHash: LOG_HASH, reservation: 'unmatched' });
+  });
+
+  it('記録した取引が成功でも、その中にこの nonce の Settled がなければ unmatched', async () => {
+    await bind(RESERVATION_TOKEN, HASH);
+    h.receiptOverrides.set(HASH, {
+      status: 'success',
+      logs: [settledEvent({ nonce: OTHER_NONCE })],
+    });
+    h.used = true;
+    h.idem = { state: 'missing' };
+    h.logHash = LOG_HASH;
+    expect(
+      await resolveFacilitatorReservationStatus({}, RESERVATION_TOKEN),
+    ).toEqual({ ...BASE, state: 'settled', txHash: LOG_HASH, reservation: 'unmatched' });
+  });
+
+  it('記録した取引がまだ確定していない (レシートが読めない) あいだは unmatched', async () => {
+    await bind(RESERVATION_TOKEN, HASH);
+    h.receiptThrows = true;
+    h.idem = { state: 'hash', txHash: HASH };
+    h.used = true;
+    expect(
+      await resolveFacilitatorReservationStatus({}, RESERVATION_TOKEN),
+    ).toEqual({ ...BASE, state: 'indeterminate', reservation: 'unmatched' });
+  });
+
+  it('記録から 30 分を過ぎると unmatched (validBefore では消えない)', async () => {
+    await bind(RESERVATION_TOKEN, HASH);
+    h.used = true;
+    h.idem = { state: 'hash', txHash: HASH };
+    kvState.now += 60; // validBefore の直前に終わった settle の 1 分後でも読める
+    expect(
+      await resolveFacilitatorReservationStatus({}, RESERVATION_TOKEN),
+    ).toMatchObject({ reservation: 'matched' });
+    kvState.now += 1800 - 60 - 1;
+    expect(
+      await resolveFacilitatorReservationStatus({}, RESERVATION_TOKEN),
+    ).toMatchObject({ reservation: 'matched' });
+    kvState.now += 1;
+    expect(
+      await resolveFacilitatorReservationStatus({}, RESERVATION_TOKEN),
+    ).toEqual({ ...BASE, state: 'settled', txHash: HASH, reservation: 'unmatched' });
+  });
+
+  it('記録の KV が読めないときは unmatched にしてログを残す', async () => {
+    await bind(RESERVATION_TOKEN, HASH);
+    kvState.getFails = true;
+    h.used = true;
+    h.idem = { state: 'hash', txHash: HASH };
+    expect(
+      await resolveFacilitatorReservationStatus({}, RESERVATION_TOKEN),
+    ).toEqual({ ...BASE, state: 'settled', txHash: HASH, reservation: 'unmatched' });
+    expect(logger.warn).toHaveBeenCalledWith(
+      'x402.facilitator.status.binding_unavailable',
+      { chainId: 80002 },
+    );
+  });
+
+  it.each([
+    ['空文字', ''],
+    ['数値', 123],
+    ['null', null],
+  ])('token が文字列でない・空 (%s) なら unmatched', async (_label, token) => {
+    await bind(RESERVATION_TOKEN, HASH);
+    h.used = true;
+    h.idem = { state: 'hash', txHash: HASH };
+    expect(await resolveFacilitatorReservationStatus({}, token)).toMatchObject({
+      state: 'settled',
+      reservation: 'unmatched',
+    });
+  });
+
+  it('署名が合わない本文は token があっても従来と同じ error (reservation を付けない)', async () => {
+    await bind(RESERVATION_TOKEN, HASH);
+    h.signer = '0x9999999999999999999999999999999999999999';
+    expect(
+      await resolveFacilitatorReservationStatus({}, RESERVATION_TOKEN),
+    ).toEqual({ ok: false, error: 'signature_mismatch' });
   });
 });
