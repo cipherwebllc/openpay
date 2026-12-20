@@ -79,7 +79,7 @@ describe('facilitatorSettleBinding', () => {
     expect(await readSettleBinding(IDENTITY, store)).toEqual({ state: 'missing' });
   });
 
-  it('置き換えの取引で書き直すと、新しい hash を読む', async () => {
+  it('同じ支払いに 2 回書くと後の値を読む (settle は送った直後の 1 回しか書かない・lib/relay/forwarderSettleService.ts)', async () => {
     const store = memoryStore({ now: 0 });
     const replaced = `0x${'ef'.repeat(32)}` as Hex;
     await recordSettleBinding({ ...IDENTITY, token: TOKEN, txHash: TX }, store);
