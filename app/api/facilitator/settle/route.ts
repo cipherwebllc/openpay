@@ -39,6 +39,8 @@ import {
 import { recordSettlement } from '@/lib/x402/registry';
 import { atomicToHuman, recordSettleLedgerAfterResponse } from '@/lib/x402/settleLedger';
 import { consumeFacilitatorPayment } from '@/lib/x402/facilitatorReservation';
+import { recordSettleBinding } from '@/lib/x402/facilitatorSettleBinding';
+import type { Address, Hex } from 'viem';
 import { checkHostedIntentSettleAdmission } from '@/lib/x402/purchaseSettleGate';
 import { isHostedSettleRequest } from '@/lib/x402/hostedSettleRequest';
 
@@ -193,6 +195,24 @@ export async function POST(req: Request): Promise<NextResponse> {
     );
   }
 
+  // verify の token でこの settle が予約を使った (consumed) ときだけ、この settle が自分で送った取引を
+  // その token に結びつけて残す (status が reservationToken で「この token の settle が送った決済か」を
+  // 答えるため・lib/x402/facilitatorSettleBinding.ts)。書くのは送った直後 (poll の前) の 1 回だけで、poll の後の
+  // 置き換えの hash では書き直さない。replay / missing / unavailable や token なしは結びつけない
+  // (status は unmatched になる)。書けなくても settle の応答は変えず、ログだけ残す。
+  const bindingToken =
+    typeof reservationToken === 'string' && reservation.status === 'consumed'
+      ? reservationToken
+      : null;
+  const onSubmittedHash =
+    bindingToken === null
+      ? undefined
+      : async (sent: { chainId: number; from: Address; nonce: Hex; txHash: Hex }) => {
+          if (!(await recordSettleBinding({ ...sent, token: bindingToken }))) {
+            logger.warn('x402.facilitator.settle_binding_unrecorded', { chainId: sent.chainId });
+          }
+        };
+
   // 検証 (server 権威 feeValue 照合 / 署名 / 残高 / nonce 未使用 / 冪等 / 日次予算) + forwarder 健全性 +
   // submit/poll は共有 settleViaForwarder。sub-floor は x402 自身の fee floor、forwarderFor は raw
   // (a1 非依存)・idempotency は専用名前空間。
@@ -205,6 +225,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     callerFeeFloorValue: x402FacilitatorConfig.feeFloorWei,
     forwarderFor: configuredJpycForwarderFor,
     idemPrefix: 'x402fac:idem:',
+    ...(onSubmittedHash ? { onSubmittedHash } : {}),
   });
 
   switch (result.kind) {

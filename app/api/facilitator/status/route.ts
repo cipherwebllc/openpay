@@ -1,12 +1,17 @@
 // x402 facilitator payment の read-only status endpoint。
 // 署名済み facilitator body を既存の署名 recover + KV/on-chain truth で照合し、
 // relay status と同じ settled / unused / indeterminate 語彙を返す。settle/broadcast は行わない。
+// 本文に reservationToken (verify が返した予約の token) があるときだけ、reservation: 'matched' | 'unmatched' を
+// 足す (この token の settle が送った取引で決済されたか・lib/x402/facilitatorStatus.ts)。無いときの応答は従来どおり。
 
 import { NextResponse } from 'next/server';
 import { env } from '@/lib/env';
 import { MAX_BODY_BYTES } from '@/lib/relay/relayRoute';
 import { readTextBodyCapped } from '@/lib/httpBodyCap';
-import { resolveFacilitatorPaymentStatus } from '@/lib/x402/facilitatorStatus';
+import {
+  resolveFacilitatorPaymentStatus,
+  resolveFacilitatorReservationStatus,
+} from '@/lib/x402/facilitatorStatus';
 import { checkFacilitatorStatusRateLimit } from '@/lib/x402/facilitatorStatusRateLimit';
 
 export const runtime = 'nodejs';
@@ -49,19 +54,33 @@ export async function POST(req: Request): Promise<NextResponse> {
     );
   }
 
-  const result = await resolveFacilitatorPaymentStatus(raw);
+  // reservationToken は key があるときだけ読む (値が文字列でなくても unmatched で答える)。
+  const withToken =
+    typeof raw === 'object' &&
+    raw !== null &&
+    !Array.isArray(raw) &&
+    Object.hasOwn(raw, 'reservationToken');
+  const result = withToken
+    ? await resolveFacilitatorReservationStatus(
+        raw,
+        (raw as Record<string, unknown>).reservationToken,
+      )
+    : await resolveFacilitatorPaymentStatus(raw);
   if (!result.ok) {
     return NextResponse.json(
       { ok: false, error: result.error },
       { status: 400 },
     );
   }
+  const reservation =
+    'reservation' in result ? { reservation: result.reservation } : {};
   if (result.state === 'settled') {
     return NextResponse.json({
       ok: true,
       state: result.state,
       txHash: result.txHash,
+      ...reservation,
     });
   }
-  return NextResponse.json({ ok: true, state: result.state });
+  return NextResponse.json({ ok: true, state: result.state, ...reservation });
 }
