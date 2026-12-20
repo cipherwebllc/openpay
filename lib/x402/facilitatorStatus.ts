@@ -23,7 +23,10 @@ import {
   readAuthorizationUsed,
 } from '@/lib/relay/relayProvider';
 import { configuredJpycForwarderFor } from '@/lib/relay/forwarderConfig';
-import { buildForwarderNonce } from '@/lib/relay/forwarderIntent';
+import {
+  buildForwarderNonce,
+  type ForwarderSettleParams,
+} from '@/lib/relay/forwarderIntent';
 import { recoverReceiveWithAuthorizationSigner } from '@/lib/relay/forwarderSettle';
 import { feeReceiverFor } from '@/lib/relay/forwarderSettleService';
 import { AUTHORIZATION_LOOKUP_WINDOW_SEC } from '@/lib/relay/validityWindow';
@@ -126,9 +129,31 @@ async function receiptMatchesSettlementOrFalse(
   }
 }
 
+// 署名・fee を確かめ済みの支払い (token の有無で共通)。
+type StatusRequestContext = {
+  chainId: number;
+  params: ForwarderSettleParams;
+  token: Address;
+  forwarder: Address;
+  nonce: Hex;
+  base: { ok: true; chainId: number; payer: Address };
+};
+
 export async function resolveFacilitatorPaymentStatus(
   raw: unknown,
 ): Promise<FacilitatorPaymentStatus> {
+  const validated = await validateStatusRequest(raw);
+  if (!validated.ok) return validated;
+  return resolveValidatedPaymentStatus(validated.ctx);
+}
+
+// 本文の形・チェーン・fee (server 権威)・署名を確かめる。KV・RPC は読まない。
+async function validateStatusRequest(
+  raw: unknown,
+): Promise<
+  | { ok: true; ctx: StatusRequestContext }
+  | Extract<FacilitatorPaymentStatus, { ok: false }>
+> {
   const parsed = parseFacilitatorRequest(raw);
   if (!parsed.ok) return { ok: false, error: 'invalid_payload' };
 
@@ -164,7 +189,19 @@ export async function resolveFacilitatorPaymentStatus(
 
   const base = { ok: true as const, chainId, payer: params.from };
   const nonce = buildForwarderNonce(params, chainId, forwarder);
+  return { ok: true, ctx: { chainId, params, token, forwarder, nonce, base } };
+}
 
+// 確かめ済みの支払いを、冪等の記録とオンチェーン (authorizationState・レシート・実行した取引の探索) で解決する。
+// reservationToken の無い status の解決そのもの。
+async function resolveValidatedPaymentStatus({
+  chainId,
+  params,
+  token,
+  forwarder,
+  nonce,
+  base,
+}: StatusRequestContext): Promise<Extract<FacilitatorPaymentStatus, { ok: true }>> {
   try {
     const idem = await readIdempotency(
       'x402fac:idem:',
@@ -262,46 +299,37 @@ export type FacilitatorReservationStatus =
     })
   | Extract<FacilitatorPaymentStatus, { ok: false }>;
 
-// 本文に reservationToken があるときの status。まず token なしと同じ解決 (resolveFacilitatorPaymentStatus・
-// 署名の確かめを含む) をそのまま行い、そのうえで「verify で受け取ったこの token の settle が送った取引で
-// 決済された」と確かめられたときだけ reservation: 'matched' を付ける。
+// 本文に reservationToken があるときの status。本文の形・チェーン・fee・署名を token なしと同じに確かめた後、
+// オンチェーンの解決より先に、この token の記録を照合する (x402-jpyc-gateway の依頼: matched の場面で冪等の
+// 記録・authorizationState・実行した取引の探索を読まずに済ませ、速く・失敗しうる読み取りを減らす)。
 // matched の条件: 署名済みの本文から求めた支払い (chainId・from・nonce) の記録が、この token のもので、
-// 記録した取引のレシートが成功し、その中にこの nonce に結びついた Settled がある。そのときは state を settled、
-// txHash を記録した取引にする。それ以外 (記録がない・token が違う・別の取引で確定・revert・未確定・
-// 30 分の期限切れ・KV や RPC の失敗) は token なしと同じ答えに reservation: 'unmatched' を付ける
-// (回答を渡さない側に倒す)。
+// 記録した取引のレシートが成功し (hash も一致)、その中にこの nonce に結びついた Settled がある。そのときは
+// state を settled、txHash を記録した取引にする。それ以外 (記録がない・token が違う・別の取引で確定・revert・
+// 未確定・30 分の期限切れ・KV や RPC の失敗) は token なしと同じ解決の答えに reservation: 'unmatched' を付ける
+// (回答を渡さない側に倒す)。どちらの順でも答えは同じで、変わるのは読む順と回数だけ。
 export async function resolveFacilitatorReservationStatus(
   raw: unknown,
   reservationToken: unknown,
 ): Promise<FacilitatorReservationStatus> {
-  const status = await resolveFacilitatorPaymentStatus(raw);
-  if (!status.ok) return status;
+  const validated = await validateStatusRequest(raw);
+  if (!validated.ok) return validated;
+  const { ctx } = validated;
 
-  const txHash = await boundSettlementTxHash(raw, reservationToken);
-  if (txHash === null) return { ...status, reservation: 'unmatched' };
-  return {
-    ok: true,
-    chainId: status.chainId,
-    payer: status.payer,
-    state: 'settled',
-    txHash,
-    reservation: 'matched',
-  };
+  const txHash = await boundSettlementTxHash(ctx, reservationToken);
+  if (txHash !== null) {
+    return { ...ctx.base, state: 'settled', txHash, reservation: 'matched' };
+  }
+  const status = await resolveValidatedPaymentStatus(ctx);
+  return { ...status, reservation: 'unmatched' };
 }
 
 // この token の settle が送った取引で決済されていれば、その取引の hash を返す (なければ null)。
-// 呼ぶのは resolveFacilitatorPaymentStatus が本文の署名・fee を確かめて ok を返した後だけ。
+// 呼ぶのは validateStatusRequest が本文の署名・fee を確かめた後だけ。
 async function boundSettlementTxHash(
-  raw: unknown,
+  { chainId, params, forwarder, nonce }: StatusRequestContext,
   reservationToken: unknown,
 ): Promise<Hex | null> {
   if (typeof reservationToken !== 'string' || reservationToken.length === 0) return null;
-  const parsed = parseFacilitatorRequest(raw);
-  if (!parsed.ok) return null;
-  const { chainId, params } = parsed.parsed;
-  const forwarder = configuredJpycForwarderFor(chainId);
-  if (!forwarder) return null;
-  const nonce = buildForwarderNonce(params, chainId, forwarder);
 
   // 記録の KV が読めないときは unmatched (渡さない側) に倒し、問い合わせ自体は 200 で返す。
   // 呼出側は数秒おいて聞き直せるので、ここでは観測のログだけ残す。

@@ -34,6 +34,7 @@ const h = vi.hoisted(() => ({
     }
   >(),
   receiptThrows: false,
+  receiptCalls: 0,
 }));
 
 // 予約の token ↔ 送った取引の記録 (lib/x402/facilitatorSettleBinding.ts) は実物を使い、その下の KV だけを
@@ -102,6 +103,7 @@ vi.mock('viem', async (importOriginal) => {
     ...actual,
     createPublicClient: () => ({
       getTransactionReceipt: async ({ hash }: { hash: Hex }) => {
+        h.receiptCalls += 1;
         if (h.receiptThrows) throw new Error('rpc unavailable');
         return { transactionHash: hash, ...(h.receiptOverrides.get(hash) ?? h.receipt) };
       },
@@ -233,6 +235,7 @@ beforeEach(() => {
   h.receipt = { status: 'success', logs: exactSettlementLogs() };
   h.receiptOverrides.clear();
   h.receiptThrows = false;
+  h.receiptCalls = 0;
   kvState.now = 1_000;
   kvState.values.clear();
   kvState.getFails = false;
@@ -719,6 +722,53 @@ describe('resolveFacilitatorReservationStatus (reservationToken つきの status
       state: 'settled',
       reservation: 'unmatched',
     });
+  });
+
+  it('matched のときは記録の照合だけで答え、冪等の記録・authorizationState・実行した取引の探索を読まない', async () => {
+    await bind(RESERVATION_TOKEN, HASH);
+    h.used = true;
+    h.idem = { state: 'hash', txHash: HASH };
+    expect(
+      await resolveFacilitatorReservationStatus({}, RESERVATION_TOKEN),
+    ).toEqual({ ...BASE, state: 'settled', txHash: HASH, reservation: 'matched' });
+    expect(readIdempotency).not.toHaveBeenCalled();
+    expect(readAuthorizationUsed).not.toHaveBeenCalled();
+    expect(findAuthorizationUsedTransactionHash).not.toHaveBeenCalled();
+    expect(claimNonceLookupNarrowSearch).not.toHaveBeenCalled();
+    expect(h.receiptCalls).toBe(1);
+  });
+
+  it('unmatched のときは記録の照合の後に token なしと同じ解決を行う', async () => {
+    await bind(OTHER_TOKEN, HASH);
+    h.used = true;
+    h.idem = { state: 'hash', txHash: HASH };
+    expect(
+      await resolveFacilitatorReservationStatus({}, RESERVATION_TOKEN),
+    ).toEqual({ ...BASE, state: 'settled', txHash: HASH, reservation: 'unmatched' });
+    expect(readIdempotency).toHaveBeenCalledTimes(1);
+    expect(readAuthorizationUsed).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['署名が合わない', () => {
+      h.signer = '0x9999999999999999999999999999999999999999';
+    }, 'signature_mismatch'],
+    ['fee が server 権威と違う', () => {
+      h.parsed = parsedWith({ feeValue: 1n }, 2n);
+    }, 'fee_value_mismatch'],
+    ['fee の受取口が違う', () => {
+      h.parsed = parsedWith({ feeReceiver: getAddress('0x6666666666666666666666666666666666666666') });
+    }, 'fee_receiver_mismatch'],
+  ] as const)('%s本文は、記録を読む前に従来と同じ error で返す', async (_label, setup, error) => {
+    await bind(RESERVATION_TOKEN, HASH);
+    const kv = await import('@/lib/kv');
+    vi.mocked(kv.kvGet).mockClear();
+    setup();
+    expect(
+      await resolveFacilitatorReservationStatus({}, RESERVATION_TOKEN),
+    ).toEqual({ ok: false, error });
+    expect(kv.kvGet).not.toHaveBeenCalled();
+    expect(h.receiptCalls).toBe(0);
   });
 
   it('署名が合わない本文は token があっても従来と同じ error (reservation を付けない)', async () => {
