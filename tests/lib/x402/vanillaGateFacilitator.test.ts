@@ -229,9 +229,9 @@ describe('vanillaGate facilitator 切替', () => {
     expect(body.paymentPayload.payload.signature).toBe('0xsig');
   });
 
-  // Bazaar カタログ登録は facilitator に送る paymentPayload.extensions から抽出される
+  // Bazaar カタログ登録は facilitator に送る paymentPayload.extensions が合図になる
   // (coinbase/x402 bazaar/facilitator.ts extractDiscoveryInfo)。402 応答に載せるだけでは
-  // 登録されない (2026-08-20 未掲載の真因)。
+  // 登録されない (2026-08-20 未掲載の真因)。掲載の内容は、CDP が精算の後に読む 402 から作られる。
   it('cdp: 宣言のある resource は verify/settle 双方の paymentPayload.extensions.bazaar を運ぶ', async () => {
     configHold.vanillaFacilitator = {
       url: 'https://api.cdp.coinbase.com/platform/v2/x402',

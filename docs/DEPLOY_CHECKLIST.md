@@ -2744,8 +2744,9 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
   あれば見本の 1) と、範囲に入った押さえ (最大 20) の GET が増える。期限切れの押さえを照合した run だけ、照合
   (license の CAS) と数え直しの分がさらに増える。
 - **公開の読み取り 2 本は KV の IP 制限を数えない**: `GET /api/discovery/{id}` (関数まで届くのは edge の MISS だけ) と
-  `GET /api/x402/relay/requirements` は、1 回 = 掲載の GET 1 コマンド。IP の制限の判定は INCR + EXPIRE NX の 2 コマンドで、
-  制限に当たった後の request でも 2 コマンドを使う = 判定 2 コマンドが、守っている GET 1 コマンドより高いので、この 2 本には
+  `GET /api/x402/relay/requirements` は、1 回 = 1 コマンド (掲載の GET・requirements は掲載と Bazaar のメタの MGET)。IP の
+  制限の判定は INCR + EXPIRE NX の 2 コマンドで、制限に当たった後の request でも 2 コマンドを使う = 判定 2 コマンドが、守って
+  いる読み取り 1 コマンドより高いので、この 2 本には
   `checkIpRateLimit` を置いていない (`tests/app/api/x402-public-reads-kv.test.ts`)。2 本は自分では 429 を返さない。
   - 回数の制限は、open-pay.jp の入口の Cloudflare の rule だけ。**今の値 (2026-11-29 に変えた後・運営者が dashboard で
     保存)**: rule 名 `api-per-ip`・式 `(starts_with(http.request.uri.path, "/api/")) or (starts_with(http.request.uri.path, "/og/"))`・
@@ -2765,7 +2766,7 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
     region ごとのカウンタ) までは確かめていない。Traffic の表示と IP の条件 (IP Address) は本当の接続元の IP を出す。
     **接続元ごとの回数制限は Cloudflare の rule で置く。** app の中では、信頼できる接続元 (Cloudflare の公開レンジ) の
     ときだけ `cf-connecting-ip` を採って数えている (`lib/net/ipHash.ts` の `clientIp`)。
-    この 2 本で app の中の制限をやめた理由は、上の「判定 2 コマンドが、守っている GET 1 コマンドより高い」。
+    この 2 本で app の中の制限をやめた理由は、上の「判定 2 コマンドが、守っている読み取り 1 コマンドより高い」。
   - Cloudflare を通らない経路 (`*.vercel.app` など・`vercel.json` の deny は host が open-pay.jp のときだけ) では、この 2 本に
     回数の制限が無い。そこでも KV は 1 回 1 コマンド (制限があったときは、通った request で 3・制限に当たった request で 2)
     で、失敗の警告 (`x402.discovery.read_failed`・`GET /api/discovery/{id}` から呼ばれた

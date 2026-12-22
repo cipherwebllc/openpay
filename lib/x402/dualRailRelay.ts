@@ -54,14 +54,20 @@ import {
   type PreparedAccepts,
 } from './vanillaGate';
 import {
-  buildBazaarQueryExtensionV2,
   buildPaymentRequiredV2,
   deepStrictEqual,
   encodePaymentRequiredHeaderValue,
   toV2Accept,
 } from './v2';
 import type { FacilitatorV1Body } from './v2';
-import { readBazaarMeta, relayDiscoveryWire } from './bazaarMeta';
+import {
+  PAYMENT_REQUIRED_HEADER_MAX,
+  paymentRequiredDiscovery,
+  readBazaarMeta,
+  readResourceWithBazaarMeta,
+  relayDiscoveryWire,
+  type BazaarMetaRead,
+} from './bazaarMeta';
 
 export const RELAY_BODY_MAX_BYTES = 32 * 1024; // v2 支払い封筒 (base64) + 余白
 export const RELAY_RATE_LIMIT_MAX = 60;
@@ -144,16 +150,14 @@ type RelayTarget = {
   accepts: PreparedAccepts;
 };
 
-// accepts を作れなかったときの警告の出し方。'every' = 失敗のたびに出す (verify / settle = 決済の経路・既定)。
+// accepts を作れなかったときの警告の出し方。'every' = 失敗のたびに出す (verify / settle = 決済の経路)。
 // 'throttled' = warnThrottled を通す (requirements = KV の IP 制限を置かない公開の GET・lib/warnThrottle.ts)。
 type AcceptsFailedWarn = 'every' | 'throttled';
 
-// resourceId → 中継対象。未存在 / 無効化 / モデレーション hidden / USDC 面なしはすべて 404
-// (存在の有無を外部に区別させない)。accepts は登録値だけから決定的に生成する。
-async function resolveTarget(
-  resourceId: unknown,
-  acceptsFailedWarn: AcceptsFailedWarn = 'every',
-): Promise<{ ok: true; target: RelayTarget } | { ok: false; response: NextResponse }> {
+type ResolvedTarget = { ok: true; target: RelayTarget } | { ok: false; response: NextResponse };
+
+// resourceId → 中継対象 (verify / settle)。
+async function resolveTarget(resourceId: unknown): Promise<ResolvedTarget> {
   if (
     typeof resourceId !== 'string' ||
     resourceId.length < 1 ||
@@ -161,7 +165,15 @@ async function resolveTarget(
   ) {
     return { ok: false, response: jsonError(400, 'invalid_resource_id') };
   }
-  const resource = await getResource(resourceId);
+  return targetFor(await getResource(resourceId), 'every');
+}
+
+// 読んだ掲載 → 中継対象。未存在 / 無効化 / モデレーション hidden / USDC 面なしはすべて 404
+// (存在の有無を外部に区別させない)。accepts は登録値だけから決定的に生成する。
+function targetFor(
+  resource: X402Resource | null,
+  acceptsFailedWarn: AcceptsFailedWarn,
+): ResolvedTarget {
   if (!resource || !resource.active || resource.hidden === true || !resource.usdc) {
     return { ok: false, response: jsonError(404, 'resource_not_found') };
   }
@@ -197,7 +209,8 @@ async function resolveTarget(
  * 出品者が自分の 402 に埋め込む USDC 要件一式を返す (公開情報のみ)。
  *   - v1Accepts: v1 JSON body の accepts[] 要素 (x402scan / v1 client 互換)
  *   - v2Accept: PAYMENT-REQUIRED の accepts[] 要素 (CAIP-2)
- *   - paymentRequiredHeader: そのまま `PAYMENT-REQUIRED` ヘッダに載せられる encoded 値
+ *   - paymentRequiredHeader: そのまま `PAYMENT-REQUIRED` ヘッダに載せられる encoded 値。出品者が登録した Bazaar の
+ *     メタ (説明・tags・出力の例) も載せる: CDP は出品者の 402 を読んで掲載を作る (lib/x402/bazaarMeta.ts)
  * 出品者側で組み立てさせず完成形を配ることで、リレー側の検証 (accepts 照合) と
  * 402 表面がずれて支払いが通らなくなるドリフトを防ぐ。
  * edge (CDN) には置かない: verify/settle の 409 (価格の不一致) を受けた gate はキャッシュを捨てて
@@ -205,15 +218,15 @@ async function resolveTarget(
  * edge の期限まで 409 を繰り返して止まる。/api/discovery/[id] (JPYC) は取り直しの経路が無いので 5 分置く。
  *
  * KV で数える IP ごとの制限は置かない (verify / settle の rateLimit() はそのまま):
- *   - 判定 (INCR + EXPIRE NX の 2 コマンド・制限に当たった後の request でも 2) が、守っている resolveTarget の
- *     掲載の GET 1 コマンドより高い。置かなければ、どれだけ呼ばれても KV は 1 回 1 コマンド。
+ *   - 判定 (INCR + EXPIRE NX の 2 コマンド・制限に当たった後の request でも 2) が、守っている
+ *     読み取り (掲載と Bazaar のメタの MGET) 1 コマンドより高い。置かなければ、どれだけ呼ばれても KV は 1 回 1 コマンド。
  *   - 返すのは公開の情報だけ。
  *   - 回数の制限は open-pay.jp の入口の Cloudflare の rule だけ (2026-11-16 に確認した値は docs/DEPLOY_CHECKLIST.md
  *     §14.9c・rule を変えたらそこを見直す)。Cloudflare を通らない経路 (*.vercel.app など) には回数の制限が無い。
  *   - verify / settle の枠 ('x402-dual-rail') をここで使わない: ここを呼ばれても、同じ IP の verify / settle の
  *     枠は減らない。
  *   - accepts を作れない設定不正の警告は、ここから呼んだときだけ instance ごとに 60 秒に 1 回まで
- *     (resolveTarget の 'throttled')。verify / settle から呼んだときは失敗のたびに出す。
+ *     (targetFor の 'throttled')。verify / settle から呼んだときは失敗のたびに出す。
  * ここ自身は 429 を返さない。tests/app/api/x402-public-reads-kv.test.ts。
  */
 export async function handleDualRailRequirements(req: Request): Promise<NextResponse> {
@@ -225,41 +238,52 @@ export async function handleDualRailRequirements(req: Request): Promise<NextResp
   if (!resourceId || resourceId.length > MAX_RESOURCE_ID) {
     return jsonError(400, 'invalid_resource_id');
   }
-  const resolved = await resolveTarget(resourceId, 'throttled');
+  const { resource: listed, bazaarRead } = await readResourceWithBazaarMeta(resourceId);
+  const resolved = targetFor(listed, 'throttled');
   if (!resolved.ok) return resolved.response;
   const { resource, usdc, accepts } = resolved.target;
   const v2Accept = toV2Accept(accepts.v1Caip2);
-  const paymentRequired = buildPaymentRequiredV2({
-    url: resource.url,
-    description: resource.description,
-    mimeType: 'application/json',
-    ...(usdc.serviceName ? { serviceName: usdc.serviceName } : {}),
-    accepts: [v2Accept],
-    bazaar: buildBazaarQueryExtensionV2(),
-    error: 'payment_required',
-  });
+  const arcV2Accept = accepts.arc ? toV2Accept(accepts.arc) : undefined;
+  const encodeHeaders = (read: BazaarMetaRead) => {
+    const discovery = paymentRequiredDiscovery(resource.description, read);
+    const paymentRequired = buildPaymentRequiredV2({
+      url: resource.url,
+      description: discovery.description,
+      mimeType: 'application/json',
+      ...(usdc.serviceName ? { serviceName: usdc.serviceName } : {}),
+      ...(discovery.tags ? { tags: discovery.tags } : {}),
+      accepts: [v2Accept],
+      bazaar: discovery.bazaar,
+      error: 'payment_required',
+    });
+    return {
+      base: encodePaymentRequiredHeaderValue(paymentRequired),
+      arc: arcV2Accept
+        ? encodePaymentRequiredHeaderValue({ ...paymentRequired, accepts: [v2Accept, arcV2Accept] })
+        : undefined,
+    };
+  };
+  // 長いほうのヘッダが上限を超えるときは、登録が無いときと同じ 402 にする (登録したせいで、今までより大きくて払えない 402 には
+  // しない)。Base と Arc で別々に決めない: ゲートウェイは 2 つのヘッダの accepts 以外が同じことを確かめ、違えば Arc を
+  // 出さなくなる。
+  const registered = encodeHeaders(bazaarRead);
+  const headers =
+    Math.max(registered.base.length, registered.arc?.length ?? 0) > PAYMENT_REQUIRED_HEADER_MAX
+      ? encodeHeaders({ ok: true, meta: null })
+      : registered;
   // Arc 面は既存 4 フィールドを変えずに `arc` として足す。既存の paymentRequiredHeader に Arc を
   // 混ぜると、稼働中の出品者サーバー / SDK の pin 検証 (全 accepts が Base であること) が両レールを
   // 止めるため。Arc を知るクライアントは 402 のヘッダを arc.paymentRequiredHeader (Base + Arc の
   // 完成形) に差し替える — 組み立てさせない (ドリフト防止)。
-  const arc = accepts.arc
-    ? (() => {
-        const arcV2Accept = toV2Accept(accepts.arc);
-        return {
-          v2Accept: arcV2Accept,
-          paymentRequiredHeader: encodePaymentRequiredHeaderValue({
-            ...paymentRequired,
-            accepts: [v2Accept, arcV2Accept],
-          }),
-        };
-      })()
+  const arc = arcV2Accept
+    ? { v2Accept: arcV2Accept, paymentRequiredHeader: headers.arc }
     : undefined;
   return noStore(
     NextResponse.json({
       resourceId: resource.id,
       v1Accepts: accepts.v1,
       v2Accept,
-      paymentRequiredHeader: encodePaymentRequiredHeaderValue(paymentRequired),
+      paymentRequiredHeader: headers.base,
       ...(arc ? { arc } : {}),
     }),
   );

@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   },
   arcEnabled: true,
   resource: null as unknown,
+  bazaarRead: { ok: true, meta: null } as unknown,
   kvDown: false,
 }));
 
@@ -71,6 +72,12 @@ vi.mock('@/lib/x402/registry', () => ({
   getResource: vi.fn(async () => state.resource),
 }));
 
+// requirements は掲載と Bazaar のメタを 1 回で読む。verify / settle の readBazaarMeta は実物 (fake Upstash)。
+vi.mock('@/lib/x402/bazaarMeta', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/x402/bazaarMeta')>()),
+  readResourceWithBazaarMeta: vi.fn(async () => ({ resource: state.resource, bazaarRead: state.bazaarRead })),
+}));
+
 vi.mock('@/lib/relay/relayGuards', () => ({
   checkIpRateLimit: vi.fn(async () => true),
 }));
@@ -85,6 +92,7 @@ import {
   releaseArcSettling,
   type ArcMarkIdentity,
 } from '@/lib/x402/relayArcMarks';
+import { PAYMENT_REQUIRED_HEADER_MAX } from '@/lib/x402/bazaarMeta';
 import type { PaymentRequirementsV2 } from '@/lib/x402/v2';
 
 const SELLER = getAddress('0x1111111111111111111111111111111111111111');
@@ -189,6 +197,7 @@ beforeEach(() => {
   state.flags.enableX402DualRailArc = true;
   state.arcEnabled = true;
   state.resource = record();
+  state.bazaarRead = { ok: true, meta: null };
   state.kvDown = false;
   store = createFakeRedisStore(1_790_000_000_000);
   vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://redis.example');
@@ -238,6 +247,37 @@ describe('requirements: Arc face', () => {
     const { accepts: _b, ...baseRest } = base;
     expect(combinedRest).toEqual(baseRest);
     expect(base.accepts).toEqual([r.v2Accept]);
+  });
+
+  // The gateway drops the Arc face when the two headers differ apart from accepts, so the registered
+  // metadata must be kept or left out of both together, even when only the longer Arc header is over.
+  it('puts the registered Bazaar metadata in both headers, or in neither', async () => {
+    const plain = await requirements();
+    const example = (n: number) => ({ text: 'a'.repeat(n) });
+    const withExample = async (n: number) => {
+      state.bazaarRead = {
+        ok: true,
+        meta: { discoverable: true, description: 'Bazaar text', tags: ['web'], output: { example: example(n) }, updatedAt: 1 },
+      };
+      const r = await requirements();
+      const base = decodeHeader(r.paymentRequiredHeader) as Record<string, any>;
+      const arc = decodeHeader(r.arc!.paymentRequiredHeader) as Record<string, any>;
+      const { accepts: _a, ...arcRest } = arc;
+      const { accepts: _b, ...baseRest } = base;
+      expect(arcRest).toEqual(baseRest);
+      return { r, base };
+    };
+
+    const small = await withExample(10);
+    expect(small.base.resource).toMatchObject({ description: 'Bazaar text', tags: ['web'] });
+    expect(small.base.extensions.bazaar.info.output).toEqual({ type: 'json', example: example(10) });
+    const arcExtra = small.r.arc!.paymentRequiredHeader.length - small.r.paymentRequiredHeader.length;
+    expect(arcExtra).toBeGreaterThan(100);
+
+    // Base alone would still fit here; the Arc header would not.
+    const room = PAYMENT_REQUIRED_HEADER_MAX - small.r.paymentRequiredHeader.length - Math.floor(arcExtra / 2);
+    const between = await withExample(10 + Math.floor((room * 3) / 4));
+    expect(between.r).toEqual(plain);
   });
 
   it.each([

@@ -67,6 +67,7 @@ vi.mock('@/lib/relay/relayGuards', () => ({
 vi.mock('@/lib/x402/bazaarMeta', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/x402/bazaarMeta')>()),
   readBazaarMeta: vi.fn(async () => state.bazaarRead),
+  readResourceWithBazaarMeta: vi.fn(async () => ({ resource: state.resource, bazaarRead: state.bazaarRead })),
 }));
 
 import {
@@ -76,7 +77,12 @@ import {
 import { checkIpRateLimit } from '@/lib/relay/relayGuards';
 import { logger } from '@/lib/logger';
 import { getResource } from '@/lib/x402/registry';
-import { readBazaarMeta } from '@/lib/x402/bazaarMeta';
+import {
+  BAZAAR_DESCRIPTION_MAX,
+  PAYMENT_REQUIRED_HEADER_MAX,
+  readBazaarMeta,
+  readResourceWithBazaarMeta,
+} from '@/lib/x402/bazaarMeta';
 import { buildBazaarQueryExtensionV2 } from '@/lib/x402/v2';
 
 const SELLER = getAddress('0x1111111111111111111111111111111111111111');
@@ -232,7 +238,7 @@ describe('dualRailRequirements', () => {
     expect(await res.json()).toEqual({ error: 'invalid_resource_id' });
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(checkIpRateLimit).not.toHaveBeenCalled();
-    expect(getResource).not.toHaveBeenCalled();
+    expect(readResourceWithBazaarMeta).not.toHaveBeenCalled();
   });
 
   it('valid unknown resource ID reaches the lookup without the KV limiter', async () => {
@@ -241,7 +247,7 @@ describe('dualRailRequirements', () => {
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: 'resource_not_found' });
     expect(checkIpRateLimit).not.toHaveBeenCalled();
-    expect(getResource).toHaveBeenCalledExactlyOnceWith('a'.repeat(100));
+    expect(readResourceWithBazaarMeta).toHaveBeenCalledExactlyOnceWith('a'.repeat(100));
   });
 
   it('valid resource ID is served even while the verify/settle limiter is denying', async () => {
@@ -251,7 +257,7 @@ describe('dualRailRequirements', () => {
     expect(res.status).toBe(200);
     expect((await res.json()).resourceId).toBe('res-1');
     expect(checkIpRateLimit).not.toHaveBeenCalled();
-    expect(getResource).toHaveBeenCalledExactlyOnceWith('res-1');
+    expect(readResourceWithBazaarMeta).toHaveBeenCalledExactlyOnceWith('res-1');
   });
 
   it('登録値から USDC 要件一式を返す (payTo=出品者・Base USDC・atomic 変換)', async () => {
@@ -285,6 +291,135 @@ describe('dualRailRequirements', () => {
   it('resourceId なし → 400', async () => {
     const res = await handleDualRailRequirements(reqGet());
     expect(res.status).toBe(400);
+  });
+
+  // CDP は出品者の 402 (PAYMENT-REQUIRED) を読んで Bazaar の掲載を作る。
+  describe('出品者が登録した Bazaar のメタを、配る 402 に載せる', () => {
+    type Face = { v1Accepts: Record<string, unknown>; v2Accept: Record<string, unknown>; paymentRequiredHeader: string };
+
+    async function face(meta?: Record<string, unknown>): Promise<Face> {
+      if (meta) state.bazaarRead = { ok: true, meta: { discoverable: true, updatedAt: 1, ...meta } };
+      const res = await handleDualRailRequirements(reqGet('res-1'));
+      expect(res.status).toBe(200);
+      return (await res.json()) as Face;
+    }
+
+    function decode(header: string) {
+      return JSON.parse(Buffer.from(header, 'base64').toString('utf8'));
+    }
+
+    // 登録メタを載せる前 (main の b5430cbd) が、この掲載に実際に返した 402。1 バイトも変えない。
+    const PLAIN_402 =
+      '{"x402Version":2,"resource":{"url":"https://seller.example/api/data","description":"Seller paid data API","mimeType":"application/json","serviceName":"Seller Data"}' +
+      ',"accepts":[{"scheme":"exact","network":"eip155:8453","amount":"5000","asset":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","payTo":"0x2222222222222222222222222222222222222222","maxTimeoutSeconds":300,"extra":{"name":"USD Coin","version":"2"}}],"error":"payment_required"' +
+      ',"extensions":{"bazaar":{"info":{"input":{"type":"http","method":"GET"}}' +
+      ',"schema":{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"input":{"type":"object","properties":{"type":{"type":"string","const":"http"},"method":{"type":"string","enum":["GET"]}},"required":["type","method"],"additionalProperties":false}},"required":["input"]}}}}';
+
+    it.each([
+      ['登録なし', { ok: true, meta: null }],
+      ['メタを読めない', { ok: false }],
+      [
+        'discoverable: false',
+        {
+          ok: true,
+          meta: { discoverable: false, description: 'x', tags: ['x'], output: { example: { x: 1 } }, updatedAt: 1 },
+        },
+      ],
+    ])('%s → 今までと同じ 402', async (_, read) => {
+      state.bazaarRead = read;
+      const body = await face();
+      expect(Buffer.from(body.paymentRequiredHeader, 'base64').toString('utf8')).toBe(PLAIN_402);
+      expect(body.paymentRequiredHeader).toBe(Buffer.from(PLAIN_402, 'utf8').toString('base64'));
+    });
+
+    it('説明・tags・出力の例を載せ、schema は載せない。支払いの条件 (accepts・v1Accepts) と URL は変えない', async () => {
+      const plain = await face();
+      const example = { state: 'paid', result: { changed: true } };
+      const body = await face({
+        description: 'Compares public pages with their previous snapshot.',
+        tags: ['web-diff', 'monitoring'],
+        output: { example, schema: { properties: { state: { const: 'paid' } }, required: ['state'] } },
+      });
+      expect(body.v1Accepts).toEqual(plain.v1Accepts);
+      expect(body.v2Accept).toEqual(plain.v2Accept);
+      const required = decode(body.paymentRequiredHeader);
+      expect(required.accepts).toEqual([plain.v2Accept]);
+      expect(required.resource).toEqual({
+        url: 'https://seller.example/api/data',
+        description: 'Compares public pages with their previous snapshot.',
+        mimeType: 'application/json',
+        serviceName: 'Seller Data',
+        tags: ['web-diff', 'monitoring'],
+      });
+      expect(required.extensions).toEqual({ bazaar: buildBazaarQueryExtensionV2({ output: { example } }) });
+      expect(required.extensions.bazaar.info.output).toEqual({ type: 'json', example });
+      expect(JSON.stringify(required.extensions.bazaar.schema.properties.output)).not.toContain('paid');
+    });
+
+    it('説明の無い登録 → 掲載の description のまま', async () => {
+      const required = decode((await face({ tags: ['web'] })).paymentRequiredHeader);
+      expect(required.resource.description).toBe('Seller paid data API');
+      expect(required.resource.tags).toEqual(['web']);
+    });
+
+    // 例の文字数 n を 1 ずつ増やし、上限ちょうどの前後を見る。
+    async function headerWithExample(n: number) {
+      const { paymentRequiredHeader } = await face({ tags: ['web'], output: { example: { text: 'a'.repeat(n) } } });
+      return { header: paymentRequiredHeader, output: decode(paymentRequiredHeader).extensions.bazaar.info.output };
+    }
+
+    // 例が載る、いちばん大きい n。
+    async function largestFittingExample(): Promise<number> {
+      const base = (await headerWithExample(0)).header.length;
+      let n = Math.floor(((PAYMENT_REQUIRED_HEADER_MAX - base) * 3) / 4) - 6;
+      expect((await headerWithExample(n)).output).toBeDefined();
+      while ((await headerWithExample(n + 1)).output) n += 1;
+      return n;
+    }
+
+    it('ヘッダが上限を超えるときは、登録が無いときと同じ 402 にする (例だけを外した中間の形は返さない)', async () => {
+      const n = await largestFittingExample();
+      const fits = await headerWithExample(n);
+      expect(fits.header).toHaveLength(PAYMENT_REQUIRED_HEADER_MAX); // ちょうど上限までは載せる
+      expect(fits.output.example.text).toHaveLength(n);
+      expect(decode(fits.header).resource.tags).toEqual(['web']);
+
+      const over = await headerWithExample(n + 1);
+      expect(Buffer.from(over.header, 'base64').toString('utf8')).toBe(PLAIN_402);
+    });
+
+    it('例を載せた 402 を買い手が写して返しても、支払いヘッダは 8 KB に収まる (1,024 バイトの署名でも)', async () => {
+      const required = decode((await headerWithExample(await largestFittingExample())).header);
+      // @x402/core の x402Client が作る形: resource と extensions を 402 から写す。
+      const paymentSignature = Buffer.from(
+        JSON.stringify({
+          x402Version: 2,
+          payload: {
+            authorization: {
+              from: SELLER, to: SELLER_USDC, value: '5000', validAfter: '1797900000', validBefore: '1797900300',
+              nonce: `0x${'ab'.repeat(32)}`,
+            },
+            signature: `0x${'cd'.repeat(1024)}`,
+          },
+          extensions: required.extensions,
+          resource: required.resource,
+          accepted: required.accepts[0],
+        }),
+        'utf8',
+      ).toString('base64');
+      expect(paymentSignature.length).toBeLessThanOrEqual(8 * 1024);
+    });
+
+    it('例が無くても、長い URL と長い日本語の説明で上限を超えれば、登録が無いときと同じ 402', async () => {
+      state.resource = record({ url: `https://seller.example/${'p'.repeat(1000)}` });
+      const plain = (await face()).paymentRequiredHeader;
+      const description = '説'.repeat(BAZAAR_DESCRIPTION_MAX);
+      const body = await face({ description, tags: ['web'] });
+      expect(body.paymentRequiredHeader).toBe(plain);
+      // 同じ URL でも、短い説明なら載る。
+      const short = decode((await face({ description: 'Short', tags: ['web'] })).paymentRequiredHeader);
+      expect(short.resource).toMatchObject({ description: 'Short', tags: ['web'] });
+    });
   });
 });
 
@@ -485,12 +620,6 @@ describe('dualRailRelay verify/settle', () => {
         resourceId: 'res-1',
         action: 'settle',
       });
-    });
-
-    it('requirements はメタを読まない (KV は掲載の 1 回のまま)', async () => {
-      const res = await handleDualRailRequirements(reqGet('res-1'));
-      expect(res.status).toBe(200);
-      expect(readBazaarMeta).not.toHaveBeenCalled();
     });
 
     it('rate limit の要求・形の合わない ID ではメタを読まない', async () => {
