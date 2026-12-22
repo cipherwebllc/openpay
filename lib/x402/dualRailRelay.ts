@@ -218,7 +218,7 @@ function targetFor(
  * edge の期限まで 409 を繰り返して止まる。/api/discovery/[id] (JPYC) は取り直しの経路が無いので 5 分置く。
  *
  * KV で数える IP ごとの制限は置かない (verify / settle の rateLimit() はそのまま):
- *   - 判定 (INCR + EXPIRE NX の 2 コマンド・制限に当たった後の request でも 2) が、守っている resolveTarget の
+ *   - 判定 (INCR + EXPIRE NX の 2 コマンド・制限に当たった後の request でも 2) が、守っている
  *     読み取り (掲載と Bazaar のメタの MGET) 1 コマンドより高い。置かなければ、どれだけ呼ばれても KV は 1 回 1 コマンド。
  *   - 返すのは公開の情報だけ。
  *   - 回数の制限は open-pay.jp の入口の Cloudflare の rule だけ (2026-11-16 に確認した値は docs/DEPLOY_CHECKLIST.md

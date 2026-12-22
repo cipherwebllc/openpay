@@ -391,7 +391,7 @@ describe('dualRailRequirements', () => {
 
     it('例を載せた 402 を買い手が写して返しても、支払いヘッダは 8 KB に収まる (1,024 バイトの署名でも)', async () => {
       const required = decode((await headerWithExample(await largestFittingExample())).header);
-      // @x402/core 2.35 の x402Client が作る形: resource と extensions を 402 から写す。
+      // @x402/core の x402Client が作る形: resource と extensions を 402 から写す。
       const paymentSignature = Buffer.from(
         JSON.stringify({
           x402Version: 2,
@@ -411,8 +411,8 @@ describe('dualRailRequirements', () => {
       expect(paymentSignature.length).toBeLessThanOrEqual(8 * 1024);
     });
 
-    it('上限いっぱいの日本語の説明と tags は、例を外せば残る', async () => {
-      const description = '説'.repeat(BAZAAR_DESCRIPTION_MAX);
+    it('長い日本語の説明 (300 字) と上限いっぱいの tags は、例を外せば残る', async () => {
+      const description = '説'.repeat(300);
       const tags = Array.from({ length: 5 }, (_, i) => `${i}`.padEnd(32, 't'));
       const required = decode(
         (await face({ description, tags, output: { example: { text: 'a'.repeat(8000) } } })).paymentRequiredHeader,
@@ -421,13 +421,13 @@ describe('dualRailRequirements', () => {
       expect(required.extensions.bazaar.info.output).toBeUndefined();
     });
 
-    it('例を外しても上限を超える (とても長い URL) → 登録メタを全部外し、登録が無いときと同じ 402', async () => {
-      state.resource = record({ url: `https://seller.example/${'p'.repeat(2000)}` });
+    it('例を外しても上限を超える (長い URL と長い日本語の説明) → 登録メタを全部外し、登録が無いときと同じ 402', async () => {
+      state.resource = record({ url: `https://seller.example/${'p'.repeat(1000)}` });
       const plain = (await face()).paymentRequiredHeader;
       const description = '説'.repeat(BAZAAR_DESCRIPTION_MAX);
       const body = await face({ description, tags: ['web'], output: { example: { ok: true } } });
       expect(body.paymentRequiredHeader).toBe(plain);
-      // 短い説明なら、長い URL でも載る。
+      // 同じ URL でも、短い説明なら載る。
       const short = decode((await face({ description: 'Short', tags: ['web'] })).paymentRequiredHeader);
       expect(short.resource).toMatchObject({ description: 'Short', tags: ['web'] });
     });

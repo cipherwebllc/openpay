@@ -1,10 +1,11 @@
 // 中継 (/api/x402/relay/*) で USDC を売る掲載の、CDP Bazaar 向けの掲載メタ (出品者が登録する)。
 // 使う場所は 2 つ (lib/x402/dualRailRelay.ts)。登録が無い掲載は、どちらも今までどおり (登録の description と、引数なし GET の
 // 最小形の宣言)。
-//   1. requirements が配る 402 (paymentRequiredHeader)。**CDP の掲載の内容はここから作られる** (paymentRequiredDiscovery)。
+//   1. requirements が配る 402 (paymentRequiredHeader・paymentRequiredDiscovery)。CDP の掲載に出るのはこちら。
 //   2. 中継が verify / settle で CDP に送る wire。索引に載せる合図になる (relayDiscoveryWire)。
-// 2026-12-22 に確かめたこと: CDP は精算の直後に出品者の URL を読みに来て、その 402 の PAYMENT-REQUIRED の内容で掲載を作る。
-// 登録メタを 2 だけに載せた精算 4 回では掲載に tags と output が付かず、402 に載せた後の精算 3 回で付いた (Appfav Tools)。
+// 2026-12-22 の観測 (Appfav Tools の 3 掲載): CDP は精算の約 0.5 秒後に出品者の URL を読みに来た。登録メタを 2 だけに載せた
+// 精算 4 回では掲載に tags と output が付かず、402 にも載せた後の精算 3 回で付いた (掲載は 402 の内容と一致)。CDP の FAQ も
+// 「402 で返すメタを変えれば、次の支払いで載り直す」と書いている。schema は 402 に載せないので、掲載には出ない見込み (未確認)。
 //
 // 掲載の record (x402:resource:<id>) とは別のキーに置く:
 //   - SDK 0.13 の patch は usdc の 4 項目だけを写して送るので、usdc の中に置くと patch のたびに消える。
@@ -34,12 +35,14 @@ export const BAZAAR_META_MAX_BYTES = 16 * 1024;
  * 登録メタを載せた 402 のヘッダ (PAYMENT-REQUIRED・base64) の上限。超えるときは、例 → 登録メタの全部の順に外す
  * (paymentRequiredDiscovery の detail)。
  * 防ぐもの: 掲載の飾りが大きすぎて、買い手が支払えなくなること。
- *   - 公式の買い手 (@x402/core) は 402 の resource と extensions を支払いヘッダ (PAYMENT-SIGNATURE) に写して返す。nginx の
- *     既定はヘッダ 1 つ 8 KB まで (large_client_header_buffers)。4 KB なら、1,024 バイトの署名 (EOA は 65 バイト) を足しても
- *     8 KB に収まる。Appfav Tools の実物は約 3.6 KB。
+ *   - 402 の応答: nginx の後ろの出品者では、応答ヘッダの全部が proxy_buffer_size (既定は環境により 4 KB か 8 KB) に収まら
+ *     ないと、応答が無効になる。SDK は JPYC の 402 にも同じヘッダを付けるので、両方の支払いが止まる。いちばんきついのは
+ *     これで、3 KB なら、ほかのヘッダに約 1 KB 残る。
+ *   - 支払いの要求: 公式の買い手 (@x402/core) は 402 の resource と extensions を PAYMENT-SIGNATURE に写して返す。nginx の
+ *     既定はヘッダ 1 つ 8 KB まで (large_client_header_buffers)。
  *   - Node の fetch は、応答ヘッダの合計が約 16 KB を超えると失敗する (2026-12-22 に手元で確認)。
  */
-export const PAYMENT_REQUIRED_HEADER_MAX = 4 * 1024;
+export const PAYMENT_REQUIRED_HEADER_MAX = 3 * 1024;
 /** 受け付ける本文の上限 (メタの上限に、空白などの余地を足したもの)。 */
 export const BAZAAR_BODY_MAX_BYTES = 24 * 1024;
 // 出力の例と schema の入れ子の深さの上限。16 KiB の中に数千段の入れ子を作れるので、下の再帰で歩く前に段数で止める

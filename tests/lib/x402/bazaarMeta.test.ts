@@ -13,6 +13,7 @@ vi.mock('@/lib/kv', () => ({ kvGet: kv.get, kvSet: kv.set, kvDel: kv.del, kvMget
 import {
   BAZAAR_DESCRIPTION_MAX,
   BAZAAR_META_MAX_BYTES,
+  PAYMENT_REQUIRED_HEADER_MAX,
   bazaarMetaKey,
   deleteBazaarMeta,
   parseBazaarMetaInput,
@@ -253,6 +254,10 @@ describe('paymentRequiredDiscovery (配る 402 に載せるメタ)', () => {
       tags: ['web'],
       bazaar: buildBazaarQueryExtensionV2({ output: { example: output.example } }),
     });
+  });
+
+  it('402 の上限は、応答ヘッダの全部で 4 KB の proxy (nginx の既定の小さいほう) に、ほかのヘッダの 1 KB を残す', () => {
+    expect(PAYMENT_REQUIRED_HEADER_MAX).toBeLessThanOrEqual(4096 - 1024);
   });
 
   it('plain → 登録があっても、登録が無いときと同じ', () => {
