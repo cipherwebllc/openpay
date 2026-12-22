@@ -1,8 +1,9 @@
 // x402 facilitator: 中継で USDC を売る掲載の、CDP Bazaar 向けの掲載メタ (lib/x402/bazaarMeta.ts)。
 //   GET    → owner が今の登録を読む → { bazaar } (未登録は null)。
 //   PUT    → owner が全部を置き換える (説明・tags・出力の例と schema・discoverable) → { bazaar }。
-//   DELETE → owner が登録を消す (中継は今までどおりの宣言に戻る) → { ok:true }。
-// 次の verify / settle から中継が CDP に送る (CDP の掲載が替わるのは、次に成功した精算の後)。
+//   DELETE → owner が登録を消す (402 と中継は今までどおりの宣言に戻る) → { ok:true }。
+// 登録は、requirements が配る 402 (paymentRequiredHeader) と、中継が CDP に送る wire に載る。CDP は次に成功した精算の後に
+// 出品者の 402 を読んで掲載を替える (lib/x402/bazaarMeta.ts)。
 // **owner 認可が要**: SIWE セッション === resource.merchant のときだけ。掲載の URL・価格・受取先は変えない (PATCH の役目)。
 // flag OFF は 404。
 import { NextResponse } from 'next/server';

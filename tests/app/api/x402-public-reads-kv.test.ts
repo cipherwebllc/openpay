@@ -1,6 +1,7 @@
 // @vitest-environment node
 // 公開の読み取り 2 本 (GET /api/discovery/[id]・GET /api/x402/relay/requirements) は、KV で数える IP ごとの
-// 制限を通らない。1 回の読みは KV の GET 1 コマンドだけで、何回続けて呼ばれても自分では 429 を返さない。
+// 制限を通らない。1 回の読みは KV の 1 コマンドだけ (discovery は掲載の GET・requirements は掲載と Bazaar のメタの MGET) で、
+// 何回続けて呼ばれても自分では 429 を返さない。
 // relay の verify / settle は今までどおり 'x402-dual-rail' の枠 (60 回 / 60 秒) で数える。
 // 制限が無い代わりに、2 本の失敗の警告 (Sentry の event) は instance ごとに 60 秒に 1 回まで (lib/warnThrottle.ts)。
 // verify / settle から呼ばれた accepts の失敗の警告は抑えない (失敗のたびに出る)。
@@ -36,6 +37,7 @@ vi.mock('@/lib/logger', () => ({
 import { GET as discoveryGet } from '@/app/api/discovery/[id]/route';
 import { logger } from '@/lib/logger';
 import { __resetWarnThrottleForTest } from '@/lib/warnThrottle';
+import { bazaarMetaKey } from '@/lib/x402/bazaarMeta';
 import { handleDualRailRelay, handleDualRailRequirements } from '@/lib/x402/dualRailRelay';
 import { resourceKey } from '@/lib/x402/registry';
 
@@ -70,6 +72,7 @@ function runCommand(command: string[]): { result: unknown } {
   kv.commands.push(command);
   const [name, key] = command;
   if (name === 'GET') return { result: kv.values.get(key) ?? null };
+  if (name === 'MGET') return { result: command.slice(1).map((k) => kv.values.get(k) ?? null) };
   if (name === 'INCR') {
     const next = (kv.counters.get(key) ?? 0) + 1;
     kv.counters.set(key, next);
@@ -199,38 +202,40 @@ const reads = [
   {
     name: 'GET /api/discovery/[id]',
     read: readDiscovery,
+    command: (id: string) => ['GET', resourceKey(id)],
     okCache: 'public, s-maxage=300',
     missing: { error: 'not_found' },
   },
   {
     name: 'GET /api/x402/relay/requirements',
     read: readRequirements,
+    command: (id: string) => ['MGET', resourceKey(id), bazaarMetaKey(id)],
     okCache: 'no-store',
     missing: { error: 'resource_not_found' },
   },
 ];
 
-describe.each(reads)('$name は KV の IP 制限を数えない', ({ read, okCache, missing }) => {
-  it('同じ IP から 61 回続けて呼んでも 429 にならず、KV は request ごとに GET 1 だけ', async () => {
+describe.each(reads)('$name は KV の IP 制限を数えない', ({ read, command, okCache, missing }) => {
+  it('同じ IP から 61 回続けて呼んでも 429 にならず、KV は request ごとに 1 コマンドだけ', async () => {
     for (let i = 0; i < CALLS; i += 1) {
       const res = await read(ID);
       expect(res.status).toBe(200);
       expect(res.headers.get('cache-control')).toBe(okCache);
     }
-    expect(kv.commands).toEqual(Array.from({ length: CALLS }, () => ['GET', resourceKey(ID)]));
+    expect(kv.commands).toEqual(Array.from({ length: CALLS }, () => command(ID)));
     expect(kv.roundTrips).toBe(CALLS);
     expect(kv.fetches).toEqual(Array.from({ length: CALLS }, () => `${KV_URL}/`));
     expect(kv.counters.size).toBe(0);
   });
 
-  it('掲載の無い ID を 61 回続けて呼んでも 404 のままで、KV は request ごとに GET 1 だけ', async () => {
+  it('掲載の無い ID を 61 回続けて呼んでも 404 のままで、KV は request ごとに 1 コマンドだけ', async () => {
     for (let i = 0; i < CALLS; i += 1) {
       const res = await read('missing');
       expect(res.status).toBe(404);
       expect(res.headers.get('cache-control')).toBe('no-store');
       expect(await res.json()).toEqual(missing);
     }
-    expect(kv.commands).toEqual(Array.from({ length: CALLS }, () => ['GET', resourceKey('missing')]));
+    expect(kv.commands).toEqual(Array.from({ length: CALLS }, () => command('missing')));
     expect(kv.roundTrips).toBe(CALLS);
   });
 
@@ -287,7 +292,7 @@ describe('requirements は verify / settle の枠を使わない', () => {
     kv.commands = [];
     expect((await readRequirements(ID)).status).toBe(200);
     expect((await readDiscovery(ID)).status).toBe(200);
-    expect(kv.commands).toEqual([['GET', resourceKey(ID)], ['GET', resourceKey(ID)]]);
+    expect(kv.commands).toEqual([['MGET', resourceKey(ID), bazaarMetaKey(ID)], ['GET', resourceKey(ID)]]);
     // 読み取りの後も、verify / settle は制限されたまま。
     expect((await relay('verify')).status).toBe(429);
   });

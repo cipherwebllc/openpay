@@ -1,6 +1,10 @@
 // 中継 (/api/x402/relay/*) で USDC を売る掲載の、CDP Bazaar 向けの掲載メタ (出品者が登録する)。
-// 中継が verify / settle で CDP に送る wire の resource.description・resource.tags・extensions.bazaar に使う
-// (lib/x402/dualRailRelay.ts)。登録が無い掲載は今までどおり (登録の description と、引数なし GET の最小形の宣言)。
+// 使う場所は 2 つ (lib/x402/dualRailRelay.ts)。登録が無い掲載は、どちらも今までどおり (登録の description と、引数なし GET の
+// 最小形の宣言)。
+//   1. requirements が配る 402 (paymentRequiredHeader)。**CDP の掲載の内容はここから作られる** (paymentRequiredDiscovery)。
+//   2. 中継が verify / settle で CDP に送る wire。索引に載せる合図になる (relayDiscoveryWire)。
+// 2026-12-22 に確かめたこと: CDP は精算の直後に出品者の URL を読みに来て、その 402 の PAYMENT-REQUIRED の内容で掲載を作る。
+// 登録メタを 2 だけに載せた精算 4 回では掲載に tags と output が付かず、402 に載せた後の精算 3 回で付いた (Appfav Tools)。
 //
 // 掲載の record (x402:resource:<id>) とは別のキーに置く:
 //   - SDK 0.13 の patch は usdc の 4 項目だけを写して送るので、usdc の中に置くと patch のたびに消える。
@@ -16,8 +20,9 @@
 //     rejectedReason・中継が出品者へ写す)。例を schema に照らす検査はここでしない: 判定は CDP が持ち、出品者の pattern
 //     (正規表現) をこちらで実行しない。
 //   - extensions.bazaar を宣言しない verify / settle は索引に載らない (discoverable: false の意味)。
-import { kvDel, kvGet, kvSet } from '@/lib/kv';
+import { kvDel, kvGet, kvMget, kvSet } from '@/lib/kv';
 import { isRecord } from '@/lib/typeGuards';
+import { parseStoredResource, resourceKey, type X402Resource } from './registry';
 import { buildBazaarQueryExtensionV2, type BazaarExtensionV2 } from './v2';
 
 export const BAZAAR_DESCRIPTION_MAX = 480;
@@ -25,6 +30,15 @@ export const BAZAAR_TAGS_MAX = 5;
 export const BAZAAR_TAG_MAX = 32;
 /** 保存するメタ全体 (JSON) の上限。Appfav Tools の出力の schema (約 10.7 KB) と例 (約 1.3 KB) が入る大きさ。 */
 export const BAZAAR_META_MAX_BYTES = 16 * 1024;
+/**
+ * 出力の例を載せた 402 のヘッダ (PAYMENT-REQUIRED・base64) の上限。超えるときは例だけを外す (説明と tags は残す)。
+ * 防ぐもの: 掲載の飾りが大きすぎて、買い手が支払えなくなること。
+ *   - 公式の買い手 (@x402/core) は 402 の resource と extensions を支払いヘッダ (PAYMENT-SIGNATURE) に写して返す。nginx の
+ *     既定はヘッダ 1 つ 8 KB まで (large_client_header_buffers)。5 KB なら、支払いの署名 (EOA の 132 字・スマートウォレットの
+ *     長い署名) を足しても 8 KB に収まる。
+ *   - Node の fetch は、応答ヘッダの合計が約 16 KB を超えると失敗する (2026-12-22 に手元で確認)。
+ */
+export const PAYMENT_REQUIRED_HEADER_MAX = 5 * 1024;
 /** 受け付ける本文の上限 (メタの上限に、空白などの余地を足したもの)。 */
 export const BAZAAR_BODY_MAX_BYTES = 24 * 1024;
 // 出力の例と schema の入れ子の深さの上限。16 KiB の中に数千段の入れ子を作れるので、下の再帰で歩く前に段数で止める
@@ -166,16 +180,32 @@ export function bazaarMetaKey(resourceId: string): string {
 
 export type BazaarMetaRead = { ok: true; meta: X402BazaarMeta | null } | { ok: false };
 
-export async function readBazaarMeta(resourceId: string): Promise<BazaarMetaRead> {
-  const got = await kvGet(bazaarMetaKey(resourceId));
-  if (!got.ok) return { ok: false };
-  if (got.value === null) return { ok: true, meta: null };
+function parseStoredBazaarMeta(raw: string | null): BazaarMetaRead {
+  if (raw === null) return { ok: true, meta: null };
   try {
-    const meta: unknown = JSON.parse(got.value);
+    const meta: unknown = JSON.parse(raw);
     return isRecord(meta) ? { ok: true, meta: meta as X402BazaarMeta } : { ok: false };
   } catch {
     return { ok: false };
   }
+}
+
+export async function readBazaarMeta(resourceId: string): Promise<BazaarMetaRead> {
+  const got = await kvGet(bazaarMetaKey(resourceId));
+  return got.ok ? parseStoredBazaarMeta(got.value) : { ok: false };
+}
+
+/**
+ * 掲載とメタを 1 コマンド (MGET) で読む。requirements は KV の回数制限を置かない公開の GET なので、1 回 1 コマンドのままにする
+ * (lib/x402/dualRailRelay.ts の handleDualRailRequirements)。KV の失敗で掲載が null になるのは getResource と同じ。
+ */
+export async function readResourceWithBazaarMeta(
+  resourceId: string,
+): Promise<{ resource: X402Resource | null; bazaarRead: BazaarMetaRead }> {
+  const got = await kvMget([resourceKey(resourceId), bazaarMetaKey(resourceId)]);
+  if (!got.ok) return { resource: null, bazaarRead: { ok: false } };
+  const [resource, meta] = got.value;
+  return { resource: parseStoredResource(resource), bazaarRead: parseStoredBazaarMeta(meta) };
 }
 
 export async function saveBazaarMeta(resourceId: string, meta: X402BazaarMeta): Promise<boolean> {
@@ -213,5 +243,36 @@ export function relayDiscoveryWire(
     description: meta.description ?? registryDescription,
     ...(meta.tags ? { tags: meta.tags } : {}),
     bazaar: buildBazaarQueryExtensionV2(meta.output ? { output: meta.output } : {}),
+  };
+}
+
+export type PaymentRequiredDiscovery = {
+  description: string;
+  tags?: string[];
+  bazaar: BazaarExtensionV2;
+};
+
+/**
+ * requirements が配る 402 に載せる掲載メタを決める。
+ *   - 登録なし・discoverable: false・メタを読めなかった: 今までどおりの 402 (登録の description と最小形の宣言)。索引に載せるか
+ *     どうかは中継の wire の宣言で決まる (relayDiscoveryWire) ので、402 の最小形の宣言は残しても載る合図にならない。
+ *   - 出力の schema は載せない。ヘッダが大きくなり、買い手が支払えなくなりうる (PAYMENT_REQUIRED_HEADER_MAX)。
+ *   - withOutput: false は、例を載せるとヘッダが上限を超えるときに呼ぶ側が使う。
+ */
+export function paymentRequiredDiscovery(
+  registryDescription: string,
+  read: BazaarMetaRead,
+  { withOutput }: { withOutput: boolean },
+): PaymentRequiredDiscovery {
+  const meta = read.ok ? read.meta : null;
+  if (meta === null || meta.discoverable === false) {
+    return { description: registryDescription, bazaar: buildBazaarQueryExtensionV2() };
+  }
+  return {
+    description: meta.description ?? registryDescription,
+    ...(meta.tags ? { tags: meta.tags } : {}),
+    bazaar: buildBazaarQueryExtensionV2(
+      withOutput && meta.output ? { output: { example: meta.output.example } } : {},
+    ),
   };
 }

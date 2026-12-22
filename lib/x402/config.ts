@@ -145,7 +145,8 @@ export function parseVanillaFacilitator(env: {
 // 未設定と 'on' = 今までどおり (宣言のある verify / settle を CDP が索引に載せる)。'off' = CDP に送る paymentPayload に
 // extensions.bazaar を載せない (自社の USDC 有料 API と中継の両方・lib/x402/vanillaGate.ts の postFacilitatorWithStatus)。
 // テストネットのステージングで CDP を使うとき、testnet の URL を索引に載せないために使う (CDP には掲載を消す手段が無く、
-// 載ると精算の無い 30 日まで残る)。402 に出す宣言は変えない (索引は facilitator に送る値から作られる)。
+// 載ると精算の無い 30 日まで残る)。402 に出す宣言は変えない (索引に載る合図は facilitator に送る宣言で、402 の宣言だけでは
+// 載らない。載るときの掲載の内容は 402 から作られる・lib/x402/bazaarMeta.ts)。
 // 綴りの誤りを「載せる」に倒すと testnet の URL が載るので、未知の値は起動時に throw する (X402_VANILLA_FACILITATOR と同じ)。
 export function parseBazaarDiscovery(value: string | undefined): boolean {
   const mode = nonEmpty(value);

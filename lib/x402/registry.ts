@@ -441,10 +441,15 @@ export async function createResource(
   return { ok: true, resource };
 }
 
+/** KV に保存した掲載の record (resourceKey の値) を読む。未存在・壊れた値は null。 */
+export function parseStoredResource(raw: string | null): X402Resource | null {
+  return safeParse<X402Resource>(raw);
+}
+
 export async function getResource(id: string): Promise<X402Resource | null> {
   const r = await kvGet(resourceKey(id));
   if (!r.ok) return null;
-  return safeParse<X402Resource>(r.value);
+  return parseStoredResource(r.value);
 }
 
 // 同時 KV GET 上限。公開カタログ (discovery) は最大 LIST_FETCH_CAP(500) 件を解決しうるため、

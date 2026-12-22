@@ -6,8 +6,9 @@ const kv = vi.hoisted(() => ({
   get: vi.fn(),
   set: vi.fn(),
   del: vi.fn(),
+  mget: vi.fn(),
 }));
-vi.mock('@/lib/kv', () => ({ kvGet: kv.get, kvSet: kv.set, kvDel: kv.del }));
+vi.mock('@/lib/kv', () => ({ kvGet: kv.get, kvSet: kv.set, kvDel: kv.del, kvMget: kv.mget }));
 
 import {
   BAZAAR_DESCRIPTION_MAX,
@@ -15,7 +16,9 @@ import {
   bazaarMetaKey,
   deleteBazaarMeta,
   parseBazaarMetaInput,
+  paymentRequiredDiscovery,
   readBazaarMeta,
+  readResourceWithBazaarMeta,
   relayDiscoveryWire,
   saveBazaarMeta,
 } from '@/lib/x402/bazaarMeta';
@@ -159,6 +162,29 @@ describe('KV の読み書き', () => {
     expect(kv.get).toHaveBeenCalledWith('x402:bazaar:res-1');
   });
 
+  it('掲載とメタを 1 コマンドで読む。片方が壊れていても、もう片方は読める', async () => {
+    const listing = { id: 'res-1', url: 'https://seller.example/api/data' };
+    const read = (values: (string | null)[]) => {
+      kv.mget.mockResolvedValueOnce({ ok: true, value: values });
+      return readResourceWithBazaarMeta('res-1');
+    };
+    expect(await read([JSON.stringify(listing), JSON.stringify(meta)])).toEqual({
+      resource: listing,
+      bazaarRead: { ok: true, meta },
+    });
+    expect(await read([JSON.stringify(listing), null])).toEqual({
+      resource: listing,
+      bazaarRead: { ok: true, meta: null },
+    });
+    expect(await read([JSON.stringify(listing), '{broken'])).toEqual({ resource: listing, bazaarRead: { ok: false } });
+    expect(await read([null, JSON.stringify(meta)])).toEqual({ resource: null, bazaarRead: { ok: true, meta } });
+    expect(kv.mget).toHaveBeenCalledWith(['x402:resource:res-1', 'x402:bazaar:res-1']);
+    expect(kv.get).not.toHaveBeenCalled();
+
+    kv.mget.mockResolvedValueOnce({ ok: false, reason: 'timeout' });
+    expect(await readResourceWithBazaarMeta('res-1')).toEqual({ resource: null, bazaarRead: { ok: false } });
+  });
+
   it('保存と削除は KV の成否を返す', async () => {
     kv.set.mockResolvedValueOnce({ ok: true, value: 'OK' });
     expect(await saveBazaarMeta('res-1', meta)).toBe(true);
@@ -204,6 +230,36 @@ describe('relayDiscoveryWire', () => {
       description: 'Registry text',
       tags: ['web'],
       bazaar: buildBazaarQueryExtensionV2({ output }),
+    });
+  });
+});
+
+describe('paymentRequiredDiscovery (配る 402 に載せるメタ)', () => {
+  const plain = { description: 'Registry text', bazaar: buildBazaarQueryExtensionV2() };
+  const output = { example: { ok: true }, schema: { required: ['ok'] } };
+  const meta = { discoverable: true, description: 'Bazaar text', tags: ['web'], output, updatedAt: 1 };
+
+  it.each([
+    ['登録なし', { ok: true as const, meta: null }],
+    ['読めない', { ok: false as const }],
+    ['discoverable: false', { ok: true as const, meta: { ...meta, discoverable: false } }],
+  ])('%s → 今までどおり (登録の description と最小形の宣言)', (_, read) => {
+    expect(paymentRequiredDiscovery('Registry text', read, { withOutput: true })).toEqual(plain);
+  });
+
+  it('登録あり → 説明・tags・例を載せ、schema は載せない', () => {
+    expect(paymentRequiredDiscovery('Registry text', { ok: true, meta }, { withOutput: true })).toEqual({
+      description: 'Bazaar text',
+      tags: ['web'],
+      bazaar: buildBazaarQueryExtensionV2({ output: { example: output.example } }),
+    });
+  });
+
+  it('withOutput: false → 例だけを外す', () => {
+    expect(paymentRequiredDiscovery('Registry text', { ok: true, meta }, { withOutput: false })).toEqual({
+      description: 'Bazaar text',
+      tags: ['web'],
+      bazaar: buildBazaarQueryExtensionV2(),
     });
   });
 });
