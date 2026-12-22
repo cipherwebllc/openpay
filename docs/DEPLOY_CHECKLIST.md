@@ -2783,13 +2783,14 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
     10 秒に 50 回・ブロック 10 秒・データセンターごとに数える)。別のゾーンの Worker は全部同じ IP なので、この枠も分け合う。
     出品者の Worker だけを外すため、カスタムルール `skip-ratelimit-seller-workers` (2026-12-18 作成・順序 1・Skip →
     すべてのレート制限ルール・一致をログに記録) を置いてある:
-    `(cf.worker.upstream_zone in {"getbits.net"} and starts_with(http.request.uri.path, "/api/x402/relay/"))`。
+    `(cf.worker.upstream_zone in {"getbits.net" "appfav.net"} and starts_with(http.request.uri.path, "/api/x402/relay/"))`
+    (`appfav.net` は 2026-12-22 に、本番ログの `cfWorker` で名前を確かめてから足した)。
     WAF のルールでは `CF-Worker` ヘッダは使えない (ルールの後に付く) ので `cf.worker.upstream_zone` で見る。
     作成直後に getbits の本番の requirements 2 件が Skip で記録されたことを確かめた (セキュリティ → Analytics → イベント)。
     - 外した後も、verify / settle にはアプリのゾーンごとの枠 (上の `x402-dual-rail-zone`) が残る。requirements には
       アプリの制限が無いので、そのゾーンの Worker が止まらずに呼び続けると KV の読み取りが増える (Upstash の日次の数で気づく)。
     - ゾーンを足すときは、先に本番ログ `net.cross_zone_worker` で、その出品者の `cfWorker` の本当の値を確かめてから
-      `{...}` に足す (Appfav は中継を呼び始めてから確かめる)。運営者のサービス以外のゾーンは足さない。
+      `{...}` に空白区切りで足す。運営者のサービス以外のゾーンは足さない。
     - 外すときはルールを削除するか無効にする (アプリの変更は要らない)。
 - **チップのリンクの `handle=` (2026-12-01)**: `/tip/<address>?…&handle=<handle>` は、その @handle の記録から小さい写し
   (受取先・アバター・名前) を作って Vercel Data Cache (`unstable_cache`・タグ `tip-handle-card:<handle>`) に 1 時間ためる
