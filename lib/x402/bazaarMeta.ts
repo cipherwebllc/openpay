@@ -32,8 +32,9 @@ export const BAZAAR_TAG_MAX = 32;
 /** 保存するメタ全体 (JSON) の上限。Appfav Tools の出力の schema (約 10.7 KB) と例 (約 1.3 KB) が入る大きさ。 */
 export const BAZAAR_META_MAX_BYTES = 16 * 1024;
 /**
- * 登録メタを載せた 402 のヘッダ (PAYMENT-REQUIRED・base64) の上限。超えるときは、例 → 登録メタの全部の順に外す
- * (paymentRequiredDiscovery の detail)。
+ * 登録メタを載せた 402 のヘッダ (PAYMENT-REQUIRED・base64) の上限。超えるときは登録メタを全部外し、今までと同じ 402 にする。
+ * 例だけを外した中間の形は返さない: 出品者の確かめ (Appfav Tools の judge.ts) は、中継の 402 が「登録の全部」か「登録なし」の
+ * どちらかと同じことを見る。
  * 防ぐもの: 掲載の飾りが大きすぎて、買い手が支払えなくなること。
  *   - 402 の応答: nginx の後ろの出品者では、応答ヘッダの全部が proxy_buffer_size (既定は環境により 4 KB か 8 KB) に収まら
  *     ないと、応答が無効になる。SDK は JPYC の 402 にも同じヘッダを付けるので、両方の支払いが止まる。いちばんきついのは
@@ -250,9 +251,6 @@ export function relayDiscoveryWire(
   };
 }
 
-/** 'full' = 全部・'no-output' = 例を外す・'plain' = 登録が無いときと同じ (今までの 402)。 */
-export type PaymentRequiredDetail = 'full' | 'no-output' | 'plain';
-
 export type PaymentRequiredDiscovery = {
   description: string;
   tags?: string[];
@@ -264,22 +262,18 @@ export type PaymentRequiredDiscovery = {
  *   - 登録なし・discoverable: false・メタを読めなかった: 今までどおりの 402 (登録の description と最小形の宣言)。索引に載せるか
  *     どうかは中継の wire の宣言で決まる (relayDiscoveryWire) ので、402 の最小形の宣言は残しても載る合図にならない。
  *   - 出力の schema は載せない。ヘッダが大きくなり、買い手が支払えなくなりうる (PAYMENT_REQUIRED_HEADER_MAX)。
- *   - detail は、ヘッダが上限を超えるときに呼ぶ側が下げる。
  */
 export function paymentRequiredDiscovery(
   registryDescription: string,
   read: BazaarMetaRead,
-  detail: PaymentRequiredDetail,
 ): PaymentRequiredDiscovery {
   const meta = read.ok ? read.meta : null;
-  if (detail === 'plain' || meta === null || meta.discoverable === false) {
+  if (meta === null || meta.discoverable === false) {
     return { description: registryDescription, bazaar: buildBazaarQueryExtensionV2() };
   }
   return {
     description: meta.description ?? registryDescription,
     ...(meta.tags ? { tags: meta.tags } : {}),
-    bazaar: buildBazaarQueryExtensionV2(
-      detail === 'full' && meta.output ? { output: { example: meta.output.example } } : {},
-    ),
+    bazaar: buildBazaarQueryExtensionV2(meta.output ? { output: { example: meta.output.example } } : {}),
   };
 }

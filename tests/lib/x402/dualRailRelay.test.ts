@@ -377,16 +377,15 @@ describe('dualRailRequirements', () => {
       return n;
     }
 
-    it('例を載せるとヘッダが上限を超えるときは、例だけを外す (説明と tags は残す)', async () => {
+    it('ヘッダが上限を超えるときは、登録が無いときと同じ 402 にする (例だけを外した中間の形は返さない)', async () => {
       const n = await largestFittingExample();
       const fits = await headerWithExample(n);
       expect(fits.header).toHaveLength(PAYMENT_REQUIRED_HEADER_MAX); // ちょうど上限までは載せる
       expect(fits.output.example.text).toHaveLength(n);
+      expect(decode(fits.header).resource.tags).toEqual(['web']);
 
       const over = await headerWithExample(n + 1);
-      expect(over.output).toBeUndefined();
-      expect(decode(over.header).resource.tags).toEqual(['web']);
-      expect(decode(over.header).extensions).toEqual({ bazaar: buildBazaarQueryExtensionV2() });
+      expect(Buffer.from(over.header, 'base64').toString('utf8')).toBe(PLAIN_402);
     });
 
     it('例を載せた 402 を買い手が写して返しても、支払いヘッダは 8 KB に収まる (1,024 バイトの署名でも)', async () => {
@@ -411,21 +410,11 @@ describe('dualRailRequirements', () => {
       expect(paymentSignature.length).toBeLessThanOrEqual(8 * 1024);
     });
 
-    it('長い日本語の説明 (300 字) と上限いっぱいの tags は、例を外せば残る', async () => {
-      const description = '説'.repeat(300);
-      const tags = Array.from({ length: 5 }, (_, i) => `${i}`.padEnd(32, 't'));
-      const required = decode(
-        (await face({ description, tags, output: { example: { text: 'a'.repeat(8000) } } })).paymentRequiredHeader,
-      );
-      expect(required.resource).toMatchObject({ description, tags });
-      expect(required.extensions.bazaar.info.output).toBeUndefined();
-    });
-
-    it('例を外しても上限を超える (長い URL と長い日本語の説明) → 登録メタを全部外し、登録が無いときと同じ 402', async () => {
+    it('例が無くても、長い URL と長い日本語の説明で上限を超えれば、登録が無いときと同じ 402', async () => {
       state.resource = record({ url: `https://seller.example/${'p'.repeat(1000)}` });
       const plain = (await face()).paymentRequiredHeader;
       const description = '説'.repeat(BAZAAR_DESCRIPTION_MAX);
-      const body = await face({ description, tags: ['web'], output: { example: { ok: true } } });
+      const body = await face({ description, tags: ['web'] });
       expect(body.paymentRequiredHeader).toBe(plain);
       // 同じ URL でも、短い説明なら載る。
       const short = decode((await face({ description: 'Short', tags: ['web'] })).paymentRequiredHeader);

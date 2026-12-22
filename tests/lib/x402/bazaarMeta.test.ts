@@ -245,11 +245,11 @@ describe('paymentRequiredDiscovery (配る 402 に載せるメタ)', () => {
     ['読めない', { ok: false as const }],
     ['discoverable: false', { ok: true as const, meta: { ...meta, discoverable: false } }],
   ])('%s → 今までどおり (登録の description と最小形の宣言)', (_, read) => {
-    expect(paymentRequiredDiscovery('Registry text', read, 'full')).toEqual(plain);
+    expect(paymentRequiredDiscovery('Registry text', read)).toEqual(plain);
   });
 
   it('登録あり → 説明・tags・例を載せ、schema は載せない', () => {
-    expect(paymentRequiredDiscovery('Registry text', { ok: true, meta }, 'full')).toEqual({
+    expect(paymentRequiredDiscovery('Registry text', { ok: true, meta })).toEqual({
       description: 'Bazaar text',
       tags: ['web'],
       bazaar: buildBazaarQueryExtensionV2({ output: { example: output.example } }),
@@ -258,17 +258,5 @@ describe('paymentRequiredDiscovery (配る 402 に載せるメタ)', () => {
 
   it('402 の上限は、応答ヘッダの全部で 4 KB の proxy (nginx の既定の小さいほう) に、ほかのヘッダの 1 KB を残す', () => {
     expect(PAYMENT_REQUIRED_HEADER_MAX).toBeLessThanOrEqual(4096 - 1024);
-  });
-
-  it('plain → 登録があっても、登録が無いときと同じ', () => {
-    expect(paymentRequiredDiscovery('Registry text', { ok: true, meta }, 'plain')).toEqual(plain);
-  });
-
-  it('no-output → 例だけを外す', () => {
-    expect(paymentRequiredDiscovery('Registry text', { ok: true, meta }, 'no-output')).toEqual({
-      description: 'Bazaar text',
-      tags: ['web'],
-      bazaar: buildBazaarQueryExtensionV2(),
-    });
   });
 });

@@ -249,9 +249,10 @@ describe('requirements: Arc face', () => {
     expect(base.accepts).toEqual([r.v2Accept]);
   });
 
-  // The gateway drops the Arc face when the two headers differ apart from accepts, so the output
-  // example must be kept or left out of both together, even when only the longer Arc header is over.
-  it('puts the registered Bazaar metadata in both headers, and drops the example from both together', async () => {
+  // The gateway drops the Arc face when the two headers differ apart from accepts, so the registered
+  // metadata must be kept or left out of both together, even when only the longer Arc header is over.
+  it('puts the registered Bazaar metadata in both headers, or in neither', async () => {
+    const plain = await requirements();
     const example = (n: number) => ({ text: 'a'.repeat(n) });
     const withExample = async (n: number) => {
       state.bazaarRead = {
@@ -264,19 +265,19 @@ describe('requirements: Arc face', () => {
       const { accepts: _a, ...arcRest } = arc;
       const { accepts: _b, ...baseRest } = base;
       expect(arcRest).toEqual(baseRest);
-      expect(base.resource).toMatchObject({ description: 'Bazaar text', tags: ['web'] });
-      return { r, output: base.extensions.bazaar.info.output };
+      return { r, base };
     };
 
     const small = await withExample(10);
-    expect(small.output).toEqual({ type: 'json', example: example(10) });
+    expect(small.base.resource).toMatchObject({ description: 'Bazaar text', tags: ['web'] });
+    expect(small.base.extensions.bazaar.info.output).toEqual({ type: 'json', example: example(10) });
     const arcExtra = small.r.arc!.paymentRequiredHeader.length - small.r.paymentRequiredHeader.length;
     expect(arcExtra).toBeGreaterThan(100);
 
     // Base alone would still fit here; the Arc header would not.
     const room = PAYMENT_REQUIRED_HEADER_MAX - small.r.paymentRequiredHeader.length - Math.floor(arcExtra / 2);
     const between = await withExample(10 + Math.floor((room * 3) / 4));
-    expect(between.output).toBeUndefined();
+    expect(between.r).toEqual(plain);
   });
 
   it.each([

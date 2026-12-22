@@ -66,7 +66,7 @@ import {
   readBazaarMeta,
   readResourceWithBazaarMeta,
   relayDiscoveryWire,
-  type PaymentRequiredDetail,
+  type BazaarMetaRead,
 } from './bazaarMeta';
 
 export const RELAY_BODY_MAX_BYTES = 32 * 1024; // v2 支払い封筒 (base64) + 余白
@@ -244,8 +244,8 @@ export async function handleDualRailRequirements(req: Request): Promise<NextResp
   const { resource, usdc, accepts } = resolved.target;
   const v2Accept = toV2Accept(accepts.v1Caip2);
   const arcV2Accept = accepts.arc ? toV2Accept(accepts.arc) : undefined;
-  const encodeHeaders = (detail: PaymentRequiredDetail) => {
-    const discovery = paymentRequiredDiscovery(resource.description, bazaarRead, detail);
+  const encodeHeaders = (read: BazaarMetaRead) => {
+    const discovery = paymentRequiredDiscovery(resource.description, read);
     const paymentRequired = buildPaymentRequiredV2({
       url: resource.url,
       description: discovery.description,
@@ -263,14 +263,14 @@ export async function handleDualRailRequirements(req: Request): Promise<NextResp
         : undefined,
     };
   };
-  // 登録メタは、長いほうのヘッダが上限に収まるところまで外す。最後の 'plain' は登録が無いときと同じ 402 なので、長さを見ない
-  // (長い URL の掲載でも、登録したせいで今までより大きくはならない)。Base と Arc で別々に決めない: ゲートウェイは 2 つの
-  // ヘッダの accepts 以外が同じことを確かめ、違えば Arc を出さなくなる。
-  let headers = encodeHeaders('full');
-  for (const detail of ['no-output', 'plain'] as const) {
-    if (Math.max(headers.base.length, headers.arc?.length ?? 0) <= PAYMENT_REQUIRED_HEADER_MAX) break;
-    headers = encodeHeaders(detail);
-  }
+  // 長いほうのヘッダが上限を超えるときは、登録が無いときと同じ 402 にする (登録したせいで、今までより大きくて払えない 402 には
+  // しない)。Base と Arc で別々に決めない: ゲートウェイは 2 つのヘッダの accepts 以外が同じことを確かめ、違えば Arc を
+  // 出さなくなる。
+  const registered = encodeHeaders(bazaarRead);
+  const headers =
+    Math.max(registered.base.length, registered.arc?.length ?? 0) > PAYMENT_REQUIRED_HEADER_MAX
+      ? encodeHeaders({ ok: true, meta: null })
+      : registered;
   // Arc 面は既存 4 フィールドを変えずに `arc` として足す。既存の paymentRequiredHeader に Arc を
   // 混ぜると、稼働中の出品者サーバー / SDK の pin 検証 (全 accepts が Base であること) が両レールを
   // 止めるため。Arc を知るクライアントは 402 のヘッダを arc.paymentRequiredHeader (Base + Arc の
