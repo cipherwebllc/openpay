@@ -31,14 +31,15 @@ export const BAZAAR_TAG_MAX = 32;
 /** 保存するメタ全体 (JSON) の上限。Appfav Tools の出力の schema (約 10.7 KB) と例 (約 1.3 KB) が入る大きさ。 */
 export const BAZAAR_META_MAX_BYTES = 16 * 1024;
 /**
- * 出力の例を載せた 402 のヘッダ (PAYMENT-REQUIRED・base64) の上限。超えるときは例だけを外す (説明と tags は残す)。
+ * 登録メタを載せた 402 のヘッダ (PAYMENT-REQUIRED・base64) の上限。超えるときは、例 → 登録メタの全部の順に外す
+ * (paymentRequiredDiscovery の detail)。
  * 防ぐもの: 掲載の飾りが大きすぎて、買い手が支払えなくなること。
  *   - 公式の買い手 (@x402/core) は 402 の resource と extensions を支払いヘッダ (PAYMENT-SIGNATURE) に写して返す。nginx の
- *     既定はヘッダ 1 つ 8 KB まで (large_client_header_buffers)。5 KB なら、支払いの署名 (EOA の 132 字・スマートウォレットの
- *     長い署名) を足しても 8 KB に収まる。
+ *     既定はヘッダ 1 つ 8 KB まで (large_client_header_buffers)。4 KB なら、1,024 バイトの署名 (EOA は 65 バイト) を足しても
+ *     8 KB に収まる。Appfav Tools の実物は約 3.6 KB。
  *   - Node の fetch は、応答ヘッダの合計が約 16 KB を超えると失敗する (2026-12-22 に手元で確認)。
  */
-export const PAYMENT_REQUIRED_HEADER_MAX = 5 * 1024;
+export const PAYMENT_REQUIRED_HEADER_MAX = 4 * 1024;
 /** 受け付ける本文の上限 (メタの上限に、空白などの余地を足したもの)。 */
 export const BAZAAR_BODY_MAX_BYTES = 24 * 1024;
 // 出力の例と schema の入れ子の深さの上限。16 KiB の中に数千段の入れ子を作れるので、下の再帰で歩く前に段数で止める
@@ -246,6 +247,9 @@ export function relayDiscoveryWire(
   };
 }
 
+/** 'full' = 全部・'no-output' = 例を外す・'plain' = 登録が無いときと同じ (今までの 402)。 */
+export type PaymentRequiredDetail = 'full' | 'no-output' | 'plain';
+
 export type PaymentRequiredDiscovery = {
   description: string;
   tags?: string[];
@@ -257,22 +261,22 @@ export type PaymentRequiredDiscovery = {
  *   - 登録なし・discoverable: false・メタを読めなかった: 今までどおりの 402 (登録の description と最小形の宣言)。索引に載せるか
  *     どうかは中継の wire の宣言で決まる (relayDiscoveryWire) ので、402 の最小形の宣言は残しても載る合図にならない。
  *   - 出力の schema は載せない。ヘッダが大きくなり、買い手が支払えなくなりうる (PAYMENT_REQUIRED_HEADER_MAX)。
- *   - withOutput: false は、例を載せるとヘッダが上限を超えるときに呼ぶ側が使う。
+ *   - detail は、ヘッダが上限を超えるときに呼ぶ側が下げる。
  */
 export function paymentRequiredDiscovery(
   registryDescription: string,
   read: BazaarMetaRead,
-  { withOutput }: { withOutput: boolean },
+  detail: PaymentRequiredDetail,
 ): PaymentRequiredDiscovery {
   const meta = read.ok ? read.meta : null;
-  if (meta === null || meta.discoverable === false) {
+  if (detail === 'plain' || meta === null || meta.discoverable === false) {
     return { description: registryDescription, bazaar: buildBazaarQueryExtensionV2() };
   }
   return {
     description: meta.description ?? registryDescription,
     ...(meta.tags ? { tags: meta.tags } : {}),
     bazaar: buildBazaarQueryExtensionV2(
-      withOutput && meta.output ? { output: { example: meta.output.example } } : {},
+      detail === 'full' && meta.output ? { output: { example: meta.output.example } } : {},
     ),
   };
 }

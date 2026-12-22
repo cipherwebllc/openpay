@@ -244,19 +244,23 @@ describe('paymentRequiredDiscovery (配る 402 に載せるメタ)', () => {
     ['読めない', { ok: false as const }],
     ['discoverable: false', { ok: true as const, meta: { ...meta, discoverable: false } }],
   ])('%s → 今までどおり (登録の description と最小形の宣言)', (_, read) => {
-    expect(paymentRequiredDiscovery('Registry text', read, { withOutput: true })).toEqual(plain);
+    expect(paymentRequiredDiscovery('Registry text', read, 'full')).toEqual(plain);
   });
 
   it('登録あり → 説明・tags・例を載せ、schema は載せない', () => {
-    expect(paymentRequiredDiscovery('Registry text', { ok: true, meta }, { withOutput: true })).toEqual({
+    expect(paymentRequiredDiscovery('Registry text', { ok: true, meta }, 'full')).toEqual({
       description: 'Bazaar text',
       tags: ['web'],
       bazaar: buildBazaarQueryExtensionV2({ output: { example: output.example } }),
     });
   });
 
-  it('withOutput: false → 例だけを外す', () => {
-    expect(paymentRequiredDiscovery('Registry text', { ok: true, meta }, { withOutput: false })).toEqual({
+  it('plain → 登録があっても、登録が無いときと同じ', () => {
+    expect(paymentRequiredDiscovery('Registry text', { ok: true, meta }, 'plain')).toEqual(plain);
+  });
+
+  it('no-output → 例だけを外す', () => {
+    expect(paymentRequiredDiscovery('Registry text', { ok: true, meta }, 'no-output')).toEqual({
       description: 'Bazaar text',
       tags: ['web'],
       bazaar: buildBazaarQueryExtensionV2(),

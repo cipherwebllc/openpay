@@ -587,9 +587,10 @@ export async function postFacilitatorWithStatus(
   //     canonical は v2 (CAIP-2・amount・payload に accepted/resource を同梱)
   // 署名は EIP-3009 authorization のみを覆うため、v1 client の支払いを v2 封筒へ
   // 詰め替えても署名検証には影響しない。
-  // Bazaar のカタログ登録は 402 応答でなく **facilitator に送る paymentPayload.extensions**
-  // から抽出される (coinbase/x402 bazaar/facilitator.ts extractDiscoveryInfo: v2 は
-  // paymentPayload.extensions['bazaar'] と paymentPayload.resource.url を読む)。公式 client は
+  // Bazaar のカタログ登録は、402 応答に載せるだけでは始まらず、**facilitator に送る paymentPayload.extensions**
+  // が合図になる (coinbase/x402 bazaar/facilitator.ts extractDiscoveryInfo: v2 は
+  // paymentPayload.extensions['bazaar'] と paymentPayload.resource.url を読む)。CDP は精算の直後に resource.url を
+  // 読みに来て、掲載の内容はその 402 から作る (2026-12-22 に確認・lib/x402/bazaarMeta.ts)。公式 client は
   // 402 の extensions を payload へ写して verify/settle 両方に同じ payload を送るため、
   // v1 client を v2 封筒へ詰め替える我々も同じ形にする。
   // 出所は client でなく**自分の resource 宣言**に限定する (client 由来の値を載せると
