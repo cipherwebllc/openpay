@@ -378,11 +378,51 @@ function scrubEventBreadcrumbs(event: Event): void {
   });
 }
 
+// 文の中の URL から query と # を落とす。SDK と Next.js は、URL を `GET /p?a=b` (next.span_name)・`:8443/p?a=b` (resource の
+// 名前)・JSON の文字列の中など、いろいろな形で span に入れる。なので 2 段で見る:
+// 1. URL の形 (http(s)://・/・./・../・:<port>) で始まる文字列と、その前に 1 語だけ付いた文字列は、最初の ? か # から後ろを
+//    全部落とす (値に空白や引用符があっても残さない)。
+// 2. それ以外は、どこにあっても `?名前=値`・`#名前=値` の形を、空白か引用符まで落とす (後ろに続く閉じ括弧も落ちる)。
+//    SQL の `a = ?`・`a=?,b=?` と CSS の `div#main`・`#main[type="x"]` は変えない (名前に , ( ) や [ ] を許さないのはこのため)。
+// 限界: 2 の文字列で、`=` の無い query (`文 "/p?値"`) は残る。
+function withoutUrlQueries(text: string): string {
+  const head = /^(?:\S+ )?(?:https?:\/\/|\.{0,2}\/|:\d)/i.test(text) ? withoutQueryOrFragment(text) : text;
+  return head.replace(/(?:\?[^\s?#="'<>,()]*|#[^\s?#="'<>[\]]*)=[^\s"'<>\\]*/g, '');
+}
+
+// transaction の名前と、全部の span の description・属性から、URL の query と # を落とす (path は残す)。query と # には支払いの
+// 宛先・メモや一回限りのトークンが入りうる。URL を持つ欄は SDK の版と計測ごとに増え、名前を数え上げる形 (TRACE_URL_KEYS)
+// では新しい欄がそのまま第三者 (Sentry) へ波及するので、欄の名前でなく値の形で見る。名前も見るのは、SDK が `GET /_error` の
+// transaction の名前を、受けた request の URL (query つき) に戻すため。query の無い名前 (集計の鍵) は変わらない。
+// 使うのは transaction だけ。error の event (beforeSend) には通さない: ここの失敗で error の通知まで捨てる (null) のを断つ。
+// 限界: 文字列でない属性 (配列) と span の links は見ない (今の計測で URL が入る所は無い)。
+function scrubTransactionSpanUrls(event: TransactionEvent): void {
+  if (event.transaction) assign(event, 'transaction', withoutUrlQueries(event.transaction));
+  const spans: (TraceSpan | undefined)[] = [event.contexts?.trace, ...(event.spans ?? [])];
+  for (const span of spans) {
+    if (!span) continue;
+    if (span.description) assign(span, 'description', withoutUrlQueries(span.description));
+    const { data } = span;
+    if (!data) continue;
+    // 切り分けた後の query と # だけを持つ欄 (`=` の無い値もあるので、欄ごと落とす)。
+    delete data['url.query'];
+    delete data['url.fragment'];
+    for (const [key, value] of Object.entries(data)) {
+      if (typeof value !== 'string') continue;
+      // url は fetch / XHR の呼び出し時の URL そのもの (`x?a=b` のような相対 URL もある)。形を見ずに切る。
+      assign(data, key, key === 'url' ? withoutQueryOrFragment(value) : withoutUrlQueries(value));
+    }
+  }
+}
+
 export function scrubSentryTransaction(
   event: TransactionEvent,
 ): TransactionEvent | null {
   try {
     scrubTraceUrlFields(event);
+    scrubTransactionSpanUrls(event);
+    // SDK が付けるのは Referer と User-Agent。Referer の URL を origin だけにする (残す一覧に無い header は落ちる)。
+    scrubRequestHeaders(event.request?.headers);
     scrubEventBreadcrumbs(event);
     return event;
   } catch {
@@ -448,5 +488,12 @@ export function scrubSentryServerEvent<T extends Event>(event: T): T | null {
 export function scrubSentryServerTransaction(
   event: TransactionEvent,
 ): TransactionEvent | null {
-  return scrubSentryServerEvent(event);
+  const clean = scrubSentryServerEvent(event);
+  if (!clean) return null;
+  try {
+    scrubTransactionSpanUrls(clean);
+    return clean;
+  } catch {
+    return null;
+  }
 }
