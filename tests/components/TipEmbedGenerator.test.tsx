@@ -477,6 +477,19 @@ describe('TipEmbedGenerator — チップ金額プリセット (ボタン編集 
     });
   });
 
+  it('ラベルの半角カンマは、プレビューと URL で全角になる (入力欄と保存した設定はそのまま)', async () => {
+    const user = userEvent.setup();
+    render(<TipEmbedGenerator />);
+    await waitFor(() => screen.getByPlaceholderText(/0x\.\.\./));
+    await user.type(screen.getByPlaceholderText(/0x\.\.\./), VALID);
+    const labelInput = screen.getAllByPlaceholderText('☕ コーヒー1杯')[0];
+    await user.type(labelInput, '応援1,500');
+    expect(labelInput).toHaveValue('応援1,500');
+    expect(await screen.findByText('応援1，500')).toBeInTheDocument();
+    await waitFor(() => expectInUrl(new RegExp(`preset=300%7C${encodeURIComponent('応援1，500')}%2C`)));
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem(KEY)!).presetLabels.jpyc[0]).toBe('応援1,500'));
+  });
+
   it('+ 金額を追加 / × 削除 で chip 数が増減する', async () => {
     const user = userEvent.setup();
     render(<TipEmbedGenerator />);

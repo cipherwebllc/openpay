@@ -670,6 +670,19 @@ describe('buildTipPath', () => {
     }
   });
 
+  it('ラベルの半角カンマは全角になり、候補の数と順番が変わらない', () => {
+    const path = buildTipPath({
+      to: VALID_TO,
+      token: 'jpyc',
+      presets: ['100|応援1,501', '200|a,b,c', '300', '400|d', '500|e', '600|最後'],
+    });
+    const parsed = parseTipParams(VALID_TO, new URLSearchParams(path.split('?')[1]));
+    expect(parsed).toMatchObject({
+      ok: true,
+      params: { presets: ['100|応援1，501', '200|a，b，c', '300', '400|d', '500|e', '600|最後'] },
+    });
+  });
+
   it('preset ラベルは制御文字を除去し 12 code point で切り詰める', () => {
     const label = `${'☕'.repeat(6)}\u0000${'🍰'.repeat(7)}`;
     const path = buildTipPath({
