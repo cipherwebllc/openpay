@@ -57,6 +57,8 @@ const PRODUCT_PATCH_KEYS = new Set([
   'usdcEnabled',
   'content',
   'saleActive',
+  // 商品の欄ではなく、編集を始めたときの版 (下の product_changed の照合だけに使う)。
+  'expectedUpdatedAt',
 ]);
 
 function notFound(): NextResponse {
@@ -218,11 +220,29 @@ export async function PATCH(
     );
   }
   const raw = objectValue(body.value);
-  if (!raw || Object.keys(raw).length === 0) {
+  // 変える欄の名前 (版は欄ではないので数えない: 販売だけの切り替えの判定と、空の更新の拒否)。
+  const changedKeys = raw
+    ? Object.keys(raw).filter((key) => key !== 'expectedUpdatedAt')
+    : [];
+  if (!raw || changedKeys.length === 0) {
     return storePrivateJson({ ok: false, error: 'invalid_body' }, 400);
   }
   if (!hasOnlyKeys(raw, PRODUCT_PATCH_KEYS)) {
     return storePrivateJson({ ok: false, error: 'invalid_body' }, 400);
+  }
+  if (
+    raw.expectedUpdatedAt !== undefined &&
+    !Number.isSafeInteger(raw.expectedUpdatedAt)
+  ) {
+    return storePrivateJson({ ok: false, error: 'invalid_body' }, 400);
+  }
+  // 編集を始めた後に別のタブ・端末で変わった商品へ、古い全欄を書き戻さない (止めた販売の再開を含む)。版の無い要求は今までどおり。
+  // この照合から保存までの間の変更は、同じ snapshot を使う replaceHostedSellerProduct の CAS が止める。
+  if (
+    raw.expectedUpdatedAt !== undefined &&
+    raw.expectedUpdatedAt !== (product.updatedAt ?? product.createdAt)
+  ) {
+    return storePrivateJson({ ok: false, error: 'product_changed' }, 409);
   }
   if (
     raw.saleActive !== undefined &&
@@ -263,7 +283,7 @@ export async function PATCH(
   if (product.productKind === 'license' && raw.saleActive === true && product.registration?.status !== 'registered') return storePrivateJson({ ok: false, error: 'license_registration_pending' }, 409);
 
   const saleActiveOnly =
-    Object.keys(raw).length === 1 && typeof raw.saleActive === 'boolean';
+    changedKeys.length === 1 && typeof raw.saleActive === 'boolean';
   if (saleActiveOnly) {
     const nextSaleActive = raw.saleActive === true;
     if (nextSaleActive && !product.contentAvailable) {

@@ -9,7 +9,7 @@ import { env } from '@/lib/env';
 import { storeProductPath } from '@/lib/storeProductLink';
 import { ProductEmbedCard } from './ProductEmbedCard';
 import { ProductShareButton } from './ProductShareButton';
-import { errorCode, errorMessageKey } from './request';
+import { errorCode, errorMessageKey, isProductConflict } from './request';
 import type { MutationView, ProductSummary } from './shared';
 
 type Props = {
@@ -22,6 +22,8 @@ type Props = {
   origin: string;
   locale: string;
   toggleSale: MutationView<{ id: string; saleActive: boolean }>;
+  /** 切り替えの失敗をここに出さない (編集中の商品の版の違いは、読み込み直すボタンと一緒にフォームの下に出す)。 */
+  hideToggleError: boolean;
   loadProduct: Pick<MutationView<string>, 'isPending'>;
   /** 「編集」を押した (読み込むか、編集中の同じ商品ならフォームを開くだけかは親が決める)。 */
   onEdit: (id: string) => void;
@@ -40,7 +42,7 @@ function canTestDelivery(product: ProductSummary): boolean {
 
 export function ProductListSection({
   products, maxProducts, atLimit, editingId, sellerComplete, handle, origin, locale,
-  toggleSale, loadProduct, onEdit, saving, productsQuery,
+  toggleSale, hideToggleError, loadProduct, onEdit, saving, productsQuery,
 }: Props) {
   const t = useTranslations('CreatorStoreSeller');
 
@@ -230,9 +232,10 @@ export function ProductListSection({
         </ul>
       )}
 
-      {toggleSale.isError ? (
+      {toggleSale.isError && !hideToggleError ? (
         <p className="mt-3 text-sm text-red-600">
           {(() => {
+            if (isProductConflict(toggleSale.error)) return t('toggleConflictError');
             const messageKey = errorMessageKey(toggleSale.error);
             return messageKey
               ? t(messageKey)

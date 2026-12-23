@@ -22,7 +22,7 @@ import { ImageField } from '@/components/ImageField';
 import { nextImageOperation, type ImageOperationCounter } from '@/hooks/useImageUpload';
 import { IMAGE_MAX_EDGE } from '@/lib/images/purpose';
 import { ProductGalleryField, galleryUrlsOf } from './ProductGalleryField';
-import { errorCode, errorDetailKey, errorMessageKey } from './request';
+import { errorCode, errorDetailKey, errorMessageKey, isProductConflict } from './request';
 import { inputClass, type EditingProductState, type MutationView, type ProductForm, type ProductFormPatch } from './shared';
 
 function ListingAssistantLoading({ error }: DynamicOptionsLoadingProps) {
@@ -169,6 +169,10 @@ type Props = {
   onSubmit: FormEventHandler<HTMLFormElement>;
   saveProduct: Pick<MutationView<unknown>, 'isPending' | 'isError' | 'error' | 'submittedAt'>;
   loadProduct: Pick<MutationView<unknown>, 'isPending' | 'isError' | 'error' | 'submittedAt'>;
+  /** 編集中の商品が別のタブ・端末で変わっていて、保存か販売の切り替えを断られた (断られるたびに新しい値)。 */
+  conflict: object | null;
+  /** 入力を捨てて、保存済みの最新の内容を読み込む。 */
+  onReload: () => void;
   /**
    * 一覧で販売の状態を切り替えている途中。その間は保存しない: 切り替えの応答でフォームの販売の状態が確定した値に替わる
    * 前に保存すると、前の値を送り、サーバは切り替えの後にそれを採る (止めた商品が名前の保存で販売中に戻る)。
@@ -196,12 +200,20 @@ type Props = {
 export function ProductEditorSection({
   productForm, editingId, editingProductState, isLicense, licenseReadOnly, deliveryFormat,
   handle, locale, sellerComplete, canChangeUsdc, atLimit, licenseValidationError,
-  productSaved, updateProduct, cancelEdit, onSubmit, saveProduct, loadProduct, saleTogglePending = false, listingAssistant = false, formSession = 0,
+  productSaved, updateProduct, cancelEdit, onSubmit, saveProduct, loadProduct, conflict, onReload, saleTogglePending = false, listingAssistant = false, formSession = 0,
   imageUpload = false, open, onOpenChange, focusRequest,
 }: Props) {
   const t = useTranslations('CreatorStoreSeller');
   const tCatalog = useTranslations('StoreCatalog');
   const tImage = useTranslations('ImageField');
+  const productChanged = conflict !== null;
+  // 版の違いは下の専用の知らせに出す。それ以外の保存の失敗は、知らせが出ている間も並べて出す。
+  const saveFailure = saveProduct.isError && !(productChanged && isProductConflict(saveProduct.error));
+  // 知らせはフォームの一番下に出る。一覧の切り替えを断られたときに気づけるよう、画面に持って来る。
+  const conflictNotice = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (conflict) conflictNotice.current?.scrollIntoView?.({ block: 'center' });
+  }, [conflict]);
   // アップロード中の欄 (表紙・追加画像・AI の表紙)。1 つでもあれば保存を止める (届く前に保存すると画像が抜ける)。
   const [busyImages, setBusyImages] = useState<ReadonlySet<string>>(() => new Set());
   const setImageBusy = useCallback((key: string, busy: boolean) => {
@@ -851,10 +863,10 @@ export function ProductEditorSection({
           {t('productSaved')}
         </p>
       ) : null}
-      {loadProduct.isError || saveProduct.isError ? (
+      {loadProduct.isError || saveFailure ? (
         <p className="border-t border-slate-100 px-4 py-3 text-sm text-red-600 sm:px-5">
           {(() => {
-            const cause = saveProduct.isError && (!loadProduct.isError || saveProduct.submittedAt >= loadProduct.submittedAt)
+            const cause = saveFailure && (!loadProduct.isError || saveProduct.submittedAt >= loadProduct.submittedAt)
               ? saveProduct.error : loadProduct.error;
             const detailKey = errorDetailKey(cause);
             const messageKey = errorMessageKey(cause);
@@ -865,6 +877,19 @@ export function ProductEditorSection({
                 : t('requestError', { error: errorCode(cause) });
           })()}
         </p>
+      ) : null}
+      {productChanged ? (
+        <div ref={conflictNotice} className="border-t border-slate-100 px-4 py-3 sm:px-5">
+          <p role="alert" className="text-sm text-red-600">{t('productChangedError')}</p>
+          <button
+            type="button"
+            onClick={onReload}
+            disabled={loadProduct.isPending || saveProduct.isPending || saleTogglePending || imageBusy}
+            className="mt-2 min-h-11 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-600 hover:border-slate-400 disabled:opacity-50"
+          >
+            {t('productChangedReload')}
+          </button>
+        </div>
       ) : null}
     </section>
   );

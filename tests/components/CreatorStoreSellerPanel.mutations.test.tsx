@@ -174,7 +174,7 @@ describe('seller mutation completion stays in the starting account', () => {
     let resolve!: (value: Response) => void;
     const pendingRefetch = new Promise<Response>((done) => { resolve = done; });
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method) { saved = true; return response({ ok: true }); }
+      if (init?.method) { saved = true; return response({ ok: true, product: product(A) }); }
       return saved && url === endpoint ? pendingRefetch : ownerResponse(url);
     });
     vi.stubGlobal('fetch', fetchMock);
