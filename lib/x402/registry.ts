@@ -106,6 +106,11 @@ export type X402Resource = {
   // (REVERIFY_MARK_EVER_PUBLIC)。既存の record には無い (移行なし・再検証が V を見た回に付く)。公開の射影
   // (discoveryItem.ts) には出ない。
   everPublic?: true;
+  // この掲載が、照合の合う OpenPay の 402 を確かめて公開された (か、再検証が ok を見た) URL の文字列。今の url と同じときだけ
+  // 「確かめ済み」で、hidden URL 台帳 (hiddenUrlLedger.ts) を書く・延ばすのは確かめ済みの掲載だけ。URL を替えると自然に
+  // 不一致になるので、替える側で消さない。付けるのは公開で作った回 (createResource)・URL を替えて公開のままの編集 (CAS_UPDATE)・
+  // 再検証 (REVERIFY_MARK_CONFIRMED_URL)。既存の record には無い (移行なし・再検証が付ける)。公開の射影には出ない。
+  confirmedUrl?: string;
   usdc?: X402ResourceUsdc;
 };
 
@@ -408,10 +413,10 @@ export async function createResource(
   const isPending = opts.pendingFirstVerification === true;
   const resource: X402Resource = isPending
     ? { ...base, hidden: true, pendingFirstVerification: true }
-    : { ...base, everPublic: true };
+    : { ...base, everPublic: true, confirmedUrl: input.url };
   // 台帳 (モデレーションで隠された URL) を継承する作成は印を付けない: 継承した hidden は本物のモデレーション状態で、
-  // 印の例外 (ID の照会で返す・台帳を立てない) を与えると、削除 → 再登録でその状態を洗い流せる。一度も公開されていないので
-  // everPublic も付けない。
+  // 印の例外 (ID の照会で返す・違反に数えない) を与えると、削除 → 再登録でその状態を洗い流せる。一度も公開されていないので
+  // everPublic も confirmedUrl も付けない (台帳を延ばすのは、確かめ済みの掲載だけ)。
   const hiddenResource: X402Resource = { ...base, hidden: true };
   const cas = await kvEval<number>(
     CAS_CREATE,
@@ -548,7 +553,7 @@ export const CAS_OWNER_GUARD =
 // 新規登録の判定不能と同じ hidden + pendingFirstVerification にする (B3-3: 検証済みで公開中の掲載が、確かめていない URL を
 // 公開のまま指す経路を断つ)。URL が変わらない編集では何もしない。印を付けるのは公開中の掲載だけ:
 //   - すでに hidden の掲載 (モデレーション・台帳の継承) には付けない。付けると、隠された掲載が URL を替えるだけで印の例外
-//     (ID の照会で返す・削除で台帳を立てない) を得て、モデレーション状態を洗い流せる。
+//     (ID の照会で返す・違反に数えない) を得て、モデレーション状態を洗い流せる。
 //   - 台帳済 URL への変更は従来どおり台帳が勝つ (印なしの hidden)。
 //   - すでに印つきの hidden (公開待ち) はそのまま (印も hidden も残る)。
 // この CAS で公開中の掲載を hidden にした回 (確かめていない URL への変更 = 公開待ち・台帳済 URL への変更 = モデレーションの
@@ -574,12 +579,14 @@ export const CAS_UPDATE =
   // clean な掲載から台帳済 URL に PATCH するだけで hidden を洗い流し、公開に戻す経路を断つ。
   // URL 変更時だけ継承し、同じ URL の価格/説明編集で再検証済の掲載を hidden に戻さない。
   // 継承した hidden はモデレーション状態なので、最初の再検証を待つ印 (pendingFirstVerification) は外す
-  // (印の例外 = ID の照会で返す・台帳を立てない、をモデレーション済みの URL に持ち込まない)。
+  // (印の例外 = ID の照会で返す・違反に数えない、をモデレーション済みの URL に持ち込まない)。
   'local wasVisible=(o.hidden~=true); if o.url~=ARGV[2] then o.verification=nil; ' +
   "if redis.call('EXISTS',KEYS[4])==1 or redis.call('EXISTS',KEYS[5])==1 then o.hidden=true; o.pendingFirstVerification=nil " +
   // ⚠️ この連結の中でテンプレートリテラルを使わない (lib/x402/reverify.ts REVERIFY_COUNTER_TRANSITION の注意)。
   "elseif ARGV[15]=='1' and o.hidden~=true then o.hidden=true; o.pendingFirstVerification=true end; end; " +
   'local toPending=(wasVisible and o.hidden==true); if toPending then o.everPublic=true end; ' +
+  // URL を替えて公開のまま = 呼び元が替えた先の 402 を確かめた。hidden なら触らない (前の URL の値なので不一致になる)。
+  'if o.url~=ARGV[2] and o.hidden~=true then o.confirmedUrl=ARGV[2] end; ' +
   'o.url=ARGV[2]; o.description=ARGV[3]; o.priceJpyc=ARGV[4]; o.category=ARGV[5]; o.payTo=ARGV[6]; ' +
   "if ARGV[7]=='' then o.docsUrl=nil else o.docsUrl=ARGV[7] end; " +
   "if ARGV[8]=='' then o.license=nil else o.license=ARGV[8] end; " +
@@ -615,16 +622,17 @@ export const CAS_DEACTIVATE_BODY =
 // N-5: hidden 済の掲載を削除するときだけ URL 台帳 (KEYS[3]) に印を残す。owner が
 // 「DELETE → 同一 URL で再登録」で hidden を消せないようにする (createResource が継承する)。
 // hidden の判定は権威レコード (o.hidden) 側で行うので、呼び元の読取と競合しても誤って印を残さない。
-// 台帳の規則: hidden かつ印 (pendingFirstVerification) なしのときだけ書く。印は「一度も検証されていないから隠して
+// 台帳の規則: hidden かつ印 (pendingFirstVerification) なし、かつ今の URL が確かめ済み (confirmedUrl) のときだけ書く。印は「一度も検証されていないから隠して
 // いるだけ」の状態にしか残らない — 台帳を継承した作成は印を付けず (createResource)、台帳済 URL への PATCH
 // (CAS_UPDATE) と再検証の確定違反・締め出しの閾値 (reverify.ts) で印を外し、URL を替える編集の印 (CAS_UPDATE の
 // ARGV[15]) は公開中の掲載にしか付けない。だから印つきの hidden には洗い流す
 // モデレーション状態が無く、台帳を書くと新しい掲載を違反扱いにしてしまう (作り直した掲載が印のない hidden になり、
 // ID の照会が 404 → 出品者のゲートが 402 を返せず、再検証の ok に届かない)。再登録はどのみち登録時の probe を通る。
+// 削除済みへの再 DELETE では書かない (台帳は最初の削除で書いてある。繰り返しの DELETE で期限を延ばさない)。
 export const CAS_DEACTIVATE_WITH_LEDGER =
   CAS_OWNER_GUARD +
   'if o.url~=ARGV[5] then return -4 end; ' +
-  "if o.hidden==true and o.pendingFirstVerification~=true then redis.call('SET',KEYS[3],ARGV[3],'EX',ARGV[4]) end; " +
+  "if o.active~=false and o.hidden==true and o.pendingFirstVerification~=true and o.confirmedUrl==o.url then redis.call('SET',KEYS[3],ARGV[3],'EX',ARGV[4]) end; " +
   CAS_DEACTIVATE_BODY;
 
 export type UpdateResourceResult =

@@ -294,7 +294,7 @@ export async function probeForReverifyDetailed(
 // 公開中・モデレーションの hidden と違って確定違反に数えない理由: 公開にはどちらにしても照合が合う 402 が要る (印が外れた
 // 後のモデレーションの hidden の復帰も照合する) ので、数えても安全は増えない。一方で数えると、違反 3 連続で印が外れ
 // (REVERIFY_PENDING_FIRST_VERIFICATION)、通常のモデレーションの hidden になる = ID の照会が 404 になって出品者のゲートが
-// 402 を作れず、URL 台帳も立つ (削除 → 再登録でも hidden を継承する)。ゲートの設定がまだ合っていないだけの新しい掲載を、
+// 402 を作れない。ゲートの設定がまだ合っていないだけの新しい掲載を、
 // 違反の掲載と同じに扱ってしまう。
 // 締め出しのカウンタ (authFailures) は、ほかの 402 と同じく authClass 'clear' で 0 に戻す (変えない): (1) B8 の軸は
 // verdict と独立で、素の 402 に届いた回は OpenPay・foreign・読めない 402 のどれでも clear (応答の中身で締め出しの判定を
@@ -795,20 +795,21 @@ export const REVERIFY_TRANSITION_RESULT =
 
 // N-5: hidden の間は URL 台帳 (KEYS[2]) を TTL つきで立て直す。DELETE → 同一 URL で再登録して
 // hidden を洗い流す経路を塞ぐ (createResource が台帳を見て hidden を継承する)。hidden の観測ごとに
-// TTL を延ばすので、隠されたままの掲載は台帳も生き続ける。first-party (path) は再登録できないので
+// TTL を延ばすので、確かめ済みで隠されたままの掲載は台帳も生き続ける。first-party (path) は再登録できないので
 // この節は external 側にだけ足す。
-// 台帳の規則: hidden かつ印 (pendingFirstVerification) なしのときだけ書く。印は「一度も検証されていないから
+// 台帳の規則: hidden かつ印 (pendingFirstVerification) なし、かつ確かめ済みのときだけ書く。印は「一度も検証されていないから
 // 隠しているだけ」の状態にしか残らない (下の REVERIFY_PENDING_FIRST_VERIFICATION が、公開に戻ったときと
 // モデレーションの閾値に達したときに外す・台帳の継承と台帳済 URL への PATCH は registry が印を付けない/外す)。
 // 印つきの hidden に台帳を書くと、洗い流す状態の無い新しい掲載を違反扱いにしてしまう。
+// 確かめ済み (confirmedUrl が今の URL) でない掲載も書かない: 一度も公開の条件を満たしていない URL には、洗い流す状態が無い。
 export const REVERIFY_HIDDEN_URL_LEDGER =
-  "if hidden and o.pendingFirstVerification~=true then redis.call('SET',KEYS[2],ARGV[6],'EX',ARGV[7]) end; ";
+  "if hidden and o.pendingFirstVerification~=true and o.confirmedUrl==o.url then redis.call('SET',KEYS[2],ARGV[6],'EX',ARGV[7]) end; ";
 
 // 最初の再検証を待つ新規掲載の印 (pendingFirstVerification) を外す 2 つの場合:
 //   (1) hidden が解けたとき (ok かつ URL claim を確かめた後)。claim の競合・障害で解除が保留された回は残す
 //       (ID の照会で出品者のゲートが動き続け、次の ok で戻れる)。
 //   (2) 公開中の掲載なら hidden になる閾値 (確定違反 3 連続・締め出し 6 連続) に達したとき = 通常の
-//       モデレーションで隠された状態に移す。以後は印のない hidden (ID の照会も 404・台帳あり) として扱う (復帰は
+//       モデレーションで隠された状態に移す。以後は印のない hidden (ID の照会も 404・確かめ済みなら台帳あり) として扱う (復帰は
 //       公開中の掲載と同じく、照合が合う 402 を受け取ったときだけ・probeForReverifyDetailed の listingPayTo)。
 //       閾値の前に外さないのは、デプロイ前の 404 が数回続いただけで出品者のゲートが自分の掲載を引けなくなり、
 //       再検証の ok に永久に届かなくなるのを避けるため (公開中の掲載も閾値まではカタログに残る)。
@@ -842,6 +843,12 @@ export const REVERIFY_LIST_STATE =
 // 公開を保留した公開待ちには付けない = 次の ok が初めての公開として index の先頭に入れる)。消さない。
 export const REVERIFY_MARK_EVER_PUBLIC =
   'if (not before) or (not hidden) then o.everPublic=true end; ';
+
+// 今の URL が確かめ済みの印 (confirmedUrl)。CAS の前が公開中か、この URL の ok (lastOk = COUNTER_TRANSITION が probedUrl の
+// 一致を見て引き継ぐ) があれば付ける。印の無い既存の record の移行も、この 1 文が兼ねる。台帳を書く前に置く。
+// ⚠️ テンプレートリテラルを使わない (REVERIFY_COUNTER_TRANSITION の注意を参照)。
+export const REVERIFY_MARK_CONFIRMED_URL =
+  'if (not before) or lastOk then o.confirmedUrl=o.url end; ';
 
 // 掲載をあるべき LIST へ移す (hidden → 公開待ちの LIST (KEYS[4])・公開中 → discovery index (KEYS[5])・ARGV[10] = route が
 // 選んだ LIST 'index' / 'pending' / 'both')。規則は 1 つ: 状態が変わった回か、選んだ LIST があるべき LIST と違う回だけ、
@@ -881,6 +888,7 @@ export const CAS_EXTERNAL_REVERIFY =
   "if checked and claim==-5 then restoreBlocked='url_taken' end; end; end; " +
   REVERIFY_PENDING_FIRST_VERIFICATION +
   REVERIFY_MARK_EVER_PUBLIC +
+  REVERIFY_MARK_CONFIRMED_URL +
   REVERIFY_SAVE +
   "if before and not hidden then redis.call('SET',KEYS[3],ARGV[8]) end; " +
   // 台帳は LIST を動かす前に書く (SET は型で失敗しない)。LIST の型が壊れて LIST_MOVE で止まっても、閾値で隠れた URL の

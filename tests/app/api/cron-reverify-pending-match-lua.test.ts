@@ -269,12 +269,12 @@ describe('印のない掲載も照合する (確定違反に数える)', () => {
   });
 
   it('モデレーションの hidden (印なし) は、他人の受取先の 402 では戻らない (確定違反に数え、hidden のまま)', async () => {
-    seed({ hidden: true, verification: { failures: 3, lastCheckedAt: 'old', lastRunId: 'old', probedUrl: URL } });
+    seed({ hidden: true, confirmedUrl: URL, verification: { failures: 3, lastCheckedAt: 'old', lastRunId: 'old', probedUrl: URL } });
     holder.fetch = async () => gate402(OTHER);
     expect(await runAt('2026-10-30T10:00:00.000Z')).toMatchObject({ ok: 0, violations: 1, restored: 0 });
     expect(stored()).toMatchObject({ hidden: true, verification: { failures: 4 } });
     expect(await publicIds()).toEqual([]);
-    // 印のない hidden なので URL 台帳を立てる (従来の hidden と同じ)。
+    // 確かめ済みの、印のない hidden なので URL 台帳を立てる (従来の hidden と同じ)。
     expect(ledgerKeys()).toHaveLength(1);
   });
 });

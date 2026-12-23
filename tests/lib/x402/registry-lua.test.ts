@@ -378,7 +378,7 @@ describe('CAS_DEACTIVATE_WITH_LEDGER (本物の Lua)', () => {
 
   // N-5: hidden 済の削除だけ URL 台帳に TTL つきで印を残す (再登録で洗い流させない)。
   it('hidden 済の削除は URL 台帳に TTL つきで印を残す', async () => {
-    seedResource('r1', { url: 'https://a.jp/hidden', hidden: true } as Partial<X402Resource>);
+    seedResource('r1', { url: 'https://a.jp/hidden', hidden: true, confirmedUrl: 'https://a.jp/hidden' } as Partial<X402Resource>);
     const ledgerKey = hiddenUrlLedgerKey('https://a.jp/hidden');
 
     expect(await deactivateResource('r1', OWNER)).toEqual({ ok: true });

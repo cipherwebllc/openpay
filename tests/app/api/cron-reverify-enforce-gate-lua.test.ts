@@ -267,7 +267,8 @@ describe('公開中の掲載', () => {
 
 describe('モデレーションの hidden (印なし)', () => {
   it('他人の受取先の 402 では戻らない (確定違反に数えて hidden のまま・台帳を延ばす・warn は kept_hidden)', async () => {
-    seed([{ id: 'a', record: MODERATED, respond: gate402(OTHER) }]);
+    // 公開されて違反した掲載 (確かめ済み)。
+    seed([{ id: 'a', record: { ...MODERATED, confirmedUrl: urlOf('a') }, respond: gate402(OTHER) }]);
     const ledger = hiddenUrlLedgerKey(urlOf('a'));
     holder.store!.strings.set(ledger, '1');
     const run = await runAt(10);

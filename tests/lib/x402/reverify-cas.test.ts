@@ -505,19 +505,19 @@ describe('external reverify CAS: first verification pending', () => {
     expect(ledgerKeys()).toEqual([]);
   });
 
-  // 公開中の掲載なら hidden になる閾値に達したら、通常のモデレーションの hidden に移す (印を外し台帳を立てる)。
-  // 以後は ID の照会も 404 (印の例外が外れる)・削除 → 再登録は台帳を継承する。
-  it('確定違反が閾値 (3 連続) に達すると印が外れ、URL 台帳が立つ', async () => {
+  // 公開中の掲載なら hidden になる閾値に達したら、通常のモデレーションの hidden に移す (印を外す。台帳は確かめ済みのときだけ)。
+  // 以後は ID の照会も 404 (印の例外が外れる)。
+  it('確定違反が閾値 (3 連続) に達すると印が外れ、URL 台帳は立たない (確かめ済みでない)', async () => {
     seedPending();
     for (let run = 1; run <= 3; run += 1) {
       await applyExternalReverify('r1', URL, 'violation_200_ungated', `t${run}`, `202610300${run}`, 'clear');
     }
     expect(record()).toMatchObject({ hidden: true, verification: { failures: 3 } });
     expect(record()).not.toHaveProperty('pendingFirstVerification');
-    expect(ledgerKeys()).toEqual([hiddenUrlLedgerKey(URL)]);
+    expect(ledgerKeys()).toEqual([]);
   });
 
-  it('締め出しが閾値 (6 連続) に達しても同じく印が外れ、URL 台帳が立つ', async () => {
+  it('締め出しが閾値 (6 連続) に達しても同じく印が外れ、URL 台帳は立たない (確かめ済みでない)', async () => {
     seedPending();
     for (let run = 1; run <= 5; run += 1) {
       await applyExternalReverify('r1', URL, 'transient', `t${run}`, `202610300${run}`, 'block');
@@ -527,7 +527,7 @@ describe('external reverify CAS: first verification pending', () => {
     await applyExternalReverify('r1', URL, 'transient', 't6', '2026103006', 'block');
     expect(record()).toMatchObject({ hidden: true, verification: { authFailures: 6 } });
     expect(record()).not.toHaveProperty('pendingFirstVerification');
-    expect(ledgerKeys()).toEqual([hiddenUrlLedgerKey(URL)]);
+    expect(ledgerKeys()).toEqual([]);
   });
 
   it('最初の ok で hidden が解け、印が消え、URL claim は自分のまま', async () => {

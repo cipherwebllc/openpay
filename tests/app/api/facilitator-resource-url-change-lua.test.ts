@@ -511,10 +511,10 @@ describe('すでに hidden の掲載には印を付けない (URL を替える�
     expect(stored()).not.toHaveProperty('pendingFirstVerification');
     expect(await getPublicResource('a')).toEqual({ ok: true, resource: null });
 
-    // 印が無いので、合わない 402 は公開待ちの扱い (違反に数えない) にならず、確定違反に数えて台帳を立てる。
+    // 印が無いので、合わない 402 は公開待ちの扱い (違反に数えない) にならず、確定違反に数える。替えた先は確かめ済みでないので台帳は立てない。
     expect(await reverifyAt('2026-11-12T10:00:00.000Z', gate402(OTHER))).toMatchObject({ ok: 0, violations: 1, restored: 0 });
     expect(stored()).toMatchObject({ hidden: true, verification: { failures: 1 } });
-    expect(ledgerKeys()).toEqual([hiddenUrlLedgerKey(NEW_URL)]);
+    expect(ledgerKeys()).toEqual([]);
     expect(holder.warn).not.toHaveBeenCalledWith('x402.reverify.pending_gate_mismatch', expect.anything());
   });
 
