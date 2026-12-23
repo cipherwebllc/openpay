@@ -1,5 +1,5 @@
-// `package.json` の `overrides: { axios: ^1.15.2 }` が axios 1.x 系の HIGH 脆弱性
-// (axios <1.15.2 の SSRF / prototype pollution / auth bypass / CRLF injection 等)
+// `package.json` の `overrides: { axios: ^1.21.0 }` が axios 1.x 系の HIGH 脆弱性
+// (直近は GHSA-6746-99mh-37fc = >=1.7.6 <1.21.0。経緯は docs/DEPLOY_CHECKLIST.md §7.23)
 // を回避するため transitive を pin している。axios 1.x は SemVer 上 minor 互換だが、
 // `@coinbase/cdp-sdk` (Coinbase Smart Wallet 接続用) と `axios-retry` の実 import path
 // が override 後も crash しないことを compile-once レベルで担保する。
@@ -8,22 +8,22 @@
 // 本テストは override が「パッケージの module load を壊していない」ことを保証する。
 import { describe, it, expect } from 'vitest';
 
-describe('axios override 互換性 (npm overrides: ^1.15.2)', () => {
-  it('axios が override 後の version (>= 1.15.2) で resolve される', async () => {
+describe('axios override 互換性 (npm overrides: ^1.21.0)', () => {
+  it('axios が override 後の version (>= 1.21.0) で resolve される', async () => {
     const pkg = await import('axios/package.json');
     const version = (pkg as { version?: string; default?: { version: string } })
       .version ??
       (pkg as { default?: { version: string } }).default?.version;
     expect(version).toBeDefined();
     const [major, minor] = version!.split('.').map(Number);
-    // ^1.15.2 → 1.x.y で minor >= 15 (1.15.2 / 1.16.0 / 1.17+ 等)。
-    // 2.x にダウングレードされたら override が効いていない (致命) ので fail。
+    // ^1.21.0 → 1.x.y で minor >= 21。下回ったら修正前の版に戻っている。
+    // major が 1 でなければ override の範囲の外 (依存側の宣言とも合わない) なので fail。
     expect(major).toBe(1);
-    expect(minor >= 15).toBe(true);
+    expect(minor).toBeGreaterThanOrEqual(21);
   });
 
   it('@coinbase/cdp-sdk が axios override 後も module load できる', async () => {
-    // axios 1.16.0 で `import axios from 'axios'` が壊れていれば top-level で throw する。
+    // override 後の版で `import axios from 'axios'` が壊れていれば top-level で throw する。
     const mod = await import('@coinbase/cdp-sdk');
     expect(typeof mod.CdpClient).toBe('function');
     // Smart Wallet 経路で使われる主要 export が消えていないことを確認。
@@ -58,9 +58,9 @@ describe('axios override 互換性 (npm overrides: ^1.15.2)', () => {
     expect(mod.TOKENS).toBeDefined();
   });
 
-  it('axios-retry が axios 1.16.0 と互換 (cdp-sdk の retry path)', async () => {
+  it('axios-retry が override 後の axios と互換 (cdp-sdk の retry path)', async () => {
     // CdpClient は内部で axios-retry を使って transient error の自動リトライをする。
-    // axios 1.16 で interceptor API に変更があれば axios-retry の attach 時点で throw。
+    // override 後の版で interceptor API に変更があれば axios-retry の attach 時点で throw。
     const axios = (await import('axios')).default;
     const axiosRetryMod = await import('axios-retry');
     const axiosRetry = axiosRetryMod.default;

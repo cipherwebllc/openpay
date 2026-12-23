@@ -38,6 +38,7 @@ const ALLOWED_ADVISORIES = {
   // - GHSA-qjx8-664m-686j (js-cookie) — @segment/analytics-next が js-cookie>=3.0.6 採用 (2026-05 頃)
   // - GHSA-58qx-3vcg-4xpx (ws) — viem が ws>=8.20.1 に bump
   // - GHSA-37g9-w4hg-h9qr (ws) — allowlist に入れず、overrides で 7.5.14 / 8.23.0 へ (本体・x402-mcp・tools/lighthouse・2026-12-02・§7.20)
+  // - GHSA-6746-99mh-37fc (axios)・GHSA-mc5p-3gj7-h877 (es-toolkit) — allowlist に入れず、overrides で ^1.21.0 / ^1.53.1 へ (2026-12-23・§7.23)
 // - GHSA-8988-4f7v-96qf (@opentelemetry/core) — @sentry/nextjs 10.53.2+ が otel core>=2.8.0 を採用 (2026-07-22 npm update で解消)
   // 過去の受容理由は git log scripts/audit-gate.mjs で参照可。
   'GHSA-qx2v-qp2m-jg93': {

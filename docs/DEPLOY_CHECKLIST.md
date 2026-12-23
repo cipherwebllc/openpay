@@ -1017,6 +1017,34 @@ post-deploy-verify が「major 24: セキュリティ修正の入った版より
 - ほかの人が URL を選べる取得を、Node 本体の `fetch` で足す変更 (**その PR で `fetchSsrfSafe` に寄せる**)
 - undici の次の advisory → 範囲の内の修正版があれば上げる
 
+### 7.23 ✅ RESOLVED: `axios` (GHSA-6746-99mh-37fc)・`es-toolkit` (GHSA-mc5p-3gj7-h877)・override で修正版へ (2026-12-23)
+
+**Root advisory** (どちらも HIGH・2026-12-22 公開):
+- [GHSA-6746-99mh-37fc](https://github.com/advisories/GHSA-6746-99mh-37fc) — axios >=1.7.6 <1.21.0。別の欠陥で `Object.prototype` が
+  汚染されていて、fetch adapter に AbortSignal を渡したときに、捕まえられない例外が出る
+- [GHSA-mc5p-3gj7-h877](https://github.com/advisories/GHSA-mc5p-3gj7-h877) — es-toolkit >=1.26.0 <1.53.1。`es-toolkit/compat` の `template` の
+  options に外部の値を渡すと、コードとして実行される
+
+**対応**: `package.json` の overrides を `axios` `^1.20.0` → `^1.21.0` にし、`es-toolkit` `^1.53.1` を足した。lockfile は axios 1.20.0 → 1.21.0
+(2026-10-27 公開) と es-toolkit 1.33.0 → 1.53.1 (2026-10-30 公開) の 2 項目だけが変わる。公開から日が浅い版 (axios 1.23.0 は 2026-12-22 公開) を
+入れないように、固定の版で lockfile を作ってから `^` に戻した。どちらも install script なし・npm の provenance あり
+
+**es-toolkit の override で変わるのは node_modules と `npm audit` の結果だけ**: es-toolkit を直接の依存に持つのは @walletconnect の core と
+universal-provider (sign-client は core 経由) だが、配布物 (dist) は es-toolkit を取り込んで bundle 済みで、`es-toolkit` を import する実行コードは node_modules に無い
+(2026-12-23 grep)。**override は取り込み済みの写しを入れ替えない**。写しが新しくなるのは @walletconnect が作り直した版を出し、それに上げたとき。
+そのため `npm audit` は、取り込み済みの写し (1.33.0) に当たる advisory を出さなくなる → 下の確認で補う
+
+**Reachability for OpenPay**:
+- es-toolkit: 取り込み済みの写しに `template` は入っていない (dist の sourcemap の sources で確認)。OpenPay の本番のコードも es-toolkit を使わない
+- axios: 使うのは @coinbase/cdp-sdk (x402-next・@base-org/account)、axios-retry、alchemy-sdk (@account-kit)。どれも adapter を指定せず、axios の既定の順は
+  xhr → http → fetch なので、ブラウザと Node では fetch adapter を選ばない。OpenPay の本番のコードは axios を直接は使わない (test だけが import する)
+
+**Reassess triggers**:
+- @walletconnect (wagmi / @reown/appkit 経由) を上げた → es-toolkit の依存と取り込みの有無を確かめ直し、要らなければ override を外す
+- 依存の advisory に対応するときと §7.8 の再評価のとき → 取り込み済みの版を直接引く: `gh api "/advisories?ecosystem=npm&affects=es-toolkit@1.33.0"`
+  (2026-12-23 の時点で有効なのは GHSA-mc5p だけ)。増えていたら、当たる関数が写しにあるかを sourcemap で見る
+- axios を fetch adapter で使う依存・コードを足す変更
+
 ### 7.7 CI gate: allowlist 方式 (`scripts/audit-gate.mjs`)
 
 `.github/workflows/ci.yml` の audit step は `node scripts/audit-gate.mjs` を呼ぶ。
@@ -1053,7 +1081,8 @@ allowlist 追加 / 削除は本 §7 の update と必ず同期させること (=
 
 (§7.1 js-cookie / §7.4 ws〔GHSA-58qx〕/ §7.5 ws〔GHSA-96hv〕/ §7.6 otel core〔GHSA-8988〕/
 §7.8 sharp〔GHSA-f88m〕/ §7.16 glob〔GHSA-3g3m・2026-12-01〕は upstream fix 済、§7.18 picomatch〔GHSA-fc5q・2026-12-01〕は
-advisory の取り下げで、allowlist から削除済 = 上表は現行の実体。§7.20 ws〔GHSA-37g9・2026-12-02〕は allowlist に入れずに override で修正版へ上げた。§7.15 zod〔GHSA-mrhx〕は allowlist にあったが上表から漏れていたので 2026-12-01 に足した。)
+advisory の取り下げで、allowlist から削除済 = 上表は現行の実体。§7.20 ws〔GHSA-37g9・2026-12-02〕と
+§7.23 axios〔GHSA-6746〕・es-toolkit〔GHSA-mc5p〕(2026-12-23) は allowlist に入れずに override で修正版へ上げた。§7.15 zod〔GHSA-mrhx〕は allowlist にあったが上表から漏れていたので 2026-12-01 に足した。)
 
 (2026-05-22 から moderate も gate 対象に昇格、warning-only count threshold は廃止)
 
