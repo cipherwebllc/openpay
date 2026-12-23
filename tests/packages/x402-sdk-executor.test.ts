@@ -8,7 +8,7 @@ import { FORWARDER_COMMIT_VERSION } from '@/lib/relay/forwarderIntent';
 type Client = {
   pay: (
     url: string,
-    options: { maxTotalJpyc: string },
+    options: { maxTotalJpyc: string; retryUnresolved?: boolean },
   ) => Promise<Record<string, unknown>>;
   quote: (url: string) => Promise<Record<string, unknown>>;
   session: { spentAtomic: bigint; spentJpyc: string };
@@ -371,7 +371,11 @@ describe('openpay-x402-sdk executor', () => {
     });
 
     const first = await client.pay(RESOURCE, { maxTotalJpyc: '7' });
-    const second = await client.pay(RESOURCE, { maxTotalJpyc: '7' });
+    const second = await client.pay(RESOURCE, {
+      maxTotalJpyc: '7',
+      // The limit itself, behind the refusal that already stops an unforced retry.
+      retryUnresolved: true,
+    });
 
     expect(first.status).toBe(503);
     // A hostile seller can settle before returning 503. Treating that signature as
@@ -403,7 +407,11 @@ describe('openpay-x402-sdk executor', () => {
     await expect(
       client.pay(RESOURCE, { maxTotalJpyc: '7' }),
     ).rejects.toThrow('timed out');
-    const retry = await client.pay(RESOURCE, { maxTotalJpyc: '7' });
+    const retry = await client.pay(RESOURCE, {
+      maxTotalJpyc: '7',
+      // The limit itself, behind the refusal that already stops an unforced retry.
+      retryUnresolved: true,
+    });
 
     expect(retry.reasons).toContain('session_limit_exceeded');
     expect(paidFetches).toBe(1);

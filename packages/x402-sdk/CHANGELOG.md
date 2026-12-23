@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.14.0 — unreleased
+
+**Behaviour change, on by default:** after a payment was sent and the content did
+not come back, `pay()` for the same URL on the same client is refused until that
+authorization expires.
+
+- The refusal is `ok: false` with `reasons: ['previous_payment_unresolved']` and
+  the earlier payment's `authorizationNonce`, `validBefore`, `payer` and
+  `network`, without a request to the seller. Pass `retryUnresolved: true` to pay
+  again anyway, for that call only.
+- An error thrown after the signed request was handed to the transport carries
+  `paymentSent: true` and the same four fields. Its message is unchanged.
+- A signed request answered with a status outside 200-299 returns the same four
+  fields; `paid_body_too_large` now carries all four too. Code that recognised
+  `paid_body_too_large` by the presence of `authorizationNonce` must use
+  `'error' in result && result.error === 'paid_body_too_large'` instead, and code
+  that recognised a refusal by the presence of `network` must use `'ok' in result`
+  (`'ok' in result && 'network' in result` narrows to `GuardedQuote`).
+- `pay()` calls are queued per session. Before, executors created with
+  `createPaymentExecutor` that share a session ran at the same time. Do not await
+  a `pay()` on the same session inside a callback of another one. The options of a
+  queued call are the ones it was called with, and a call made before an earlier
+  payment expired is refused even if it runs later.
+- `fetchPaymentTarget` accepts `onSend`, called right before the request is handed
+  to the transport.
+- Unchanged: what is signed and sent, the spend limits, and the result of a
+  payment whose content was returned.
+
 ## 0.13.0 — 2026-12-13
 
 **Behaviour change, on by default:** the buyer now pays a URL that is not itself

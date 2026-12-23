@@ -8,7 +8,7 @@ import { FORWARDER_COMMIT_VERSION } from '@/lib/relay/forwarderIntent';
 type Client = {
   pay: (
     url: string,
-    options: { maxTotalJpyc: string },
+    options: { maxTotalJpyc: string; retryUnresolved?: boolean },
   ) => Promise<Record<string, unknown>>;
   quote: (url: string) => Promise<Record<string, unknown>>;
   session: { spentAtomic: bigint; spentJpyc: string };
@@ -206,7 +206,11 @@ describe('openpay-x402-sdk daily executor', () => {
     await expect(
       client.pay(RESOURCE, { maxTotalJpyc: '7' }),
     ).resolves.toMatchObject({ status: 503 });
-    const second = await client.pay(RESOURCE, { maxTotalJpyc: '7' });
+    const second = await client.pay(RESOURCE, {
+      maxTotalJpyc: '7',
+      // The limit itself, behind the refusal that already stops an unforced retry.
+      retryUnresolved: true,
+    });
 
     // A seller can settle before returning 503, so the exposed authorization must
     // keep consuming the daily cap until a future on-chain unused check releases it.

@@ -487,6 +487,9 @@ describe('openpay-x402-sdk bounded response reads (C-2)', () => {
       maxPaidBodyBytes: 16 * MiB,
       txHash: RECEIPT_TX,
       authorizationNonce: seen.nonce,
+      validBefore: expect.stringMatching(/^[0-9]+$/),
+      payer: account.address,
+      network: 'eip155:80002',
       note: expect.stringContaining('before paying again'),
     });
     // 2xx なので通常の応答と同じく支払い済みとして数える (もう一度払える余地を作らない)。

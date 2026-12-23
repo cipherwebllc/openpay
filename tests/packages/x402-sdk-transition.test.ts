@@ -310,7 +310,8 @@ describe.each(['MCP', 'SDK'] as const)(
       expect(stewardCalls).toBe(2);
     });
 
-    it('does not record a non-2xx result or block the next payment', async () => {
+    it('does not record a non-2xx result or block the next payment, except to the same URL', async () => {
+      const other = `${RESOURCE}?page=2`;
       let unlocks = 0;
       const fetchImpl = vi.fn(
         async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -318,7 +319,7 @@ describe.each(['MCP', 'SDK'] as const)(
             return jsonResponse({ items: [] }, 200);
           }
           if (!new Headers(init?.headers).has('X-PAYMENT')) {
-            return jsonResponse({ accepts: [paymentAccept()] }, 402);
+            return jsonResponse({ accepts: [paymentAccept(String(input))] }, 402);
           }
           unlocks += 1;
           return unlocks === 1
@@ -332,9 +333,12 @@ describe.each(['MCP', 'SDK'] as const)(
       );
 
       const first = await runtime.pay(RESOURCE, { maxTotalJpyc: '2' });
-      const second = await runtime.pay(RESOURCE, { maxTotalJpyc: '2' });
+      const same = await runtime.pay(RESOURCE, { maxTotalJpyc: '2' });
+      const second = await runtime.pay(other, { maxTotalJpyc: '2' });
 
       expect(first.status).toBe(503);
+      // The first authorization may still settle, so the same URL is refused until it expires.
+      expect(same.reasons).toEqual(['previous_payment_unresolved']);
       expect(second.status).toBe(200);
     });
   },

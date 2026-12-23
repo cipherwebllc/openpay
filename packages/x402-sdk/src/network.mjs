@@ -276,6 +276,7 @@ export async function fetchPaymentTarget(
     headers,
     lookup,
     timeoutMs = DEFAULT_PAYMENT_FETCH_TIMEOUT_MS,
+    onSend,
   } = {},
 ) {
   const parsed = parseSafePaymentUrl(rawUrl);
@@ -317,6 +318,8 @@ export async function fetchPaymentTarget(
     redirect: 'manual',
     signal,
   };
+  // Every check above passed: from here the request may reach the target.
+  onSend?.();
   if (useSafeNodeTransport) {
     return nodeFetchWithSafeLookup(parsed, init, resolver);
   }
