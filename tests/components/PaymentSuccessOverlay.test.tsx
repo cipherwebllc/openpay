@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { beforeAll, describe, it, expect, vi } from 'vitest';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithIntl as render } from '../_helpers/i18n';
@@ -27,6 +27,11 @@ const FULL_PAYLOAD: PaymentSuccessOverlayPayload = {
 };
 
 describe('PaymentSuccessOverlay', () => {
+  // 遅延ロードされる本体を先に読んでおく。初回の読み込みは、並列の全 test の中だと findBy の待ち (1 秒) を超えることがある。
+  beforeAll(async () => {
+    await import('@/components/SuccessOverlay');
+  });
+
   it('payload=null → 何も描画しない (未成功)', () => {
     const { container } = render(
       <PaymentSuccessOverlay
