@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.14.0 — unreleased
+## 0.14.0 — 2026-12-23
 
 **Behaviour change, on by default:** after a payment was sent and the content did
 not come back, `pay()` for the same URL on the same client is refused until that
