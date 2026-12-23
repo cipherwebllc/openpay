@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.15.0 — 2026-12-23
+
+- `pay(url, { maxTotalJpyc, signal })` accepts an `AbortSignal`, for callers that may
+  stop waiting for a call. Aborted before the signed request is handed to the
+  transport, nothing is paid: the call returns `ok: false` with `reasons: ['cancelled_before_payment']`
+  (`REASONS.cancelledBeforePayment`) and the session amount is released; an amount
+  already reserved in the daily store stays counted for that day.
+- Aborted afterwards, the payment is not interrupted, but its result counts as not
+  received: `pay()` for the same URL returns `previous_payment_unresolved` until the
+  authorization expires. This also holds when the signal is aborted after `pay()`
+  returned, so use a new signal for every call. A `pay()` for that URL that has started
+  but not sent its request is stopped too.
+- A `signal` that is not an `AbortSignal` is refused before any request.
+- Unchanged when no signal is passed: what is signed and sent, the spend limits and the
+  results. `previous_payment_unresolved` is now checked again before signing, before
+  reserving and before sending.
+
 ## 0.14.0 — 2026-12-23
 
 **Behaviour change, on by default:** after a payment was sent and the content did

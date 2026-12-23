@@ -156,6 +156,14 @@ function rejectedQuote(url, status, guard, reason) {
   });
 }
 
+// Checked on entry: a wrong value found after the payment was sent could no longer stop anything.
+function readSignal(signal) {
+  if (signal !== undefined && !(signal instanceof AbortSignal)) {
+    throw new Error('signal must be an AbortSignal');
+  }
+  return signal;
+}
+
 function sanitizedError(error, config) {
   return new Error(safeErrorMessage(error, config));
 }
@@ -576,7 +584,7 @@ export function createPaymentExecutor({
   // tell a failure after that point (the seller may hold the authorization) from one before it.
   async function payImpl(
     url,
-    { maxTotalJpyc, retryUnresolved, calledAt },
+    { maxTotalJpyc, retryUnresolved, signal, calledAt },
     attempt,
   ) {
     if (typeof url !== 'string') throw new Error('url is required');
@@ -585,14 +593,25 @@ export function createPaymentExecutor({
     // Before the catalog is read: while it is unreachable the buyer still learns which payment to check.
     // Expired only when it was so at the time of the call and still is: neither the wait in the queue
     // nor a clock that was set back may end the refusal early.
-    const unresolved = findUnresolvedPayment(
-      session,
-      paymentKey,
-      Math.min(calledAt, nowSec()),
-    );
-    if (unresolved !== null && retryUnresolved !== true) {
-      return unresolvedQuote(url, unresolved);
-    }
+    const cancelled = () => signal?.aborted === true;
+    // Asked again up to the moment of sending: a caller can cancel at any time, and the cancel of an
+    // earlier call whose content came back makes that payment unresolved again.
+    const stopped = (status, guard) => {
+      const unresolved =
+        retryUnresolved === true
+          ? null
+          : findUnresolvedPayment(
+              session,
+              paymentKey,
+              Math.min(calledAt, nowSec()),
+            );
+      if (unresolved !== null) return unresolvedQuote(url, unresolved);
+      return cancelled()
+        ? rejectedQuote(url, status, guard, REASONS.cancelledBeforePayment)
+        : null;
+    };
+    const stoppedAtStart = stopped(0, { reasons: [], summary: null });
+    if (stoppedAtStart !== null) return stoppedAtStart;
     const access = await targetAccess(url);
     if (!access.ok) {
       return quoteShape(url, 0, {
@@ -645,6 +664,12 @@ export function createPaymentExecutor({
     if (!guard.ok) {
       return quoteShape(url, response.status, withAccessMatch(guard, access));
     }
+
+    const stoppedBeforeSigning = stopped(
+      response.status,
+      withAccessMatch(guard, access),
+    );
+    if (stoppedBeforeSigning !== null) return stoppedBeforeSigning;
 
     const authorization = createAuthorization(
       signer.address,
@@ -710,6 +735,12 @@ export function createPaymentExecutor({
       );
     }
 
+    // Before the reservations: the daily one cannot be taken back.
+    const stoppedBeforeReserving = stopped(
+      response.status,
+      withAccessMatch(guard, access),
+    );
+    if (stoppedBeforeReserving !== null) return stoppedBeforeReserving;
     if (!reserveSession(session, reservation, config.maxSessionAtomic)) {
       return rejectedQuote(
         url,
@@ -771,18 +802,37 @@ export function createPaymentExecutor({
     }
 
     const payments = unresolvedPayments(session);
-    const unlocked = await fetchTarget(
-      url,
-      {
-        accept: 'application/json',
-        'X-PAYMENT': encodePaymentPayload(paymentPayload),
-      },
-      // Not before: a request refused earlier (for example by the name lookup) gave the seller nothing.
-      () => {
-        attempt.sent = sent;
-        payments.set(sent.authorizationNonce, { key: paymentKey, validBefore, sent });
-      },
-    );
+    const payment = { key: paymentKey, validBefore, sent };
+    const stoppedNow = () =>
+      stopped(response.status, withAccessMatch(guard, access));
+    let stoppedAtSend = null;
+    let unlocked;
+    try {
+      unlocked = await fetchTarget(
+        url,
+        {
+          accept: 'application/json',
+          'X-PAYMENT': encodePaymentPayload(paymentPayload),
+        },
+        // Not before: a request refused earlier (for example by the name lookup) gave the seller nothing.
+        () => {
+          // The last moment the payment can be stopped. Afterwards the request is not interrupted:
+          // the seller could settle it all the same, and the outcome would be lost.
+          stoppedAtSend = stoppedNow();
+          if (stoppedAtSend !== null) throw new Error('payment_not_sent');
+          attempt.sent = sent;
+          payments.set(sent.authorizationNonce, payment);
+        },
+      );
+    } catch (error) {
+      // The request can also fail by itself before it is sent, while the caller cancels.
+      if (attempt.sent === null) stoppedAtSend ??= stoppedNow();
+      if (stoppedAtSend === null) throw error;
+      // As for beforeSend above: the session amount is released, the daily one stays counted. Not by
+      // reservation.id: a custom spendStore was handed that object.
+      cancelUnsentSessionReservation(session, sent.authorizationNonce);
+      return stoppedAtSend;
+    }
     const unlockedText = await readTextCapped(unlocked, maxPaidBodyBytes);
     const unlockedBody =
       unlockedText === BODY_TOO_LARGE ? null : parseJsonText(unlockedText);
@@ -830,7 +880,17 @@ export function createPaymentExecutor({
       ...catalogMatchField(guard),
     };
     // Last: a failure above must not end the refusal while the caller has no content.
-    if (delivered) payments.delete(sent.authorizationNonce);
+    // A caller that cancelled has dropped this result, so to it the payment is still unresolved. The
+    // cancel may also come after pay() returned, while the caller passes the result on. No await in
+    // between: an abort there would be seen neither by the check nor by the listener.
+    if (delivered && !cancelled()) {
+      signal?.addEventListener(
+        'abort',
+        () => payments.set(sent.authorizationNonce, payment),
+        { once: true },
+      );
+      payments.delete(sent.authorizationNonce);
+    }
     return result;
   }
 
@@ -841,8 +901,13 @@ export function createPaymentExecutor({
     // earlier payment that was unresolved at the time of the call must not expire while it waits.
     let request;
     try {
-      const { maxTotalJpyc, retryUnresolved } = options;
-      request = { maxTotalJpyc, retryUnresolved, calledAt: nowSec() };
+      const { maxTotalJpyc, retryUnresolved, signal } = options;
+      request = {
+        maxTotalJpyc,
+        retryUnresolved,
+        signal: readSignal(signal),
+        calledAt: nowSec(),
+      };
     } catch (error) {
       throw sanitizedError(error, config);
     }
