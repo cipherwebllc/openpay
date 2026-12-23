@@ -4,7 +4,7 @@
 // 押したときだけアップロードする。画像の下ごしらえ (canvas) は差し替え、POST /api/images/upload は fetch の mock で受ける。
 // 表紙は「最後の操作だけが反映される」: 表紙の欄のアップロード・AI の「この画像を表紙に使う」・URL の手入力・外す・元に戻すが
 // 1 つの操作の番号を共有する (応答の届く順・値が元に戻ったかどうかで結果が変わらない)。
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderWithIntl } from '../_helpers/i18n';
@@ -237,6 +237,20 @@ describe('imageUpload が true のとき', () => {
     await act(async () => uploads[0].resolve(jsonResponse({ ok: false, error: 'rate_limited', retryAfterSec: 60 }, 429)));
     expect(within(coverGroup()).getByRole('alert')).toHaveTextContent(I.errors.rateLimited);
     expect(coverGroup().querySelector('img')).toHaveAttribute('src', 'https://images.example/cover.png');
+  });
+
+  it('アップロードの途中に別の商品の「編集」を押したら、画像を捨ててよいか確かめる。断れば画像は届く', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    onTestFinished(() => confirm.mockRestore());
+    stubApi({ imageUpload: true });
+    renderPanel();
+    fireEvent.click(await screen.findByRole('heading', { name: '新しい商品' }));
+    pick(fileInputIn(coverGroup()));
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: '編集' }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    await answer(0, `${BLOB}/product/kept.jpg`);
+    expect(coverGroup().querySelector('img')).toHaveAttribute('src', `${BLOB}/product/kept.jpg`);
   });
 
   it('編集の対象を替えたら、前の商品のアップロードの応答を次の商品に入れない', async () => {
@@ -520,6 +534,35 @@ describe('確定の順 (プロフの PR のレビュー 1 回目・共通の use
     submit.click();
     await waitFor(() => expect(uploads).toHaveLength(1));
     expect(saveCall()).toBeUndefined();
+  });
+
+  it('画像を選んだ同じ tick で別の商品の「編集」を押しても、捨ててよいか確かめる', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    onTestFinished(() => confirm.mockRestore());
+    stubApi({ imageUpload: true });
+    renderPanel();
+    const edit = await screen.findByRole('button', { name: '編集' });
+    pickOutsideAct(fileInputIn(coverGroup()));
+    edit.click();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(uploads).toHaveLength(1));
+  });
+
+  it.each([
+    ['失敗', () => act(async () => uploads[0].resolve(jsonResponse({ ok: false, error: 'unavailable' }, 503)))],
+    ['取消', async () => { fireEvent.click(within(coverGroup()).getByRole('button', { name: I.cancel })); }],
+  ])('アップロードの%sの後は、変えていないので尋ねずに開く', async (_label, end) => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    onTestFinished(() => confirm.mockRestore());
+    stubApi({ imageUpload: true });
+    renderPanel();
+    const edit = await screen.findByRole('button', { name: '編集' });
+    pick(fileInputIn(coverGroup()));
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    await end();
+    fireEvent.click(edit);
+    await screen.findByRole('heading', { name: '商品を編集' });
+    expect(confirm).not.toHaveBeenCalled();
   });
 
   it('追加画像: 結果と同じ確定の前に外した画像は、届いた画像を足しても戻らない (最新の値の末尾に足す)', async () => {

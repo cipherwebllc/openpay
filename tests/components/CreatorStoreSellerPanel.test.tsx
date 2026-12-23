@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderWithIntl } from '../_helpers/i18n';
@@ -219,6 +219,8 @@ describe('CreatorStoreSellerPanel', () => {
   });
 
   it('商品のフォームは畳んで置き、「編集」で開き、「編集をやめる」で畳む (畳んでも入力中の値は残る)', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true); // 未保存の入力は捨ててよいと答える
+    onTestFinished(() => confirm.mockRestore());
     const product = {
       id: 'h_fold', title: '既存商品', desc: null, emoji: null, imageUrl: null, priceJpyc: 1000,
       contentKind: 'url', label: 'download', saleActive: false, contentAvailable: true, createdAt: 1, updatedAt: 1,

@@ -1258,6 +1258,7 @@
     "requestError": "Could not save ({error})",
     "productChangedError": "The saved version of this product changed while you were editing. Your edits are still here. Copy any text you need, then load the latest version.",
     "productChangedReload": "Discard my edits and load the latest",
+    "discardEditsConfirm": "You have unsaved changes. Discard them and edit another product?",
     "toggleConflictError": "We could not switch the sale status because the saved product changed. Please try again.",
     "productsHeading": "Products",
     "productsCount": "{count} / {max} products",
