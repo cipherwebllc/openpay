@@ -140,8 +140,10 @@ export function parseTipPreset(
   return label ? { amount, label } : { amount };
 }
 
+// `,` は URL で候補どうしの区切りなので、ラベルの中では全角にする (`1,500` が 2 つの候補に分かれないように)。入力のたびではなく
+// ここで替える: 入力中に替えるとカーソルが末尾へ飛び、保存した設定も書き換わる。
 export function formatTipPreset(preset: ParsedTipPreset): string {
-  return preset.label ? `${preset.amount}|${preset.label}` : preset.amount;
+  return preset.label ? `${preset.amount}|${preset.label.replace(/,/g, '，')}` : preset.amount;
 }
 
 function normalizePresets(
