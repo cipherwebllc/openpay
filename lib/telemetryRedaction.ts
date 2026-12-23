@@ -10,20 +10,15 @@ const URL_BREADCRUMB_CATEGORIES = new Set([
 ]);
 const BREADCRUMB_URL_KEYS = ['url', 'from', 'to', 'location', 'Location'] as const;
 const TRACE_URL_KEYS = ['http.url', 'url.full', 'http.response.header.location'] as const;
-const REFERER_HEADER_NAMES = new Set(['referer', 'referrer']);
 
 function currentOrigin(): string | undefined {
-  return typeof globalThis.location?.origin === 'string'
-    ? globalThis.location.origin
-    : undefined;
+  return globalThis.location?.origin;
 }
 
 // URL の path/query/userinfo を捨て、送信先 origin だけを telemetry に残す。
 export function urlOriginForTelemetry(raw: string): string {
   try {
-    const base = currentOrigin();
-    const url = base ? new URL(raw, base) : new URL(raw);
-    return url.origin;
+    return new URL(raw, currentOrigin()).origin;
   } catch {
     return '[invalid-url]';
   }
@@ -117,18 +112,18 @@ function scrubUrlFields(
   // Sentry の外向き fetch breadcrumb は `url` から query を剥がす一方で、query 文字列を `http.query` に
   // **別のキーで丸ごと**入れる (@sentry/node-core outgoingFetchRequest の getBreadcrumbData)。
   // 上流 API のキーを query で渡す fetch (例: Etherscan の apikey) が、エラー event に載って Sentry へ波及するのを断つ。
+  // span は OpenTelemetry の名前 (url.query / url.fragment) でも持つ。`=` の無い値もあるので、形を見ずに欄ごと落とす。
   delete data['http.query'];
   delete data['http.fragment'];
+  delete data['url.query'];
+  delete data['url.fragment'];
   for (const key of keys) {
     if (typeof data[key] === 'string') assign(data, key, urlOriginForTelemetry(data[key]));
   }
 }
 
 function withoutQueryOrFragment(raw: string): string {
-  const queryIndex = raw.indexOf('?');
-  const fragmentIndex = raw.indexOf('#');
-  const endIndexes = [queryIndex, fragmentIndex].filter((index) => index >= 0);
-  return endIndexes.length > 0 ? raw.slice(0, Math.min(...endIndexes)) : raw;
+  return raw.replace(/[?#][^]*/, '');
 }
 
 type TraceSpan = { op?: string; description?: string; data?: Record<string, unknown> };
@@ -191,10 +186,6 @@ const SECRET_HEADER_NAMES = new Set([
   'x-openpay-wallet',
   'x-openpay-origin-key',
 ]);
-// span の属性の形 (http.request.header.<小文字・- は _>)。
-const SECRET_TRACE_HEADER_KEYS = new Set(
-  [...SECRET_HEADER_NAMES].map((name) => `http.request.header.${name.replace(/-/g, '_')}`),
-);
 
 // Sentry へ送る header は、下の「残す一覧」に名前がある header だけ。一覧に無い header は、名前が何であっても落とす。
 // 落とす名前を数え上げる形 (cookie の header・接続元の IP の header) は、proxy や framework ごとに名前があって終わりが
@@ -264,14 +255,10 @@ function isKeptHeader(name: string, kept: ReadonlySet<string>): boolean {
 }
 
 function scrubRequestHeaders(headers: Record<string, string> | undefined): void {
-  if (!headers) return;
-  for (const key of Object.keys(headers)) {
-    if (!isKeptHeader(headerNameOf(key), KEPT_REQUEST_HEADER_NAMES)) delete headers[key];
-  }
-  for (const [key, value] of Object.entries(headers)) {
-    if (REFERER_HEADER_NAMES.has(key.toLowerCase()) || key.toLowerCase() === 'location') {
-      assign(headers, key, urlOriginForTelemetry(value));
-    }
+  for (const [key, value] of Object.entries(headers ?? {})) {
+    const name = headerNameOf(key);
+    if (!isKeptHeader(name, KEPT_REQUEST_HEADER_NAMES)) delete headers![key];
+    else if (name === 'referer') assign(headers!, key, urlOriginForTelemetry(value));
   }
 }
 
@@ -307,7 +294,6 @@ function scrubTraceHeader(data: Record<string, unknown>, key: string): void {
 function scrubServerTraceData(span: TraceSpan | undefined): void {
   const data = span?.data;
   if (!data) return;
-  delete data['url.query'];
   // SDK の受信 HTTP の計測 (@sentry/node-core の httpServerSpansIntegration・@sentry/core の http/server-subscription) は、
   // 受けた request の span に接続元の IP を http.client_ip (x-forwarded-for の先頭) と net.peer.ip (socket の相手) で
   // 付ける。今は instrumentation.ts の disableIncomingRequestSpans: true で作られないが、その設定が外れたときに接続元の IP が
@@ -321,12 +307,9 @@ function scrubServerTraceData(span: TraceSpan | undefined): void {
   // 受けた request の本文 (http.request.body.*) を span に持たせない (下の scrubSentryServerEvent の request.data と同じ理由)。
   for (const key of Object.keys(data)) {
     const lower = key.toLowerCase();
-    if (lower.startsWith('http.request.body') || SECRET_TRACE_HEADER_KEYS.has(lower)) delete data[key];
+    if (lower.startsWith('http.request.body')) delete data[key];
     else scrubTraceHeader(data, key);
   }
-  // span 側にも同じ別表現が付き得る (上の scrubUrlFields と同じ理由)。
-  delete data['http.query'];
-  delete data['http.fragment'];
   if (typeof data['http.target'] === 'string') {
     assign(data, 'http.target', withoutQueryOrFragment(data['http.target']));
   }
@@ -378,11 +361,44 @@ function scrubEventBreadcrumbs(event: Event): void {
   });
 }
 
+// 文の中の URL から query と # を落とす。SDK と Next.js は、URL を `GET /p?a=b` (next.span_name)・`:8443/p?a=b` (resource の
+// 名前)・JSON の文字列の中など、いろいろな形で span に入れる。なので 2 段で見る:
+// 1. URL の形 (http(s)://・/・./・../・:<port>) で始まる文字列と、その前に 1 語だけ付いた文字列は、最初の ? か # から後ろを
+//    全部落とす (値に空白や引用符があっても残さない)。
+// 2. それ以外は、どこにあっても `?名前=値`・`#名前=値` の形を、空白か引用符まで落とす (後ろに続く閉じ括弧も落ちる)。
+//    SQL の `a = ?`・`a=?,b=?` と CSS の `div#main`・`#main[type="x"]` は変えない (名前に , ( ) や [ ] を許さないのはこのため)。
+// 限界: 2 の文字列で、`=` の無い query (`文 "/p?値"`) は残る。
+function withoutUrlQueries(text: string): string {
+  const head = /^(?:\S+ )?(?:https?:\/\/|\.{0,2}\/|:\d)/i.test(text) ? withoutQueryOrFragment(text) : text;
+  return head.replace(/(?:\?[^\s?#="'<>,()]*|#[^\s?#="'<>[\]]*)=[^\s"'<>\\]*/g, '');
+}
+
+// transaction の名前と、全部の span の description・属性から、URL の query と # を落とす (path は残す)。query と # には支払いの
+// 宛先・メモや一回限りのトークンが入りうる。URL を持つ欄は SDK の版と計測ごとに増え、名前を数え上げる形 (TRACE_URL_KEYS)
+// では新しい欄がそのまま第三者 (Sentry) へ波及するので、欄の名前でなく値の形で見る。名前も見るのは、SDK が `GET /_error` の
+// transaction の名前を、受けた request の URL (query つき) に戻すため。query の無い名前 (集計の鍵) は変わらない。
+// 使うのは transaction だけ。error の event (beforeSend) には通さない: ここの失敗で error の通知まで捨てる (null) のを断つ。
+// 限界: 文字列でない属性 (配列) と span の links は見ない (今の計測で URL が入る所は無い)。
+function scrubTransactionSpanUrls(event: TransactionEvent): void {
+  if (event.transaction) assign(event, 'transaction', withoutUrlQueries(event.transaction));
+  for (const span of [event.contexts?.trace, ...(event.spans ?? [])] as (TraceSpan | undefined)[]) {
+    if (span?.description) assign(span, 'description', withoutUrlQueries(span.description));
+    const data = span?.data ?? {};
+    for (const [key, value] of Object.entries(data)) {
+      // url は fetch / XHR の呼び出し時の URL そのもの (`x?a=b` のような相対 URL もある)。形を見ずに切る。
+      if (typeof value === 'string') assign(data, key, key === 'url' ? withoutQueryOrFragment(value) : withoutUrlQueries(value));
+    }
+  }
+}
+
 export function scrubSentryTransaction(
   event: TransactionEvent,
 ): TransactionEvent | null {
   try {
     scrubTraceUrlFields(event);
+    scrubTransactionSpanUrls(event);
+    // SDK が付けるのは Referer と User-Agent。Referer の URL を origin だけにする (残す一覧に無い header は落ちる)。
+    scrubRequestHeaders(event.request?.headers);
     scrubEventBreadcrumbs(event);
     return event;
   } catch {
@@ -448,5 +464,12 @@ export function scrubSentryServerEvent<T extends Event>(event: T): T | null {
 export function scrubSentryServerTransaction(
   event: TransactionEvent,
 ): TransactionEvent | null {
-  return scrubSentryServerEvent(event);
+  const clean = scrubSentryServerEvent(event);
+  if (!clean) return null;
+  try {
+    scrubTransactionSpanUrls(clean);
+    return clean;
+  } catch {
+    return null;
+  }
 }

@@ -337,6 +337,149 @@ describe('telemetry URL redaction', () => {
   });
 });
 
+describe('transaction の span の URL は、欄の名前によらず query と # を残さない', () => {
+  const ORIGIN = window.location.origin;
+  // SDK が URL を入れる欄は版や計測ごとに増えるので、名前を知らない欄 (some.new_url) も入れておく。
+  const makeEvent = () => ({
+    type: 'transaction' as const,
+    transaction: '/:locale/pay',
+    request: {
+      url: `${ORIGIN}/ja/pay?memo=${SECRET}#proof=${SECRET}`,
+      headers: { Referer: `${ORIGIN}/ja/pay?memo=${SECRET}`, 'User-Agent': 'kept' },
+    },
+    contexts: {
+      trace: {
+        trace_id: '1'.repeat(32),
+        span_id: '2'.repeat(16),
+        op: 'pageload',
+        data: { 'some.new_url': `${ORIGIN}/ja/pay?memo=${SECRET}`, 'sentry.origin': 'auto.pageload.browser' },
+      },
+    },
+    spans: [
+      {
+        op: 'browser.request',
+        description: `${ORIGIN}/ja/pay?memo=${SECRET}#proof=${SECRET}`,
+        data: { 'http.method': 'GET' },
+        span_id: '3'.repeat(16),
+        trace_id: '1'.repeat(32),
+        start_timestamp: 1,
+      },
+      {
+        op: 'http.client',
+        description: `GET /api/order/status?t=${SECRET}`,
+        data: { url: `/api/order/status?t=${SECRET}`, 'http.response.status_code': 200, type: 'fetch' },
+        span_id: '4'.repeat(16),
+        trace_id: '1'.repeat(32),
+        start_timestamp: 1,
+      },
+    ],
+  });
+
+  it.each([
+    ['browser', scrubSentryTransaction],
+    ['server', scrubSentryServerTransaction],
+  ] as const)('%s: 自分の origin の URL は path まで残し、query と # を落とす', (_name, scrub) => {
+    const event = scrub(makeEvent())!;
+
+    expect(JSON.stringify(event)).not.toContain(SECRET);
+    expect(event.request?.headers).toEqual({ Referer: ORIGIN, 'User-Agent': 'kept' });
+    expect(event.contexts?.trace?.data).toEqual({
+      'some.new_url': `${ORIGIN}/ja/pay`,
+      'sentry.origin': 'auto.pageload.browser',
+    });
+    expect(event.spans?.map((span) => span.description)).toEqual([`${ORIGIN}/ja/pay`, 'GET /api/order/status']);
+    expect(event.spans?.[1].data).toEqual({
+      url: '/api/order/status',
+      'http.response.status_code': 200,
+      type: 'fetch',
+    });
+    // 名前 (issue と性能の集計の鍵) は変えない。
+    expect(event.transaction).toBe('/:locale/pay');
+  });
+
+  // 左は実物の SDK / Next.js が span に入れる形 (2026-12-23 に @sentry/nextjs 10.76.2・next 15.5.29 で確かめた)。
+  it.each([
+    [`GET /api/order/status?t=${SECRET}`, 'GET /api/order/status'], // Next.js の next.span_name (route が決まる前に失敗)
+    [`./status?t=${SECRET}#F`, './status'], // fetch の data.url は呼び出し時の文字列のまま
+    [`status?t=${SECRET}`, 'status'],
+    [`?memo=${SECRET}`, ''],
+    [`#proof=${SECRET}`, ''],
+    [`/agent#proof=${SECRET}`, '/agent'],
+    [`/agent#${SECRET}`, '/agent'],
+    [`:8443/p?memo=${SECRET}`, ':8443/p'], // resource の名前 (origin の文字列だけを外した形)
+    [`GET /p?memo=hello world&proof=${SECRET}`, 'GET /p'],
+    [`./pay?memo=hello world&t=${SECRET}`, './pay'],
+    [`../pay?${SECRET}`, '../pay'],
+    [`:8443/p?${SECRET}`, ':8443/p'],
+    [`handler for "/pay?t=${SECRET}"`, 'handler for "/pay"'],
+    [`handler for "/pay?a=1&t=${SECRET}"`, 'handler for "/pay"'],
+    [`handler for "/pay?a=1#${SECRET}"`, 'handler for "/pay"'],
+    [`["${ORIGIN}/p?memo=${SECRET}","b"]`, `["${ORIGIN}/p","b"]`], // performance.measure の detail
+  ])('属性・description・transaction の名前の %s', (raw, expected) => {
+    for (const scrub of [scrubSentryTransaction, scrubSentryServerTransaction]) {
+      const event = makeEvent();
+      event.transaction = raw;
+      event.contexts.trace.data = { 'some.new_url': raw } as never;
+      event.spans[0].description = raw;
+      const clean = scrub(event)!;
+      expect(clean.transaction).toBe(expected);
+      expect(clean.contexts?.trace?.data).toEqual({ 'some.new_url': expected });
+      expect(clean.spans?.[0].description).toBe(expected);
+      expect(JSON.stringify(clean)).not.toContain(SECRET);
+    }
+  });
+
+  it.each([`pay?memo=O'Neil x&t=${SECRET}`, `pay?${SECRET}`, `pay#${SECRET}`])(
+    'fetch / XHR の data.url は、相対 URL でも最初の ? か # から後ろを全部落とす: %s',
+    (url) => {
+      const event = makeEvent();
+      event.spans[1].data = { url } as never;
+      expect(scrubSentryTransaction(event)?.spans?.[1].data).toEqual({ url: 'pay' });
+    },
+  );
+
+  it('切り分けた後の url.query と url.fragment は欄ごと落とす', () => {
+    for (const scrub of [scrubSentryTransaction, scrubSentryServerTransaction]) {
+      const event = makeEvent();
+      event.contexts.trace.data = { 'url.query': SECRET, 'url.fragment': `#${SECRET}` } as never;
+      expect(scrub(event)?.contexts?.trace?.data).toEqual({});
+    }
+  });
+
+  it.each([
+    'div#main > button.primary[type="submit"]',
+    'form#pay[data-x="1"] > a',
+    'SELECT * FROM t WHERE a = ? AND b = ?',
+    'UPDATE t SET a=?,b=? WHERE id=?',
+    'INSERT INTO t VALUES (?,?) ON CONFLICT (id) DO UPDATE SET a=?',
+    '/:locale/pay',
+    'really? yes #1',
+  ])('URL の query でない文字列は変えない: %s', (text) => {
+    const event = makeEvent();
+    event.transaction = text;
+    event.contexts.trace.data = { note: text } as never;
+    event.spans[0].description = text;
+    const clean = scrubSentryTransaction(event)!;
+    expect(clean.transaction).toBe(text);
+    expect(clean.contexts?.trace?.data).toEqual({ note: text });
+    expect(clean.spans?.[0].description).toBe(text);
+  });
+
+  it('この処理の失敗で捨てるのは transaction だけで、error の event は送る', () => {
+    const frozen = () => ({
+      trace_id: '1'.repeat(32),
+      span_id: '2'.repeat(16),
+      data: Object.freeze({ 'some.new_url': '/ja/pay?memo=x' }),
+    });
+    expect(scrubSentryServerTransaction({ ...makeEvent(), contexts: { trace: frozen() } } as never)).toBeNull();
+    expect(scrubSentryTransaction({ ...makeEvent(), contexts: { trace: frozen() } } as never)).toBeNull();
+    const event = { type: undefined, message: 'boom', transaction: '/ja/pay', tags: { trace: '1' } };
+    expect(scrubSentryServerEvent({ ...event, contexts: { trace: { ...frozen(), data: { 'some.new_url': '/a?b=c' } } } })?.contexts?.trace?.data).toEqual({
+      'some.new_url': '/a?b=c',
+    });
+  });
+});
+
 it('delivery redirect and JSON fields are scrubbed by the installed browser/server hooks', () => {
   const ticket = 'header.payload.signature-delivery-secret';
   const url = `https://files.example/private-gate?ticket=${ticket}`;
