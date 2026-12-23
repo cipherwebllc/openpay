@@ -11,6 +11,7 @@ import {
   safeErrorMessage,
   SIGNER_MODES,
   SUPPORTED_JPYC_ASSETS,
+  REASONS,
 } from 'openpay-x402-sdk';
 // 掲載の型 (path rule) の検査は SDK 0.13.0 から。名前を指定して import すると、それより古い SDK が入った
 // 環境 (SDK の公開前の CI・古い node_modules) で、このファイル全体が読み込めなくなる。名前空間で受けて、
@@ -843,7 +844,7 @@ export function createToolRuntime({
     };
   }
 
-  async function searchShops(args, calledAt = nowSec()) {
+  async function searchShops(args, calledAt = nowSec(), signal) {
     const input = requireArgsObject(args);
     const params = new URLSearchParams();
     appendOptionalString(params, input, 'q');
@@ -860,7 +861,7 @@ export function createToolRuntime({
     const query = params.size > 0 ? `?${params.toString()}` : '';
     const url = `${baseOrigin()}/api/paid/jpyc-shops/search${query}`;
     // quote → guard →署名/支払い→解錠は既存 x402_pay の直列化を含む実装へ委譲する。
-    return x402Pay({ url, maxTotalJpyc: input.maxTotalJpyc }, calledAt);
+    return x402Pay({ url, maxTotalJpyc: input.maxTotalJpyc }, calledAt, signal);
   }
 
   // カート [{id,qty}] → base64url(JSON)。server の lib/agentOrder.decodeAgentCart と同形 (単一情報源で
@@ -1023,7 +1024,7 @@ export function createToolRuntime({
     return `settlement: ${settlement} — verified only means the receipt signature is valid for the signer published by the discovery origin, not on-chain proof; treat unverified/receipt_unavailable as not proven paid`;
   }
 
-  async function x402PayWithoutHistory(args, calledAt) {
+  async function x402PayWithoutHistory(args, calledAt, signal) {
     const input = requireArgsObject(args);
     if (typeof input.url !== 'string') throw new Error('url is required');
     if (keystoreMode) {
@@ -1034,7 +1035,7 @@ export function createToolRuntime({
         return { ok: false, error: reason, reasons: [reason] };
       }
     }
-    const options = { maxTotalJpyc: input.maxTotalJpyc };
+    const options = { maxTotalJpyc: input.maxTotalJpyc, signal };
     let paying;
     try {
       payCalledAt = calledAt;
@@ -1060,17 +1061,21 @@ export function createToolRuntime({
   }
 
   let historyStarts = Promise.resolve();
-  async function x402PayImpl(args, calledAt) {
+  async function x402PayImpl(args, calledAt, signal) {
     // Awaited filesystem work must not reorder concurrent calls entering the SDK's existing
     // payment queue. Serialize only start admission; the SDK still owns payment serialization.
     const starting = historyStarts.then(async () => {
       await walletReady;
+      // A call cancelled while it waited starts nothing, not even a history record. From here on the
+      // SDK decides: only it knows whether the payment was already sent.
+      if (signal?.aborted) return null;
       return startPurchase({ env: walletEnv, url: args?.url, getPayer: () => signer?.address ?? null, deadlineMs: historyDeadlineMs });
     });
     historyStarts = starting.then(() => {}, () => {});
     const attempt = await starting;
+    if (attempt === null) return { ok: false, reasons: [REASONS.cancelledBeforePayment] };
     try {
-      const result = await x402PayWithoutHistory(args, calledAt);
+      const result = await x402PayWithoutHistory(args, calledAt, signal);
       const history = await endPurchase({ env: walletEnv, attempt, result, deadlineMs: historyDeadlineMs });
       // 掟 12: 応答の形は変えない。オブジェクトのときだけ history を足す。
       return isObject(result) ? { ...result, history } : result;
@@ -1081,8 +1086,8 @@ export function createToolRuntime({
     }
   }
 
-  function x402Pay(args, calledAt = nowSec()) {
-    return serializeWallet(() => x402PayImpl(args, calledAt));
+  function x402Pay(args, calledAt = nowSec(), signal) {
+    return serializeWallet(() => x402PayImpl(args, calledAt, signal));
   }
 
   async function walletHistory(args) {
@@ -1093,7 +1098,7 @@ export function createToolRuntime({
     return readHistory({ env: walletEnv, limit: input.limit });
   }
 
-  async function callTool(name, args) {
+  async function callTool(name, args, { signal } = {}) {
     // Before the first await: see payCalledAt.
     const calledAt = nowSec();
     if (knownToolNames.has(name) && !allowedToolNames.has(name)) {
@@ -1107,13 +1112,13 @@ export function createToolRuntime({
       if (name === 'wallet_prove') return textResult(await walletProve(args));
       if (name === 'discovery_search') return textResult(await discoverySearch(args));
       if (name === 'x402_quote') return textResult(await x402Quote(args));
-      if (name === 'x402_pay') return textResult(await x402Pay(args, calledAt));
+      if (name === 'x402_pay') return textResult(await x402Pay(args, calledAt, signal));
       if (name === 'order_menu') return textResult(await orderMenu(args));
       if (name === 'order_quote') return textResult(await orderQuote(args));
       if (name === 'order_summary') return textResult(await orderSummary(args));
       if (name === 'createOrderLink') return textResult(await createOrderLink(args));
       if (name === 'find_shops') return textResult(await findShops(args));
-      if (name === 'search_shops') return textResult(await searchShops(args, calledAt));
+      if (name === 'search_shops') return textResult(await searchShops(args, calledAt, signal));
       const unknownTool = `unknown tool: ${name}`;
       return textResult({ ok: false, error: keystoreMode ? errorMessage(unknownTool) : unknownTool }, true);
     } catch (error) {

@@ -30,7 +30,7 @@ gh skill install cipherwebllc/openpay openpay-agent
 ### Install / run
 
 ```bash
-npx --yes --package=openpay-x402-mcp@0.22 -- openpay-order-mcp
+npx --yes --package=openpay-x402-mcp@0.23 -- openpay-order-mcp
 ```
 
 ### Claude Desktop
@@ -40,7 +40,7 @@ npx --yes --package=openpay-x402-mcp@0.22 -- openpay-order-mcp
   "mcpServers": {
     "openpay-order": {
       "command": "npx",
-      "args": ["--yes", "--package=openpay-x402-mcp@0.22", "--", "openpay-order-mcp"]
+      "args": ["--yes", "--package=openpay-x402-mcp@0.23", "--", "openpay-order-mcp"]
     }
   }
 }
@@ -53,7 +53,7 @@ npx --yes --package=openpay-x402-mcp@0.22 -- openpay-order-mcp
   "mcpServers": {
     "openpay-order": {
       "command": "npx",
-      "args": ["--yes", "--package=openpay-x402-mcp@0.22", "--", "openpay-order-mcp"]
+      "args": ["--yes", "--package=openpay-x402-mcp@0.23", "--", "openpay-order-mcp"]
     }
   }
 }
@@ -67,7 +67,7 @@ This profile needs no `BUYER_PRIVATE_KEY`. It exposes four tools: `find_shops`,
 ### Install / run
 
 ```bash
-npx openpay-x402-mcp@0.22
+npx openpay-x402-mcp@0.23
 ```
 
 ### Claude Desktop
@@ -77,7 +77,7 @@ npx openpay-x402-mcp@0.22
   "mcpServers": {
     "openpay-x402": {
       "command": "npx",
-      "args": ["openpay-x402-mcp@0.22"],
+      "args": ["openpay-x402-mcp@0.23"],
       "env": {
         "SIGNER_MODE": "keystore",
         "MAX_PER_CALL_JPYC": "10",
@@ -96,7 +96,7 @@ npx openpay-x402-mcp@0.22
   "mcpServers": {
     "openpay-x402": {
       "command": "npx",
-      "args": ["openpay-x402-mcp@0.22"],
+      "args": ["openpay-x402-mcp@0.23"],
       "env": {
         "SIGNER_MODE": "keystore",
         "MAX_PER_CALL_JPYC": "10",
@@ -136,7 +136,7 @@ from strands import Agent
 from strands.tools.mcp import MCPClient
 
 openpay = MCPClient(lambda: stdio_client(StdioServerParameters(
-    command="npx", args=["-y", "openpay-x402-mcp@0.22"],
+    command="npx", args=["-y", "openpay-x402-mcp@0.23"],
     env={...},  # same env as the Claude examples above
 )))
 
@@ -394,7 +394,7 @@ public EVM address in Kova, for example with `kova wallet info`, and use it as
 `KOVA_AGENT_ADDRESS`; never export or paste a private key. Address lookup in
 Kova's agent-mode JSON remains unverified; MCP does not attempt automatic lookup.
 
-Register `npx --yes openpay-x402-mcp@0.22` with an MCP-capable
+Register `npx --yes openpay-x402-mcp@0.23` with an MCP-capable
 host. Example JSON configuration (replace the wallet name and public address,
 and use the limits agreed with the person):
 
@@ -403,7 +403,7 @@ and use the limits agreed with the person):
   "mcpServers": {
     "openpay-x402": {
       "command": "npx",
-      "args": ["--yes", "openpay-x402-mcp@0.22"],
+      "args": ["--yes", "openpay-x402-mcp@0.23"],
       "env": {
         "SIGNER_MODE": "kova",
         "KOVA_WALLET": "<existing Kova wallet name>",
@@ -530,7 +530,7 @@ Register the MCP with a host using the public address and agreed limits:
   "mcpServers": {
     "openpay-x402": {
       "command": "npx",
-      "args": ["--yes", "openpay-x402-mcp@0.22"],
+      "args": ["--yes", "openpay-x402-mcp@0.23"],
       "env": {
         "SIGNER_MODE": "metamask",
         "METAMASK_AGENT_ADDRESS": "<server wallet public EVM address>",
@@ -602,7 +602,7 @@ Use this explicit mode to avoid pasting a private key into MCP configuration:
   "mcpServers": {
     "openpay-x402": {
       "command": "npx",
-      "args": ["--yes", "openpay-x402-mcp@0.22"],
+      "args": ["--yes", "openpay-x402-mcp@0.23"],
       "env": {
         "SIGNER_MODE": "keystore",
         "MAX_PER_CALL_JPYC": "10",
@@ -790,8 +790,13 @@ paying again. A URL with another path or query counts as a different one
 and is not refused. The refusal is kept in memory, so restarting the server clears
 it, and no tool input turns it off.
 
-If your MCP client gives up on a call first (its own timeout, or a cancel), the
-server may still finish the payment, and the client drops the result. Check
+If your MCP client gives up on a call first (its own timeout, or a cancel) and tells
+the server so, a payment that was not sent yet is not sent (an amount already reserved
+under `MAX_DAILY_JPYC` stays counted for that day). One that was already sent
+is finished and recorded in `wallet_history`, and the same URL is refused as above,
+because its result did not reach you. A client that does not send the MCP cancel
+notification, only disconnects, or whose cancel crosses with the answer, gets no such
+refusal. Check
 `wallet_history` before paying again; an attempt without an end is `unknown`, and a
 call still waiting behind another one may not be listed yet.
 

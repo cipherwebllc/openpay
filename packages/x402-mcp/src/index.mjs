@@ -31,8 +31,10 @@ export function createServer(profile = 'x402', runtime) {
     tools: activeRuntime.tools,
   }));
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) =>
-    activeRuntime.callTool(request.params.name, request.params.arguments ?? {}),
+  // `signal` is aborted when the client cancels the call (its own timeout included).
+  // The protocol layer then drops the result, so a payment must know that nobody received it.
+  server.setRequestHandler(CallToolRequestSchema, async (request, { signal }) =>
+    activeRuntime.callTool(request.params.name, request.params.arguments ?? {}, { signal }),
   );
 
   return server;
