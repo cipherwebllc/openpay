@@ -3398,6 +3398,7 @@ obligation/registration job、各恒久 index、worker active、署名済み tx 
   いないことを確かめたうえで言えた回で、送信枠 (`store:license:worker:active`) は返してあり、止まるのはその job だけ。
   `lane: keep` で job に `submission` があるときは枠を持ったままで、後続の発行と新しい商品の登録が止まる。枠の値がその
   `member` かを確かめ、下の手順で直す。`ALERT_WEBHOOK_URL` への通知は設定したときだけ届く (任意)。
+  届かなかった通知は `alertPending` が残り、後の cron で送り直す。送り直すたびに、次に試す時刻を 1 時間後へ回す。
   送信済み (status は `submitted` のまま) で 10 回目の失敗に届いた job は `license.job_submission_stalled` を 1 回だけ warn する
   (Sentry rule・1 件目で通知・`lastError` と `attempts` つき)。結果が未確定の送信なら枠は持ったまま (nonce の安全のため)。
   登録の tx が自分の送信で finalized に成功し、商品の確認 (`registration_pending`) だけが通らない job は、枠を返したうえで
@@ -3415,6 +3416,9 @@ obligation/registration job、各恒久 index、worker active、署名済み tx 
 - finalized revert または置換済みで未消費と確定した tx を再試行する場合のみ、旧 submission を監査へ保存し、
   同じ paymentKey/payer/定義の job を retryable に戻す。nonce が未解決なら署名を捨てない。
   paymentKey が消費済みなら再 mint しない。バックアップ復元後も receipt から minted/registered を再確認する。
+- 修復した job (`retryable`・`submitted` のどちらに戻す場合も) をすぐ再開させるときは、job の `nextAttemptAt` を現在時刻 (ミリ秒) にし、
+  `store:license:due` にも同じ時刻の score で member を入れる (通知が届いた `needs_repair` の job は due から外れている。
+  残っている場合は通知を送り直す時刻が入っていて、index の作り直しは既にある score を書き換えない)。
 
 ### 16.7 permissionless forwarder の例外
 

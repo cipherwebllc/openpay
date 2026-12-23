@@ -384,6 +384,73 @@ describe('license worker: viem + real Lua CAS', () => {
     expect(current().alertPending).toBe(true); advance(); h.alert.mockResolvedValue(true); await run(); expect(current().alertPending).toBe(false);
     expect(h.rpc.simulateContract).toHaveBeenCalledTimes(1);
   });
+
+  it.each(['未設定', '失敗'])('通知先が%sで、知らせられない修復待ちが 20 件たまっても、新しいジョブへ進み、直れば知らせる', async (mode) => {
+    if (mode === '未設定') vi.stubEnv('ALERT_WEBHOOK_URL', ''); else h.alert.mockResolvedValue(false);
+    const stuck = Array.from({ length: 20 }, (_, i): LicenseMintJob => ({ ...job, paymentKey: toHex(BigInt(1000 + i), { size: 32 }),
+      status: 'needs_repair', attempts: 10, lastError: 'rpc_or_funding_failure', alertPending: true, nextAttemptAt: NOW - 1000 + i }));
+    const read = (key: Hex) => JSON.parse(h.store!.strings.get(licenseObligationKey(key))!) as LicenseMintJob;
+    for (const value of stuck) h.store!.strings.set(licenseObligationKey(value.paymentKey), JSON.stringify(value));
+    h.store!.zsets.set(LICENSE_DUE_INDEX, new Map([...stuck, job].map((value) => [value.paymentKey, value.nextAttemptAt])));
+    await runLicenseWorker();
+    for (const value of stuck) {
+      expect(read(value.paymentKey)).toEqual({ ...value, nextAttemptAt: NOW + 3_600_000, lease: expect.anything() });
+      expect(h.store!.zsets.get(LICENSE_DUE_INDEX)?.get(value.paymentKey)).toBe(NOW + 3_600_000);
+    }
+    advance(900_000);
+    expect(current().status).toBe('awaiting_finality');
+    await runLicenseWorker();
+    expect(current()).toMatchObject({ status: 'submitted' });
+    expect(stuck.map((value) => read(value.paymentKey))).toEqual(stuck.map(() => expect.objectContaining({ status: 'needs_repair', alertPending: true })));
+    vi.stubEnv('ALERT_WEBHOOK_URL', 'https://alerts.example'); h.alert.mockResolvedValue(true);
+    advance(3_600_000); await runLicenseWorker(); advance(900_000); await runLicenseWorker();
+    expect(stuck.map((value) => read(value.paymentKey).alertPending)).toEqual(stuck.map(() => false));
+  });
+
+  it('修復待ちの通知の配送が締め切りをまたいでも、次に知らせる時刻は 1 時間後で残る', async () => {
+    seed({ ...job, status: 'needs_repair', attempts: 10, lastError: 'rpc_or_funding_failure', alertPending: true });
+    h.alert.mockImplementation(async () => { advance(5_000); return false; });
+    await runLicenseWorker({ member: job.paymentKey, deadline: NOW + 5_000 });
+    expect(h.alert).toHaveBeenCalledTimes(1);
+    expect(current()).toMatchObject({ status: 'needs_repair', alertPending: true, nextAttemptAt: NOW + 3_600_000 });
+    // 期限の 1 分前 (worker の lock の 55 秒より長く空ける) は知らせず、期限が来たら知らせる。
+    advance(3_535_000); await run(); expect(h.alert).toHaveBeenCalledTimes(1);
+    advance(60_000); h.alert.mockResolvedValue(true); await run();
+    expect(h.alert).toHaveBeenCalledTimes(2); expect(current().alertPending).toBe(false);
+  });
+
+  it('通知を配送する時間が残っていない回は、修復待ちを後ろへ回さず、次の回で知らせる', async () => {
+    const waiting: LicenseMintJob = { ...job, status: 'needs_repair', attempts: 10, lastError: 'rpc_or_funding_failure', alertPending: true };
+    seed(waiting);
+    await runLicenseWorker({ member: job.paymentKey, deadline: NOW + 4_999 });
+    expect(h.alert).not.toHaveBeenCalled(); expect(current()).toEqual(waiting);
+    advance(900_000); await run();
+    expect(h.alert).toHaveBeenCalledTimes(1); expect(current().alertPending).toBe(false);
+  });
+
+  it('配送の時間が残っていない回でも、修復待ちでないジョブは進む', async () => {
+    await runLicenseWorker({ member: job.paymentKey, deadline: NOW + 4_999 });
+    expect(current().status).toBe('submitted');
+  });
+
+  it('送信枠を待って何もせず返る回は、修復待ちでないジョブの次の時刻を動かさない', async () => {
+    h.store!.strings.set(LICENSE_ACTIVE_SUBMISSION, toHex(999n, { size: 32 }));
+    seed({ ...job, status: 'pending', paymentBlock: { blockNumber: '50', blockHash: BLOCK } });
+    await run();
+    expect(current()).toMatchObject({ status: 'pending', nextAttemptAt: NOW, lease: expect.anything() });
+    expect(h.wallet.signTransaction).not.toHaveBeenCalled();
+  });
+
+  it('送信枠を持つ修復待ちは、通知を送り直しても、届いた後も、枠を持ったまま', async () => {
+    h.store!.strings.set(LICENSE_ACTIVE_SUBMISSION, job.paymentKey);
+    seed({ ...job, status: 'needs_repair', attempts: 10, lastError: 'rpc_or_funding_failure', alertPending: true });
+    h.alert.mockResolvedValue(false); await run();
+    expect(current().nextAttemptAt).toBe(NOW + 3_600_000);
+    expect(h.store!.strings.get(LICENSE_ACTIVE_SUBMISSION)).toBe(job.paymentKey);
+    h.alert.mockResolvedValue(true); advance(); await run();
+    expect(current().alertPending).toBe(false);
+    expect(h.store!.strings.get(LICENSE_ACTIVE_SUBMISSION)).toBe(job.paymentKey);
+  });
   it.each(['before', 'after'] as const)('recovers a crash %s submission CAS without a second signed transaction', async (boundary) => {
     h.failSave = boundary; await run(); expect(h.rpc.sendRawTransaction).not.toHaveBeenCalled();
     advance(); await run();
