@@ -399,6 +399,106 @@ describe('MCP payment isolation and signer modes', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it('tells the agent which payment was sent when the call fails after signing, and refuses a second one', async () => {
+    const fetchImpl = paymentFetch('throw');
+    const active = runtime(fetchImpl);
+    const first = await active.callTool('x402_pay', { url, maxTotalJpyc: '4' });
+    const failed = JSON.parse(first.content[0].text) as Row;
+    expect(first.isError).toBe(true);
+    expect(failed).toEqual({
+      ok: false, error: 'transport failed after signature', paymentSent: true,
+      authorizationNonce: expect.stringMatching(/^0x[0-9a-f]{64}$/), validBefore: '1000000600',
+      payer: buyer.address, network: 'eip155:137', nextStep: expect.stringContaining('Do not pay again'),
+    });
+
+    const requests = fetchImpl.mock.calls.length;
+    const second = await active.callTool('x402_pay', { url, maxTotalJpyc: '4', retryUnresolved: true });
+    expect(JSON.parse(second.content[0].text)).toMatchObject({
+      ok: false, reasons: ['previous_payment_unresolved'], authorizationNonce: failed.authorizationNonce,
+      validBefore: '1000000600', payer: buyer.address, network: 'eip155:137',
+      nextStep: expect.stringContaining('Do not pay again'), history: 'recorded',
+    });
+    expect(JSON.parse(second.content[0].text)).not.toHaveProperty('paymentSent');
+    expect(fetchImpl.mock.calls.length).toBe(requests);
+    expect((await active.walletHistory({})).items.map((item) => item.outcome).sort()).toEqual(['not_paid', 'unknown']);
+  });
+
+  it('returns the sent payment with a non-2xx answer, and no paymentSent for a failure before signing', async () => {
+    const answered = JSON.parse((await runtime(paymentFetch('non2xx')).callTool('x402_pay', { url, maxTotalJpyc: '4' })).content[0].text) as Row;
+    expect(answered).toMatchObject({
+      status: 500, paymentSent: true, authorizationNonce: expect.stringMatching(/^0x/), validBefore: '1000000600',
+      settlementNote: expect.stringContaining('receipt_unavailable'), nextStep: expect.stringContaining('Do not pay again'),
+    });
+    const paid = JSON.parse((await runtime(paymentFetch()).callTool('x402_pay', { url, maxTotalJpyc: '4' })).content[0].text) as Row;
+    expect(paid.status).toBe(200);
+    expect(paid).not.toHaveProperty('paymentSent');
+    expect(paid).not.toHaveProperty('nextStep');
+    const before = JSON.parse((await runtime(vi.fn(async () => { throw new Error('offline'); }) as never)
+      .callTool('x402_pay', { url, maxTotalJpyc: '4' })).content[0].text);
+    expect(before).toEqual({ ok: false, error: 'offline' });
+  });
+
+  it.each(['keystore', 'env-key'])('refuses a call made while the first payment was open, even if it expires while the call waits (%s)', async (mode) => {
+    let now = Date.now() / 1000; // the daily cap compares the UTC day of the authorization with Date
+    let sent = 0;
+    let fail: (error: Error) => void = () => {};
+    let reached: () => void = () => {};
+    const signed = new Promise<void>((done) => { reached = done; });
+    const active = runtime(vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!new Headers(init?.headers).get('X-PAYMENT')) return json({ accepts: [accept(String(input))] }, 402);
+      sent += 1;
+      reached();
+      return new Promise<Response>((_, reject) => { fail = reject; });
+    }) as never, { SIGNER_MODE: mode, ...(mode === 'keystore' ? { BUYER_PRIVATE_KEY: '' } : {}) }, {
+      nowSec: () => now,
+    });
+    if (mode === 'keystore') await active.walletInit({});
+    const first = active.callTool('x402_pay', { url, maxTotalJpyc: '4' });
+    await signed;
+    const second = active.callTool('x402_pay', { url, maxTotalJpyc: '4' });
+    await new Promise((done) => setTimeout(done, 20));
+    now += 601;
+    fail(new Error('timeout'));
+    expect(JSON.parse((await first).content[0].text)).toMatchObject({ paymentSent: true });
+    expect(JSON.parse((await second).content[0].text)).toMatchObject({ reasons: ['previous_payment_unresolved'] });
+    expect(sent).toBe(1);
+  });
+
+  it.each([
+    ['callTool x402_pay', (active: Runtime) => active.callTool('x402_pay', { url, maxTotalJpyc: '4' })],
+    ['callTool search_shops', (active: Runtime) => active.callTool('search_shops', { q: 'a', maxTotalJpyc: '4' })],
+    ['x402Pay', (active: Runtime) => active.x402Pay({ url, maxTotalJpyc: '4' })],
+  ] as Array<[string, (active: Runtime) => Promise<unknown>]>)('decides by the time the call arrived, before any waiting (%s)', async (_name, call) => {
+    let now = 1_000_000_000;
+    const fetchImpl = paymentFetch('non2xx');
+    const active = runtime(fetchImpl, {}, { nowSec: () => now });
+    const sent = () => fetchImpl.mock.calls.filter(([, init]) => new Headers(init?.headers).has('X-PAYMENT')).length;
+    await call(active);
+    expect(sent()).toBe(1);
+    now += 599;
+    const second = call(active);
+    now += 1; // the first payment expires while the second call waits for the wallet and the history
+    expect(JSON.stringify(await second)).toContain('previous_payment_unresolved');
+    expect(sent()).toBe(1);
+    await call(active);
+    expect(sent()).toBe(2);
+  });
+
+  it('signs with the current time, not the time the call arrived', async () => {
+    let now = 1_000_000_000;
+    let validBefore: unknown;
+    const base = paymentFetch();
+    const active = runtime((async (input: RequestInfo | URL, init?: RequestInit) => {
+      const payment = new Headers(init?.headers).get('X-PAYMENT');
+      if (payment) validBefore = JSON.parse(Buffer.from(payment, 'base64').toString()).payload.authorization.validBefore;
+      return base(input, init);
+    }) as typeof fetch, {}, { nowSec: () => now });
+    const call = active.callTool('x402_pay', { url, maxTotalJpyc: '4' });
+    now += 100;
+    await call;
+    expect(validBefore).toBe('1000000700');
+  });
+
   it('rejects history dispatch in the order profile without touching storage or fetching', async () => {
     const fetchImpl = vi.fn();
     const active = runtime(fetchImpl, {}, { profile: 'order' });

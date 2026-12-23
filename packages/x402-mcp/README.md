@@ -30,7 +30,7 @@ gh skill install cipherwebllc/openpay openpay-agent
 ### Install / run
 
 ```bash
-npx --yes --package=openpay-x402-mcp@0.21 -- openpay-order-mcp
+npx --yes --package=openpay-x402-mcp@0.22 -- openpay-order-mcp
 ```
 
 ### Claude Desktop
@@ -40,7 +40,7 @@ npx --yes --package=openpay-x402-mcp@0.21 -- openpay-order-mcp
   "mcpServers": {
     "openpay-order": {
       "command": "npx",
-      "args": ["--yes", "--package=openpay-x402-mcp@0.21", "--", "openpay-order-mcp"]
+      "args": ["--yes", "--package=openpay-x402-mcp@0.22", "--", "openpay-order-mcp"]
     }
   }
 }
@@ -53,7 +53,7 @@ npx --yes --package=openpay-x402-mcp@0.21 -- openpay-order-mcp
   "mcpServers": {
     "openpay-order": {
       "command": "npx",
-      "args": ["--yes", "--package=openpay-x402-mcp@0.21", "--", "openpay-order-mcp"]
+      "args": ["--yes", "--package=openpay-x402-mcp@0.22", "--", "openpay-order-mcp"]
     }
   }
 }
@@ -67,7 +67,7 @@ This profile needs no `BUYER_PRIVATE_KEY`. It exposes four tools: `find_shops`,
 ### Install / run
 
 ```bash
-npx openpay-x402-mcp@0.21
+npx openpay-x402-mcp@0.22
 ```
 
 ### Claude Desktop
@@ -77,7 +77,7 @@ npx openpay-x402-mcp@0.21
   "mcpServers": {
     "openpay-x402": {
       "command": "npx",
-      "args": ["openpay-x402-mcp@0.21"],
+      "args": ["openpay-x402-mcp@0.22"],
       "env": {
         "SIGNER_MODE": "keystore",
         "MAX_PER_CALL_JPYC": "10",
@@ -96,7 +96,7 @@ npx openpay-x402-mcp@0.21
   "mcpServers": {
     "openpay-x402": {
       "command": "npx",
-      "args": ["openpay-x402-mcp@0.21"],
+      "args": ["openpay-x402-mcp@0.22"],
       "env": {
         "SIGNER_MODE": "keystore",
         "MAX_PER_CALL_JPYC": "10",
@@ -136,7 +136,7 @@ from strands import Agent
 from strands.tools.mcp import MCPClient
 
 openpay = MCPClient(lambda: stdio_client(StdioServerParameters(
-    command="npx", args=["-y", "openpay-x402-mcp@0.21"],
+    command="npx", args=["-y", "openpay-x402-mcp@0.22"],
     env={...},  # same env as the Claude examples above
 )))
 
@@ -182,7 +182,7 @@ The x402 profile exposes 13 tools; the order profile exposes 4.
 | `order_summary` | order, x402 | No | **Human-pays** (the customer pays from their own wallet). Build a cart for a `@handle` shop (`{handle, items:[{id,qty}], table?, pickupAt?}`) and read `customerPaysJpyc` / `feeBearer` for the exact amount and fee payer. Usually the customer pays the subtotal (storefront shops absorb the 1% fee); preorder shops may add a 3% fee paid by the customer. No key needed. Pair with `createOrderLink`. |
 | `createOrderLink` | order, x402 | No | Build a **human-facing** checkout link for a `@handle` shop (`{handle, items:[{id,qty}], table?, pickupAt?}`). Returns `${origin}/@<handle>?cart=<base64url>[&table][&pickupAt]`; the traveler opens it and pays from their own wallet. **No key needed.** Pair with `order_summary` to state the exact amount. |
 | `find_shops` | order, x402 | No | Find shops by optional name fragment (`{q?, limit?}`) for free. Returns only `handle`, `name`, `mode`, and three-valued `acceptingNow`, plus the next-step reminder to call `order_menu(handle)` and then `createOrderLink`. No key needed. |
-| `search_shops` | x402 | Yes | Search detailed shop data (`{q?, mode?, dineIn?, acceptingNow?, limit?, offset?, maxTotalJpyc}`) for 2 JPYC plus the x402 fee. Delegates to the existing `x402_pay` guard/sign/retry path; `maxTotalJpyc` is required. |
+| `search_shops` | x402 | Yes | Search detailed shop data (`{q?, mode?, dineIn?, acceptingNow?, limit?, offset?, maxTotalJpyc}`) for 2 JPYC plus the x402 fee. Delegates to the existing `x402_pay` guard/sign/retry path, including the refusal after an unresolved payment; `maxTotalJpyc` is required. |
 
 ### Find shops for free (`find_shops`)
 
@@ -394,7 +394,7 @@ public EVM address in Kova, for example with `kova wallet info`, and use it as
 `KOVA_AGENT_ADDRESS`; never export or paste a private key. Address lookup in
 Kova's agent-mode JSON remains unverified; MCP does not attempt automatic lookup.
 
-Register `npx --yes openpay-x402-mcp@0.21` with an MCP-capable
+Register `npx --yes openpay-x402-mcp@0.22` with an MCP-capable
 host. Example JSON configuration (replace the wallet name and public address,
 and use the limits agreed with the person):
 
@@ -403,7 +403,7 @@ and use the limits agreed with the person):
   "mcpServers": {
     "openpay-x402": {
       "command": "npx",
-      "args": ["--yes", "openpay-x402-mcp@0.21"],
+      "args": ["--yes", "openpay-x402-mcp@0.22"],
       "env": {
         "SIGNER_MODE": "kova",
         "KOVA_WALLET": "<existing Kova wallet name>",
@@ -530,7 +530,7 @@ Register the MCP with a host using the public address and agreed limits:
   "mcpServers": {
     "openpay-x402": {
       "command": "npx",
-      "args": ["--yes", "openpay-x402-mcp@0.21"],
+      "args": ["--yes", "openpay-x402-mcp@0.22"],
       "env": {
         "SIGNER_MODE": "metamask",
         "METAMASK_AGENT_ADDRESS": "<server wallet public EVM address>",
@@ -602,7 +602,7 @@ Use this explicit mode to avoid pasting a private key into MCP configuration:
   "mcpServers": {
     "openpay-x402": {
       "command": "npx",
-      "args": ["--yes", "openpay-x402-mcp@0.21"],
+      "args": ["--yes", "openpay-x402-mcp@0.22"],
       "env": {
         "SIGNER_MODE": "keystore",
         "MAX_PER_CALL_JPYC": "10",
@@ -779,6 +779,21 @@ The built-in daily store fails closed if an abrupt stop leaves
 `~/.openpay-x402/spend.json.lock`. Stop every MCP process using that wallet
 before inspecting and manually removing a stale lock; never remove a lock that
 another process may still own.
+
+When a payment was sent and the content did not come back (a timeout, a dropped
+connection, a status outside 200-299 or a body over the cap), the money may have
+moved. The result then has `paymentSent: true` with `authorizationNonce`,
+`validBefore`, `payer` and `network`. Calling `x402_pay` for the same URL again is
+refused with `reasons: ["previous_payment_unresolved"]` until that authorization
+expires. It may have settled before it expired, so look it up on chain before
+paying again. A URL with another path or query counts as a different one
+and is not refused. The refusal is kept in memory, so restarting the server clears
+it, and no tool input turns it off.
+
+If your MCP client gives up on a call first (its own timeout, or a cancel), the
+server may still finish the payment, and the client drops the result. Check
+`wallet_history` before paying again; an attempt without an end is `unknown`, and a
+call still waiting behind another one may not be listed yet.
 
 `x402_pay` returns a non-null receipt only after verifying the facilitator
 signature advertised by `/api/facilitator/supported` and binding the receipt to
