@@ -40,8 +40,8 @@ import {
   isRecordableOrder,
   orderSaleFlow,
   readOrderSaleEvidence,
-  settledSaleSplit,
 } from '@/lib/orderFeedHistory';
+import { settledSaleSplit } from '@/lib/order/settledSaleSplit';
 import type { StoredOrder } from '@/lib/orderRelay';
 import { deploymentForSlug } from '@/lib/tokens';
 

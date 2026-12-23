@@ -16,15 +16,15 @@ const ABI = parseAbi([
 export function bindTransfer(token: Address, from: Address, to: Address, value: bigint): FeeReceiptLog {
   return { address: token, topics: encodeEventTopics({ abi: ABI, eventName: 'Transfer', args: { from, to } }) as Hex[], data: encodeAbiParameters([{ type: 'uint256' }], [value]) };
 }
-export function bindingFixture(mode: 'free' | 'recover', input: Record<string, unknown>, value = 1000n * 10n ** 18n, feeValue = 13n * 10n ** 18n) {
+export function bindingFixture(mode: 'free' | 'recover', input: Record<string, unknown>, value = 1000n * 10n ** 18n, feeValue = 13n * 10n ** 18n, feeReceiver: Address = BIND_FEE) {
   const order = canonicalOrder(input);
   // Intentionally expired: mined authorizations must use their original window, not wall-clock expiry.
   const bind = { v: 1 as const, secret: BIND_SECRET, validAfter: '0', validBefore: '1700000000' };
   const salt = orderBindSalt(orderDigest(order), bind.secret);
-  const nonce = mode === 'free' ? salt : buildForwarderNonce({ from: BIND_PAYER, merchant: order.merchant, merchantValue: value, feeReceiver: BIND_FEE, feeValue, validAfter: 0n, validBefore: BigInt(bind.validBefore), intentSalt: salt }, order.chainId, BIND_FORWARDER);
+  const nonce = mode === 'free' ? salt : buildForwarderNonce({ from: BIND_PAYER, merchant: order.merchant, merchantValue: value, feeReceiver, feeValue, validAfter: 0n, validBefore: BigInt(bind.validBefore), intentSalt: salt }, order.chainId, BIND_FORWARDER);
   const auth: FeeReceiptLog = { address: order.tokenAddress, topics: encodeEventTopics({ abi: ABI, eventName: 'AuthorizationUsed', args: { authorizer: BIND_PAYER, nonce } }) as Hex[], data: '0x' };
-  const settled: FeeReceiptLog = { address: BIND_FORWARDER, topics: encodeEventTopics({ abi: ABI, eventName: 'Settled', args: { from: BIND_PAYER, nonce, merchant: order.merchant } }) as Hex[], data: encodeAbiParameters([{ type: 'uint256' }, { type: 'address' }, { type: 'uint256' }], [value, BIND_FEE, feeValue]) };
-  const logs = mode === 'free' ? [auth, bindTransfer(order.tokenAddress, BIND_PAYER, order.merchant, value)] : [auth, bindTransfer(order.tokenAddress, BIND_PAYER, BIND_FORWARDER, value + feeValue), bindTransfer(order.tokenAddress, BIND_FORWARDER, order.merchant, value), bindTransfer(order.tokenAddress, BIND_FORWARDER, BIND_FEE, feeValue), settled];
-  const record: OrderDelivery = { version: 1, order, bind, state: 'signed', forwarder: mode === 'recover' ? BIND_FORWARDER : null, ...(mode === 'recover' ? { feeReceiver: BIND_FEE } : {}), intent: { chainId: order.chainId, from: BIND_PAYER, merchant: order.merchant, merchantValue: value.toString(), feeValue: mode === 'recover' ? feeValue.toString() : '0', nonce, routeKind: mode, validBefore: bind.validBefore, issuedAt: 1699990000000 } };
+  const settled: FeeReceiptLog = { address: BIND_FORWARDER, topics: encodeEventTopics({ abi: ABI, eventName: 'Settled', args: { from: BIND_PAYER, nonce, merchant: order.merchant } }) as Hex[], data: encodeAbiParameters([{ type: 'uint256' }, { type: 'address' }, { type: 'uint256' }], [value, feeReceiver, feeValue]) };
+  const logs = mode === 'free' ? [auth, bindTransfer(order.tokenAddress, BIND_PAYER, order.merchant, value)] : [auth, bindTransfer(order.tokenAddress, BIND_PAYER, BIND_FORWARDER, value + feeValue), bindTransfer(order.tokenAddress, BIND_FORWARDER, order.merchant, value), bindTransfer(order.tokenAddress, BIND_FORWARDER, feeReceiver, feeValue), settled];
+  const record: OrderDelivery = { version: 1, order, bind, state: 'signed', forwarder: mode === 'recover' ? BIND_FORWARDER : null, ...(mode === 'recover' ? { feeReceiver } : {}), intent: { chainId: order.chainId, from: BIND_PAYER, merchant: order.merchant, merchantValue: value.toString(), feeValue: mode === 'recover' ? feeValue.toString() : '0', nonce, routeKind: mode, validBefore: bind.validBefore, issuedAt: 1699990000000 } };
   return { order, bind, salt, nonce, logs, record, body: { ...order, token: 'jpyc', txHash: BIND_TX, bind } };
 }
