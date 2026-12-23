@@ -41,6 +41,8 @@ const MIN_RESERVE = 10n ** 17n;
 const FINALITY_WAIT_DELAY = 60_000;
 const SHORT_FINALITY_WAITS = 5;
 const MAX_SCAN_ATTEMPTS = 10;
+const ALERT_RETRY_DELAY = 3_600_000;
+const ALERT_SEND_BUDGET = 5_000; // sendReverifyAlert の時間切れと同じ。
 export const licenseBackoff = (attempts: number) => Math.min(3_600_000, 300_000 * 2 ** Math.min(10, Math.max(0, attempts - 1)));
 class Deadline extends Error {}
 // lane = needs_repair を保存する回に送信枠 (worker:active) を返すか。'release' は関所 (processJob の ownNonceSettled) の
@@ -83,7 +85,13 @@ async function processJob(member: string, token: string, deadline: number): Prom
     if (!await saveLicenseJob(member, raw, next, token, lane)) throw new LostLease();
     job = next; raw = JSON.stringify(next);
   };
-  await save({ ...job, lease: { token, until: Date.now() + 55_000 } });
+  // ここに来る needs_repair は、前に知らせられなかったジョブ。先に due の後ろへ回してから知らせる: 知らせられないまま
+  // 先頭に残すと、1 回に見る 20 件を占めて隣の発行と登録が進まなくなる (配送の途中で締め切りが来ても、回した時刻は残る)。
+  // 印 (alertPending) は届くまで残し、その時刻以降の回でまた知らせる。配送の時間が残っていない回は、知らせないまま
+  // 後ろへ回さないように、何も変えずに次回以降に任せる。
+  if (job.status === 'needs_repair' && deadline - Date.now() < ALERT_SEND_BUDGET) return;
+  await save({ ...job, lease: { token, until: Date.now() + 55_000 },
+    ...(job.status === 'needs_repair' ? { nextAttemptAt: Date.now() + ALERT_RETRY_DELAY } : {}) });
   // needs_repair は運営の修復を待つ終端で、通知の webhook は任意。保存できた回を warn (Sentry の rule) に残し、
   // 発行が黙って止まる波及を断つ。lane = この回に送信枠を返したか ('keep' のまま枠を持つジョブは後続の送信を止める)。
   // 載せるのは member・種別・固定の理由だけ (RPC の本文・鍵・署名は載せない)。
