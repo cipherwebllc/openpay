@@ -438,12 +438,13 @@ describe('transaction の span の URL は、欄の名前によらず query と 
     },
   );
 
-  it('切り分けた後の url.query と url.fragment は欄ごと落とす', () => {
-    for (const scrub of [scrubSentryTransaction, scrubSentryServerTransaction]) {
-      const event = makeEvent();
-      event.contexts.trace.data = { 'url.query': SECRET, 'url.fragment': `#${SECRET}` } as never;
-      expect(scrub(event)?.contexts?.trace?.data).toEqual({});
-    }
+  it('切り分けた後の url.query と url.fragment (server の SDK が作る) は欄ごと落とす', () => {
+    const event = makeEvent();
+    event.contexts.trace.data = { 'url.query': SECRET, 'url.fragment': `#${SECRET}` } as never;
+    event.spans[1].data = { 'url.fragment': `#${SECRET}` } as never;
+    const clean = scrubSentryServerTransaction(event);
+    expect(clean?.contexts?.trace?.data).toEqual({});
+    expect(clean?.spans?.[1].data).toEqual({});
   });
 
   it.each([

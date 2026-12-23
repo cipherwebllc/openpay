@@ -10,7 +10,6 @@ const URL_BREADCRUMB_CATEGORIES = new Set([
 ]);
 const BREADCRUMB_URL_KEYS = ['url', 'from', 'to', 'location', 'Location'] as const;
 const TRACE_URL_KEYS = ['http.url', 'url.full', 'http.response.header.location'] as const;
-const REFERER_HEADER_NAMES = new Set(['referer', 'referrer']);
 
 function currentOrigin(): string | undefined {
   return typeof globalThis.location?.origin === 'string'
@@ -125,10 +124,7 @@ function scrubUrlFields(
 }
 
 function withoutQueryOrFragment(raw: string): string {
-  const queryIndex = raw.indexOf('?');
-  const fragmentIndex = raw.indexOf('#');
-  const endIndexes = [queryIndex, fragmentIndex].filter((index) => index >= 0);
-  return endIndexes.length > 0 ? raw.slice(0, Math.min(...endIndexes)) : raw;
+  return raw.replace(/[?#][^]*/, '');
 }
 
 type TraceSpan = { op?: string; description?: string; data?: Record<string, unknown> };
@@ -191,10 +187,6 @@ const SECRET_HEADER_NAMES = new Set([
   'x-openpay-wallet',
   'x-openpay-origin-key',
 ]);
-// span の属性の形 (http.request.header.<小文字・- は _>)。
-const SECRET_TRACE_HEADER_KEYS = new Set(
-  [...SECRET_HEADER_NAMES].map((name) => `http.request.header.${name.replace(/-/g, '_')}`),
-);
 
 // Sentry へ送る header は、下の「残す一覧」に名前がある header だけ。一覧に無い header は、名前が何であっても落とす。
 // 落とす名前を数え上げる形 (cookie の header・接続元の IP の header) は、proxy や framework ごとに名前があって終わりが
@@ -264,14 +256,10 @@ function isKeptHeader(name: string, kept: ReadonlySet<string>): boolean {
 }
 
 function scrubRequestHeaders(headers: Record<string, string> | undefined): void {
-  if (!headers) return;
-  for (const key of Object.keys(headers)) {
-    if (!isKeptHeader(headerNameOf(key), KEPT_REQUEST_HEADER_NAMES)) delete headers[key];
-  }
-  for (const [key, value] of Object.entries(headers)) {
-    if (REFERER_HEADER_NAMES.has(key.toLowerCase()) || key.toLowerCase() === 'location') {
-      assign(headers, key, urlOriginForTelemetry(value));
-    }
+  for (const [key, value] of Object.entries(headers ?? {})) {
+    const name = headerNameOf(key);
+    if (!isKeptHeader(name, KEPT_REQUEST_HEADER_NAMES)) delete headers![key];
+    else if (name === 'referer') assign(headers!, key, urlOriginForTelemetry(value));
   }
 }
 
@@ -321,12 +309,9 @@ function scrubServerTraceData(span: TraceSpan | undefined): void {
   // 受けた request の本文 (http.request.body.*) を span に持たせない (下の scrubSentryServerEvent の request.data と同じ理由)。
   for (const key of Object.keys(data)) {
     const lower = key.toLowerCase();
-    if (lower.startsWith('http.request.body') || SECRET_TRACE_HEADER_KEYS.has(lower)) delete data[key];
+    if (lower.startsWith('http.request.body')) delete data[key];
     else scrubTraceHeader(data, key);
   }
-  // span 側にも同じ別表現が付き得る (上の scrubUrlFields と同じ理由)。
-  delete data['http.query'];
-  delete data['http.fragment'];
   if (typeof data['http.target'] === 'string') {
     assign(data, 'http.target', withoutQueryOrFragment(data['http.target']));
   }
@@ -397,21 +382,16 @@ function withoutUrlQueries(text: string): string {
 // 使うのは transaction だけ。error の event (beforeSend) には通さない: ここの失敗で error の通知まで捨てる (null) のを断つ。
 // 限界: 文字列でない属性 (配列) と span の links は見ない (今の計測で URL が入る所は無い)。
 function scrubTransactionSpanUrls(event: TransactionEvent): void {
-  if (event.transaction) assign(event, 'transaction', withoutUrlQueries(event.transaction));
-  const spans: (TraceSpan | undefined)[] = [event.contexts?.trace, ...(event.spans ?? [])];
-  for (const span of spans) {
-    if (!span) continue;
-    if (span.description) assign(span, 'description', withoutUrlQueries(span.description));
-    const { data } = span;
-    if (!data) continue;
-    // 切り分けた後の query と # だけを持つ欄 (`=` の無い値もあるので、欄ごと落とす)。
-    delete data['url.query'];
-    delete data['url.fragment'];
-    for (const [key, value] of Object.entries(data)) {
-      if (typeof value !== 'string') continue;
+  const scrub = (target: object) => {
+    for (const [key, value] of Object.entries(target)) {
       // url は fetch / XHR の呼び出し時の URL そのもの (`x?a=b` のような相対 URL もある)。形を見ずに切る。
-      assign(data, key, key === 'url' ? withoutQueryOrFragment(value) : withoutUrlQueries(value));
+      if (typeof value === 'string') assign(target, key, key === 'url' ? withoutQueryOrFragment(value) : withoutUrlQueries(value));
     }
+  };
+  if (event.transaction) assign(event, 'transaction', withoutUrlQueries(event.transaction));
+  for (const span of [event.contexts?.trace, ...(event.spans ?? [])]) {
+    scrub(span ?? {});
+    scrub(span?.data ?? {});
   }
 }
 
@@ -491,6 +471,9 @@ export function scrubSentryServerTransaction(
   const clean = scrubSentryServerEvent(event);
   if (!clean) return null;
   try {
+    // 切り分けた後の query と # だけを持つ欄 (`=` の無い値もあるので、欄ごと落とす)。作るのは server の SDK だけなので、
+    // browser の bundle に入れない。url.query は scrubSentryServerEvent が落としている。
+    for (const span of [clean.contexts?.trace, ...(clean.spans ?? [])]) delete span?.data?.['url.fragment'];
     scrubTransactionSpanUrls(clean);
     return clean;
   } catch {
