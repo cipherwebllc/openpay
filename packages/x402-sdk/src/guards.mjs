@@ -63,6 +63,8 @@ export const REASONS = {
   dailyAuthorizationCrossesUtcDay: 'daily_authorization_crosses_utc_day',
   // The signed authorization of an earlier pay() for this URL may still settle.
   previousPaymentUnresolved: 'previous_payment_unresolved',
+  // The caller aborted the signal of this pay() before the signed request was sent.
+  cancelledBeforePayment: 'cancelled_before_payment',
   buyerPrivateKeyMissing: 'buyer_private_key_missing',
   stewardSignerUnconfigured: 'steward_signer_unconfigured',
   walletNotInitialized: 'wallet_not_initialized',

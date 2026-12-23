@@ -425,6 +425,14 @@ export interface PayOptions {
    * twice. Default `false`: such a call returns `previous_payment_unresolved`.
    */
   retryUnresolved?: boolean;
+  /**
+   * Abort it when you stop waiting for this call. Before the signed request is handed to the
+   * transport, nothing is paid and the call returns `cancelled_before_payment`. Afterwards the
+   * payment is not interrupted, but its result counts as not received: `pay()` for the same URL
+   * returns `previous_payment_unresolved` until the authorization expires, even when the signal is
+   * aborted after this call returned. Use a new signal for every call.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -931,6 +939,7 @@ export const REASONS: {
   dailySpendUnavailable: 'daily_spend_unavailable';
   dailyAuthorizationCrossesUtcDay: 'daily_authorization_crosses_utc_day';
   previousPaymentUnresolved: 'previous_payment_unresolved';
+  cancelledBeforePayment: 'cancelled_before_payment';
   buyerPrivateKeyMissing: 'buyer_private_key_missing';
   stewardSignerUnconfigured: 'steward_signer_unconfigured';
   walletNotInitialized: 'wallet_not_initialized';

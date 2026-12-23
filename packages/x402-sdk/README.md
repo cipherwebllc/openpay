@@ -788,6 +788,25 @@ the buyer can then be charged twice. The option applies to that call only: the
 earlier payment keeps refusing later calls until its own `validBefore`, even
 when the retry returned the content.
 
+To stop waiting for a call, pass `pay(url, { maxTotalJpyc, signal })` and abort the
+signal:
+
+- before the signed request is handed to the transport, nothing is paid and the call returns `ok: false`
+  with `reasons: ['cancelled_before_payment']`. An amount already reserved in the
+  daily store stays counted for that day;
+- afterwards the payment is not interrupted, because the seller could settle it all
+  the same. Its result counts as not received: later calls for the same URL are
+  refused as above until `validBefore`, whatever the seller answered. This also holds
+  when the signal is aborted after `pay()` returned, and it stops a `pay()` for that URL
+  that has already started but not sent its request.
+
+The call does not return at the moment of the abort, but at its next check, or when the
+request it is making ends. If another check refuses the payment first, or the call
+fails before sending, you get that reason or error instead.
+
+Create a new `AbortController` for every call. Aborting a signal that several calls
+shared brings back the refusal for all of their URLs.
+
 `pay()` calls on one session run one after another, also across executors made
 with `createPaymentExecutor`. Do not await another `pay()` on the same session
 inside a callback you pass in (`signer`, `spendStore`, `resolveReceiptSigner` and
