@@ -54,7 +54,7 @@ const EXPECTED = [
   ") or (ARGV[5]=='block' and authFailures>=",
   ') then o.pendingFirstVerification=nil end; ',
   // reverify.ts REVERIFY_HIDDEN_URL_LEDGER (印つきの hidden には台帳を書かない)
-  "if hidden and o.pendingFirstVerification~=true then redis.call('SET',KEYS[2],ARGV[6],'EX',ARGV[7]) end; ",
+  "if hidden and o.pendingFirstVerification~=true and o.confirmedUrl==o.url then redis.call('SET',KEYS[2],ARGV[6],'EX',ARGV[7]) end; ",
   // registry.ts CAS_CREATE (台帳がある URL は hidden の doc = ARGV[4] で作る。印を付けないのは JS 側の
   // createResource が ARGV[4] を印なしで組むため = Lua の連結ではないので tests/lib/x402/registry-moderation-lua.test.ts が検査)
   "redis.call('EXISTS',KEYS[6])==1 then doc=ARGV[4]; code=3; list=KEYS[7] end; redis.call('LPUSH',list,ARGV[2]); " +
@@ -68,7 +68,8 @@ const EXPECTED = [
   // する = 第 10 回レビュー B3-3)。`and o.hidden~=true` が落ちると、モデレーションで隠された掲載が URL を替えるだけで印を得る。
   "redis.call('EXISTS',KEYS[5])==1 then o.hidden=true; o.pendingFirstVerification=nil " +
     "elseif ARGV[15]=='1' and o.hidden~=true then o.hidden=true; o.pendingFirstVerification=true end; end; " +
-    'local toPending=(wasVisible and o.hidden==true); if toPending then o.everPublic=true end; o.url=ARGV[2]; ',
+    'local toPending=(wasVisible and o.hidden==true); if toPending then o.everPublic=true end; ' +
+    'if o.url~=ARGV[2] and o.hidden~=true then o.confirmedUrl=ARGV[2] end; o.url=ARGV[2]; ',
   // registry.ts CAS_UPDATE (公開中の掲載を hidden にした編集は、保存の後で index から公開待ちの LIST へ移す・監査 R2-H-01 の b。
   // 公開待ちの LIST は保存の前に読む)。落ちると、hidden になった掲載が index の窓に残る (公開はされないが窓を埋める) /
   // 公開待ちの LIST に入らず再検証の枠に届かない。
@@ -76,13 +77,15 @@ const EXPECTED = [
     "redis.call('SET',KEYS[1],updated); if toPending then if not inPending then " +
     "redis.call('LPUSH',KEYS[7],ARGV[14]) end; redis.call('LREM',KEYS[6],0,ARGV[14]) end; ",
   // registry.ts CAS_DEACTIVATE_WITH_LEDGER (印つきの削除は台帳を書かない)
-  "if o.url~=ARGV[5] then return -4 end; if o.hidden==true and o.pendingFirstVerification~=true then " +
+  "if o.url~=ARGV[5] then return -4 end; if o.active~=false and o.hidden==true and o.pendingFirstVerification~=true and o.confirmedUrl==o.url then " +
     "redis.call('SET',KEYS[3],ARGV[3],'EX',ARGV[4]) end; ",
   // reverify.ts REVERIFY_LIST_STATE / REVERIFY_MARK_EVER_PUBLIC / REVERIFY_LIST_MOVE (監査 R2-H-01 の b: 掲載をあるべき LIST へ
   // 移す・一度も公開されていない掲載だけ index の先頭)。落ちると、公開した掲載が一覧 (index) に入らない / hidden になった掲載が
   // index に残る / 隠す → 戻すで先頭へ割り込める。
   "local firstPublic=(o.pendingFirstVerification==true and o.everPublic~=true); ",
   'if (not before) or (not hidden) then o.everPublic=true end; ',
+  // reverify.ts REVERIFY_MARK_CONFIRMED_URL。落ちると、公開されて違反した掲載の台帳が立たない。
+  'if (not before) or lastOk then o.confirmedUrl=o.url end; ',
   "if hidden then if before~=hidden or ARGV[10]~='pending' then " +
     "if not redis.call('LPOS',KEYS[4],ARGV[8]) then redis.call('LPUSH',KEYS[4],ARGV[8]) end; " +
     "redis.call('LREM',KEYS[5],0,ARGV[8]) end; " +
@@ -128,6 +131,12 @@ const COMPOSED = [
       ') then o.pendingFirstVerification=nil end; ',
   },
   {
+    // reverify.ts CAS_EXTERNAL_REVERIFY: 確かめ済みの印は record の保存の前。後ろにずれると保存されず、次の回に台帳を延ばせない。
+    name: '再検証の CAS が保存の前に確かめ済みの印を付ける',
+    after: 'if (not before) or (not hidden) then o.everPublic=true end; ',
+    expected: "if (not before) or lastOk then o.confirmedUrl=o.url end; redis.call('SET',KEYS[1],cjson.encode(o)); ",
+  },
+  {
     // reverify.ts CAS_EXTERNAL_REVERIFY: 受取先の検査は URL の検査の直後・カウンタの遷移と保存の前 (E-3)。
     name: '再検証の CAS が URL の直後に照合した受取先を確かめる',
     after: 'if o.active~=true then return 0 end; if o.url~=ARGV[1] then return -3 end; ',
@@ -150,7 +159,7 @@ const COMPOSED = [
     // reverify.ts CAS_EXTERNAL_REVERIFY: LIST の移動は、record の保存・claim の確定・hidden URL 台帳の直後 (その前に失敗しても
     // LIST だけが動かない・LIST で止まっても台帳は立っている)。
     name: '再検証の CAS が claim の確定と台帳の後で掲載をあるべき LIST へ移す',
-    after: "if hidden and o.pendingFirstVerification~=true then redis.call('SET',KEYS[2],ARGV[6],'EX',ARGV[7]) end; ",
+    after: "if hidden and o.pendingFirstVerification~=true and o.confirmedUrl==o.url then redis.call('SET',KEYS[2],ARGV[6],'EX',ARGV[7]) end; ",
     expected:
       "if hidden then if before~=hidden or ARGV[10]~='pending' then " +
       "if not redis.call('LPOS',KEYS[4],ARGV[8]) then redis.call('LPUSH',KEYS[4],ARGV[8]) end; " +

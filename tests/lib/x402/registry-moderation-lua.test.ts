@@ -144,12 +144,13 @@ describe('first verification pending (real Lua)', () => {
     expect(stored('inherited')).not.toHaveProperty('pendingFirstVerification');
     expect(await getPublicResource('inherited')).toEqual({ ok: true, resource: null });
     expect(await listActiveResources()).toEqual([]);
-    // 再検証の一時障害・違反では解けない。削除すれば台帳を立て直す (従来の N-5 と同じ)。
+    // 再検証の一時障害・違反では解けない。継いだ掲載は確かめ済みでないので、再検証でも削除でも台帳を立て直さない。
     expect(await applyExternalReverify('inherited', TARGET, 'transient', 't1', 'r1')).toMatchObject({ hiddenAfter: true });
     expect(await applyExternalReverify('inherited', TARGET, 'violation_gone', 't2', 'r2')).toMatchObject({ hiddenAfter: true });
     holder.store!.strings.delete(hiddenUrlLedgerKey(TARGET));
+    expect(await applyExternalReverify('inherited', TARGET, 'violation_gone', 't3', 'r3')).toMatchObject({ hiddenAfter: true });
     expect(await deactivateResource('inherited', OWNER)).toEqual({ ok: true });
-    expect(holder.store!.strings.get(hiddenUrlLedgerKey(TARGET))).toBe('1');
+    expect(holder.store!.strings.has(hiddenUrlLedgerKey(TARGET))).toBe(false);
   });
 
   it('台帳済 URL への PATCH は印を外し、従来どおりの hidden にする', async () => {
@@ -161,10 +162,11 @@ describe('first verification pending (real Lua)', () => {
     expect(await getPublicResource('pending')).toEqual({ ok: true, resource: null });
   });
 
-  it.each(['visible', 'pending'] as const)(
+  it.each(['visible', 'confirmed later'] as const)(
     'モデレーションで隠れた %s の掲載を削除 → 再登録 (probe 判定不能) しても印なしの hidden のまま',
     async (start) => {
-      await createResource(input(TARGET), 'old', 1, { pendingFirstVerification: start === 'pending' });
+      await createResource(input(TARGET), 'old', 1, { pendingFirstVerification: start !== 'visible' });
+      if (start !== 'visible') await applyExternalReverify('old', TARGET, 'ok_402_openpay', 't0', 'r0');
       for (let run = 1; run <= 3; run += 1) {
         await applyExternalReverify('old', TARGET, 'violation_gone', `t${run}`, `r${run}`);
       }
@@ -247,16 +249,17 @@ describe('URL change that the caller could not confirm (real Lua)', () => {
     },
   );
 
-  // 印を付けると、隠された掲載が URL を替えるだけで ID の照会に返り、削除で台帳も立たず、再検証でも違反に数えられなくなる。
-  it('モデレーションで隠された掲載 (印なしの hidden) には印を付けない: ID の照会は 404 のまま・削除で台帳を立てる', async () => {
+  // 印を付けると、隠された掲載が URL を替えるだけで ID の照会に返り、再検証でも違反に数えられなくなる。
+  it('モデレーションで隠された掲載 (印なしの hidden) には印を付けない: ID の照会は 404 のまま・替えた先の台帳は立てない', async () => {
     await createResource(input(DUMMY), 'moderated', 1);
     mark('moderated', { hidden: true, verification: { ...verification, failures: 3 } });
     expect(await updateResource('moderated', OWNER, input(TARGET), 2, PENDING))
       .toMatchObject({ ok: true, resource: { url: TARGET, hidden: true } });
     expect(stored('moderated')).not.toHaveProperty('pendingFirstVerification');
     expect(await getPublicResource('moderated')).toEqual({ ok: true, resource: null });
+    expect(await applyExternalReverify('moderated', TARGET, 'violation_gone', 't1', 'r1')).toMatchObject({ hiddenAfter: true });
     expect(await deactivateResource('moderated', OWNER)).toEqual({ ok: true });
-    expect(ledgerKeys()).toEqual([hiddenUrlLedgerKey(TARGET)]);
+    expect(ledgerKeys()).toEqual([]);
   });
 
   it('モデレーションで隠された掲載は、確かめていない URL との往復でも hidden を解除できず、印も得ない', async () => {
@@ -318,5 +321,107 @@ describe('URL change that the caller could not confirm (real Lua)', () => {
     await updateResource('live', OWNER, input(TARGET), 2, PENDING);
     expect(await deactivateResource('live', OWNER)).toEqual({ ok: true });
     expect(ledgerKeys()).toEqual([]);
+  });
+});
+
+// 台帳を書く・延ばすのは、今の URL が確かめ済み (confirmedUrl が url と同じ) の掲載だけ。
+describe('confirmed URL and the hidden URL ledger (real Lua)', () => {
+  const VARIANT = TARGET + '?v=2';
+  const ledger = () => holder.store!.keys().filter((key) => key.startsWith('x402:hidden-url:'));
+  let run = 0;
+  const reverify = (id: string, url: string, verdict: Parameters<typeof applyExternalReverify>[2]) => {
+    run += 1;
+    return applyExternalReverify(id, url, verdict, `t${run}`, `run${run}`);
+  };
+  const violate = async (id: string, url: string) => { for (let i = 0; i < 3; i += 1) await reverify(id, url, 'violation_gone'); };
+
+  it('公開待ちのまま違反が続いた掲載は台帳を立てず、同じ path の別の登録は公開待ちから公開まで進める', async () => {
+    await createResource(input(VARIANT), 'first', 1, { pendingFirstVerification: true });
+    await violate('first', VARIANT);
+    expect(stored('first')).toMatchObject({ hidden: true });
+    expect(stored('first')).not.toHaveProperty('confirmedUrl');
+    expect(ledger()).toEqual([]);
+
+    await createResource(input(TARGET), 'second', 2, { pendingFirstVerification: true });
+    expect(await getPublicResource('second')).toEqual({ ok: true, resource: expect.objectContaining({ id: 'second' }) });
+    await reverify('first', VARIANT, 'violation_gone');
+    expect(await deactivateResource('first', OWNER)).toEqual({ ok: true });
+    expect(ledger()).toEqual([]);
+    expect(await reverify('second', TARGET, 'ok_402_openpay')).toMatchObject({ hiddenAfter: false });
+    expect(stored('second').confirmedUrl).toBe(TARGET);
+    expect((await listActiveResources())!.map((r) => r.id)).toEqual(['second']);
+  });
+
+  it('公開された掲載の違反は台帳を立て、削除 → 再登録 → 再検証でも hidden のまま。継いだ掲載は期限を延ばさない', async () => {
+    await createResource(input(TARGET), 'old', 1);
+    expect(stored('old').confirmedUrl).toBe(TARGET);
+    await violate('old', TARGET);
+    expect(ledger()).toEqual([hiddenUrlLedgerKey(TARGET)]);
+    expect(await deactivateResource('old', OWNER)).toEqual({ ok: true });
+    expect(holder.store!.getTtl(hiddenUrlLedgerKey(TARGET))).toBe(HIDDEN_URL_LEDGER_TTL_SEC);
+
+    await createResource(input(TARGET), 'again', 2);
+    expect(stored('again')).toMatchObject({ hidden: true });
+    expect(stored('again')).not.toHaveProperty('confirmedUrl');
+    // 残っている台帳の期限も延ばさない (再検証・削除・再 DELETE)。
+    const remaining = 1000;
+    holder.store!.setTtl(hiddenUrlLedgerKey(TARGET), remaining);
+    await violate('again', TARGET);
+    expect(holder.store!.getTtl(hiddenUrlLedgerKey(TARGET))).toBe(remaining);
+    // 削除済みの元の掲載 (確かめ済み) への再 DELETE でも延びない。
+    await deactivateResource('old', OWNER);
+    expect(holder.store!.getTtl(hiddenUrlLedgerKey(TARGET))).toBe(remaining);
+    await createResource(input(VARIANT), 'third', 3);
+    expect(stored('third').hidden).toBe(true);
+    expect(await deactivateResource('third', OWNER)).toEqual({ ok: true });
+    expect(holder.store!.getTtl(hiddenUrlLedgerKey(TARGET))).toBe(remaining);
+    holder.store!.strings.delete(hiddenUrlLedgerKey(TARGET)); // 期限切れ
+    await violate('again', TARGET);
+    expect(await deactivateResource('again', OWNER)).toEqual({ ok: true });
+    expect(ledger()).toEqual([]);
+  });
+
+  it('URL を替えて公開のままなら替えた先が確かめ済み・確かめられず公開待ちになれば確かめ済みでない', async () => {
+    await createResource(input(DUMMY), 'live', 1);
+    await updateResource('live', OWNER, input(TARGET), 2);
+    expect(stored('live').confirmedUrl).toBe(TARGET);
+    await updateResource('live', OWNER, input(VARIANT), 3, { pendingIfUrlChanged: true });
+    expect(stored('live')).toMatchObject({ hidden: true, confirmedUrl: TARGET });
+    await violate('live', VARIANT);
+    expect(ledger()).toEqual([]);
+    // 確かめ済みの URL へ戻れば、その URL の台帳は書ける。
+    await updateResource('live', OWNER, input(TARGET), 4);
+    await reverify('live', TARGET, 'violation_gone');
+    expect(ledger()).toEqual([hiddenUrlLedgerKey(TARGET)]);
+  });
+
+  it('ok を見たのに claim の競合で公開を保留した掲載は確かめ済み', async () => {
+    await createResource(input(TARGET), 'held', 1, { pendingFirstVerification: true });
+    await createResource(input(DUMMY), 'other', 1);
+    mark('other', { url: TARGET });
+    holder.store!.strings.set(resourceUrlClaimKey(TARGET), 'other');
+    expect(await reverify('held', TARGET, 'ok_402_openpay')).toMatchObject({ hiddenAfter: true });
+    expect(stored('held').confirmedUrl).toBe(TARGET);
+    expect(ledger()).toEqual([]); // 公開待ちの印が残る間は書かない
+    await violate('held', TARGET);
+    expect(ledger()).toEqual([hiddenUrlLedgerKey(TARGET)]);
+  });
+
+  // 印の無い既存の record と、古い版が URL を替えて印が前の URL のまま残った record。
+  it.each([
+    ['公開中', { hidden: false }, true],
+    ['hidden・この URL の ok がある', { hidden: true, verification: { ...verification, probedUrl: TARGET } }, true],
+    ['hidden・ほかの URL の ok だけ', { hidden: true, verification }, false],
+    ['hidden・ok の記録なし', { hidden: true }, false],
+  ] as const)('confirmedUrl の無い record: %s', async (_label, state, confirmed) => {
+    for (const stale of [undefined, DUMMY]) {
+      holder.store = createFakeRedisStore();
+      await createResource(input(TARGET), 'legacy', 1);
+      mark('legacy', { ...state, confirmedUrl: stale } as Partial<X402Resource>);
+      await violate('legacy', TARGET);
+      expect(stored('legacy').hidden).toBe(true);
+      expect(stored('legacy').confirmedUrl).toBe(confirmed ? TARGET : stale);
+      expect(ledger()).toEqual(confirmed ? [hiddenUrlLedgerKey(TARGET)] : []);
+    }
   });
 });

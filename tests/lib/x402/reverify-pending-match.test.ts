@@ -132,7 +132,7 @@ describe('probeForPendingFirstVerification', () => {
 });
 
 describe('pending_gate_mismatch の分類', () => {
-  // 違反に数えない: 違反 3 連続で印が外れると、新しい掲載が通常のモデレーションの hidden (ID の照会が 404・URL 台帳あり)
+  // 違反に数えない: 違反 3 連続で印が外れると、新しい掲載が通常のモデレーションの hidden (ID の照会が 404)
   // になるため (lib/x402/reverify.ts probeForPendingFirstVerification の注釈)。
   it('確定違反ではない (確定違反のカウンタ failures を動かさない transient として CAS に渡る)', async () => {
     const m = await load();

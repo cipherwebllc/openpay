@@ -106,6 +106,7 @@ vi.mock('@/lib/kv', () => ({
       }
       const toPending = wasVisible && o.hidden === true;
       if (toPending) o.everPublic = true;
+      if (o.url !== args[1] && o.hidden !== true) o.confirmedUrl = args[1];
       o.url = args[1];
       o.description = args[2];
       o.priceJpyc = args[3];
@@ -132,8 +133,8 @@ vi.mock('@/lib/kv', () => ({
     }
     // N-5: hidden 済の削除だけ URL 台帳 (KEYS[3]) に印を残す (最初の再検証を待つ新規掲載は残さない)。
     if (
-      script.includes("if o.hidden==true and o.pendingFirstVerification~=true then redis.call('SET',KEYS[3]") &&
-      o.hidden === true && o.pendingFirstVerification !== true
+      script.includes("if o.active~=false and o.hidden==true and o.pendingFirstVerification~=true and o.confirmedUrl==o.url then redis.call('SET',KEYS[3]") &&
+      o.active !== false && o.hidden === true && o.pendingFirstVerification !== true && o.confirmedUrl === o.url
     ) {
       store.kv.set(keys[2], args[2]);
     }

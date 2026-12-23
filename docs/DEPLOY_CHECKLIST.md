@@ -2570,6 +2570,20 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
     触らない (戻した間に index へ入った hidden は、進め直した後の再検証が移す)。#1253 の版の再検証は公開待ちの LIST の先頭
     500 件までしか読まないので、切り戻しが長引くなら LIST の長さを見て判断する (切り戻す前の最後の応答の `pending.length`。
     #1253 の版の応答には無いので、戻した後は Upstash の Data Browser で `x402:resources:pending` の長さを見る)。
+  - **hidden URL の台帳を書く掲載 (2026-12-23)**: 台帳 (`x402:hidden-url:<sha256>`・30 日) を書く・延ばすのは、hidden で、
+    公開待ちの印が無く、今の URL が確かめ済み (record の `confirmedUrl` が `url` と同じ = 照合の合う 402 で公開されたか、
+    再検証が ok を見た) の掲載だけ。公開待ちのまま隠れた掲載・台帳を継いだ掲載・URL を替えて未確認の掲載は、再検証でも
+    削除でも書かない。`confirmedUrl` の無い record は再検証が付ける (公開中か、同じ URL の `lastOkAt` があるとき・データの
+    移行は無い)。
+    - 例外: 古い版で公開され、再検証の ok が一度も無いまま違反で隠れた掲載は、確かめ済みとみなさない (立っている台帳は
+      30 日で切れる。登録し直して公開に戻すには、照合の合う 402 が要る)。
+    - 配るとき: デプロイしたら Skew Protection の Threshold をこの版にする (古い版の削除は前の規則で台帳を書く)。Instant
+      Rollback の間は、再検証も前の規則で書く (その台帳は最後の更新から 30 日で切れる)。
+    - 台帳を継いで hidden になった掲載を戻す: 台帳の期限を待ち (最後に書かれてから 30 日。同じ origin + path に確かめ済みで
+      hidden の掲載がある間は、再検証のたびに延びる)、出品者が削除 → 再登録し、SDK・スニペットの掲載 ID を新しい ID に
+      替えて配り直す (前の ID の照会は 404 のまま)。登録の上限 (100 件) は削除済みも数え、出品者の画面には出ないので、削除の前に
+      運営が `x402:merchant:<小文字の address>:resources` の長さを確かめる。台帳の鍵を手で消さない: 書いた掲載が URL を替えていると record から元の URL を
+      たどれず、違反で隠れた掲載の台帳でないことを確かめきれない。
   - **残る限界**: 本物の 402 を返す公開中の掲載を大量に作る埋め立ては閉じない。公開待ちの LIST の長さに上限は無い (応答の
     `pending.length` で見る)。どちらの LIST にも無い公開中の掲載 (古い版の CAS が途中で止まった跡) は自動では戻らない (持ち主の
     削除 → 再登録)。そのほか:
@@ -2618,8 +2632,8 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
   | 掲載の状態 | 合わない 402 の verdict | どうなるか | warn |
   |---|---|---|---|
   | 公開中 | `violation_gate_mismatch` (確定違反) | 違反のカウンタ `failures` を数える (集計の `violations` にも入る・警報を設定していればその文面にも)。3 回連続で hidden (URL 台帳も立つ) | `x402.reverify.gate_mismatch` |
-  | モデレーションの hidden (印なし) | `violation_gate_mismatch` (確定違反) | 戻らない (hidden のまま・台帳を延ばす)。照合が合う 402 を受け取ったときだけ戻る | `x402.reverify.gate_mismatch` |
-  | 公開待ち (`pendingFirstVerification`) | `pending_gate_mismatch` (transient・#957 のまま) | 印つきの hidden のまま・`failures` は動かさない (違反に数えると閾値で印が外れ、ID の照会が 404・台帳ありになって、ゲートの設定がまだ合わないだけの新しい掲載をモデレーションの hidden にしてしまう) | `x402.reverify.pending_gate_mismatch` |
+  | モデレーションの hidden (印なし) | `violation_gate_mismatch` (確定違反) | 戻らない (hidden のまま・確かめ済みなら台帳を延ばす)。照合が合う 402 を受け取ったときだけ戻る | `x402.reverify.gate_mismatch` |
+  | 公開待ち (`pendingFirstVerification`) | `pending_gate_mismatch` (transient・#957 のまま) | 印つきの hidden のまま・`failures` は動かさない (違反に数えると閾値で印が外れ、ID の照会が 404 になって、ゲートの設定がまだ合わないだけの新しい掲載をモデレーションの hidden にしてしまう) | `x402.reverify.pending_gate_mismatch` |
 
   - #957 の「残る穴」1〜3 (閾値で印が外れる・台帳のある URL への PATCH・台帳を継承した新規登録) はこれで閉じる。どれも
     hidden のまま印のない hidden に移るだけで (公開される時間は無い)、その復帰が照合を求めるため。
