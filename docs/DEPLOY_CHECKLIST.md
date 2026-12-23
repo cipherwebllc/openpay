@@ -3381,6 +3381,46 @@ writer/worker を flag OFF のまま 55 秒以上待つ → レポートの `unc
 canonical 決済・LicenseMinted・paymentKeyOf・receipt・replacement nonce で突合 → 二人目 (user) が確認 → Released。reservation の held は年齢や lease 切れで解放しない。
 本番 DB の一部 key を旧値 CAS で差し替える in-place 修復は v1 の範囲外 (下記の既存手順が引き続き適用・ツールは v2)。
 
+**archive に入らない記録** ([docs/KV_KEYS.md](./KV_KEYS.md) の backup が `×` の行) は、復元した DB には無い。下の順で扱い、
+Released は 3 の確認が終わったときに宣言する。
+
+1. **古い版を止める**: 旧 DB を向く版 (固有の URL で開ける以前のデプロイを含む) と、Vercel の cron・GitHub Actions の定期処理を止める。
+   実行中の処理が終わり、旧 DB に新しい書き込みが入らないことを確かめてから、2 へ進む。止める前に写したものは使わず、写し直す。
+2. **隔離したまま戻す**: 3 の確認が終わるまで、本番のアプリと定期処理を replacement DB につながない (flag を外しても、書き込みの
+   全部は止まらない)。元の記録と突き合わせてから書き、推測で埋めない。旧 DB が読める種類は、関連する鍵をまとめてそのまま写す。
+   読めないときは、種類ごとに次のとおり。
+
+   | 記録 | 鍵 | 旧 DB が読めないとき |
+   |---|---|---|
+   | @handle とお店 | `handle:*`・`wallet:handles:*`・`shop:live:*`・`shops:*` | 運営が持つ控えと、持ち主のウォレットの署名で確かめた申告から、1 件ずつ戻す。確かめられない handle は名前を控える |
+   | API の掲載 | `x402:resource:*`・`x402:merchant:*`・`x402:resources:*`・`x402:hidden-url:*`・`x402:bazaar:*`・`x402:fpverify:*` | 掲載 ID・掲載者・受取先・URL・公開か非公開か・索引を 1 組で確かめて戻す。確かめられない掲載は DB に入れず控えに残し、確かめてから入れる (非公開で入れても、再検証の cron が公開に戻すことがある) |
+   | 購入した利用期限 | `csvpass:exp:*`・`pro:exp:*` | `payment:claimed:*` の値が確定 (`r:csvpass`・`r:pro`) の tx について、オンチェーンの送金元・受取先・トークン・額を確かめる。期限はブロックの時刻から CSV が 24 時間、Pro が 30 日で、複数あれば遅いほう。処理中 (`p:`) の値と、証拠がそろわないものは 1 件ずつ調べる |
+   | 利用料の支払い済み | `fee:current:*`・`billing:paid:*`・`billing:revenue` | `billing:settled:*` (400 日) の期間・`payment:claimed:*`・オンチェーンの送金元と額を突き合わせる。`billing:settled:*` が無い・確定していない支払いもありうるので、それだけで未払いとしない。足りない分は支払いの控えで確かめる |
+   | 利用量 | `meter:*`・`billing:merchants:*`・`billing:midx:*` | archive からは戻せない。中継の記録がほかに無い期間は「不明」とし、確かめるまで清算を再開しない (記録が無い期間は、画面では利用量 0 と出る) |
+   | 受注 | `order:list:*`・`order:used:*`・`order:sv:*`・`order:agent*` | 戻せない。支払いはオンチェーンに残るので、お店に知らせる。厨房端末のトークン (`order:optoken:*`) は、お店に発行し直してもらう |
+   | freee | `freee:*` | 連携は利用者にやり直してもらう。計上済みの印 (`freee:synced:*`) が戻せないときは、freee の側と突き合わせ、計上済みの取引の印を作り直すまで同期を再開しない |
+   | 投げ銭のメッセージ・通知の購読 | `tipmsg:*`・`push:subs:*` | 戻せない。通知は登録し直してもらう |
+   | 運営の集計と記録 | `csvpass:revenue`・`pro:revenue`・`x402:settlement:*`・`x402:settlements:index`・`metrics:*`・`x402:funnel:*`・`openpay:payments:log` | 戻さなくても受付は再開できる。集計は切り替えた日から数え直しになるので、その日を控える |
+
+   rate limit・lock・ログインは戻さない。`order:used:*` のような完了の記録は lock ではないので、本体と一緒に扱う。
+3. **確かめる**: 戻した件数・持ち主・受取先と、確かめられなかったものの一覧を、二人目 (user) が確かめる。
+4. **止めたままにする種類を決めて build する**: 確かめられなかった種類は、受付の flag を外した版だけを公開する (`NEXT_PUBLIC_*` は build の時に
+   埋め込まれるので、公開した後に外しても間に合わない)。
+   - @handle・お店: `NEXT_PUBLIC_ENABLE_HANDLES` と `ENABLE_AGENT_ORDER`
+   - 受注: `NEXT_PUBLIC_ENABLE_MOBILE_ORDER`・`NEXT_PUBLIC_ENABLE_ORDER_RELAY`・`ENABLE_AGENT_ORDER` を一緒に外す (`ORDER_RELAY` だけを外すと、
+     支払いはできてもお店に注文が届かない)
+   - API の掲載: `NEXT_PUBLIC_ENABLE_X402_FACILITATOR`。ストアの購入 (JPYC・USDC)・AI からの注文・JPYC の有料 API も止まる。
+     確かめられない掲載が残るうちに受付を戻すと、同じ URL の新しい登録と重なりうるので、戻す時期は user が決める
+   - CSV パスと Pro: `NEXT_PUBLIC_ENABLE_CSV_PASS`・`NEXT_PUBLIC_ENABLE_PRO`。両方の期限を確かめてから、一緒に戻す
+   - 利用料: `NEXT_PUBLIC_ENABLE_USAGE_FEE` / freee: `NEXT_PUBLIC_ENABLE_FREEE_SYNC`
+5. **切り替える**: 4 の版を replacement DB につないで本番にし、定期処理を戻す (`kv-backup.yml` だけは 6 で戻す)。切り替えた後の rollback も、旧 DB を向くデプロイへは戻さない。
+6. **backup を新しい DB へ向ける**: 新しい DB に backup 専用の ACL user を作り、`KV_BACKUP_REST_URL`・`KV_BACKUP_REST_TOKEN` を替えてから
+   `kv-backup.yml` を戻し、手で 1 回動かして、complete になることを確かめる (替え忘れても、旧 DB の backup が成功している間は監視が赤くならない)。
+7. **残りを確かめ、種類ごとに受付を戻す**。flag は、公開の前に点けていたものだけを戻す。
+   @handle の受付は、控えた名前を運営が押さえてから戻す (`lib/handle/normalize.ts` の `RESERVED_HANDLES` に足して deploy し、
+   持ち主の記録を戻して確かめた後に外す。足した名前は公開リポの履歴に残る)。
+   控えにも無い名前がありうるので、戻す時期は user が決める。
+
 #### 16.6.4 既存の修復手順 (in-place・v2 まで手動)
 
 商品/固定 content/terms snapshot、purchase intent/ownership/grants、stock/reservation、
