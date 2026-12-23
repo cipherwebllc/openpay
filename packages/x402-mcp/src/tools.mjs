@@ -57,7 +57,7 @@ const TOOL_DEFINITIONS = [
     name: 'x402_pay',
     profiles: ['x402'],
     description:
-      'Pay an OpenPay forwarder-split x402 URL after all local money guards pass. Only when the agent itself holds a funded key and auto-pays (x402, buyer covers the ~1% fee). For human-pays, use order_summary + createOrderLink instead. Some catalog listings also cover per-job URLs under a fixed path (`pathRule`). Pay such a URL only if that seller\'s own API returned it to you for a request you made.',
+      'Pay an OpenPay forwarder-split x402 URL after all local money guards pass. Only when the agent itself holds a funded key and auto-pays (x402, buyer covers the ~1% fee). For human-pays, use order_summary + createOrderLink instead. Some catalog listings also cover per-job URLs under a fixed path (`pathRule`). Pay such a URL only if that seller\'s own API returned it to you for a request you made. If the result has `paymentSent: true` or the reason `previous_payment_unresolved`, a signed payment was already sent and may have settled: do not pay again, not even with a changed URL, and tell the user the returned `authorizationNonce`. If the call itself times out or is cancelled, check `wallet_history` before paying again.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -275,6 +275,25 @@ export const TOOLS = TOOL_DEFINITIONS.map(publicTool);
 
 function isObject(value) {
   return typeof value === 'object' && value !== null;
+}
+
+// The SDK refuses a second payment for the same URL until the first authorization expires, and says
+// which payment to look up. The override (retryUnresolved) is deliberately not a tool input: the
+// caller here is a model, and it could switch the refusal off on its own.
+const UNRESOLVED_NEXT_STEP =
+  'A signed payment was already sent and may have settled. Do not pay again, not even with a changed URL. Ask the user to look up authorizationNonce for payer on chain (on eip155:137, Agent activity at the fundingUrl from wallet_status also shows settled payments). It can settle until validBefore (unix seconds); after that, it either settled before or never will.';
+
+function sentPaymentFields(error) {
+  if (!(error instanceof Error) || error.paymentSent !== true) return null;
+  const { authorizationNonce, validBefore, payer, network } = error;
+  return {
+    paymentSent: true,
+    authorizationNonce,
+    validBefore,
+    payer,
+    network,
+    nextStep: UNRESOLVED_NEXT_STEP,
+  };
 }
 
 function rawTextResult(value, isError = false) {
@@ -616,6 +635,11 @@ export function createToolRuntime({
       confirm(id) { return dailySpendStore.confirm(id); },
     } : {}),
   } : dailySpendStore;
+  // The SDK refuses a second payment by the time pay() was called, but here a call first waits for the
+  // wallet and history queues. Without this, an earlier payment that expires during that wait would no
+  // longer refuse a call made while it was open. Set only while pay() starts, which reads the clock
+  // synchronously; everything the SDK does later uses the real time.
+  let payCalledAt = null;
   const paymentExecutor = createPaymentExecutor({
     config: keystoreMode ? {
       ...config,
@@ -626,7 +650,7 @@ export function createToolRuntime({
     ...(keystoreMode ? { signerAddress: 'keystore' } : {}),
     fetchImpl,
     lookup,
-    nowSec,
+    nowSec: () => payCalledAt ?? nowSec(),
     resolveCatalogListings,
     resolveReceiptSigner,
     spendStore: executorSpendStore,
@@ -819,7 +843,7 @@ export function createToolRuntime({
     };
   }
 
-  async function searchShops(args) {
+  async function searchShops(args, calledAt = nowSec()) {
     const input = requireArgsObject(args);
     const params = new URLSearchParams();
     appendOptionalString(params, input, 'q');
@@ -836,7 +860,7 @@ export function createToolRuntime({
     const query = params.size > 0 ? `?${params.toString()}` : '';
     const url = `${baseOrigin()}/api/paid/jpyc-shops/search${query}`;
     // quote → guard →署名/支払い→解錠は既存 x402_pay の直列化を含む実装へ委譲する。
-    return x402Pay({ url, maxTotalJpyc: input.maxTotalJpyc });
+    return x402Pay({ url, maxTotalJpyc: input.maxTotalJpyc }, calledAt);
   }
 
   // カート [{id,qty}] → base64url(JSON)。server の lib/agentOrder.decodeAgentCart と同形 (単一情報源で
@@ -999,7 +1023,7 @@ export function createToolRuntime({
     return `settlement: ${settlement} — verified only means the receipt signature is valid for the signer published by the discovery origin, not on-chain proof; treat unverified/receipt_unavailable as not proven paid`;
   }
 
-  async function x402PayWithoutHistory(args) {
+  async function x402PayWithoutHistory(args, calledAt) {
     const input = requireArgsObject(args);
     if (typeof input.url !== 'string') throw new Error('url is required');
     if (keystoreMode) {
@@ -1010,16 +1034,33 @@ export function createToolRuntime({
         return { ok: false, error: reason, reasons: [reason] };
       }
     }
-    const result = await paymentExecutor.pay(input.url, {
-      maxTotalJpyc: input.maxTotalJpyc,
-    });
+    const options = { maxTotalJpyc: input.maxTotalJpyc };
+    let paying;
+    try {
+      payCalledAt = calledAt;
+      paying = paymentExecutor.pay(input.url, options);
+    } finally {
+      payCalledAt = null;
+    }
+    const result = await paying;
+    // SDK は、送った支払いの内容が返らなかったとき (非 2xx・大きすぎる本文) と、それを理由に断るときだけ
+    // authorizationNonce を返す。断った回 (settlement が無い) は、今回の支払いは発生していない。
+    if (isObject(result) && typeof result.authorizationNonce === 'string') {
+      return {
+        ...result,
+        ...(typeof result.settlement === 'string'
+          ? { paymentSent: true, settlementNote: settlementNote(result.settlement) }
+          : {}),
+        nextStep: UNRESOLVED_NEXT_STEP,
+      };
+    }
     // guard 拒否 (settlement を持たない quote 形) はそのまま返す — 支払いは発生していない。
     if (!isObject(result) || typeof result.settlement !== 'string') return result;
     return { ...result, settlementNote: settlementNote(result.settlement) };
   }
 
   let historyStarts = Promise.resolve();
-  async function x402PayImpl(args) {
+  async function x402PayImpl(args, calledAt) {
     // Awaited filesystem work must not reorder concurrent calls entering the SDK's existing
     // payment queue. Serialize only start admission; the SDK still owns payment serialization.
     const starting = historyStarts.then(async () => {
@@ -1029,7 +1070,7 @@ export function createToolRuntime({
     historyStarts = starting.then(() => {}, () => {});
     const attempt = await starting;
     try {
-      const result = await x402PayWithoutHistory(args);
+      const result = await x402PayWithoutHistory(args, calledAt);
       const history = await endPurchase({ env: walletEnv, attempt, result, deadlineMs: historyDeadlineMs });
       // 掟 12: 応答の形は変えない。オブジェクトのときだけ history を足す。
       return isObject(result) ? { ...result, history } : result;
@@ -1040,8 +1081,8 @@ export function createToolRuntime({
     }
   }
 
-  function x402Pay(args) {
-    return serializeWallet(() => x402PayImpl(args));
+  function x402Pay(args, calledAt = nowSec()) {
+    return serializeWallet(() => x402PayImpl(args, calledAt));
   }
 
   async function walletHistory(args) {
@@ -1053,6 +1094,8 @@ export function createToolRuntime({
   }
 
   async function callTool(name, args) {
+    // Before the first await: see payCalledAt.
+    const calledAt = nowSec();
     if (knownToolNames.has(name) && !allowedToolNames.has(name)) {
       return textResult({ ok: false, error: 'tool_not_in_profile' }, true);
     }
@@ -1064,16 +1107,20 @@ export function createToolRuntime({
       if (name === 'wallet_prove') return textResult(await walletProve(args));
       if (name === 'discovery_search') return textResult(await discoverySearch(args));
       if (name === 'x402_quote') return textResult(await x402Quote(args));
-      if (name === 'x402_pay') return textResult(await x402Pay(args));
+      if (name === 'x402_pay') return textResult(await x402Pay(args, calledAt));
       if (name === 'order_menu') return textResult(await orderMenu(args));
       if (name === 'order_quote') return textResult(await orderQuote(args));
       if (name === 'order_summary') return textResult(await orderSummary(args));
       if (name === 'createOrderLink') return textResult(await createOrderLink(args));
       if (name === 'find_shops') return textResult(await findShops(args));
-      if (name === 'search_shops') return textResult(await searchShops(args));
+      if (name === 'search_shops') return textResult(await searchShops(args, calledAt));
       const unknownTool = `unknown tool: ${name}`;
       return textResult({ ok: false, error: keystoreMode ? errorMessage(unknownTool) : unknownTool }, true);
     } catch (error) {
+      const sent = sentPaymentFields(error);
+      // Before the signer-specific messages below: a transport error may carry the same text, and the
+      // caller must still learn that a payment left.
+      if (sent !== null) return textResult({ ok: false, error: errorMessage(error), ...sent }, true);
       const metamaskMessages = {
         metamask_not_found: 'MetaMask CLI が見つかりません',
         metamask_login_required: 'MetaMask にログインしてください',
@@ -1104,13 +1151,13 @@ export function createToolRuntime({
     callTool,
     discoverySearch,
     x402Quote,
-    x402Pay,
+    x402Pay: (args) => x402Pay(args),
     orderMenu,
     orderQuote,
     orderSummary,
     createOrderLink,
     findShops,
-    searchShops,
+    searchShops: (args) => searchShops(args),
     walletInit,
     walletStatus,
     walletHistory,

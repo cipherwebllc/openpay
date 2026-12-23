@@ -145,6 +145,15 @@ function runtime(overrides: Record<string, string | undefined> = {}, kovaExecFil
 const pay = (active: Runtime, maxTotalJpyc = '2') => active.callTool('x402_pay', { url: resource, maxTotalJpyc });
 
 describe('Kova signer adapter', () => {
+  it('still tells the agent a payment was sent when the transport error has the text of a signer error', async () => {
+    const fetchImpl = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      if (new Headers(init?.headers).get('X-PAYMENT')) throw new Error('kova_not_found');
+      return json({ accepts: [accept('eip155:137')] }, 402);
+    });
+    const { active } = runtime({}, signingChild(), 'eip155:137', { fetchImpl });
+    expect(decode(await pay(active))).toMatchObject({ error: 'kova_not_found', paymentSent: true, payer: account.address });
+  });
+
   it('ignores a POLICY_DENIED stderr envelope when stdout contains a valid signature', async () => {
     const signature = await account.signTypedData(typedData());
     const execFileImpl = child(JSON.stringify({ ok: true, data: { signature } }), null,

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.22.0 — 2026-12-23
+
+**Behaviour change, on by default (from `openpay-x402-sdk` 0.14.0):** after a payment was sent and the content did not come back, `x402_pay` (and `search_shops`) for the same URL is refused until that authorization expires.
+
+- The refusal is `ok: false` with `reasons: ['previous_payment_unresolved']` and the earlier payment's `authorizationNonce`, `validBefore`, `payer` and `network`, without a request to the seller. The time that counts is when the server starts to handle the call, so a call that then waits behind another payment until after the expiry is still refused. The refusal is kept in memory, so restarting the server clears it. The SDK option `retryUnresolved` is not exposed as a tool input.
+- A call that fails after the payment was sent (for example a timeout) now returns `paymentSent: true` and the same four fields next to `error`, whose text is unchanged. A paid call answered with a status outside 200-299, or with a body over the cap, returns them too.
+- All of these carry `nextStep`, a sentence that says not to pay again and what to look up. The `x402_pay` description says the same, and says to check `wallet_history` when the call itself times out. Tool names and input schemas are unchanged.
+- Raise the `openpay-x402-sdk` range from `^0.13.0` to `^0.14.0`.
+- README: the setup examples now pin `openpay-x402-mcp@0.22`.
+
 ## 0.21.0 — 2026-12-13
 
 **Behaviour change, on by default (from `openpay-x402-sdk` 0.13.0):** `x402_quote` and `x402_pay` now accept a URL that is not itself in the catalog when it fits the path rule of a listing OpenPay has reviewed. The OpenPay catalog carries no rule until OpenPay adds one, so nothing changes until then. Set `CATALOG_PATTERN_TRUST=false` to keep exact URL matching only.
