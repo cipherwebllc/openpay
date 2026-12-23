@@ -97,7 +97,7 @@ export type PendingRecord = {
   chainId: number;
   /** 署名者 (lowercase 正規化済)。authorization binding に使う。 */
   sender: Address;
-  /** merchant transfer calls のみの hash (gas/permit を含めない → quote 再生成で不変)。 */
+  /** 同じ支払いかを見分ける hash (computePaymentHash・見積もりが変わっても不変)。 */
   callHash: Hex;
   /** 決済試行 ID (1 回の「支払う」操作で固定・retry で不変)。 */
   paymentAttemptId: string;
@@ -160,8 +160,8 @@ function normalizeAddress(addr: Address): Address {
   return getAddress(addr).toLowerCase() as Address;
 }
 
-/** merchant transfer calls *のみ* の hash。gas / permitAmount / nonce を含めないので
- * quote 再生成 (gas や permitAmount が変わる) で値が変わらない = 冪等キーが安定する。 */
+/** merchant transfer calls *のみ* の hash。permitAmount / nonce を含めない。ガス代がお客様の負担なら、送金の額が見積もりに
+ * 依存しないので、quote 再生成で値が変わらない (お店の負担のときは変わる → 下の computePaymentHash)。 */
 export function computeCallHash(
   calls: ReadonlyArray<{ to: Address; data: Hex; value?: bigint }>,
 ): Hex {
@@ -185,6 +185,65 @@ export function computeCallHash(
     ],
   );
   return keccak256(encoded);
+}
+
+/** 「同じ支払いか」を見分ける hash (記録の callHash・attemptId の対応・scan が使う)。hook (対応) と executeCirclePayment
+ * (key・scan・予約) は、必ずこの 1 つの値を使う (hook が計算して渡す)。
+ *
+ * - ガス代がお客様の負担のとき: 送金の中身 (computeCallHash)。金額は見積もりに依存しない。
+ * - **ガス代がお店の負担のとき: 請求の中身** (token・受取人・請求額・利用料・分け方の割合・請求の見出し)。何の波及を断つか: お店の
+ *   着金は請求額からガスの見積もりを引いた額で、見積もりは取り直すたびに変わりうる。送金の中身の hash では、確認待ちの後の押し直しが別の支払いに
+ *   見え、同じ請求に 2 本目の署名を求める。分け方は割合で入れる (分けた後の額は見積もりで動く)。並び順は問わない。
+ *   請求の見出し (billRef・Checkout の注文番号か会計の指紋、Pay のレシート番号と商品名) は、同じ店・同じ額の別の請求に、
+ *   前の支払いの結果を付けないため。どちらも URL から決まり、押し直し・再読み込み・別のタブで変わらない。
+ *
+ * 署名して送る中身は変えない。見分け方だけ。saleAmount の無い呼び出しは送金の中身のまま。 */
+export function computePaymentHash(
+  calls: ReadonlyArray<{ to: Address; data: Hex; value?: bigint }>,
+  payment: {
+    tokenAddress: Address;
+    merchant: Address;
+    feeAmount: bigint;
+    saleAmount?: bigint;
+    gasMode?: 'customer' | 'merchant';
+    splits?: ReadonlyArray<{ to: Address; percent: number }>;
+    billRef?: string;
+  },
+): Hex {
+  if (payment.gasMode !== 'merchant' || payment.saleAmount === undefined) {
+    return computeCallHash(calls);
+  }
+  return keccak256(
+    encodeAbiParameters(
+      [
+        { type: 'string' },
+        { type: 'address' },
+        { type: 'address' },
+        { type: 'uint256' },
+        { type: 'uint256' },
+        {
+          type: 'tuple[]',
+          components: [
+            { name: 'to', type: 'address' },
+            { name: 'percent', type: 'uint256' },
+          ],
+        },
+        { type: 'string' },
+      ],
+      [
+        // 送金の中身の hash と、形の違う入力どうしで重ならないための目印。
+        'openpay.circle.merchant-gas.v1',
+        getAddress(payment.tokenAddress),
+        getAddress(payment.merchant),
+        payment.saleAmount,
+        payment.feeAmount,
+        (payment.splits ?? [])
+          .map((s) => ({ to: getAddress(s.to), percent: BigInt(s.percent) }))
+          .sort((a, b) => (a.to < b.to ? -1 : 1)),
+        payment.billRef ?? '',
+      ],
+    ),
+  );
 }
 
 /** 安定冪等キー = chainId + sender + paymentAttemptId + callHash。

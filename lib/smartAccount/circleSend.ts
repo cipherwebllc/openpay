@@ -910,6 +910,9 @@ export type ExecuteCirclePaymentArgs = {
   owner: Address;
   /** merchant (+ split/fee) への transfer calls。 */
   calls: BatchCall[];
+  /** 同じ支払いかを見分ける hash (lib/circlePending の computePaymentHash)。hook が attemptId の対応に使ったのと同じ値を渡す
+   * (違う値だと、対応と記録の key が食い違う)。省略時は calls の hash。 */
+  paymentHash?: Hex;
   /** Circle paymaster に与える permit allowance (gas 実費+surcharge を賄う上限・chunk5)。 */
   permitAmount: bigint;
   /** 1 回の「支払う」操作で固定の試行 ID (retry で不変・正規の再決済では別値)。 */
@@ -968,7 +971,7 @@ export async function executeCirclePayment(
   };
   const sender = owner;
   const chainId = bundle.chainId;
-  const callHash = computeCallHash(calls);
+  const callHash = args.paymentHash ?? computeCallHash(calls);
   const key = computeIdempotencyKey({
     chainId,
     sender,
