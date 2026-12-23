@@ -182,48 +182,48 @@ describe('R10a pre-extraction pinning', () => {
     expect(await captureDom('ja')).toMatchInlineSnapshot(`
       {
         "cold": {
-          "all": "c0fb0a0b858b2363cf8cc61084ae355ff2cfa5ac4aa2248583fbe3da1d381276",
+          "all": "3a7409317e915bf7fffc57c7d3f938feec693682f4791ac49945a52bd02f277c",
           "parts": [
             "h2 3282793f6040 Featured fixture",
             "section 450e0ebd864f カタログ",
-            "section 1b8bf9d4fb4b エージェントから使う発見: /a",
+            "section d78fd01c7812 エージェントから使う発見: /a",
             "section 894a12bf6e73 API を出品する402 ゲート",
           ],
         },
         "connected": {
-          "all": "8e2d8572946c4f0b23d5830e48220cf7a896eb38eb848651b7ce84cae929c464",
+          "all": "8ebf64119a180d66abc50835b5061cf71ac6a93ad4ddaafe36c1c1f2c793b933",
           "parts": [
             "h2 3282793f6040 Featured fixture",
             "section 8969272b516b カタログ2カタログ検索すべて2J",
-            "section 1b8bf9d4fb4b エージェントから使う発見: /a",
+            "section d78fd01c7812 エージェントから使う発見: /a",
             "section 736596090ae5 API を出品する402 ゲート",
           ],
         },
         "disconnected": {
-          "all": "93edd44a9f98c1e386058b6f07eef9e75a5d825b0ca3410f43e3616072f4b893",
+          "all": "2457d4127d051c85d2f0ce99100cdf53add141dad9628bb2cb1fb564d9f73416",
           "parts": [
             "h2 3282793f6040 Featured fixture",
             "section 8969272b516b カタログ2カタログ検索すべて2J",
-            "section 1b8bf9d4fb4b エージェントから使う発見: /a",
+            "section d78fd01c7812 エージェントから使う発見: /a",
             "section 894a12bf6e73 API を出品する402 ゲート",
           ],
         },
         "editing": {
-          "all": "321442ea85fdab6417644f243df05cd282e1d3d3e9d0a15ff847c9aa2d46f1c3",
+          "all": "0f5a9f237c2efbfe89ded19c484fb18fc21a297558a20b525fbd3e52e3151cc2",
           "parts": [
             "section 493dd455d9cc あなたの登録公開中 0非表示 1",
             "section 88bcb7185c9a 掲載を編集402 ゲートを置くだ",
             "section 8969272b516b カタログ2カタログ検索すべて2J",
-            "section 1b8bf9d4fb4b エージェントから使う発見: /a",
+            "section d78fd01c7812 エージェントから使う発見: /a",
           ],
         },
         "signedIn": {
-          "all": "b572a279d864b0e4d7cf8d9e679c2657d3cec2b3a1f3588a57a5f1912d6d8b99",
+          "all": "07e65ce822a1ca7d17896a90da9159a5b86f97f89323a372903205bb1cfba16b",
           "parts": [
             "section 493dd455d9cc あなたの登録公開中 0非表示 1",
             "section c93d64f955e1 新しい API を出品する402",
             "section 8969272b516b カタログ2カタログ検索すべて2J",
-            "section 1b8bf9d4fb4b エージェントから使う発見: /a",
+            "section d78fd01c7812 エージェントから使う発見: /a",
           ],
         },
       }
@@ -234,48 +234,48 @@ describe('R10a pre-extraction pinning', () => {
     expect(await captureDom('en')).toMatchInlineSnapshot(`
       {
         "cold": {
-          "all": "90f5469b890e65131f06119d89923c7b2bd00c06c05cf442815f78a065f1da6b",
+          "all": "913e3c4c362fe6c3f953dac23a0654304f1a6250d9dad0f8c2107893ce1def76",
           "parts": [
             "h2 3282793f6040 Featured fixture",
             "section c2deb3c3a026 Catalog",
-            "section 8636dbff7c53 Use from your ag",
+            "section 38916345303b Use from your ag",
             "section fc5d4ee7b2fa List your APIPut",
           ],
         },
         "connected": {
-          "all": "1339cbe23d2bd59fd4e180e1d106a13e0c0d80fcd5b555f6b45146acfaae6ce1",
+          "all": "34b211a8d5c96e35b2cf458851dff7f6631129502391f038afa5b90b798ec8f7",
           "parts": [
             "h2 3282793f6040 Featured fixture",
             "section 3dbddc53c707 Catalog2Catalog ",
-            "section 8636dbff7c53 Use from your ag",
+            "section 38916345303b Use from your ag",
             "section 97edfb049437 List your APIPut",
           ],
         },
         "disconnected": {
-          "all": "bb7e66439b21d16f699560cdaee45d2635f8a9c7f6b9a0252ffd2191708e2444",
+          "all": "37fe86626c3c61c8e2f8eed671faa2e03e7300f0cb5b4afbfc77de1f1c983561",
           "parts": [
             "h2 3282793f6040 Featured fixture",
             "section 3dbddc53c707 Catalog2Catalog ",
-            "section 8636dbff7c53 Use from your ag",
+            "section 38916345303b Use from your ag",
             "section fc5d4ee7b2fa List your APIPut",
           ],
         },
         "editing": {
-          "all": "17c5ffdc35071d8e3de7b3e5ee5c54a55871b364dea5311ecb881d25530d382f",
+          "all": "85cbe24b3754554812be9404d92714177baccbaa9fc60c7dcaa694308a94b07d",
           "parts": [
             "section afebba364463 Your registratio",
             "section 277734881da0 Edit listingPut ",
             "section 3dbddc53c707 Catalog2Catalog ",
-            "section 8636dbff7c53 Use from your ag",
+            "section 38916345303b Use from your ag",
           ],
         },
         "signedIn": {
-          "all": "296f5ea31aa75c9e3d56d2d99e3469e1af37a4b6eee24cea3261b0a98f886a63",
+          "all": "4ea298a6c0b986077820ad2b4b280461c8611decac5a01f53f067483c381adb2",
           "parts": [
             "section afebba364463 Your registratio",
             "section 62560c867b1c List a new APIPu",
             "section 3dbddc53c707 Catalog2Catalog ",
-            "section 8636dbff7c53 Use from your ag",
+            "section 38916345303b Use from your ag",
           ],
         },
       }
@@ -509,98 +509,98 @@ describe('R10a pre-extraction pinning', () => {
     expect(dom).toMatchInlineSnapshot(`
       {
         "catalog": {
-          "all": "8318bc6c7802de5b127e7eea0951c2ce4f59e7e3ebb9bfb04bb04ad9b595c9bf",
+          "all": "857c7fef2ccc69307a50edd5ec400b8fbb3f56ca02d5a4479e0bf1b656f03929",
           "parts": [
             "h2 3282793f6040 Featured fixture",
             "section 566d020c268d カタログ11カタログ検索すべて1",
-            "section 1b8bf9d4fb4b エージェントから使う発見: /a",
+            "section d78fd01c7812 エージェントから使う発見: /a",
             "section 894a12bf6e73 API を出品する402 ゲート",
           ],
         },
         "confirmDelete": {
-          "all": "8fbf54a52c6bad73d8c2995547b425c4e4d9324ed80bf085d6da231cf781dbfb",
+          "all": "5401926f625107e21c054e983feeba6a162bdeb121e011cc0d09c9fecaebef90",
           "parts": [
             "section 830bfebf3f3b あなたの登録公開中 1Regis",
             "section dbb9cd29d0fb 新しい API を出品する402",
             "section 6721adf76859 カタログ11カタログ検索すべて1",
-            "section 1b8bf9d4fb4b エージェントから使う発見: /a",
+            "section d78fd01c7812 エージェントから使う発見: /a",
           ],
         },
         "created": {
-          "all": "6023954dcea1d8c2e4aebf3b6153449380ef10195e209bc1917cbf631d9fa3b3",
+          "all": "888af49cc5d321aec270f9a7a18938b3d0c34017cfe7b5d75bc4c9f71a0e86a4",
           "parts": [
             "section 16a9d57db594 あなたの登録公開中 1Regis",
             "section dbb9cd29d0fb 新しい API を出品する402",
             "section 6721adf76859 カタログ11カタログ検索すべて1",
-            "section 1b8bf9d4fb4b エージェントから使う発見: /a",
+            "section d78fd01c7812 エージェントから使う発見: /a",
           ],
         },
         "gateError": {
-          "all": "77a2f0d4762720cd32f3600e50f344c617b327678abedd45116396c9d78c1c5b",
+          "all": "9bd0bc142c811f3bc2a102210f69bffddece66200d38a7dac3d115541061e209",
           "parts": [
             "section fac41f08985a API を出品する402 ゲート",
             "section 6721adf76859 カタログ11カタログ検索すべて1",
-            "section 1b8bf9d4fb4b エージェントから使う発見: /a",
+            "section d78fd01c7812 エージェントから使う発見: /a",
           ],
         },
         "gateErrorCopied": {
-          "all": "4df8a070d048399e89c91541db34938e3b5e96171a659330b031a6d60f4431c3",
+          "all": "c6f69ffdba1f35e6414494fffbc34f718f7e30cf94d10769382ec9064108e778",
           "parts": [
             "section 966969628f9c API を出品する402 ゲート",
             "section 6721adf76859 カタログ11カタログ検索すべて1",
-            "section 1b8bf9d4fb4b エージェントから使う発見: /a",
+            "section d78fd01c7812 エージェントから使う発見: /a",
           ],
         },
         "noResults": {
-          "all": "73aca38e1705ef6290096a9eeae1c33757cbc9002f70202ac7b7e6d244f28d5e",
+          "all": "b88973bf27316f6c5358f561555272a1ec37fa6b05365991291797173e602fc1",
           "parts": [
             "h2 3282793f6040 Featured fixture",
             "section 8473d0e6cbb3 カタログ11カタログ検索すべて1",
-            "section 1b8bf9d4fb4b エージェントから使う発見: /a",
+            "section d78fd01c7812 エージェントから使う発見: /a",
             "section 894a12bf6e73 API を出品する402 ゲート",
           ],
         },
         "ownerEmpty": {
-          "all": "0b140c9c89e1f1498a700e77775ee1d3e537154c889674d780aad0a92c014675",
+          "all": "9bdd6526a7f2dce7011cc4311d9fc1145485a1803a28abe59360b75317bcf0ec",
           "parts": [
             "section c4c613cb9582 API を出品する402 ゲート",
             "section 6721adf76859 カタログ11カタログ検索すべて1",
-            "section 1b8bf9d4fb4b エージェントから使う発見: /a",
+            "section d78fd01c7812 エージェントから使う発見: /a",
           ],
         },
         "search": {
-          "all": "f4bc1b7d2aaee5f347383801a2d25db5348da6b3a89d945a1ce58fea36c6d942",
+          "all": "5fcf967b9b561db58707bbb0720b7b7c49a12bd528bc1892f285553f8b6d1b01",
           "parts": [
             "h2 3282793f6040 Featured fixture",
             "section 3a8406251d96 カタログ11カタログ検索すべて1",
-            "section 1b8bf9d4fb4b エージェントから使う発見: /a",
+            "section d78fd01c7812 エージェントから使う発見: /a",
             "section 894a12bf6e73 API を出品する402 ゲート",
           ],
         },
         "shownMore": {
-          "all": "457f78ac887c61daa77e5b803cd126c049331a2c0675fc40e5df8fac8186a342",
+          "all": "05d612968c8e8b6dfa32cd51b8052e8dbc276fa26b5ea36d0b59c93b86df0833",
           "parts": [
             "h2 3282793f6040 Featured fixture",
             "section 6721adf76859 カタログ11カタログ検索すべて1",
-            "section 1b8bf9d4fb4b エージェントから使う発見: /a",
+            "section d78fd01c7812 エージェントから使う発見: /a",
             "section 894a12bf6e73 API を出品する402 ゲート",
           ],
         },
         "snippetOpen": {
-          "all": "c1529f2aab7574e99d44549872320249ba58592f7ea98ffae17d5c9a18503fdd",
+          "all": "8a3110902a503cb3025580968fc9115490d61aa9653c641bc863b5519f106176",
           "parts": [
             "section b5e37fa7a587 あなたの登録公開中 1Regis",
             "section dbb9cd29d0fb 新しい API を出品する402",
             "section 6721adf76859 カタログ11カタログ検索すべて1",
-            "section 1b8bf9d4fb4b エージェントから使う発見: /a",
+            "section d78fd01c7812 エージェントから使う発見: /a",
           ],
         },
         "usdcFilter": {
-          "all": "e1c836540e784585a36935e3dd555e032fb8b54e557a4a1e37040947f1bdb622",
+          "all": "d0e2f925b1dff6348c1a5f9c73b2102112d7351c094995f777b80329db7e6afe",
           "parts": [
             "h2 3282793f6040 Featured fixture",
             "section a40398d40f55 カタログ11カタログ検索すべて1",
-            "section 1b8bf9d4fb4b エージェントから使う発見: /a",
+            "section d78fd01c7812 エージェントから使う発見: /a",
             "section 894a12bf6e73 API を出品する402 ゲート",
           ],
         },
@@ -727,11 +727,11 @@ describe('R10a pre-extraction pinning', () => {
     expect(screen.getByText('まだ登録されたリソースはありません。')).toBeInTheDocument();
     expect(hashDom(view.container)).toMatchInlineSnapshot(`
       {
-        "all": "2ecaf1cb9688016cd788d2fafb4df7996cc5a5d215cfddc9aea9d21a7292b88f",
+        "all": "89497258c40388c433a6433f03e6c4472c7f308008779f26a35731b5b8fd9894",
         "parts": [
           "h2 3282793f6040 Featured fixture",
           "section bc24fd3f229f カタログまだ登録されたリソースは",
-          "section 3a46a0d1844d エージェントから使う発見: /a",
+          "section 4013195f4149 エージェントから使う発見: /a",
           "section 894a12bf6e73 API を出品する402 ゲート",
         ],
       }

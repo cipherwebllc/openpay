@@ -200,9 +200,10 @@ grep -rn "openpay-x402-sdk" --exclude-dir=node_modules --exclude-dir=.git . | gr
 ```
 
 対象は README / `docs/` / `public/` / `components/` / `lib/` 等。
-MCP は **minor 単位の pin** (`openpay-x402-mcp@0.21`) を `public/agent/setup.md`・
+MCP は **minor 単位の pin** (`openpay-x402-mcp@0.22`) を `lib/agentSetup.ts` (`AGENT_MCP_VERSION`)・`public/agent/setup.md`・
 `components/x402/DiscoveryExamples.tsx`・`docs/agent-templates/`・
 `packages/x402-mcp/README.md` が引用し、`tests/lib/agentSetupMd.test.ts` が検査する。
+`DiscoveryExamples.tsx` を変えると `tests/components/X402DiscoveryView-pinning.test.tsx` の snapshot も変わる (差分がエージェントの節と `all` だけか確かめて更新する)。
 `skills/openpay-agent/SKILL.md` の本文は `public/agent/setup.md` の写しなので、setup.md を変えたら
 全文を写し直す (`tests/lib/agentSkill.test.ts` が完全一致を検査する)。
 patch リリースではそのまま真なので変えない。minor を上げたときだけ更新する
