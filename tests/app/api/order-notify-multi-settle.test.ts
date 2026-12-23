@@ -15,7 +15,11 @@ import { bindingFixture, BIND_FORWARDER, BIND_PAYER, BIND_TX, bindTransfer } fro
 import { resolveDeployment } from '@/lib/tokens';
 import { orderBindSalt, orderDigest } from '@/lib/orderBind';
 import { buildForwarderNonce } from '@/lib/relay/forwarderIntent';
-import { encodeAbiParameters, encodeEventTopics, parseAbi, type Address, type Hex } from 'viem';
+import { resolveOrderDelivery } from '@/lib/orderDelivery';
+import { parseStoredOrder } from '@/lib/orderRelay';
+import { buildOrderSaleEntry, readOrderSaleEvidence } from '@/lib/orderFeedHistory';
+import { toLineItemsCsv } from '@/lib/lineItemsCsv';
+import { encodeAbiParameters, encodeEventTopics, parseAbi, parseUnits, type Address, type Hex } from 'viem';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const JPYC = 10n ** 18n;
@@ -168,7 +172,7 @@ const TOKEN = resolveDeployment('jpyc', CHAIN)!.address;
 type Fixture = ReturnType<typeof bindingFixture>;
 
 /** recover (forwarder の settle) で払った、bind つきの注文。お店ごとに handle・merchant・orderId が違うので nonce も違う。 */
-function payment(handle: 'alice' | 'mallory', over: Record<string, unknown> = {}, value = 1000n * JPYC, feeValue = 13n * JPYC): Fixture {
+function payment(handle: 'alice' | 'mallory', over: Record<string, unknown> = {}, value = 1000n * JPYC, feeValue = 13n * JPYC, feeReceiver?: Address): Fixture {
   return bindingFixture('recover', {
     chainId: CHAIN,
     tokenAddress: TOKEN,
@@ -178,7 +182,7 @@ function payment(handle: 'alice' | 'mallory', over: Record<string, unknown> = {}
     items: [{ name: 'ブレンド', qty: 2, price: '500' }],
     description: 'テーブル 5',
     ...over,
-  }, value, feeValue);
+  }, value, feeValue, feeReceiver);
 }
 /** base と同じ注文の内容 (digest が同じ) を、別の署名者と別の secret で払った支払い (既存の helper は署名者と secret が固定)。 */
 const SETTLE_ABI = parseAbi([
@@ -1097,5 +1101,102 @@ describe('複数の支払いの receipt: bind で確かめた支払いの注文'
       expect(callsOn(AUTH_PREFIX)).toEqual([]);
       expect(callsOn('order:agentres:')).toEqual([]);
     });
+  });
+});
+
+// 店舗の値引き (公開 storefront の設定) を当てて払った注文に、受注の「値引き −X」と明細の値引きが付くこと。relay の通知は
+// 正準の注文 (値引きの欄を持たない) を送るので、body の値引きでなく receipt の額で決める。
+describe('値引きして払った relay の注文', () => {
+  const shop = (over: object) => {
+    hold.handles.alice = { config: { to: MERCHANT }, storefront: { chain: 'polygon', mode: 'preorder', ...over } };
+  };
+  const percent = (value: string) => ({ kind: 'percent', value });
+  const yen = (value: string) => parseUnits(value, 18);
+  const notify = async (paid: Fixture, value: bigint, logs = paid.logs) => {
+    receipt(logs, { value });
+    // 本物の送り手 (lib/orderDelivery) が作る本文。値引きの欄は無い。
+    const body = JSON.parse(resolveOrderDelivery(paid.record, BIND_TX).notifyBody!) as Record<string, unknown>;
+    expect(body).not.toHaveProperty('discount');
+    expect((await post(body)).status).toBe(200);
+    return orders(MERCHANT)[0];
+  };
+
+  // 利用料は preorder 3%・店頭 1% (lib/mobileOrderFee)。お店が負担 = 着金から引かれる・お客様が負担 = 上に乗る。
+  it.each([
+    ['お店が負担・10%引き', '1000', { feePayer: 'merchant', discount: percent('10') }, '873', '27', '100'],
+    ['お客様が負担・10%引き', '1000', { feePayer: 'customer', discount: percent('10') }, '900', '27', '100'],
+    ['店頭 1%・10%引き', '1000', { mode: 'storefront', discount: percent('10') }, '891', '9', '100'],
+    ['端数を丸めた値引き (999 の 12.5% = 124)', '999', { feePayer: 'merchant', discount: percent('12.5') }, '848.75', '26.25', '124'],
+    ['お店が負担・定価 (値引きの前に開いた画面)', '1000', { feePayer: 'merchant', discount: percent('10') }, '970', '30', null],
+    ['お客様が負担・定価', '1000', { feePayer: 'customer', discount: percent('10') }, '1000', '30', null],
+    ['お店が負担・定価で、利用料が今の値引きと同じ額', '1000', { feePayer: 'merchant', discount: percent('3') }, '970', '30', null],
+    ['お客様が負担・値引き後の利用料を足すと定価と同じ額', '1030', { feePayer: 'customer', discount: { kind: 'amount', value: '30' } }, '1000', '30', '30'],
+    ['5%引きで払い、今は 10%引き', '1000', { feePayer: 'merchant', discount: percent('10') }, '921.5', '28.5', null],
+    ['お客様が負担・10%引きで払い、今は 7.3%引き (着金 + 利用料が今の値引き後の額と同じ)', '1000', { feePayer: 'customer', discount: percent('7.3') }, '900', '27', null],
+    ['値引きの無いお店', '1000', { feePayer: 'merchant' }, '970', '30', null],
+  ] as const)('%s', async (_name, price, storefront, value, fee, discount) => {
+    shop(storefront);
+    const paid = payment('alice', { items: [{ name: 'ブレンド', qty: 1, price }] }, yen(value), yen(fee));
+    const stored = await notify(paid, yen(value));
+    expect(stored.discount).toBe(discount === null ? undefined : yen(discount).toString());
+    // 着金の額 (権威) は値引きの判定で変わらない。
+    expect(stored.amount).toBe(yen(value).toString());
+  });
+
+  it.each([['900', '100'], ['1000', null]] as const)('forwarder を通らない relay (利用料なし): 着金 %s', async (value, discount) => {
+    hold.enableMobileOrderFee = false;
+    shop({ discount: percent('10') });
+    const { order } = payment('alice');
+    const paid = bindingFixture('free', { ...order }, yen(value));
+    const stored = await notify(paid, yen(value));
+    expect(stored.discount).toBe(discount === null ? undefined : yen(discount).toString());
+  });
+
+  it('本文の値引き (bind の対象でない) では決めない', async () => {
+    shop({ feePayer: 'merchant', discount: percent('10') });
+    const paid = payment('alice', {}, yen('970'), yen('30')); // 定価で払った
+    receipt(paid.logs, { value: yen('970') });
+    expect((await post({ ...paid.body, discount: '100' })).status).toBe(200);
+    expect(orders(MERCHANT)[0].discount).toBeUndefined();
+  });
+
+  it('Settled の利用料の受取先が server の設定と違うときは、注文の額を決めずに付けない', async () => {
+    shop({ feePayer: 'merchant', discount: percent('3') });
+    // 定価 1,000 を払い、着金 970 = 今の 3%引き後の額。利用料を 0 と読んで「970 の注文」と取り違えない。
+    const paid = payment('alice', {}, yen('970'), yen('30'), OTHER_SHOP);
+    const stored = await notify(paid, yen('970'));
+    expect(stored.discount).toBeUndefined();
+    // 逆向き: 10%引きで払っていても、受取先の違う利用料を足して 900 とはしない。
+    shop({ feePayer: 'merchant', discount: percent('10') });
+    const discounted = payment('alice', { orderId: 'second' }, yen('873'), yen('27'), OTHER_SHOP);
+    kv.strings.clear();
+    expect((await notify(discounted, yen('873'))).discount).toBeUndefined();
+  });
+
+  it('1 つの取引に束ねられた、同じお店のほかの支払いの額では決めない', async () => {
+    shop({ feePayer: 'merchant', discount: percent('10') });
+    const paid = payment('alice', {}, yen('873'), yen('27'));
+    const other = payment('mallory', { merchant: MERCHANT }, yen('970'), yen('30'));
+    // receipt 全体の額 (2 つの合計) を渡しても、この注文の Settled の額で決める。
+    const stored = await notify(paid, yen('1843'), [...other.logs, ...paid.logs]);
+    expect(stored.amount).toBe(yen('873').toString());
+    expect(stored.discount).toBe(yen('100').toString());
+  });
+
+  it('履歴の明細と明細 CSV の行に、配った値引きの額が入る', async () => {
+    shop({ feePayer: 'merchant', discount: percent('10') });
+    const paid = payment('alice', {}, 873n * JPYC, 27n * JPYC);
+    receipt(paid.logs, { value: 873n * JPYC });
+    await post(JSON.parse(resolveOrderDelivery(paid.record, BIND_TX).notifyBody!) as Record<string, unknown>);
+    const stored = parseStoredOrder(kv.lists.get(listKeyOf(MERCHANT))![0])!;
+    const evidence = readOrderSaleEvidence(stored, MERCHANT, {
+      transactionHash: stored.txHash, status: 'success', blockNumber: 1n, logs: paid.logs,
+    } as never)!;
+    const entry = buildOrderSaleEntry(stored, MERCHANT, evidence)!;
+    expect(entry.lineItems?.map(({ name, amount, discount }) => [name, amount, discount])).toEqual([['ブレンド', '1000', '100']]);
+    const csv = toLineItemsCsv([entry]);
+    if (!csv.ok) throw new Error(csv.reason);
+    const [header, row] = csv.csv.replace(/^\uFEFF/, '').split(/\r?\n/).map((line) => line.split(','));
+    expect(row[header.findIndex((name) => name.includes('値引'))].replace(/"/g, '')).toBe('100');
   });
 });

@@ -63,6 +63,7 @@ import {
 } from '@/lib/orderRelay';
 import { resolveStandardFeeConfig, standardFeeObligationFromReceipt } from '@/lib/order/orderFeeObligation';
 import { receiptAuthorizations } from '@/lib/order/agentOrderReceipt';
+import { settledSaleSplit } from '@/lib/order/settledSaleSplit';
 import { agentReservationKey, agentTransactionKey, receiptHasAgentReservation } from '@/lib/order/agentOrderReservation';
 import {
   legacyBillingPaymentKey,
@@ -808,10 +809,21 @@ export async function POST(req: Request): Promise<NextResponse> {
     if (binding.digest) order.bindingDigest = binding.digest;
     if (amountAdvisory.mismatch) order.amountMismatch = true;
     if (amountAdvisory.unchecked) order.amountUnchecked = true;
-    // 受注カードの「値引き −X」。金額が合い、お客様の画面も同じ値引きで払った (webhook の値引きが公開設定から出した額と
-    // 一致する) 注文だけ。定価で払った注文 (値引き前に開いた画面など) に、当てていない値引きを出さない。表示だけの
-    // 判定で、受付・金額確認には使わない (body の値引きは正本ではない)。
-    if (discountMinor > 0n && !amountAdvisory.mismatch && declaredDiscountMinor(o.discount, deployment.decimals) === discountMinor) {
+    // 受注カードの「値引き −X」。金額が合い、お客様が今の公開設定と同じ値引きで払った注文だけ。定価で払った注文 (値引き前に
+    // 開いた画面など) に、当てていない値引きを出さない。表示だけの判定で、受付・金額確認には使わない。
+    // - bind で確かめた注文: お客様が払った注文の額を receipt から出し、値引き後の額とちょうど同じか。forwarder の Settled
+    //   (authorization あり) は、着金と利用料が料金の式に合う形から出す (お店の履歴の行と同じ関数。どの式にも合わなければ
+    //   null = 付けない)。free は着金がそのまま注文の額。body の値引きは bind の対象でないので見ない。
+    //   支払いと通知の間に利用料の flag や回収の率が変わると、付かないことがある。
+    // - ほか (通常の送金など): webhook の値引き (お客様の申告) が、公開設定から出した額と一致するか。
+    const paidWithDiscount = (): boolean => {
+      if (binding.digest === undefined) return declaredDiscountMinor(o.discount, deployment.decimals) === discountMinor;
+      const paidOrderMinor = binding.authorization
+        ? settledSaleSplit(receiptValue, binding.sameSourceFeeValue ?? 0n, chainId).saleAmount
+        : receiptValue;
+      return declaredMinor !== null && paidOrderMinor === declaredMinor - discountMinor;
+    };
+    if (discountMinor > 0n && !amountAdvisory.mismatch && paidWithDiscount()) {
       order.discount = discountMinor.toString();
     }
     const feeObligation = standardFeeObligationFromReceipt({
