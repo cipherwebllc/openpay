@@ -787,7 +787,12 @@ function check(form: Form, input: Input, expected: RouteExpect, view: View) {
   if (expected.mutate === undefined) return;
   const button = findSubmit(buttonLabel);
   if (button) fireEvent.click(button);
-  expectMutates(expected.mutate ? { [expected.mutate[0]]: [expected.mutate[1]] } : {});
+  // Pay と Checkout の gasless は、同じ支払いかを見分けるための欄 (ガス代の負担・分け方の割合・請求の見出し) も渡す。送金の額には使わない。
+  const identity =
+    expected.mutate?.[0] === 'gasless' && form !== 'tip'
+      ? { gasMode: input.gas ?? (input.mobile ? 'merchant' : 'customer'), ...(input.split ? { splits: [{ to: SPLIT_TO, percent: 30 }] } : {}), billRef: expect.any(String) }
+      : {};
+  expectMutates(expected.mutate ? { [expected.mutate[0]]: [{ ...expected.mutate[1], ...identity }] } : {});
 }
 
 // 表の 1 行 = 同じ入力と、フォームごとの期待の列。列が無いフォームは、その入力を受け付けない。

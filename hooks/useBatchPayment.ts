@@ -86,6 +86,12 @@ type BatchPaymentParams = {
   // (chunk5) が算定して渡す。Circle 経路で未指定なら送信を拒否する (過少 → AA revert、
   // 過大 → 過剰 allowance のため、必ず quote 由来の確定値を要求する)。
   circlePermitAmount?: bigint;
+  // ガス代の負担と、分け方の割合 (主受取人以外)。送金の中身には使わない: ガス代がお店の負担のとき、着金の額は見積もりで動くので、
+  // 同じ支払いかを請求額 (saleAmount) と割合で見分ける (lib/circlePending の computePaymentHash)。
+  gasMode?: 'customer' | 'merchant';
+  splits?: ReadonlyArray<{ to: Address; percent: number }>;
+  // 請求の見出し (注文番号など)。同じ店・同じ額の別の請求と見分ける。hash に入れるだけで、保存も送信もしない。
+  billRef?: string;
   // 1 回の「支払う」操作で固定の冪等試行 ID (retry で不変)。未指定なら mutationFn が
   // 採番する (同一試行内の crash recovery は callHash スキャンで担保される)。
   paymentAttemptId?: string;
@@ -1094,14 +1100,14 @@ async function runCirclePayment(args: {
   // Circle 実装群を dynamic import (baseline bundle から除外・circle 決済実行時のみロード)。
   // circlePending は circleSend (動的) が依存する軽量モジュールなので同じ群に含めて baseline から外す。
   const [
-    { getCircleUserOpGasPrice, entryPoint08Address },
+    { getCircleUserOpGasPrice },
     { executeCirclePayment },
-    { verifyCircleReceiptOnChain },
-    { computeCallHash, stableAttemptId, clearStableAttemptId, setStableAttemptId },
+    { auditCircleReceipt },
+    { computePaymentHash, stableAttemptId, clearStableAttemptId, setStableAttemptId },
   ] = await Promise.all([
     import('@/lib/smartAccount/circleAccount'),
     import('@/lib/smartAccount/circleSend'),
-    import('@/lib/circleReceiptVerifier'),
+    import('@/lib/circleReceiptAudit'),
     import('@/lib/circlePending'),
   ]);
 
@@ -1137,7 +1143,8 @@ async function runCirclePayment(args: {
   // sender は executeCirclePayment が computeIdempotencyKey に使う owner (=customer) と同一値、
   // chainId は executeCirclePayment が使う bundle.chainId と同一値にする (key 不一致を避ける)。
   const usesStableMapping = params.paymentAttemptId === undefined;
-  const attemptArgs = { chainId: bundle.chainId, sender: customer, callHash: computeCallHash(calls) };
+  // callHash は executeCirclePayment が記録の key と scan に使う値と同一 (paymentHash で渡す)。
+  const attemptArgs = { chainId: bundle.chainId, sender: customer, callHash: computePaymentHash(calls, params) };
   const { attemptId, saved } =
     params.paymentAttemptId === undefined
       ? stableAttemptId(attemptArgs)
@@ -1157,6 +1164,7 @@ async function runCirclePayment(args: {
       walletClient,
       owner: customer,
       calls,
+      paymentHash: attemptArgs.callHash,
       permitAmount,
       paymentAttemptId: attemptId,
       isAlive,
@@ -1213,52 +1221,15 @@ async function runCirclePayment(args: {
     throw error;
   }
 
-  // 監査: receipt から net USDC を再計算 (client-reported)。pending record の
-  // userOpHash/sender/paymaster を expected binding に使う。verify は best-effort で、
-  // 失敗しても確定済の決済を巻き込まない (net は undefined のまま)。サーバ側の
-  // 再検証 writer は無く、ログには client 申告としてのみ記録する。
-  let circlePaymasterNetUsdc: string | undefined;
-  let circleVerification: CircleVerificationStatus | undefined;
-  try {
-    const v = await verifyCircleReceiptOnChain({
-      publicClient,
-      txHash: result.txHash,
-      expected: {
-        userOpHash: result.userOpHash,
-        sender: customer,
-        paymaster: bundle.paymasterAddress,
-        token: bundle.deployment.address,
-        entryPoint: entryPoint08Address,
-      },
-    });
-    if (v.status === 'verified') {
-      circlePaymasterNetUsdc = v.netUsdc.toString();
-      circleVerification = 'client-reported';
-    } else {
-      circleVerification = 'unreconciled';
-      // 構造化 kind で分類 (reason 文字列の regex マッチに依存しない)。binding 不一致
-      // (paymaster/sender) は permit spender = 信頼境界の破れ (想定外/悪意 paymaster が
-      // 顧客 USDC を pull した RED FLAG) なので error、それ以外 (revert/no-charge/absent) は warn。
-      const bindingViolation =
-        v.kind === 'binding-paymaster' || v.kind === 'binding-sender';
-      const entry = {
-        kind: v.kind,
-        reason: v.reason,
-        userOpHash: result.userOpHash,
-        sender: customer,
-        paymaster: bundle.paymasterAddress,
-      };
-      if (bindingViolation) logger.error('circle.receipt.binding-violation', entry);
-      else logger.warn('circle.receipt.unreconciled', entry);
-    }
-  } catch (error) {
-    // receipt 取得失敗 (RPC flake) = binding 違反ではない。別 key で記録。
-    circleVerification = 'unreconciled';
-    logger.warn('circle.receipt.verify-failed', {
-      userOpHash: result.userOpHash,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
+  // 監査 (best-effort・throw しない): 失敗しても確定済の決済を巻き込まない (net は undefined のまま)。
+  const audit = await auditCircleReceipt({
+    publicClient,
+    txHash: result.txHash,
+    userOpHash: result.userOpHash,
+    sender: customer,
+    paymaster: bundle.paymasterAddress,
+    token: bundle.deployment.address,
+  });
 
   // 成功確定 → マッピングを破棄 (次の同額購入は新 attempt。直近 double-click の dedup は
   // scan の CONFIRMED_DEDUP_WINDOW_MS が引き続き担う)。
@@ -1284,8 +1255,7 @@ async function runCirclePayment(args: {
     ...result,
     provider: 'circle',
     circlePaymasterAddress: bundle.paymasterAddress,
-    circlePaymasterNetUsdc,
-    circleVerification,
+    ...audit,
   };
 }
 

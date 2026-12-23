@@ -1077,6 +1077,9 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
         saleAmount: totalWei,
         networkFeeEquivalent: networkFeeEquivalent ?? undefined,
         circlePermitAmount,
+        gasMode: effectiveGas,
+        // 番号があれば番号で見分ける (リンクを出し直して明細の書き方が変わっても、同じ注文のまま)。
+        billRef: params.orderId ?? orderLinkKey ?? checkoutContextKey,
       });
     }
   }

@@ -391,6 +391,9 @@ function PaymentDetails({ params }: { params: PayParams }) {
     [amountWei, params.token, effectiveMode, effectiveGas, effectiveGasAmount],
   );
 
+  // 同じ店・同じ額の別の請求 (レシート番号・商品名が違う QR) と見分ける値 (lib/circlePending の computePaymentHash)。
+  const billRef = `${params.receiptNo ?? ''}\n${params.productName ?? ''}`;
+
   // standard mode の送金は主受取人だけ (EOA 直列 transfer)。split つきの QR は standard で送信させない
   // (splitBlock)。gas 軸は calcBreakdown と同じ effectiveGasAmount を使う (JPYC は無料経路で 0 のため
   // 受取人の按分・顧客 outflow が gas で目減りしない。raw gasAmount を使うと JPYC split で
@@ -974,6 +977,9 @@ function PaymentDetails({ params }: { params: PayParams }) {
         networkFeeEquivalent: networkFeeEquivalent ?? undefined,
         extraRecipients: extras.map((e) => ({ to: e.to, amount: e.amount })),
         circlePermitAmount,
+        gasMode: effectiveGas,
+        billRef,
+        splits: params.split,
       });
     } else {
       gasless.mutate({
@@ -986,6 +992,8 @@ function PaymentDetails({ params }: { params: PayParams }) {
         saleAmount: amountWei,
         networkFeeEquivalent: networkFeeEquivalent ?? undefined,
         circlePermitAmount,
+        gasMode: effectiveGas,
+        billRef,
       });
     }
   }

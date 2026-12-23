@@ -5,6 +5,7 @@ import {
   ATTEMPT_KEY_PREFIX,
   clearStableAttemptId,
   computeCallHash,
+  computePaymentHash,
   computeIdempotencyKey,
   findLiveByCallHash,
   findRecoverable,
@@ -1386,5 +1387,49 @@ describe('status 述語', () => {
     expect(isTerminal('failed')).toBe(true);
     expect(isTerminal('abandoned')).toBe(true);
     expect(isTerminal('submitting')).toBe(false);
+  });
+});
+
+describe('computePaymentHash (同じ支払いかを見分ける hash)', () => {
+  const SHOP: Address = '0x1111111111111111111111111111111111111111';
+  const OTHER: Address = '0x2222222222222222222222222222222222222222';
+  const USDC: Address = '0x3333333333333333333333333333333333333333';
+  const callsOf = (data: Hex) => [{ to: USDC, data }];
+  const bill = {
+    tokenAddress: USDC, merchant: SHOP, saleAmount: 100n, feeAmount: 0n, gasMode: 'merchant' as const,
+    splits: [{ to: OTHER, percent: 30 }],
+  };
+  const base = computePaymentHash(callsOf('0x01'), bill);
+
+  it('ガス代がお店の負担なら、送金の中身 (見積もりで動く額) が変わっても同じ', () => {
+    expect(computePaymentHash(callsOf('0x02'), bill)).toBe(base);
+    expect(base).not.toBe(computeCallHash(callsOf('0x01')));
+  });
+
+  it.each([
+    ['token', { tokenAddress: OTHER }],
+    ['受取人', { merchant: OTHER }],
+    ['請求額', { saleAmount: 101n }],
+    ['利用料', { feeAmount: 1n }],
+    ['分け方の割合', { splits: [{ to: OTHER, percent: 31 }] }],
+    ['分ける相手', { splits: [{ to: USDC, percent: 30 }] }],
+    ['分配なし', { splits: undefined }],
+    ['請求の見出し', { billRef: 'A-1' }],
+  ])('%sが違えば別の支払い', (_name, patch) => {
+    expect(computePaymentHash(callsOf('0x01'), { ...bill, ...patch })).not.toBe(base);
+  });
+
+  it('分ける相手の並び順は問わない', () => {
+    const two = [{ to: OTHER, percent: 30 }, { to: USDC, percent: 20 }];
+    expect(computePaymentHash(callsOf('0x01'), { ...bill, splits: two }))
+      .toBe(computePaymentHash(callsOf('0x01'), { ...bill, splits: [...two].reverse() }));
+  });
+
+  it.each([
+    ['お客様の負担', { gasMode: 'customer' as const }],
+    ['負担の指定なし', { gasMode: undefined }],
+    ['請求額なし', { saleAmount: undefined }],
+  ])('%sなら、今までどおり送金の中身で見分ける', (_name, patch) => {
+    expect(computePaymentHash(callsOf('0x01'), { ...bill, ...patch })).toBe(computeCallHash(callsOf('0x01')));
   });
 });

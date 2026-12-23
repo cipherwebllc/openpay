@@ -1,0 +1,425 @@
+// ガス代がお店の負担の USDC (Circle Paymaster) で、確認待ちの後の押し直しが 2 本目の支払いにならないこと (money-path)。
+// お店の着金 = 請求額 - ガスの見積もりで、見積もりは取り直すたびに変わりうる。同じ支払いかを送金の中身で見分けると、押し直しが
+// 別の支払いに見える。見分けるのは請求の中身 (lib/circlePending の computePaymentHash)。
+//
+// 本物で通すもの: フォーム (Pay・Checkout)・見積もりの更新・useBatchPayment・executeCirclePayment・記録 (localStorage /
+// sessionStorage)。見積もりの元・RPC・ウォレット・ほかの経路は偽物。
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, act } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { getAddress, numberToHex, type Address, type Hex } from 'viem';
+import {
+  UserOperationReceiptNotFoundError,
+  WaitForUserOperationReceiptTimeoutError,
+} from 'viem/account-abstraction';
+import { baseSepolia } from 'viem/chains';
+import type { ReactNode } from 'react';
+import { NextIntlClientProvider } from 'next-intl';
+import messages from '@/messages/ja.json';
+import { CheckoutForm } from '@/components/CheckoutForm';
+import { PaymentForm } from '@/components/PaymentForm';
+import {
+  ATTEMPT_KEY_PREFIX,
+  PENDING_KEY_PREFIX,
+  type PendingRecord,
+} from '@/lib/circlePending';
+import { defaultDeploymentForSymbol } from '@/lib/tokens';
+
+vi.mock('@/hooks/useSmartAccount', () => ({
+  useSmartAccount: vi.fn(),
+}));
+vi.mock('wagmi', () => ({
+  useAccount: vi.fn(),
+  useWalletClient: vi.fn(() => ({ data: undefined })),
+  usePublicClient: vi.fn(() => undefined),
+  useReadContract: vi.fn(() => ({ data: 1_000_000_000n, isLoading: false, error: null })),
+  useSwitchChain: vi.fn(() => ({ switchChain: vi.fn(), isPending: false })),
+  useConnect: vi.fn(() => ({ connectors: [], connect: vi.fn(), isPending: false, error: null })),
+  useDisconnect: vi.fn(() => ({ disconnect: vi.fn() })),
+  useSignMessage: vi.fn(() => ({ signMessageAsync: vi.fn(), isPending: false })),
+}));
+const url = vi.hoisted(() => ({ q: '' }));
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(url.q),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+}));
+vi.mock('@/lib/env', async (o) => { const a = await o<typeof import('@/lib/env')>(); return { ...a, env: { ...a.env, enableCirclePaymaster: true } }; });
+// 見積もりの更新では、元 (Pimlico の RPC) だけが偽物。useGasQuoteCircle (30 秒ごとの更新)・経路・金額・画面・useBatchPayment は本物。
+const quote = vi.hoisted(() => ({ calls: 0, maxFeePerGas: 1_000_000_000n, drift: 0n }));
+vi.mock('@/lib/pimlico', async (o) => ({ ...(await o<typeof import('@/lib/pimlico')>()), createPimlico: () => ({
+  getTokenQuotes: async () => [{ exchangeRate: 3_000_000_000n, postOpGas: 20_000n }],
+  getUserOperationGasPrice: async () => { quote.calls += 1; quote.maxFeePerGas += quote.drift; return { standard: { maxFeePerGas: quote.maxFeePerGas } }; } }) }));
+vi.mock('@/hooks/useStandardPayment', () => ({ useStandardPayment: () => ({ mutate: vi.fn(), retryFee: vi.fn(), retryReceipt: vi.fn(), phase: 'idle', isPending: false, isSuccess: false, isError: false, isFeeError: false, isMerchantError: false, isUnknown: false, error: null, isRestoring: false, hasActiveIntent: false, hasAttempt: false, restoredFromStorage: false, restoredAttempt: false }) }));
+vi.mock('@/hooks/useJpycEip3009Payment', () => ({ useJpycEip3009Payment: () => ({ data: undefined, error: null, isPending: false, mutate: vi.fn(), variables: undefined, recoveryState: null, isRestoring: false, hasActiveIntent: false }) }));
+vi.mock('@/hooks/useRelayHealth', () => ({ useRelayHealth: () => ({ degraded: false }) }));
+vi.mock('@/hooks/useGaslessUnsupportedWallet', () => ({ useGaslessUnsupportedWallet: () => false }));
+vi.mock('@/components/CrossChainHint', () => ({ CrossChainHint: () => null }));
+vi.mock('@/components/ConnectButton', () => ({ ConnectButton: () => null }));
+vi.mock('@/lib/logger', () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}));
+vi.mock('@/lib/smartAccount/circleAccount', () => {
+  const broadcastCircleUserOp = vi.fn();
+  return {
+    signUsdcPermit: vi.fn(),
+    prepareAndSignCircleUserOp: vi.fn(),
+    broadcastCircleUserOp,
+    prepareCircleBroadcast:
+      (bundle: unknown) =>
+      (signedUserOp: unknown) =>
+        broadcastCircleUserOp({ bundle, signedUserOp }),
+    waitForCircleReceipt: vi.fn(),
+    getCircleUserOpGasPrice: vi.fn(),
+    entryPoint08Address: '0x4337084D9E255Ff0702461CF8895CE9E3b5Ff108',
+  };
+});
+// 成功の後の監査 (receipt の再計算) は best-effort の RPC。結果は支払いの成否に関係しない。
+vi.mock('@/lib/circleReceiptVerifier', () => ({
+  verifyCircleReceiptOnChain: vi.fn(async () => ({
+    status: 'unreconciled',
+    reason: 'test-stub',
+  })),
+}));
+import { useSmartAccount } from '@/hooks/useSmartAccount';
+import { useAccount, useWalletClient, usePublicClient } from 'wagmi';
+import {
+  signUsdcPermit,
+  prepareAndSignCircleUserOp,
+  broadcastCircleUserOp,
+  waitForCircleReceipt,
+  getCircleUserOpGasPrice,
+} from '@/lib/smartAccount/circleAccount';
+import { mockHook } from '../_helpers/wagmiMock';
+
+const usdcDep = defaultDeploymentForSymbol('usdc');
+const MERCHANT: Address = getAddress('0x1111111111111111111111111111111111111111');
+const SPLIT_TO: Address = getAddress('0x2222222222222222222222222222222222222222');
+const CUSTOMER: Address = getAddress('0x3333333333333333333333333333333333333333');
+const PAYMASTER: Address = getAddress('0x3BA9A96eE3eFf3A69E2B18886AcF52027EFF8966');
+const GWEI = 10n ** 9n;
+const SEC = 1_000;
+
+type PermitResult = { paymasterData: Hex; permitSignature: Hex };
+type UserOpResult = { signedUserOp: Record<string, unknown>; userOpHash: Hex };
+type SignRequest<T> = { approve: (value: T) => void; reject: (error: Error) => void };
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+const PERMIT: PermitResult = {
+  paymasterData: '0xpm' as Hex,
+  permitSignature: `0x${'cd'.repeat(65)}` as Hex,
+};
+
+// 試みごとに別の op。nonce は本番と同じ形 (上位 192 bit = 時刻由来の key・下位 64 bit = seq 0)。
+function op(byte: string, nonceMs: number) {
+  const nonce = BigInt(nonceMs) << 64n;
+  return {
+    nonceKey: nonce >> 64n,
+    signedUserOp: { sender: CUSTOMER, nonce: numberToHex(nonce), signature: '0x' + byte.repeat(65) },
+    userOpHash: ('0x' + byte.repeat(32)) as Hex,
+    txHash: ('0x' + byte.repeat(31) + 'ff') as Hex,
+  };
+}
+type Op = ReturnType<typeof op>;
+// 1 本目の支払い。
+const OP_FIRST = op('a1', 1_700_000_000_001);
+// 押し直しが新しい支払いになった場合の op (2 本目)。
+const OP_SECOND = op('b2', 1_700_000_000_002);
+const ALL_OPS = [OP_FIRST, OP_SECOND];
+
+// ウォレットに出ている署名の要求 (出た順)。
+let permitRequests: Array<SignRequest<PermitResult>>;
+let userOpRequests: Array<SignRequest<UserOpResult>>;
+// chain に取り込まれた op (hash → 取り込まれた block と時刻)。
+let landed: Map<Hex, { block: bigint; ms: number }>;
+// hash ごとの receipt の待ちの門 (置いた hash の待ちは、resolve するまで返らない)。
+let waitGates: Map<Hex, Promise<void>>;
+// hash ごとの receipt の照会 (1 回・待たない方) の門。
+let lookupGates: Map<Hex, Promise<void>>;
+let lookups: Hex[];
+// true の間、bundler は receipt を返せない (5xx): 待ちも照会も失敗する。
+let bundlerDown: boolean;
+
+const readContract = vi.fn();
+const getBlock = vi.fn();
+
+const sentOps = () =>
+  vi.mocked(broadcastCircleUserOp).mock.calls.map((c) => c[0].signedUserOp);
+
+function receiptOf(o: Op) {
+  return {
+    receipt: { transactionHash: o.txHash, blockNumber: landed.get(o.userOpHash)!.block },
+    success: true,
+    actualGasCost: 1000n,
+  };
+}
+
+// op が chain に取り込まれる (いまの時刻の block)。
+function land(o: Op, block: bigint) {
+  landed.set(o.userOpHash, { block, ms: Date.now() });
+}
+
+// localStorage の Circle の記録。
+function records(): PendingRecord[] {
+  return Array.from({ length: window.localStorage.length }, (_, i) => window.localStorage.key(i)!)
+    .filter((key) => key.startsWith(PENDING_KEY_PREFIX))
+    .map((key) => JSON.parse(window.localStorage.getItem(key)!) as PendingRecord);
+}
+beforeEach(() => {
+  vi.clearAllMocks();
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+  permitRequests = [];
+  userOpRequests = [];
+  landed = new Map();
+  waitGates = new Map();
+  lookupGates = new Map();
+  lookups = [];
+  bundlerDown = false;
+  Object.assign(quote, { calls: 0, maxFeePerGas: 1_000_000_000n, drift: 0n });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+
+  // chain の RPC。EntryPoint.getNonce(sender, key): 取り込まれた op の key は seq が 1 進んでいる。
+  readContract.mockReset();
+  readContract.mockImplementation(async (params: { args: readonly [Address, bigint] }) => {
+    const nonceKey = params.args[1];
+    const used = ALL_OPS.some((o) => o.nonceKey === nonceKey && landed.has(o.userOpHash));
+    return (nonceKey << 64n) + (used ? 1n : 0n);
+  });
+  getBlock.mockReset();
+  getBlock.mockImplementation(async (params: { blockNumber?: bigint } = {}) => {
+    if (params.blockNumber === undefined) return { timestamp: BigInt(Math.floor(Date.now() / SEC)) };
+    const found = [...landed.values()].find((l) => l.block === params.blockNumber);
+    if (!found) throw new Error(`test: 知らない block ${params.blockNumber}`);
+    return { timestamp: BigInt(Math.floor(found.ms / SEC)) };
+  });
+
+  mockHook(useSmartAccount, {
+    data: {
+      provider: 'circle',
+      entryPointVersion: '0.8',
+      chainId: baseSepolia.id,
+      paymasterAddress: PAYMASTER,
+      // account.client = chain の RPC の client (境界)。ここで使う 2 つの action だけの偽物。
+      account: { client: { readContract, getBlock } as never },
+      // confirmed の記録の結果を返すとき、circleSend は receipt を 1 回だけ照会する (bundler の RPC = 境界)。
+      bundlerClient: {
+        getUserOperationReceipt: (async ({ hash }: { hash: Hex }) => {
+          lookups.push(hash);
+          await lookupGates.get(hash);
+          if (bundlerDown) throw new Error('HTTP request failed. Status: 503');
+          const found = ALL_OPS.find((o) => o.userOpHash === hash);
+          if (!found || !landed.has(hash)) throw new UserOperationReceiptNotFoundError({ hash });
+          return receiptOf(found);
+        }) as never,
+      },
+      deployment: usdcDep,
+    },
+    isLoading: false,
+    error: null,
+  });
+  mockHook(useAccount, { chainId: baseSepolia.id, address: CUSTOMER, isConnected: true, chain: baseSepolia });
+  vi.mocked(useWalletClient).mockReturnValue({ data: { _wallet: true } } as never);
+  vi.mocked(usePublicClient).mockReturnValue({ _public: true } as never);
+
+  vi.mocked(getCircleUserOpGasPrice).mockResolvedValue({
+    maxFeePerGas: 5n * GWEI,
+    maxPriorityFeePerGas: 1n,
+  });
+  vi.mocked(signUsdcPermit).mockImplementation(async (args) => {
+    await Promise.resolve();
+    args.beforeSign?.();
+    const d = deferred<PermitResult>();
+    permitRequests.push({ approve: d.resolve, reject: d.reject });
+    return d.promise;
+  });
+  vi.mocked(prepareAndSignCircleUserOp).mockImplementation(async (args) => {
+    await Promise.resolve();
+    args.beforeSign?.();
+    const d = deferred<UserOpResult>();
+    userOpRequests.push({ approve: d.resolve, reject: d.reject });
+    return d.promise;
+  });
+  vi.mocked(broadcastCircleUserOp).mockImplementation(async ({ signedUserOp }) => {
+    const found = ALL_OPS.find((o) => o.signedUserOp.signature === signedUserOp.signature);
+    if (!found) throw new Error('test: 知らない op が送られた');
+    return found.userOpHash;
+  });
+  // receipt の待ち: 5xx なら失敗・門があれば開くまで待つ・取り込まれていれば receipt・無ければ 120 秒の timeout。
+  vi.mocked(waitForCircleReceipt).mockImplementation(async ({ hash }) => {
+    if (bundlerDown) throw new Error('HTTP request failed. Status: 503');
+    const found = ALL_OPS.find((o) => o.userOpHash === hash);
+    if (!found) throw new Error(`test: 知らない hash の receipt を待った ${hash}`);
+    await waitGates.get(hash);
+    if (!landed.has(hash)) throw new WaitForUserOperationReceiptTimeoutError({ hash });
+    return receiptOf(found) as never;
+  });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+
+const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const realSetTimeout = globalThis.setTimeout;
+// 動的 import は本物の時間で終わる。
+const realWait = (ms: number) => act(async () => { await new Promise<void>((r) => { realSetTimeout(() => r(), ms); }); });
+const settle = async () => { for (let i = 0; i < 20; i += 1) { await tick(20); await realWait(2); } };
+const until = async (cond: () => boolean) => {
+  for (let i = 0; i < 400 && !cond(); i += 1) { await tick(1); await realWait(5); }
+  expect(cond()).toBe(true);
+};
+const payButton = () => screen.getAllByRole('button').find((b) => /支払う/.test(b.textContent ?? '')) as HTMLButtonElement;
+// 署名した送金の額 (受取人の順)。
+const signedAmounts = () =>
+  vi.mocked(prepareAndSignCircleUserOp).mock.calls.map((c) => c[0].calls.map((call) => BigInt(`0x${call.data.slice(-64)}`)));
+
+type Bill = { form: 'pay' | 'checkout'; gas?: 'merchant' | 'customer'; amount?: string; split?: string; orderId?: string; price?: string; receiptNo?: string; product?: string };
+
+function open({ form, gas = 'merchant', amount = '99', split, orderId, price = amount, receiptNo, product }: Bill) {
+  url.q = `to=${MERCHANT}&token=usdc&chain=base&amount=${amount}&gas=${gas}${split ? `&split=${split}` : ''}${receiptNo ? `&rcpt=${receiptNo}` : ''}${product ? `&pname=${product}` : ''}`;
+  const client = new QueryClient({ defaultOptions: { mutations: { retry: false }, queries: { retry: false } } });
+  return render(
+    <NextIntlClientProvider locale="ja" messages={messages as never}>
+      <QueryClientProvider client={client}>
+        {form === 'pay' ? <PaymentForm /> : (
+          <CheckoutForm params={{ to: MERCHANT, token: 'usdc', chain: 'base', gas, mode: 'gasless', orderId, items: [{ name: '商品', qty: 1, price }] }} />
+        )}
+      </QueryClientProvider>
+    </NextIntlClientProvider>,
+  );
+}
+
+/** 1 本目を送り、receipt を確かめられないまま終わらせる。その間に見積もりが動く。1 本目は後で成立する。 */
+async function payUnconfirmed(bill: Bill) {
+  const view = open(bill);
+  await until(() => payButton()?.disabled === false);
+  bundlerDown = true;
+  quote.drift = 1_000_000_000n;
+  fireEvent.click(payButton());
+  await until(() => permitRequests.length === 1);
+  permitRequests[0].approve(PERMIT);
+  await until(() => userOpRequests.length === 1);
+  userOpRequests[0].approve(OP_FIRST);
+  await until(() => sentOps().length >= 1);
+  const before = quote.maxFeePerGas;
+  for (let i = 0; i < 7; i += 1) { await tick(5_000); await realWait(1); }
+  expect(quote.maxFeePerGas).toBeGreaterThan(before);
+  expect(document.body.textContent).toContain('もう一度押すと、まず同じ支払いの結果を確かめ直します');
+  bundlerDown = false;
+  land(OP_FIRST, 100n);
+  return view;
+}
+
+/** 押し直す。新しい署名を求められたら承認し、2 本目を送る。送った別々の支払いの数を返す。 */
+async function payAgain(): Promise<number> {
+  await until(() => payButton()?.disabled === false);
+  fireEvent.click(payButton());
+  await settle();
+  if (permitRequests.length === 2) {
+    permitRequests[1].approve(PERMIT);
+    await until(() => userOpRequests.length === 2);
+    land(OP_SECOND, 200n);
+    userOpRequests[1].approve(OP_SECOND);
+    await settle();
+  }
+  return new Set(sentOps().map((sent) => sent.signature)).size;
+}
+
+const SPLIT = `${SPLIT_TO}:30`;
+
+describe('ガス代がお店の負担の USDC: 見積もりが動いた後の押し直し', () => {
+  it.each<[string, Bill]>([
+    ['Pay', { form: 'pay' }],
+    ['Checkout', { form: 'checkout' }],
+    ['Pay・分配つき', { form: 'pay', split: SPLIT }],
+  ])('%s: 同じ請求の押し直しは、新しい署名を求めず 1 本目の結果を受け取る', async (_name, bill) => {
+    await payUnconfirmed(bill);
+    expect(await payAgain()).toBe(1);
+    expect(permitRequests).toHaveLength(1);
+    expect(records()).toMatchObject([{ status: 'confirmed', userOpHash: OP_FIRST.userOpHash }]);
+  });
+
+  it.each<[string, Bill, Partial<Bill>]>([
+    ['Pay', { form: 'pay', receiptNo: 'R-1' }, {}],
+    ['Checkout', { form: 'checkout' }, {}],
+    ['同じ注文番号で、単価の書き方が変わった Checkout', { form: 'checkout', orderId: 'A-1' }, { price: '99.00' }],
+  ])('%s: 読み込み直した後の押し直しも、1 本目の結果を受け取る', async (_name, bill, reopened) => {
+    (await payUnconfirmed(bill)).unmount();
+    open({ ...bill, ...reopened });
+    expect(await payAgain()).toBe(1);
+    expect(records()).toMatchObject([{ status: 'confirmed', userOpHash: OP_FIRST.userOpHash }]);
+  });
+
+  it.each<[string, Bill]>([
+    ['請求額', { form: 'pay', amount: '50' }],
+    ['分け方', { form: 'pay', split: `${SPLIT_TO}:40` }],
+  ])('%sが違う支払いは止めない', async (_name, next) => {
+    (await payUnconfirmed({ form: 'pay', split: next.split ? SPLIT : undefined })).unmount();
+    open(next);
+    expect(await payAgain()).toBe(2);
+  });
+
+  it.each<[string, Bill]>([
+    ['Pay', { form: 'pay', receiptNo: 'R-1' }],
+    ['Checkout', { form: 'checkout', orderId: 'A-1' }],
+  ])('%s: 別のタブで開いても、1 本目の結果を受け取る', async (_name, bill) => {
+    (await payUnconfirmed(bill)).unmount();
+    window.sessionStorage.clear();
+    open(bill);
+    expect(await payAgain()).toBe(1);
+    expect(permitRequests).toHaveLength(1);
+    expect(records()).toMatchObject([{ status: 'confirmed', success: true, userOpHash: OP_FIRST.userOpHash, txHash: OP_FIRST.txHash }]);
+    expect(document.body.textContent).toContain('決済完了');
+  });
+
+  it.each<[string, Bill, Bill]>([
+    ['注文番号が違う会計', { form: 'checkout', orderId: 'A-1' }, { form: 'checkout', orderId: 'B-500' }],
+    ['Pay の後の会計', { form: 'pay' }, { form: 'checkout', orderId: 'B-500' }],
+    ['レシート番号が違う QR', { form: 'pay', receiptNo: 'R-1' }, { form: 'pay', receiptNo: 'R-2' }],
+    ['商品名だけが違う QR', { form: 'pay', receiptNo: 'R-1', product: 'Coffee' }, { form: 'pay', receiptNo: 'R-1', product: 'Tea' }],
+    ['番号の無い QR と、番号が文字列 undefined の QR', { form: 'pay' }, { form: 'pay', receiptNo: 'undefined' }],
+    ['商品名の無い QR と、商品名が文字列 undefined の QR', { form: 'pay', receiptNo: 'R-1' }, { form: 'pay', receiptNo: 'R-1', product: 'undefined' }],
+  ])('%s: 同じ店・同じ額でも、前の支払いの結果を付けない', async (_name, before, next) => {
+    (await payUnconfirmed(before)).unmount();
+    open(next);
+    expect(await payAgain()).toBe(2);
+  });
+
+  // 記録の key・scan と、このタブの対応 (hook が作る) が同じ値であること。違うと、90 秒より後の押し直しが 2 本目になる。
+  it.each<[string, Bill]>([
+    ['Pay', { form: 'pay' }],
+    ['Checkout', { form: 'checkout', orderId: 'A-1' }],
+  ])('%s: このタブの対応は、記録と同じ値で残り、結果を受け取ると消える', async (_name, bill) => {
+    await payUnconfirmed(bill);
+    const [record] = records();
+    const mapping = `${ATTEMPT_KEY_PREFIX}${record.chainId}:${record.sender}:${record.callHash}`;
+    expect(window.sessionStorage.getItem(mapping)).toBe(record.paymentAttemptId);
+    expect(await payAgain()).toBe(1);
+    expect(window.sessionStorage.getItem(mapping)).toBeNull();
+  });
+
+  it('署名する送金の額は、今までどおり見積もりを引いた額', async () => {
+    await payUnconfirmed({ form: 'pay', split: SPLIT });
+    const [[primary, second]] = signedAmounts();
+    expect(primary + second).toBeLessThan(99_000_000n);
+    expect(primary + second).toBeGreaterThan(90_000_000n);
+    expect(second).toBe(((primary + second) * 30n) / 100n);
+  });
+
+  it('対照: ガス代がお客様の負担なら、着金の額は見積もりで動かず、1 本目の結果を受け取る', async () => {
+    await payUnconfirmed({ form: 'pay', gas: 'customer' });
+    expect(await payAgain()).toBe(1);
+    expect(signedAmounts()).toEqual([[99_000_000n]]);
+  });
+});
