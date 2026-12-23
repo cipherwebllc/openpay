@@ -22,7 +22,7 @@ const MCP_CONFIG_SNIPPET = JSON.stringify(
     mcpServers: {
       'openpay-x402': {
         command: 'npx',
-        args: ['-y', 'openpay-x402-mcp@0.22'],
+        args: ['-y', 'openpay-x402-mcp@0.23'],
         env: { SIGNER_MODE: 'keystore' },
       },
     },
