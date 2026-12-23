@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.23.0 — 2026-12-23
+
+**Behaviour change:** `x402_pay` (and `search_shops`) now follow the MCP cancel notification, which clients send when their own timeout ends or the user cancels.
+
+- Cancelled before the signed payment is sent, nothing is paid. This includes a call that waits behind another payment. With `MAX_DAILY_JPYC`, an amount already reserved for the day stays counted.
+- Cancelled after it was sent, the payment is finished and recorded in `wallet_history`, but its result did not reach the client. The same URL is then refused with `previous_payment_unresolved` until that authorization expires, as after a timeout of the payment itself. Another call for that URL that has started but not sent its payment is stopped too.
+- A client that does not send the notification, only disconnects, or whose cancel crosses with the answer, behaves as before. Tool names, descriptions and input schemas are unchanged.
+- Raise the `openpay-x402-sdk` range from `^0.14.0` to `^0.15.0`.
+- README: the setup examples now pin `openpay-x402-mcp@0.23`.
+
 ## 0.22.0 — 2026-12-23
 
 **Behaviour change, on by default (from `openpay-x402-sdk` 0.14.0):** after a payment was sent and the content did not come back, `x402_pay` (and `search_shops`) for the same URL is refused until that authorization expires.
