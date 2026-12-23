@@ -754,6 +754,50 @@ already have settled: it returns `error: 'paid_body_too_large'` and
 before paying again. A custom `fetchImpl` whose response body is not a WHATWG
 `ReadableStream` is read in full and then held to the same caps.
 
+### When a payment was sent but the content did not come back
+
+Once the signed `X-PAYMENT` request is handed to the transport, the seller can
+settle it until the authorization's `validBefore`, whatever this process sees
+afterwards. In that case `pay()` reports the payment's identifiers:
+
+- a thrown error (connection loss, timeout) carries `paymentSent: true`,
+  `authorizationNonce`, `validBefore`, `payer` and `network`. An error without
+  `paymentSent` means nothing was sent;
+- a signed request answered with a status outside 200-299, or
+  `paid_body_too_large`, carries the same fields except `paymentSent`.
+
+Until `validBefore`, another `pay()` for the same URL on the same client makes no
+request to the seller and returns `ok: false` with
+`reasons: ['previous_payment_unresolved']` and the same fields of the earlier
+payment (of the one that expires last, if there are several). This includes a
+payment the seller answered with 402, for example because the balance was too
+low: once the wallet is funded, that authorization can still settle. A call
+made before `validBefore` is refused even if it had to wait for earlier calls until
+after that time; call `pay()` again.
+
+Check the nonce on the JPYC contract of that `network` with
+`authorizationState(payer, nonce)`:
+
+- `true` means it was used or cancelled. `AuthorizationCanceled(payer, nonce)`
+  means no money moved. `AuthorizationUsed(payer, nonce)` means the JPYC left the
+  payer; look at that transaction to confirm the seller received the price;
+- `false` means it has not settled so far. It still can until `validBefore`.
+
+To pay again anyway, pass `pay(url, { maxTotalJpyc, retryUnresolved: true })`;
+the buyer can then be charged twice. The option applies to that call only: the
+earlier payment keeps refusing later calls until its own `validBefore`, even
+when the retry returned the content.
+
+`pay()` calls on one session run one after another, also across executors made
+with `createPaymentExecutor`. Do not await another `pay()` on the same session
+inside a callback you pass in (`signer`, `spendStore`, `resolveReceiptSigner` and
+so on): each would wait for the other.
+
+This record lives in the client's memory. It does not cover another client,
+another process, a restart, or the same resource under a different URL. After
+`validBefore` the refusal ends, but the earlier payment may have settled before
+then, so check the nonce first.
+
 ## Signers
 
 The environment adapter accepts `SIGNER_MODE=env-key` (default), `steward`, or

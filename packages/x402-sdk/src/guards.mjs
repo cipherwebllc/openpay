@@ -61,6 +61,8 @@ export const REASONS = {
   dailyLimitExceeded: 'daily_limit_exceeded',
   dailySpendUnavailable: 'daily_spend_unavailable',
   dailyAuthorizationCrossesUtcDay: 'daily_authorization_crosses_utc_day',
+  // The signed authorization of an earlier pay() for this URL may still settle.
+  previousPaymentUnresolved: 'previous_payment_unresolved',
   buyerPrivateKeyMissing: 'buyer_private_key_missing',
   stewardSignerUnconfigured: 'steward_signer_unconfigured',
   walletNotInitialized: 'wallet_not_initialized',

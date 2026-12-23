@@ -337,6 +337,22 @@ export interface GuardedQuote {
  */
 export type CatalogMatch = 'exact' | 'pattern';
 
+/**
+ * `pay()` refuses with `reasons: ['previous_payment_unresolved']`, before any request to the seller,
+ * while the authorization of an earlier payment for the same URL can still settle.
+ */
+export interface UnresolvedPaymentQuote extends GuardedQuote {
+  ok: false;
+  /** The network (CAIP-2) of the earlier payment. */
+  network: string;
+  /** The wallet that signed the earlier payment. */
+  payer: Address;
+  /** The earlier payment's EIP-3009 authorization nonce (on-chain `authorizationState`). */
+  authorizationNonce: Hex;
+  /** Unix seconds until which the earlier authorization can settle. */
+  validBefore: string;
+}
+
 export interface InvalidChallengeQuote {
   url: string;
   status: number;
@@ -372,8 +388,43 @@ export interface PaymentResult {
    * read the same way as `receipt_unavailable`: no settlement was proven.
    */
   settlement?: SettlementStatus;
+  /**
+   * Set when the signed request was answered without the purchased content (a status outside
+   * 200-299, or `paid_body_too_large`): the EIP-3009 authorization nonce of this payment. Check it
+   * on chain before paying again. To detect `PaidBodyTooLargeResult`, use
+   * `'error' in result && result.error === 'paid_body_too_large'`.
+   */
+  authorizationNonce?: Hex;
+  /** Set together with `authorizationNonce`: Unix seconds until which this payment can settle. */
+  validBefore?: string;
+  /** Set together with `authorizationNonce`: the wallet that signed this payment. */
+  payer?: Address;
+  /** Set together with `authorizationNonce`: the network (CAIP-2) of this payment. */
+  network?: string;
   /** See `CatalogMatch`. Absent when the host is in `allowedHosts`. */
   catalogMatch?: CatalogMatch;
+}
+
+/**
+ * What `pay()` adds to the Error it throws once the signed request was handed to the transport
+ * (connection loss, timeout, unreadable response). An Error without `paymentSent` was thrown
+ * before that point, so no authorization left the process.
+ */
+export interface PaymentSentErrorFields {
+  paymentSent: true;
+  authorizationNonce: Hex;
+  validBefore: string;
+  payer: Address;
+  network: string;
+}
+
+export interface PayOptions {
+  maxTotalJpyc: JpycAmount;
+  /**
+   * Pay again although an earlier payment for this URL may still settle. The buyer can be charged
+   * twice. Default `false`: such a call returns `previous_payment_unresolved`.
+   */
+  retryUnresolved?: boolean;
 }
 
 /**
@@ -405,8 +456,10 @@ export interface OpenPayClient {
   quote(url: string): Promise<QuoteResult>;
   pay(
     url: string,
-    options: { maxTotalJpyc: JpycAmount },
-  ): Promise<QuoteResult | PaymentResult | PaidBodyTooLargeResult>;
+    options: PayOptions,
+  ): Promise<
+    QuoteResult | UnresolvedPaymentQuote | PaymentResult | PaidBodyTooLargeResult
+  >;
   readonly session: OpenPaySession;
 }
 
@@ -877,6 +930,7 @@ export const REASONS: {
   dailyLimitExceeded: 'daily_limit_exceeded';
   dailySpendUnavailable: 'daily_spend_unavailable';
   dailyAuthorizationCrossesUtcDay: 'daily_authorization_crosses_utc_day';
+  previousPaymentUnresolved: 'previous_payment_unresolved';
   buyerPrivateKeyMissing: 'buyer_private_key_missing';
   stewardSignerUnconfigured: 'steward_signer_unconfigured';
   walletNotInitialized: 'wallet_not_initialized';
@@ -912,6 +966,8 @@ export function fetchPaymentTarget(
     headers?: HeadersInit;
     lookup?: PaymentLookup;
     timeoutMs?: number;
+    /** Called once, after every check passed and right before the request is handed to the transport. */
+    onSend?: () => void;
   },
 ): Promise<Response>;
 
@@ -1094,8 +1150,10 @@ export interface PaymentExecutor {
   quote(url: string): Promise<QuoteResult>;
   pay(
     url: string,
-    options: { maxTotalJpyc: JpycAmount },
-  ): Promise<QuoteResult | PaymentResult | PaidBodyTooLargeResult>;
+    options: PayOptions,
+  ): Promise<
+    QuoteResult | UnresolvedPaymentQuote | PaymentResult | PaidBodyTooLargeResult
+  >;
 }
 export function createPaymentExecutor(options: {
   config: RuntimeConfig;

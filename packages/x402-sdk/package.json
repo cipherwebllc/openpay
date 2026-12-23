@@ -1,6 +1,6 @@
 {
   "name": "openpay-x402-sdk",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "Guarded Node.js SDK for OpenPay x402 JPYC resources: discovery, quotes and payment for buyers; payment gates and listings for sellers",
   "type": "module",
   "main": "./src/index.mjs",

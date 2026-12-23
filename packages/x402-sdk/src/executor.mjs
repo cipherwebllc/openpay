@@ -20,6 +20,15 @@ import {
 import { verifyBoundPaymentResponse } from './receipt.mjs';
 
 const sessionReservations = new WeakMap();
+// session -> authorization nonce -> { key, validBefore, sent } of a payment that left this
+// process without the purchased content coming back. Its authorization can settle until
+// validBefore, so a second pay() for the same URL (key) could charge the buyer twice. Kept per
+// payment: content returned by a forced retry says nothing about the payment before it. In memory,
+// like the session itself.
+const sessionUnresolved = new WeakMap();
+// session -> the last queued pay(). Per session, not per executor: executors that share a session
+// share its limits and its unresolved payments, so each must see how the one before it ended.
+const sessionPayChains = new WeakMap();
 
 // Seller responses are read with a byte cap so a listed seller cannot fill the buyer's process
 // memory: the 15-second request timeout alone still lets a fast link deliver hundreds of MB.
@@ -191,6 +200,53 @@ function reserveSession(session, reservation, maxSessionAtomic) {
 
 function cancelUnsentSessionReservation(session, id) {
   reservationLedger(session).delete(id);
+}
+
+function unresolvedPayments(session) {
+  let payments = sessionUnresolved.get(session);
+  if (payments === undefined) {
+    payments = new Map();
+    sessionUnresolved.set(session, payments);
+  }
+  return payments;
+}
+
+// The fragment never reaches the seller and an empty query means none: neither makes a different
+// resource.
+function unresolvedKey(parsedUrl) {
+  const target = new URL(parsedUrl.href);
+  target.hash = '';
+  if (target.search === '') target.search = '';
+  return target.href;
+}
+
+// The live payment that expires last, or null. Expired ones stay in the map: another call may have
+// been made earlier, or read another clock, and still need them. There is one per payment whose
+// content did not come back, so the map stays small.
+function findUnresolvedPayment(session, key, nowSeconds) {
+  let latest = null;
+  for (const payment of unresolvedPayments(session).values()) {
+    if (
+      payment.key === key &&
+      BigInt(payment.validBefore) > BigInt(nowSeconds) &&
+      (latest === null ||
+        BigInt(payment.validBefore) > BigInt(latest.validBefore))
+    ) {
+      latest = payment;
+    }
+  }
+  return latest;
+}
+
+function unresolvedQuote(url, { sent }) {
+  return {
+    ...quoteShape(url, 0, {
+      ok: false,
+      reasons: [REASONS.previousPaymentUnresolved],
+      summary: null,
+    }),
+    ...sent,
+  };
 }
 
 function confirmSessionReservation(session, id, amountAtomic) {
@@ -430,12 +486,13 @@ export function createPaymentExecutor({
     };
   }
 
-  function fetchTarget(url, headers) {
+  function fetchTarget(url, headers, onSend) {
     return fetchPaymentTarget(url, {
       fetchImpl,
       headers,
       lookup,
       timeoutMs: requestTimeoutMs,
+      onSend,
     });
   }
 
@@ -515,8 +572,27 @@ export function createPaymentExecutor({
     }
   }
 
-  async function payImpl(url, { maxTotalJpyc } = {}) {
+  // `attempt.sent` is filled in when the signed request is handed to the transport, so pay() can
+  // tell a failure after that point (the seller may hold the authorization) from one before it.
+  async function payImpl(
+    url,
+    { maxTotalJpyc, retryUnresolved, calledAt },
+    attempt,
+  ) {
     if (typeof url !== 'string') throw new Error('url is required');
+    const parsedUrl = parseSafePaymentUrl(url);
+    const paymentKey = parsedUrl === null ? null : unresolvedKey(parsedUrl);
+    // Before the catalog is read: while it is unreachable the buyer still learns which payment to check.
+    // Expired only when it was so at the time of the call and still is: neither the wait in the queue
+    // nor a clock that was set back may end the refusal early.
+    const unresolved = findUnresolvedPayment(
+      session,
+      paymentKey,
+      Math.min(calledAt, nowSec()),
+    );
+    if (unresolved !== null && retryUnresolved !== true) {
+      return unresolvedQuote(url, unresolved);
+    }
     const access = await targetAccess(url);
     if (!access.ok) {
       return quoteShape(url, 0, {
@@ -590,6 +666,15 @@ export function createPaymentExecutor({
       network: normalizedAccept.network,
       asset: normalizedAccept.asset,
       validBefore: authorization.validBefore,
+    };
+    const validBefore = String(authorization.validBefore);
+    // What the buyer needs to look this payment up on chain. Read before a custom spendStore is
+    // handed the reservation object.
+    const sent = {
+      authorizationNonce: reservation.id,
+      validBefore,
+      payer: reservation.payer,
+      network: reservation.network,
     };
 
     // Re-read all mutable counters after the last pre-sign await. A UTC rollover or
@@ -685,14 +770,25 @@ export function createPaymentExecutor({
       }
     }
 
-    const unlocked = await fetchTarget(url, {
-      accept: 'application/json',
-      'X-PAYMENT': encodePaymentPayload(paymentPayload),
-    });
+    const payments = unresolvedPayments(session);
+    const unlocked = await fetchTarget(
+      url,
+      {
+        accept: 'application/json',
+        'X-PAYMENT': encodePaymentPayload(paymentPayload),
+      },
+      // Not before: a request refused earlier (for example by the name lookup) gave the seller nothing.
+      () => {
+        attempt.sent = sent;
+        payments.set(sent.authorizationNonce, { key: paymentKey, validBefore, sent });
+      },
+    );
     const unlockedText = await readTextCapped(unlocked, maxPaidBodyBytes);
     const unlockedBody =
       unlockedText === BODY_TOO_LARGE ? null : parseJsonText(unlockedText);
-    if (unlocked.status >= 200 && unlocked.status < 300) {
+    const { status } = unlocked;
+    const accepted = status >= 200 && status < 300;
+    if (accepted) {
       confirmSessionReservation(
         session,
         reservation.id,
@@ -702,6 +798,7 @@ export function createPaymentExecutor({
         await confirmDailyReservation(reservation.id);
       }
     }
+    const delivered = accepted && unlockedText !== BODY_TOO_LARGE;
     const { receipt, settlement } = await settlementOutcome(
       unlocked.headers.get('x-payment-response'),
       reservation,
@@ -712,43 +809,63 @@ export function createPaymentExecutor({
       // The authorization has already left this process, so an oversized body must not read as a
       // failed purchase: keep the settlement and the identifiers the buyer needs before paying again.
       return {
-        status: unlocked.status,
+        status,
         body: null,
         receipt,
         settlement,
         error: 'paid_body_too_large',
         maxPaidBodyBytes,
         txHash: settlement === SETTLEMENT.verified ? receipt.transaction : null,
-        authorizationNonce: reservation.id,
+        ...sent,
         note: `The payment authorization was sent, but the seller's response exceeded maxPaidBodyBytes (${maxPaidBodyBytes}) and was discarded. Check settlement, txHash or the authorization nonce on chain before paying again.`,
         ...catalogMatchField(guard),
       };
     }
-    return {
-      status: unlocked.status,
+    const result = {
+      status,
       body: unlockedBody,
       receipt,
       settlement,
+      ...(delivered ? {} : sent),
       ...catalogMatchField(guard),
     };
+    // Last: a failure above must not end the refusal while the caller has no content.
+    if (delivered) payments.delete(sent.authorizationNonce);
+    return result;
   }
 
   // Serialize the full read → sign → reserve → unlock → record path so concurrent calls cannot
   // observe the same pre-payment session total and exceed the cumulative cap.
-  let payChain = Promise.resolve();
-  async function pay(url, options) {
+  async function pay(url, options = {}) {
+    // Fixed now, not when the queue reaches this call: the caller may reuse its options object, and an
+    // earlier payment that was unresolved at the time of the call must not expire while it waits.
+    let request;
+    try {
+      const { maxTotalJpyc, retryUnresolved } = options;
+      request = { maxTotalJpyc, retryUnresolved, calledAt: nowSec() };
+    } catch (error) {
+      throw sanitizedError(error, config);
+    }
     const execute = async () => {
+      const attempt = { sent: null };
       try {
-        return await payImpl(url, options);
+        return await payImpl(url, request, attempt);
       } catch (error) {
-        throw sanitizedError(error, config);
+        const safeError = sanitizedError(error, config);
+        throw attempt.sent === null
+          ? safeError
+          : Object.assign(safeError, { paymentSent: true, ...attempt.sent });
       }
     };
-    const run = payChain.then(execute, execute);
+    const previous = sessionPayChains.get(session) ?? Promise.resolve();
+    const run = previous.then(execute);
     // A failed payment must not prevent later independent payments from entering the queue.
-    payChain = run.then(
-      () => {},
-      () => {},
+    sessionPayChains.set(
+      session,
+      run.then(
+        () => {},
+        () => {},
+      ),
     );
     return run;
   }
