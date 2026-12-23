@@ -415,7 +415,7 @@ export async function createResource(
     ? { ...base, hidden: true, pendingFirstVerification: true }
     : { ...base, everPublic: true, confirmedUrl: input.url };
   // 台帳 (モデレーションで隠された URL) を継承する作成は印を付けない: 継承した hidden は本物のモデレーション状態で、
-  // 印の例外 (ID の照会で返す・違反に数えない) を与えると、削除 → 再登録でその状態を洗い流せる。一度も公開されていないので
+  // 印の例外 (ID の照会で返す・402 の照合の不一致を違反に数えない) を与えると、削除 → 再登録でその状態を洗い流せる。一度も公開されていないので
   // everPublic も confirmedUrl も付けない (台帳を延ばすのは、確かめ済みの掲載だけ)。
   const hiddenResource: X402Resource = { ...base, hidden: true };
   const cas = await kvEval<number>(
@@ -579,7 +579,7 @@ export const CAS_UPDATE =
   // clean な掲載から台帳済 URL に PATCH するだけで hidden を洗い流し、公開に戻す経路を断つ。
   // URL 変更時だけ継承し、同じ URL の価格/説明編集で再検証済の掲載を hidden に戻さない。
   // 継承した hidden はモデレーション状態なので、最初の再検証を待つ印 (pendingFirstVerification) は外す
-  // (印の例外 = ID の照会で返す・違反に数えない、をモデレーション済みの URL に持ち込まない)。
+  // (印の例外 = ID の照会で返す・402 の照合の不一致を違反に数えない、をモデレーション済みの URL に持ち込まない)。
   'local wasVisible=(o.hidden~=true); if o.url~=ARGV[2] then o.verification=nil; ' +
   "if redis.call('EXISTS',KEYS[4])==1 or redis.call('EXISTS',KEYS[5])==1 then o.hidden=true; o.pendingFirstVerification=nil " +
   // ⚠️ この連結の中でテンプレートリテラルを使わない (lib/x402/reverify.ts REVERIFY_COUNTER_TRANSITION の注意)。
