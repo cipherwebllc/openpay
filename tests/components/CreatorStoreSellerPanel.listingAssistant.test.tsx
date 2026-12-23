@@ -1,7 +1,7 @@
 // 出品者のパネルに置いた AI 出品アシスタントの入口 (ProductEditorSection) と、既存の商品を編集したときの送る中身。
 // 入口は出品者の GET の listingAssistant が true のときだけ出し、押すまで本体 (ListingAssistant.tsx) を読まない。
 // ⚠️ 「押す前は読まない」は module の初回の読み込みで数えるので、この file の先頭の 2 つの test の順を変えない。
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderWithIntl } from '../_helpers/i18n';
@@ -237,11 +237,14 @@ describe('編集の対象を替えたら、案と「元に戻す」の履歴を�
   }
 
   it('商品 A に案を入れてから商品 B の編集に替えると、B に A の「元に戻す」を出さない', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true); // 未保存の入力は捨ててよいと答える
+    onTestFinished(() => confirm.mockRestore());
     stubTwoProducts();
     renderPanel();
     await applyDescToA();
 
     fireEvent.click(screen.getAllByRole('button', { name: '編集' })[1]);
+    expect(confirm).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.getByLabelText('商品名')).toHaveValue('商品 B'));
     expect(screen.getByLabelText('説明 (任意)')).toHaveValue(COO_WORLD_DRAFT.desc);
     expect(screen.queryByRole('button', { name: A.undoDesc })).not.toBeInTheDocument();

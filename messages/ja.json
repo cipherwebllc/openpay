@@ -1258,6 +1258,7 @@
     "requestError": "保存できませんでした ({error})",
     "productChangedError": "編集している間に、この商品の保存内容が変わりました。入力した内容は残してあります。必要な文章を控えてから、最新の内容を読み込んでください。",
     "productChangedReload": "入力を捨てて最新の内容を読み込む",
+    "discardEditsConfirm": "保存していない入力があります。入力を捨てて、別の商品を編集しますか？",
     "toggleConflictError": "商品の保存内容が変わったため、切り替えられませんでした。もう一度お試しください。",
     "productsHeading": "商品一覧",
     "productsCount": "{count} / {max} 商品",

@@ -237,6 +237,7 @@ describe('seller editor shows the most recent failure', () => {
   );
 
   it.each(['ja', 'en'] as const)('%s shows a newer load failure after a save failure', async (locale) => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true); // 未保存の入力は捨ててよいと答える
     const messages = (locale === 'ja' ? ja : en).CreatorStoreSeller;
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method) return response({ ok: false, error: 'invalid_product', detail: 'invalid title' }, 400);

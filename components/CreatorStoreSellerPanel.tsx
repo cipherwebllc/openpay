@@ -18,6 +18,7 @@ import { useStoreCacheScope } from '@/hooks/useStoreCacheScope';
 import { useOrigin } from '@/hooks/useOrigin';
 import { LICENSE_STANDARD_TERMS } from '@/lib/license/standardTerms';
 import type { LicenseCreationTermsInput } from '@/lib/license/definition';
+import { useImageBusyKeys } from '@/hooks/useImageUpload';
 import { validLicenseForm } from '@/components/CreatorStoreLicenseFields';
 import { SellerDisclosureSection } from './creator-store-seller/SellerDisclosureSection';
 import { ProductListSection } from './creator-store-seller/ProductListSection';
@@ -68,6 +69,9 @@ function usagePayloadOf(form: ProductForm): StoreUsageTerms | null {
   };
   return Object.keys(usage).length ? usage : null;
 }
+
+const sameForm = (a: ProductForm, b: ProductForm) =>
+  (Object.keys({ ...a, ...b }) as (keyof ProductForm)[]).every((key) => a[key] === b[key]);
 
 const EMPTY_SELLER_FORM: SellerForm = {
   name: '',
@@ -186,6 +190,14 @@ function SignedInSellerPanel({
     [handle, sessionAddress],
   );
   const [productForm, setProductForm] = useState<ProductForm>(emptyForm);
+  // 開いたとき・保存できたときのフォーム。いまのフォームと違えば、未保存の入力がある。
+  const baseForm = useRef<ProductForm>(emptyForm);
+  const replaceForm = (form: ProductForm) => {
+    baseForm.current = form;
+    setProductForm(form);
+  };
+  // 選んだ画像のアップロードの途中か。届くまで productForm に入らないので、未保存の入力として別に見る。
+  const { busy: imageBusy, setBusy: setImageBusy } = useImageBusyKeys();
   // フォームを別の商品・新規に入れ替えた回数。AI 出品アシスタントの key にして、前の商品の案と「元に戻す」の履歴を捨てる。
   const [formSession, setFormSession] = useState(0);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -316,7 +328,7 @@ function SignedInSellerPanel({
       setEditorOpen(true);
       setEditorFocus((current) => current + 1);
       setFormSession((current) => current + 1);
-      setProductForm({
+      replaceForm({
         productKind: product.productKind ?? 'digital',
         supply: String(product.license?.supply ?? 1),
         transferable: product.license?.transferable ?? false,
@@ -432,7 +444,7 @@ function SignedInSellerPanel({
         setEditingId(null);
         setEditingProductState(null);
         setFormSession((current) => current + 1);
-        setProductForm(emptyForm);
+        replaceForm(emptyForm);
         setEditorOpen(false);
       };
       // 新しい商品はサーバに作れた (201)。一覧の読み直しを待たずにフォームを空に戻し、保存できたと出す: 読み直しが
@@ -446,6 +458,9 @@ function SignedInSellerPanel({
       // 編集は保存できている。一覧の読み直しに失敗してフォームが残っても、保存した値を元に続けられるようにする
       // (版が古いままだと、保存し直しが自分の保存とぶつかる)。
       if (variables.id !== null) {
+        // 送った値を元にする (保存の途中に足した入力は、未保存のまま)。保存を押した直後、一覧のボタンが止まる前に別の商品を
+        // 開けることがあるので、その商品の元の値は書き換えない。
+        if (editingIdNow.current === variables.id) baseForm.current = variables.form;
         setEditingProductState(editingStateOf(data.product));
         setConflict(null);
         // この商品の前の切り替えの失敗 (USDC の受取先など) は、保存できたので古い。
@@ -489,6 +504,7 @@ function SignedInSellerPanel({
       // 編集中の商品の販売の状態を一覧で替えたら、フォームも確定した値に合わせる (フォームに残った古い値を、
       // 次の保存で送り戻さない = 一覧で止めた商品が保存でまた販売中にならない)。
       if (editingIdNow.current === variables.id) {
+        baseForm.current = { ...baseForm.current, saleActive: variables.saleActive };
         setProductForm((form) => ({ ...form, saleActive: variables.saleActive }));
         setEditingProductState((state) => (state ? {
           ...state,
@@ -520,6 +536,8 @@ function SignedInSellerPanel({
       setEditorFocus((current) => current + 1);
       return;
     }
+    // 別の商品を開くとフォームが入れ替わる。未保存の入力 (新しい商品の下書きも) があれば、消す前に確かめる。
+    if ((imageBusy || !sameForm(productForm, baseForm.current)) && !window.confirm(t('discardEditsConfirm'))) return;
     // 前の保存の結果を、これから出る読み込みの結果と並べない。
     setProductSaved(false);
     loadProduct.mutate(id);
@@ -547,7 +565,7 @@ function SignedInSellerPanel({
     setLicenseValidationError(false);
     setEditorOpen(false);
     setFormSession((current) => current + 1);
-    setProductForm(emptyForm);
+    replaceForm(emptyForm);
     loadGeneration.current += 1;
     loadProduct.reset();
     saveProduct.reset();
@@ -632,6 +650,8 @@ function SignedInSellerPanel({
         listingAssistant={sellerQuery.data?.listingAssistant === true}
         imageUpload={sellerQuery.data?.imageUpload === true}
         formSession={formSession}
+        imageBusy={imageBusy}
+        setImageBusy={setImageBusy}
         open={editorOpen}
         onOpenChange={setEditorOpen}
         focusRequest={editorFocus}

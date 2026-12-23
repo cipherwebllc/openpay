@@ -5,10 +5,10 @@
 // この境界の外 (より長寿命の component や共有 cache) に置くとアカウント切替後に旧本文が残り得るため、
 // ここには state を持たせない。AI 出品アシスタントの開閉と、その画像・メモ・案は、この部品の子
 // (ListingAssistantEntry・ListingAssistant) が持つ — 親の key の内側なので、アカウントを切り替えると一緒に消える。
-// ここが持つのは「画像をアップロード中か」と「表紙の操作の番号」だけ (中身を持たない・アップロード中は保存を止める)。
+// ここが持つのは「表紙の操作の番号」だけ (画像をアップロード中かは親が持ち、その間は保存を止める)。
 // フォームは畳んで置く (開閉は親が持つ)。畳んでも <details> の中に描いたままなので、入力中の値は消えない。
 
-import { Component, Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEventHandler, type ReactNode } from 'react';
+import { Component, Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEventHandler, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import dynamic, { type DynamicOptionsLoadingProps } from 'next/dynamic';
 import Link from 'next/link';
@@ -190,6 +190,9 @@ type Props = {
    * 履歴を捨てる (A に入れた案の「元に戻す」が、同じ値を持つ B で効かないように)。
    */
   formSession?: number;
+  /** アップロード中の欄 (表紙・追加画像・AI の表紙) が 1 つでもあるか。保存を止める (届く前に保存すると画像が抜ける)。 */
+  imageBusy: boolean;
+  setImageBusy: (key: string, busy: boolean) => void;
   /** フォームを開いているか (親が持つ: 編集を押したら開き、保存か「やめる」で畳む)。 */
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -200,7 +203,7 @@ type Props = {
 export function ProductEditorSection({
   productForm, editingId, editingProductState, isLicense, licenseReadOnly, deliveryFormat,
   handle, locale, sellerComplete, canChangeUsdc, atLimit, licenseValidationError,
-  productSaved, updateProduct, cancelEdit, onSubmit, saveProduct, loadProduct, conflict, onReload, saleTogglePending = false, listingAssistant = false, formSession = 0,
+  productSaved, updateProduct, cancelEdit, onSubmit, saveProduct, loadProduct, conflict, onReload, saleTogglePending = false, listingAssistant = false, formSession = 0, imageBusy, setImageBusy,
   imageUpload = false, open, onOpenChange, focusRequest,
 }: Props) {
   const t = useTranslations('CreatorStoreSeller');
@@ -214,18 +217,6 @@ export function ProductEditorSection({
   useEffect(() => {
     if (conflict) conflictNotice.current?.scrollIntoView?.({ block: 'center' });
   }, [conflict]);
-  // アップロード中の欄 (表紙・追加画像・AI の表紙)。1 つでもあれば保存を止める (届く前に保存すると画像が抜ける)。
-  const [busyImages, setBusyImages] = useState<ReadonlySet<string>>(() => new Set());
-  const setImageBusy = useCallback((key: string, busy: boolean) => {
-    setBusyImages((current) => {
-      if (current.has(key) === busy) return current;
-      const next = new Set(current);
-      if (busy) next.add(key);
-      else next.delete(key);
-      return next;
-    });
-  }, []);
-  const imageBusy = busyImages.size > 0;
   // 表紙 (imageUrl) を書き換える操作の番号。表紙の欄 (選ぶ・外す・URL の手入力) と AI 出品アシスタント (この画像を表紙に
   // 使う・元に戻す) が共有し、最後の操作だけが表紙に反映される (hooks/useImageUpload)。追加画像は足すだけなので使わない。
   const coverOperation = useRef(0);
