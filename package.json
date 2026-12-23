@@ -25,7 +25,8 @@
     "@vercel/cli-config": {
       "zod": "4.6.7"
     },
-    "axios": "^1.20.0",
+    "axios": "^1.21.0",
+    "es-toolkit": "^1.53.1",
     "fast-uri": "^3.1.2",
     "form-data": "^4.0.6",
     "js-cookie": "^3.0.7",
