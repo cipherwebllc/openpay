@@ -29,6 +29,8 @@ import { standardWalletRequestElsewhere } from '@/lib/standardPaymentOutstanding
 import { readQrStdBill, stdMarkCount, stdTransferCalldata } from '@/lib/qrSaleHistory';
 import { buildPayUrl } from '@/lib/url';
 import { logPaymentEvent } from '@/lib/paymentLog';
+// hook が支払いの途中で遅延ロードする。先に読んでおき、混んだ環境で読み込みが記録の確認に間に合わないことを避ける。
+import '@/lib/standardPaymentLog';
 import { isUserRejection } from '@/lib/walletErrors';
 import { jsonWithBigint } from '../_helpers/relayAttemptCapture';
 import goldenFromMain from '../fixtures/stdBillMarkGoldenHook.json';
