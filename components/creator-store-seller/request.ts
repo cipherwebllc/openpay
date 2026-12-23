@@ -48,6 +48,11 @@ const ERROR_MESSAGE_KEYS: Record<string, string> = {
   license_definition_immutable: 'licenseImmutableNotice',
 };
 
+/** 開いた後に商品が変わっていて断られた (版の違い・保存と同時の更新)。 */
+export function isProductConflict(error: unknown): boolean {
+  return ['product_changed', 'edit_conflict'].includes(errorCode(error));
+}
+
 export function errorDetailKey(error: unknown): string | null {
   if (!(error instanceof StoreRequestError) || !error.detail) return null;
   return DETAIL_MESSAGE_KEYS[error.detail] ?? null;

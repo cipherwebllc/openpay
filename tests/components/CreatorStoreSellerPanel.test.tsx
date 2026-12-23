@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderWithIntl } from '../_helpers/i18n';
 import { LICENSE_STANDARD_TERMS } from '@/lib/license/standardTerms';
 
@@ -58,6 +58,7 @@ vi.mock('@/hooks/useSiweSession', () => ({
 }));
 
 import { CreatorStoreSellerPanel } from '@/components/CreatorStoreSellerPanel';
+import { productVersion, type ProductSummary } from '@/components/creator-store-seller/shared';
 
 type Product = {
   id: string;
@@ -370,6 +371,312 @@ describe('CreatorStoreSellerPanel', () => {
     await waitFor(() => expect(saves).toHaveLength(1));
     expect(saves[0]).toMatchObject({ title: '書きかけの名前', saleActive: !from });
     expect(product.saleActive).toBe(!from);
+  });
+
+  // 別のタブ・端末の変更を、開いたままの古いフォームで消さない。server は本物の route と同じ式で版を照合する。
+  function stubVersionedStore(initial: Record<string, unknown> = {}) {
+    const store = {
+      product: { ...saleProduct(true), createdAt: 0, ...initial } as ReturnType<typeof saleProduct> & Record<string, unknown>,
+      patches: [] as Record<string, unknown>[],
+      failList: false,
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/store/seller') return response({ ok: true, seller: { name: 'Seller', contact: 'seller@example.com', updatedAt: 1 } });
+      if (url === '/api/store/products/h_sale' && init?.method === 'PATCH') {
+        const { expectedUpdatedAt, ...fields } = JSON.parse(String(init.body)) as Record<string, unknown>;
+        store.patches.push({ expectedUpdatedAt, ...fields });
+        if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== (store.product.updatedAt ?? store.product.createdAt)) {
+          return response({ ok: false, error: 'product_changed' }, 409);
+        }
+        store.product = { ...store.product, ...fields, updatedAt: (store.product.updatedAt ?? store.product.createdAt) + 1 };
+        return response({ ok: true, product: store.product });
+      }
+      if (url === '/api/store/products/h_sale') return response({ ok: true, product: store.product, content: { kind: 'url', value: 'https://example.com/file' } });
+      if (store.failList) return response({ ok: false, error: 'storage_unavailable' }, 503);
+      return response({ ok: true, products: [store.product], max: 12 });
+    }));
+    return store;
+  }
+  const openSaleEditor = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: '編集' }));
+    await screen.findByRole('heading', { name: '商品を編集' });
+  };
+  const submitTitle = (title: string) => {
+    fireEvent.change(screen.getByLabelText('商品名'), { target: { value: title } });
+    fireEvent.submit(screen.getByLabelText('商品名').closest('form')!);
+  };
+  const CHANGED = /編集している間に、この商品の保存内容が変わりました/;
+  const RELOAD = '入力を捨てて最新の内容を読み込む';
+
+  it('別の画面で止めた商品は、古いフォームの保存で販売中に戻らない。入力は残り、読み込み直すと保存できる', async () => {
+    const store = stubVersionedStore();
+    renderPanel();
+    await openSaleEditor();
+    store.product = { ...store.product, title: '別の画面の名前', saleActive: false, updatedAt: 5 };
+    submitTitle('書きかけの名前');
+    expect(await screen.findByText(CHANGED)).toBeInTheDocument();
+    expect(store.product).toMatchObject({ title: '別の画面の名前', saleActive: false });
+    expect(screen.getByLabelText('商品名')).toHaveValue('書きかけの名前');
+
+    fireEvent.click(screen.getByRole('button', { name: RELOAD }));
+    await waitFor(() => expect(screen.getByLabelText('商品名')).toHaveValue('別の画面の名前'));
+    expect(screen.queryByText(CHANGED)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: RELOAD })).not.toBeInTheDocument();
+    expect(screen.queryByText(/product_changed/)).not.toBeInTheDocument();
+    submitTitle('直した名前');
+    await waitFor(() => expect(store.product).toMatchObject({ title: '直した名前', saleActive: false }));
+  });
+
+  it('編集中の商品の販売を一覧で替えた後も保存できる (自分の切り替えとぶつからない)', async () => {
+    const store = stubVersionedStore();
+    renderPanel();
+    await openSaleEditor();
+    const card = screen.getByRole('button', { name: '編集' }).closest('li')!;
+    fireEvent.click(within(card).getByRole('checkbox', { name: '販売中' }));
+    await within(card).findByRole('checkbox', { name: '販売停止中' });
+    submitTitle('新しい名前');
+    await waitFor(() => expect(store.product).toMatchObject({ title: '新しい名前', saleActive: false }));
+    expect(store.patches.map((patch) => patch.expectedUpdatedAt)).toEqual([1, 2]);
+  });
+
+  it('別の画面で変わった編集中の商品は、一覧の切り替えも断り、読み込み直せる', async () => {
+    const store = stubVersionedStore();
+    renderPanel();
+    await openSaleEditor();
+    store.product = { ...store.product, title: '別の画面の名前', updatedAt: 5 };
+    const card = screen.getByRole('button', { name: '編集' }).closest('li')!;
+    fireEvent.click(within(card).getByRole('checkbox', { name: '販売中' }));
+    expect(await screen.findByText(CHANGED)).toBeInTheDocument();
+    // 知らせはフォームの下の 1 か所だけ (一覧には重ねない)。
+    expect(screen.queryByText(/切り替えられませんでした|product_changed/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: RELOAD }));
+    await waitFor(() => expect(screen.getByLabelText('商品名')).toHaveValue('別の画面の名前'));
+    expect(screen.queryByText(CHANGED)).not.toBeInTheDocument();
+    expect(screen.queryByText(/切り替えられませんでした|product_changed/)).not.toBeInTheDocument();
+  });
+
+  it('一度も更新していない商品は、作成の時刻を版として送る', async () => {
+    const store = stubVersionedStore({ createdAt: 7, updatedAt: undefined });
+    renderPanel();
+    await openSaleEditor();
+    submitTitle('最初の編集');
+    await waitFor(() => expect(store.product).toMatchObject({ title: '最初の編集', updatedAt: 8 }));
+    expect(store.patches[0]).toHaveProperty('expectedUpdatedAt', 7);
+  });
+
+  it('ライセンス商品も、登録待ちのうちから版を持つ (登録が済んだ後の保存で、別の画面の変更を戻さない)', () => {
+    const base = { ...saleProduct(false), productKind: 'license' } as unknown as ProductSummary;
+    expect(productVersion({ ...base, registration: { status: 'pending' } })).toBe(1);
+    expect(productVersion({ ...base, registration: { status: 'registered' } })).toBe(1);
+  });
+
+  it('競合の知らせが出ている間も、ほかの理由の保存の失敗と CAS の競合を画面に出す', async () => {
+    const store = stubVersionedStore();
+    renderPanel();
+    await openSaleEditor();
+    const answer = globalThis.fetch;
+    let failure = 'edit_conflict';
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) =>
+      init?.method === 'PATCH' ? response({ ok: false, error: failure }, failure === 'edit_conflict' ? 409 : 503) : answer(url, init)));
+    submitTitle('書きかけの名前');
+    await screen.findByText(CHANGED);
+    expect(screen.queryByText(/edit_conflict/)).not.toBeInTheDocument();
+    failure = 'storage_unavailable';
+    submitTitle('書きかけの名前');
+    expect(await screen.findByText(/storage_unavailable/)).toBeInTheDocument();
+    expect(screen.getByText(CHANGED)).toBeInTheDocument();
+    expect(store.product.title).toBe('既存商品');
+  });
+
+  it('編集していない商品の切り替えの失敗の案内は、その商品の編集を開いても残す', async () => {
+    stubVersionedStore({ saleActive: false });
+    const answer = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) =>
+      init?.method === 'PATCH' ? response({ ok: false, error: 'usdc_pay_to_contract_wallet' }, 409) : answer(url, init)));
+    renderPanel();
+    fireEvent.click(await screen.findByRole('checkbox', { name: '販売停止中' }));
+    await screen.findByText(/コントラクトウォレット/);
+    await openSaleEditor();
+    expect(screen.getByText(/コントラクトウォレット/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '編集をやめる' }));
+    expect(screen.getByText(/コントラクトウォレット/)).toBeInTheDocument();
+  });
+
+  it.each(['読み込み直した後', '読み込み直しの途中で編集をやめた後', '読み込み直さずに'])('競合した商品から、%s別の商品の編集へ移れる (待つ間に入力しても開き、前の競合を残さない)', async (how) => {
+    const first = { ...saleProduct(true), updatedAt: 5 };
+    const second = { ...saleProduct(false), id: 'h_second', title: '次の商品' };
+    let hold: Promise<void> | null = null;
+    let release: () => void = () => {};
+    const holdNext = () => { hold = new Promise((resolve) => { release = resolve; }); };
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/store/seller') return response({ ok: true, seller: { name: 'Seller', contact: 'seller@example.com', updatedAt: 1 } });
+      if (init?.method === 'PATCH') return response({ ok: false, error: 'product_changed' }, 409);
+      if (url === '/api/store/products') return response({ ok: true, products: [first, second], max: 12 });
+      if (hold) await hold;
+      return response({ ok: true, product: url.endsWith('h_second') ? second : first, content: { kind: 'url', value: 'https://example.com/file' } });
+    }));
+    renderPanel();
+    const card = async (title: string) => within((await screen.findByText(title, { selector: 'li *' })).closest('li')!);
+    fireEvent.click((await card('既存商品')).getByRole('button', { name: '編集' }));
+    await screen.findByRole('heading', { name: '商品を編集' });
+    fireEvent.click((await card('既存商品')).getByRole('checkbox', { name: '販売中' }));
+    await screen.findByText(CHANGED);
+    if (how === '読み込み直した後') {
+      fireEvent.click(screen.getByRole('button', { name: RELOAD }));
+      await waitFor(() => expect(screen.queryByText(CHANGED)).not.toBeInTheDocument());
+    } else if (how === '読み込み直しの途中で編集をやめた後') {
+      holdNext();
+      fireEvent.click(screen.getByRole('button', { name: RELOAD }));
+      fireEvent.click(screen.getByRole('button', { name: '編集をやめる' }));
+      await act(async () => { release(); });
+    }
+    holdNext();
+    const edit = (await card('次の商品')).getByRole('button', { name: '編集' });
+    await waitFor(() => expect(edit).toBeEnabled());
+    fireEvent.click(edit);
+    await waitFor(() => expect(edit).toBeDisabled());
+    fireEvent.change(screen.getByLabelText('商品名'), { target: { value: '待つ間の入力' } });
+    await act(async () => { release(); });
+    await waitFor(() => expect(screen.getByLabelText('商品名')).toHaveValue('次の商品'));
+    expect(screen.queryByText(CHANGED)).not.toBeInTheDocument();
+    expect(screen.queryByText(/切り替えられませんでした|product_changed/)).not.toBeInTheDocument();
+  });
+
+  it('切り替えの失敗の案内は、その商品を保存できたら消す', async () => {
+    const store = stubVersionedStore({ saleActive: false });
+    const answer = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) =>
+      init?.method === 'PATCH' && !String(init.body).includes('title')
+        ? response({ ok: false, error: 'usdc_pay_to_contract_wallet' }, 409) : answer(url, init)));
+    renderPanel();
+    fireEvent.click(await screen.findByRole('checkbox', { name: '販売停止中' }));
+    await screen.findByText(/コントラクトウォレット/);
+    await openSaleEditor();
+    submitTitle('直した商品');
+    await screen.findByText('商品を保存しました。');
+    expect(store.product.title).toBe('直した商品');
+    expect(screen.queryByText(/コントラクトウォレット/)).not.toBeInTheDocument();
+  });
+
+  it('一覧の切り替えを断られるたびに、知らせを画面に持って来る', async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      const store = stubVersionedStore();
+      renderPanel();
+      await openSaleEditor();
+      store.product = { ...store.product, updatedAt: 5 };
+      const card = screen.getByRole('button', { name: '編集' }).closest('li')!;
+      const centered = () => scroll.mock.calls.filter(([options]) => options?.block === 'center').length;
+      for (const times of [1, 2]) {
+        await waitFor(() => expect(within(card).getByRole('checkbox', { name: '販売中' })).toBeEnabled());
+        fireEvent.click(within(card).getByRole('checkbox', { name: '販売中' }));
+        await waitFor(() => expect(centered()).toBe(times));
+      }
+    } finally {
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    }
+  });
+
+  it('切り替えの送信を待つ間に編集をやめても、押した時点の版を送る', async () => {
+    const store = stubVersionedStore({ saleActive: false, updatedAt: 2 });
+    renderPanel();
+    await openSaleEditor();
+    onlineManager.setOnline(false);
+    try {
+      const card = screen.getByRole('button', { name: '編集' }).closest('li')!;
+      fireEvent.click(within(card).getByRole('checkbox', { name: '販売停止中' }));
+      fireEvent.click(screen.getByRole('button', { name: '編集をやめる' }));
+      store.product = { ...store.product, title: '別の画面の名前', updatedAt: 5 };
+    } finally {
+      await act(async () => { onlineManager.setOnline(true); });
+    }
+    await waitFor(() => expect(store.patches).toEqual([{ expectedUpdatedAt: 2, saleActive: true }]));
+    expect(store.product.saleActive).toBe(false);
+    expect(await screen.findByText(/切り替えられませんでした/)).toBeInTheDocument();
+  });
+
+  it('読み込み直している間に入力したら、その入力を消さず、もう一度読み込める', async () => {
+    const store = stubVersionedStore();
+    renderPanel();
+    await openSaleEditor();
+    store.product = { ...store.product, title: '別の画面の名前', updatedAt: 5 };
+    submitTitle('書きかけの名前');
+    await screen.findByText(CHANGED);
+    const answer = globalThis.fetch;
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/store/products/h_sale') await held;
+      return answer(url, init);
+    }));
+    // 押した直後 (読み込み中の表示に替わる前) の入力も守る。
+    act(() => {
+      screen.getByRole('button', { name: RELOAD }).click();
+      fireEvent.change(screen.getByLabelText('商品名'), { target: { value: '待つ間の入力' } });
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: RELOAD })).toBeDisabled());
+    await act(async () => { release(); });
+    await waitFor(() => expect(screen.getByRole('button', { name: RELOAD })).toBeEnabled());
+    expect(screen.getByLabelText('商品名')).toHaveValue('待つ間の入力');
+    fireEvent.click(screen.getByRole('button', { name: RELOAD }));
+    await waitFor(() => expect(screen.getByLabelText('商品名')).toHaveValue('別の画面の名前'));
+  });
+
+  it('編集をやめると、その商品の切り替えを断った知らせを残さない', async () => {
+    const store = stubVersionedStore();
+    renderPanel();
+    await openSaleEditor();
+    store.product = { ...store.product, updatedAt: 5 };
+    const card = screen.getByRole('button', { name: '編集' }).closest('li')!;
+    fireEvent.click(within(card).getByRole('checkbox', { name: '販売中' }));
+    await screen.findByText(CHANGED);
+    fireEvent.click(screen.getByRole('button', { name: '編集をやめる' }));
+    expect(screen.queryByText(CHANGED)).not.toBeInTheDocument();
+    expect(screen.queryByText(/切り替えられませんでした|product_changed/)).not.toBeInTheDocument();
+  });
+
+  it('保存できた後に一覧の読み直しが失敗したら、USDC の設定も保存した値を元に続ける', async () => {
+    const store = stubVersionedStore({ saleActive: false });
+    renderPanel();
+    await openSaleEditor();
+    const selling = () => screen.getByRole('checkbox', { name: '保存後すぐ販売を開始する' });
+    const usdc = () => screen.getByRole('checkbox', { name: 'USDC での購入も許可する' });
+    fireEvent.click(selling());
+    fireEvent.click(usdc());
+    store.failList = true;
+    submitTitle('再公開');
+    await screen.findByText('商品情報を読み込めませんでした。');
+    expect(store.product).toMatchObject({ saleActive: true, usdcEnabled: true });
+    store.failList = false;
+    fireEvent.click(screen.getByRole('button', { name: '再試行' }));
+    await screen.findByRole('heading', { name: '商品を編集' });
+    // 販売だけを止める。USDC は保存した値 (有効) のまま。
+    fireEvent.click(selling());
+    expect(usdc()).toBeChecked();
+  });
+
+  it('編集していない商品の切り替えは版を送らない', async () => {
+    const store = stubVersionedStore();
+    renderPanel();
+    fireEvent.click(await screen.findByRole('checkbox', { name: '販売中' }));
+    await screen.findByRole('checkbox', { name: '販売停止中' });
+    expect(store.patches).toEqual([{ expectedUpdatedAt: undefined, saleActive: false }]);
+  });
+
+  it('保存できた後に一覧の読み直しが失敗しても、保存し直しは自分の保存とぶつからない', async () => {
+    const store = stubVersionedStore();
+    renderPanel();
+    await openSaleEditor();
+    store.failList = true;
+    submitTitle('1 回目');
+    await screen.findByText('商品情報を読み込めませんでした。');
+    store.failList = false;
+    fireEvent.click(screen.getByRole('button', { name: '再試行' }));
+    await screen.findByRole('heading', { name: '商品を編集' });
+    submitTitle('2 回目');
+    await waitFor(() => expect(store.product.title).toBe('2 回目'));
+    expect(store.patches.map((patch) => patch.expectedUpdatedAt)).toEqual([1, 2]);
   });
 
   it('編集の保存の途中は、一覧で販売を切り替えられない', async () => {
@@ -1419,7 +1726,7 @@ describe('利用ライセンスの出品', () => {
     return fetchMock;
   }
   function licenseProduct(registration: string) {
-    return { id: 'h_license', payTo: ADDRESS, title: 'API ライセンス', priceJpyc: '1000', contentKind: 'text', label: 'api', contentAvailable: true, saleActive: false,
+    return { id: 'h_license', payTo: ADDRESS, title: 'API ライセンス', priceJpyc: '1000', contentKind: 'text', label: 'api', contentAvailable: true, saleActive: false, createdAt: 1, updatedAt: 2,
       productKind: 'license', license: { supply: 10, transferable: false, termsUrl: 'https://example.com/terms', termsVersion: '1' }, registration: { status: registration } };
   }
   async function fill(custom = true) {
@@ -1538,6 +1845,7 @@ describe('利用ライセンスの出品', () => {
     expect(body.title).toBe('更新した名前');
     // license 商品は専用の利用条件を持つので、普通の商品の「利用条件」の欄は送らない (server も拒否する)。
     for (const key of ['license', 'priceJpyc', 'contentKind', 'content', 'productKind', 'payTo', 'usage']) expect(body).not.toHaveProperty(key);
+    expect(body).toHaveProperty('expectedUpdatedAt', 2);
   });
   it('ライセンス flag OFF はタイプ選択とライセンス商品を表示しない', async () => {
     setup('registered'); state.licenseEnabled = false; renderPanel();

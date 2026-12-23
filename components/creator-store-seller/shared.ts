@@ -38,6 +38,7 @@ export type ProductSummary = StoreLicenseProduct & {
   saleActive: boolean;
   usdcEnabled?: true;
   contentAvailable: boolean;
+  createdAt?: number;
   updatedAt?: number;
 };
 
@@ -58,7 +59,26 @@ export type SellerDisclosure = {
 export type EditingProductState = {
   saleActive: boolean;
   usdcEnabled: boolean;
+  /** フォームの元になった版。保存で送り、別のタブ・端末で変わっていたらサーバが断る。 */
+  version?: number;
 };
+
+/**
+ * 商品の版 (サーバの照合と同じ式)。登録待ちのライセンス商品は、登録が完了したときに裏で版が進むので、その前に
+ * 開いたフォームの保存は断られる。読み込み直せば保存できる (版を送らずに、別の画面の変更を黙って戻すよりよい)。
+ */
+export function productVersion(product: ProductSummary): number | undefined {
+  return product.updatedAt ?? product.createdAt;
+}
+
+/** フォームの元になった値 (USDC を替えられるかの判定と、保存で送る版)。 */
+export function editingStateOf(product: ProductSummary): EditingProductState {
+  return {
+    saleActive: product.saleActive,
+    usdcEnabled: product.usdcEnabled === true,
+    version: productVersion(product),
+  };
+}
 
 export type SellerForm = {
   name: string;

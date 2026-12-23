@@ -22,8 +22,8 @@ import { validLicenseForm } from '@/components/CreatorStoreLicenseFields';
 import { SellerDisclosureSection } from './creator-store-seller/SellerDisclosureSection';
 import { ProductListSection } from './creator-store-seller/ProductListSection';
 import { ProductEditorSection } from './creator-store-seller/ProductEditorSection';
-import { requestJson, StoreRequestError } from './creator-store-seller/request';
-import type { EditingProductState, ProductDetailResponse, ProductForm, ProductFormPatch, ProductSummary, ProductsResponse, SellerDisclosure, SellerForm, SellerResponse } from './creator-store-seller/shared';
+import { isProductConflict, requestJson, StoreRequestError } from './creator-store-seller/request';
+import { editingStateOf, type EditingProductState, type ProductDetailResponse, type ProductForm, type ProductFormPatch, type ProductSummary, type ProductsResponse, type SellerDisclosure, type SellerForm, type SellerResponse } from './creator-store-seller/shared';
 
 const EMPTY_PRODUCT_FORM: ProductForm = {
   productKind: 'digital',
@@ -196,6 +196,8 @@ function SignedInSellerPanel({
   }, [editingId]);
   const [editingProductState, setEditingProductState] =
     useState<EditingProductState | null>(null);
+  // 開いた後に別の画面で変わっていて、保存か切り替えを断られた商品。mutation の状態は次の操作で消えるので、別に持つ。
+  const [conflict, setConflict] = useState<{ id: string } | null>(null);
   const [productSaved, setProductSaved] = useState(false);
   // 商品のフォームは畳んで置く (プロフのタブの主役はプロフ・商品を足す人だけが開く)。編集を押したら開き、保存か
   // やめるで畳む。畳んでも入力中の値は残る (フォームは描いたまま)。
@@ -252,6 +254,8 @@ function SignedInSellerPanel({
   const updateProduct = (patch: ProductFormPatch) => {
     setProductSaved(false);
     setLicenseValidationError(false);
+    // 編集中の商品を読み込み直している間に入力したら、届いた内容でその入力を消さない (知らせは残り、もう一度読み込める)。
+    if (reloading.current) loadGeneration.current += 1;
     setProductForm((current) => ({ ...current, ...(typeof patch === 'function' ? patch(current) : patch) }));
   };
 
@@ -283,6 +287,8 @@ function SignedInSellerPanel({
   // 「編集をやめる」で、途中の読み込みの結果を捨てる (reset() は画面の状態から外すだけで、届いた結果の onSuccess は動く)。
   // 捨てないと、やめた後に一覧で販売を止めた商品の、止める前の値で編集が開き、次の保存で販売中に戻る。
   const loadGeneration = useRef(0);
+  // 編集中の商品を読み込み直している途中。ボタンを押した時に立てる (描画を待つと、押した直後の入力を見落とす)。
+  const reloading = useRef(false);
   const loadProduct = useMutation({
     gcTime: 0,
     onMutate: () => loadGeneration.current,
@@ -301,10 +307,11 @@ function SignedInSellerPanel({
     onSuccess: ({ product, content }, _id, startedGeneration) => {
       if (startedGeneration !== loadGeneration.current) return;
       setEditingId(product.id);
-      setEditingProductState({
-        saleActive: product.saleActive,
-        usdcEnabled: product.usdcEnabled === true,
-      });
+      setEditingProductState(editingStateOf(product));
+      // 最新の内容を読み込めたので、この商品の前の保存・切り替えの失敗を残さない。
+      setConflict(null);
+      saveProduct.reset();
+      clearToggleConflict(product.id);
       setProductSaved(false);
       setEditorOpen(true);
       setEditorFocus((current) => current + 1);
@@ -352,9 +359,11 @@ function SignedInSellerPanel({
     mutationFn: async ({
       id,
       form,
+      version,
     }: {
       id: string | null;
       form: ProductForm;
+      version?: number;
     }) =>
       requestJson<{ ok: true; product: ProductSummary }>(
         id ? `/api/store/products/${id}` : '/api/store/products',
@@ -362,6 +371,7 @@ function SignedInSellerPanel({
           method: id ? 'PATCH' : 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
+            ...(id && version !== undefined ? { expectedUpdatedAt: version } : {}),
             title: form.title,
             desc: form.desc.trim() || null,
             details: form.details.trim() || null,
@@ -416,7 +426,7 @@ function SignedInSellerPanel({
           }),
         },
       ),
-    onSuccess: async (_data, variables, startedAddress) => {
+    onSuccess: async (data, variables, startedAddress) => {
       if (activeAddress.current !== startedAddress) return refreshMountedOwner('products', startedAddress);
       const clearEditor = () => {
         setEditingId(null);
@@ -433,11 +443,22 @@ function SignedInSellerPanel({
         clearEditor();
         setProductSaved(true);
       }
+      // 編集は保存できている。一覧の読み直しに失敗してフォームが残っても、保存した値を元に続けられるようにする
+      // (版が古いままだと、保存し直しが自分の保存とぶつかる)。
+      if (variables.id !== null) {
+        setEditingProductState(editingStateOf(data.product));
+        setConflict(null);
+        // この商品の前の切り替えの失敗 (USDC の受取先など) は、保存できたので古い。
+        if (toggleSale.variables?.id === variables.id) toggleSale.reset();
+      }
       const refreshed = await productsQuery.refetch();
       if (refreshed.isSuccess && variables.id !== null) {
         clearEditor();
         setProductSaved(true);
       }
+    },
+    onError: (error, variables) => {
+      if (variables.id !== null && isProductConflict(error)) setConflict({ id: variables.id });
     },
   });
 
@@ -446,29 +467,49 @@ function SignedInSellerPanel({
     mutationFn: async ({
       id,
       saleActive,
+      version,
     }: {
       id: string;
       saleActive: boolean;
+      version?: number;
     }) =>
       requestJson<{ ok: true; product: ProductSummary }>(
         `/api/store/products/${id}`,
         {
           method: 'PATCH',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ saleActive }),
+          body: JSON.stringify({
+            saleActive,
+            ...(version !== undefined ? { expectedUpdatedAt: version } : {}),
+          }),
         },
       ),
-    onSuccess: async (_data, variables, startedAddress) => {
+    onSuccess: async (data, variables, startedAddress) => {
       if (activeAddress.current !== startedAddress) return refreshMountedOwner('products', startedAddress);
       // 編集中の商品の販売の状態を一覧で替えたら、フォームも確定した値に合わせる (フォームに残った古い値を、
       // 次の保存で送り戻さない = 一覧で止めた商品が保存でまた販売中にならない)。
       if (editingIdNow.current === variables.id) {
         setProductForm((form) => ({ ...form, saleActive: variables.saleActive }));
-        setEditingProductState((state) => (state ? { ...state, saleActive: variables.saleActive } : state));
+        setEditingProductState((state) => (state ? {
+          ...state,
+          saleActive: variables.saleActive,
+          // 版を送らずに切り替えたときは進めない (フォームより新しい変更を、確かめたことにしない)。
+          version: variables.version === undefined ? state.version : editingStateOf(data.product).version,
+        } : state));
       }
       await productsQuery.refetch();
     },
+    onError: (error, variables) => {
+      if (editingIdNow.current === variables.id && isProductConflict(error)) setConflict({ id: variables.id });
+    },
   });
+  // 編集中の商品は、押した時点の版も送る: 別の画面の変更に気づかずに版だけ進めると、次の保存がその変更を古い値で消す。
+  // 送るときに読むと、通信が戻るまでに編集をやめた場合に版が抜ける。
+  const toggleSaleView = {
+    ...toggleSale,
+    mutate: ({ id, saleActive }: { id: string; saleActive: boolean }) =>
+      toggleSale.mutate({ id, saleActive, version: id === editingId ? editingProductState?.version : undefined }),
+  };
 
   const editProduct = (id: string) => {
     // 編集中の同じ商品なら読み直さない (畳んだフォームを開き直すときに、未保存の入力を保存済みの値で消さない)。
@@ -484,7 +525,23 @@ function SignedInSellerPanel({
     loadProduct.mutate(id);
   };
 
+  // 編集中の (か、いま読み込んだ) 商品の切り替えを版の違いで断られた知らせを消す。ほかの理由の失敗の案内 (USDC の受取先など) は残す。
+  const clearToggleConflict = (loadedId?: string) => {
+    const id = toggleSale.variables?.id;
+    if (isProductConflict(toggleSale.error) && (id === editingIdNow.current || id === loadedId)) toggleSale.reset();
+  };
+  const productChanged = conflict !== null && conflict.id === editingId;
+  const reloadEditing = () => {
+    if (editingId === null) return;
+    setProductSaved(false);
+    reloading.current = true;
+    loadProduct.mutate(editingId, { onSettled: () => { reloading.current = false; } });
+    void productsQuery.refetch();
+  };
+
   const cancelEdit = () => {
+    clearToggleConflict();
+    reloading.current = false;
     setEditingId(null);
     setEditingProductState(null);
     setLicenseValidationError(false);
@@ -494,6 +551,7 @@ function SignedInSellerPanel({
     loadGeneration.current += 1;
     loadProduct.reset();
     saveProduct.reset();
+    setConflict(null);
   };
 
   const canChangeUsdc =
@@ -543,7 +601,8 @@ function SignedInSellerPanel({
         handle={handle}
         origin={origin}
         locale={locale}
-        toggleSale={toggleSale}
+        toggleSale={toggleSaleView}
+        hideToggleError={productChanged && toggleSale.variables?.id === editingId && isProductConflict(toggleSale.error)}
         loadProduct={loadProduct}
         onEdit={editProduct}
         saving={saveProduct.isPending}
@@ -567,6 +626,8 @@ function SignedInSellerPanel({
         cancelEdit={cancelEdit}
         saveProduct={saveProduct}
         loadProduct={loadProduct}
+        conflict={productChanged ? conflict : null}
+        onReload={reloadEditing}
         saleTogglePending={toggleSale.isPending}
         listingAssistant={sellerQuery.data?.listingAssistant === true}
         imageUpload={sellerQuery.data?.imageUpload === true}
@@ -586,7 +647,7 @@ function SignedInSellerPanel({
             setLicenseValidationError(true);
             return;
           }
-          saveProduct.mutate({ id: editingId, form: productForm });
+          saveProduct.mutate({ id: editingId, form: productForm, version: editingProductState?.version });
         }}
       />
     </div>

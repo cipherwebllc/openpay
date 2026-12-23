@@ -734,6 +734,64 @@ describe('creator store seller routes', () => {
     expect(lastReplace.metadata).not.toHaveProperty('galleryUrls');
   });
 
+  describe('編集を始めたときの版 (expectedUpdatedAt)', () => {
+    const patch = (body: Record<string, unknown>) =>
+      patchProduct(request(`/api/store/products/${ID}`, 'PATCH', body), {
+        params: Promise.resolve({ id: ID }),
+      });
+    const stored = (over: Record<string, unknown>) =>
+      getHostedProductUpdateSnapshot.mockResolvedValue({
+        product: { ...baseProduct, ...over },
+        token: 'token',
+      });
+
+    it.each([
+      ['全欄の保存', { title: 'Old', saleActive: true }],
+      ['販売だけの切り替え', { saleActive: true }],
+    ])('%s: 版が違えば product_changed の 409 で、何も保存しない', async (_name, body) => {
+      stored({ updatedAt: 20 });
+      const response = await patch({ ...body, expectedUpdatedAt: 10 });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({ ok: false, error: 'product_changed' });
+      expect(replaceHostedSellerProduct).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['updatedAt', { updatedAt: 20 }, 20],
+      ['更新したことが無ければ createdAt', {}, 1],
+    ])('版が同じなら保存し、版は商品の欄に入れない (%s)', async (_name, over, expectedUpdatedAt) => {
+      stored(over);
+      expect((await patch({ title: 'New', expectedUpdatedAt })).status).toBe(200);
+      const saved = replaceHostedSellerProduct.mock.calls[0][0] as { metadata: Record<string, unknown> };
+      expect(saved.metadata).toMatchObject({ title: 'New' });
+      expect(saved.metadata).not.toHaveProperty('expectedUpdatedAt');
+    });
+
+    it('版を付けた販売の切り替えも、販売だけの切り替えとして扱う (本文を読まない)', async () => {
+      stored({ updatedAt: 20, saleActive: true });
+      expect((await patch({ saleActive: false, expectedUpdatedAt: 20 })).status).toBe(200);
+      expect(getHostedContent).not.toHaveBeenCalled();
+      expect(parseHostedInput).not.toHaveBeenCalled();
+    });
+
+    it('版の無い要求は今までどおり保存する', async () => {
+      stored({ updatedAt: 20 });
+      expect((await patch({ title: 'New' })).status).toBe(200);
+    });
+
+    it.each([
+      [{ expectedUpdatedAt: 1 }],
+      [{ title: 'New', expectedUpdatedAt: '1' }],
+      [{ title: 'New', expectedUpdatedAt: null }],
+      [{ title: 'New', expectedUpdatedAt: 1.5 }],
+    ])('版だけ・数でない版は 400 (%j)', async (body) => {
+      const response = await patch(body);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ ok: false, error: 'invalid_body' });
+      expect(replaceHostedSellerProduct).not.toHaveBeenCalled();
+    });
+  });
+
   it('並行更新 conflict は 409 にし、成功として扱わない', async () => {
     replaceHostedSellerProduct.mockResolvedValue({
       ok: false,
