@@ -192,22 +192,27 @@ function SignedInSellerPanel({
   const [productForm, setProductForm] = useState<ProductForm>(emptyForm);
   // 開いたとき・保存できたときのフォーム。いまのフォームと違えば、未保存の入力がある。
   const baseForm = useRef<ProductForm>(emptyForm);
-  const replaceForm = (form: ProductForm) => {
-    baseForm.current = form;
-    setProductForm(form);
-  };
   // 選んだ画像のアップロードの途中か。届くまで productForm に入らないので、未保存の入力として別に見る。
   const { busy: imageBusy, setBusy: setImageBusy } = useImageBusyKeys();
   // フォームを別の商品・新規に入れ替えた回数。AI 出品アシスタントの key にして、前の商品の案と「元に戻す」の履歴を捨てる。
   const [formSession, setFormSession] = useState(0);
   const [editingId, setEditingId] = useState<string | null>(null);
-  // 通信の結果が届いたときに「今」編集している商品を見るため (届くまでに編集対象が替わることがある)。
+  // 通信の結果が届いたときに「今」編集している商品とフォームを見るため (届くまでに替わることがある)。描画を待たず、
+  // フォームを入れ替えるのと同時に替える。
   const editingIdNow = useRef<string | null>(null);
-  useEffect(() => {
-    editingIdNow.current = editingId;
-  }, [editingId]);
+  const formGeneration = useRef(0);
   const [editingProductState, setEditingProductState] =
     useState<EditingProductState | null>(null);
+  // フォームを別の商品・新規に入れ替える。
+  const replaceForm = (id: string | null, form: ProductForm, state: EditingProductState | null) => {
+    editingIdNow.current = id;
+    formGeneration.current += 1;
+    baseForm.current = form;
+    setEditingId(id);
+    setEditingProductState(state);
+    setProductForm(form);
+    setFormSession((current) => current + 1);
+  };
   // 開いた後に別の画面で変わっていて、保存か切り替えを断られた商品。mutation の状態は次の操作で消えるので、別に持つ。
   const [conflict, setConflict] = useState<{ id: string } | null>(null);
   const [productSaved, setProductSaved] = useState(false);
@@ -318,8 +323,6 @@ function SignedInSellerPanel({
     },
     onSuccess: ({ product, content }, _id, startedGeneration) => {
       if (startedGeneration !== loadGeneration.current) return;
-      setEditingId(product.id);
-      setEditingProductState(editingStateOf(product));
       // 最新の内容を読み込めたので、この商品の前の保存・切り替えの失敗を残さない。
       setConflict(null);
       saveProduct.reset();
@@ -327,8 +330,7 @@ function SignedInSellerPanel({
       setProductSaved(false);
       setEditorOpen(true);
       setEditorFocus((current) => current + 1);
-      setFormSession((current) => current + 1);
-      replaceForm({
+      replaceForm(product.id, {
         productKind: product.productKind ?? 'digital',
         supply: String(product.license?.supply ?? 1),
         transferable: product.license?.transferable ?? false,
@@ -361,7 +363,7 @@ function SignedInSellerPanel({
         content: content.value,
         saleActive: product.saleActive,
         usdcEnabled: product.usdcEnabled === true,
-      });
+      }, editingStateOf(product));
     },
   });
 
@@ -376,6 +378,7 @@ function SignedInSellerPanel({
       id: string | null;
       form: ProductForm;
       version?: number;
+      generation: number;
     }) =>
       requestJson<{ ok: true; product: ProductSummary }>(
         id ? `/api/store/products/${id}` : '/api/store/products',
@@ -440,40 +443,38 @@ function SignedInSellerPanel({
       ),
     onSuccess: async (data, variables, startedAddress) => {
       if (activeAddress.current !== startedAddress) return refreshMountedOwner('products', startedAddress);
-      const clearEditor = () => {
-        setEditingId(null);
-        setEditingProductState(null);
-        setFormSession((current) => current + 1);
-        replaceForm(emptyForm);
+      // 保存を押したときのフォームが、まだ画面にあるか。保存を押した直後、一覧のボタンが止まる前に別の商品を開けることが
+      // あるので、入れ替わった後に届いた結果では、いまのフォームの版・元の値・知らせを書き換えない。
+      const sameEditor = () => variables.generation === formGeneration.current;
+      const finishEditor = () => {
+        if (!sameEditor()) return;
+        replaceForm(null, emptyForm, null);
         setEditorOpen(false);
+        setProductSaved(true);
       };
       // 新しい商品はサーバに作れた (201)。一覧の読み直しを待たずにフォームを空に戻し、保存できたと出す: 読み直しが
       // 失敗したときに新規のフォームを残すと、「再試行」の後にもう一度押した登録が同じ商品をもう 1 つ作る (作った商品は
       // 一覧に出る)。読み直しの後には出し直さない (その間に書き始めた次の商品の下書きに「保存しました」を並べない)。
       // 編集の保存は今までどおり、読み直せたときだけ戻す (失敗したら入力を残して保存し直せる)。
-      if (variables.id === null) {
-        clearEditor();
-        setProductSaved(true);
-      }
+      if (variables.id === null) finishEditor();
       // 編集は保存できている。一覧の読み直しに失敗してフォームが残っても、保存した値を元に続けられるようにする
       // (版が古いままだと、保存し直しが自分の保存とぶつかる)。
       if (variables.id !== null) {
-        // 送った値を元にする (保存の途中に足した入力は、未保存のまま)。保存を押した直後、一覧のボタンが止まる前に別の商品を
-        // 開けることがあるので、その商品の元の値は書き換えない。
-        if (editingIdNow.current === variables.id) baseForm.current = variables.form;
-        setEditingProductState(editingStateOf(data.product));
-        setConflict(null);
-        // この商品の前の切り替えの失敗 (USDC の受取先など) は、保存できたので古い。
-        if (toggleSale.variables?.id === variables.id) toggleSale.reset();
+        if (sameEditor()) {
+          // 送った値を元にする (保存の途中に足した入力は、未保存のまま)。
+          baseForm.current = variables.form;
+          setEditingProductState(editingStateOf(data.product));
+          setConflict(null);
+          // この商品の前の切り替えの失敗 (USDC の受取先など) は、保存できたので古い。フォームが入れ替わった後は
+          // saveProduct.reset() でこの関数が古い描画のまま残り、toggleSale.variables も古いので、見ない。
+          if (toggleSale.variables?.id === variables.id) toggleSale.reset();
+        }
       }
       const refreshed = await productsQuery.refetch();
-      if (refreshed.isSuccess && variables.id !== null) {
-        clearEditor();
-        setProductSaved(true);
-      }
+      if (refreshed.isSuccess && variables.id !== null) finishEditor();
     },
     onError: (error, variables) => {
-      if (variables.id !== null && isProductConflict(error)) setConflict({ id: variables.id });
+      if (variables.id !== null && variables.generation === formGeneration.current && isProductConflict(error)) setConflict({ id: variables.id });
     },
   });
 
@@ -560,12 +561,9 @@ function SignedInSellerPanel({
   const cancelEdit = () => {
     clearToggleConflict();
     reloading.current = false;
-    setEditingId(null);
-    setEditingProductState(null);
     setLicenseValidationError(false);
     setEditorOpen(false);
-    setFormSession((current) => current + 1);
-    replaceForm(emptyForm);
+    replaceForm(null, emptyForm, null);
     loadGeneration.current += 1;
     loadProduct.reset();
     saveProduct.reset();
@@ -667,7 +665,7 @@ function SignedInSellerPanel({
             setLicenseValidationError(true);
             return;
           }
-          saveProduct.mutate({ id: editingId, form: productForm, version: editingProductState?.version });
+          saveProduct.mutate({ id: editingId, form: productForm, version: editingProductState?.version, generation: formGeneration.current });
         }}
       />
     </div>

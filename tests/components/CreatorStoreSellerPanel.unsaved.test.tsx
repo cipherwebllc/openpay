@@ -107,16 +107,21 @@ const type = (value: string) => fireEvent.change(title(), { target: { value } })
 const edit = (index: number) => fireEvent.click(screen.getAllByRole('button', { name: '編集' })[index]);
 
 /** 商品 A・B のある画面。 */
-async function setup({ confirmed = false, missingB = false, listFails = () => false, saving }: { confirmed?: boolean; missingB?: boolean; listFails?: () => boolean; saving?: Promise<void> } = {}) {
+async function setup({ confirmed = false, missingB = false, listFails = () => false, saving, versionB = 1, toggleBFails = false }: { confirmed?: boolean; missingB?: boolean; listFails?: () => boolean; saving?: Promise<void>; versionB?: number; toggleBFails?: boolean } = {}) {
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(confirmed);
-  const items = { h_a: product('h_a', '商品A'), h_b: product('h_b', '商品B') };
+  const items = { h_a: product('h_a', '商品A'), h_b: { ...product('h_b', '商品B'), updatedAt: versionB } };
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     if (url === '/api/store/seller') return response({ ok: true, seller: { name: 'S', contact: 's@example.com', updatedAt: 1 } });
     const id = (['h_a', 'h_b'] as const).find((key) => url.endsWith(key));
+    if (init?.method === 'POST') {
+      await saving;
+      return response({ ok: true, product: product('h_c', '新しい商品A') }, 201);
+    }
     if (id === undefined) return listFails() ? response({ ok: false, error: 'x' }, 500) : response({ ok: true, products: Object.values(items), max: 12 });
     if (init?.method === 'PATCH') {
-      await saving;
       const { title: nextTitle, saleActive } = JSON.parse(String(init.body)) as { title?: string; saleActive?: boolean };
+      if (nextTitle !== undefined) await saving;
+      else if (id === 'h_b' && toggleBFails) return response({ ok: false, error: 'toggle_failed' }, 400);
       items[id] = { ...items[id], title: nextTitle ?? items[id].title, saleActive: saleActive ?? items[id].saleActive, updatedAt: 2 };
       return response({ ok: true, product: items[id] });
     }
@@ -205,6 +210,73 @@ describe('別の商品の「編集」を押したとき、未保存の入力を�
     edit(0);
     await waitFor(() => expect(title()).toHaveValue('商品A'));
     expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it.each([['編集の保存', openA, 'h_a'], ['新しい商品の登録', async () => { openEditor(); type('新しい商品A'); }, null]] as const)('%s を押した同じ tick で別の商品を開いたら、遅れて届いた保存の成功で、その商品のフォームと版を替えない', async (_name, start, savedId) => {
+    let saved = () => {};
+    await setup({ confirmed: true, saving: new Promise((done) => { saved = done; }), versionB: 7 });
+    await start();
+    const editB = screen.getAllByRole('button', { name: '編集' })[1];
+    title().closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    editB.click();
+    await waitFor(() => expect(title()).toHaveValue('商品B'));
+    type('商品Bの書きかけ');
+    const lists = () => vi.mocked(fetch).mock.calls.filter(([url, init]) => url === '/api/store/products' && init?.method !== 'POST').length;
+    const before = lists();
+    await act(async () => { saved(); await Promise.resolve(); });
+    await waitFor(() => expect(lists()).toBe(before + 1));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '編集' })[0]).toBeEnabled());
+    expect(title()).toHaveValue('商品Bの書きかけ');
+    expect(screen.queryByText('商品を保存しました。')).toBeNull();
+    fireEvent.submit(title().closest('form')!);
+    const sent = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PATCH' || init?.method === 'POST');
+    await waitFor(() => expect(sent()).toHaveLength(2));
+    expect(sent()[0][0]).toBe(savedId === null ? '/api/store/products' : `/api/store/products/${savedId}`);
+    expect(sent()[1][0]).toBe('/api/store/products/h_b');
+    expect(JSON.parse(String(sent()[1][1]?.body))).toMatchObject({ title: '商品Bの書きかけ', expectedUpdatedAt: 7 });
+  });
+
+  it.each([
+    ['新しい商品の下書き', async () => openEditor()],
+    ['開き直した同じ商品', async () => { edit(0); await waitFor(() => expect(title()).toHaveValue('商品A')); }],
+  ])('保存を押した同じ tick で編集をやめたら、遅れて届いた保存の成功で、次に書き始めた入力を消さない (%s)', async (_name, next) => {
+    let saved = () => {};
+    await setup({ saving: new Promise((done) => { saved = done; }) });
+    await openA();
+    type('保存する名前');
+    const cancel = screen.getByRole('button', { name: '編集をやめる' });
+    title().closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    cancel.click();
+    await waitFor(() => expect(title()).toHaveValue(''));
+    await next();
+    type('次の入力');
+    await act(async () => { saved(); await Promise.resolve(); });
+    // 一覧は保存した名前に替わる = 保存の結果は届いている。
+    await screen.findByText('保存する名前');
+    expect(title()).toHaveValue('次の入力');
+    expect(screen.queryByText('商品を保存しました。')).toBeNull();
+  });
+
+  it('後から開いた商品の販売の切り替えの失敗は、遅れて届いた前の商品の保存の成功で消えない', async () => {
+    let saved = () => {};
+    await setup({ saving: new Promise((done) => { saved = done; }), toggleBFails: true });
+    const sale = (index: number) => screen.getAllByRole('checkbox').filter((box) => box.closest('li'))[index];
+    fireEvent.click(sale(0));
+    await waitFor(() => expect(sale(0)).toBeChecked());
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '編集' })[0]).toBeEnabled());
+    await openA();
+    type('保存する名前');
+    const editB = screen.getAllByRole('button', { name: '編集' })[1];
+    vi.mocked(window.confirm).mockReturnValue(true);
+    title().closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    editB.click();
+    await waitFor(() => expect(title()).toHaveValue('商品B'));
+    await waitFor(() => expect(sale(1)).toBeEnabled());
+    fireEvent.click(sale(1));
+    await screen.findByText(/toggle_failed/);
+    await act(async () => { saved(); await Promise.resolve(); });
+    await screen.findByText('保存する名前');
+    expect(screen.getByText(/toggle_failed/)).toBeInTheDocument();
   });
 
   it('保存の途中に足した入力は、一覧の読み直しに失敗して残ったとき、未保存として尋ねる', async () => {
