@@ -12,17 +12,13 @@ const BREADCRUMB_URL_KEYS = ['url', 'from', 'to', 'location', 'Location'] as con
 const TRACE_URL_KEYS = ['http.url', 'url.full', 'http.response.header.location'] as const;
 
 function currentOrigin(): string | undefined {
-  return typeof globalThis.location?.origin === 'string'
-    ? globalThis.location.origin
-    : undefined;
+  return globalThis.location?.origin;
 }
 
 // URL の path/query/userinfo を捨て、送信先 origin だけを telemetry に残す。
 export function urlOriginForTelemetry(raw: string): string {
   try {
-    const base = currentOrigin();
-    const url = base ? new URL(raw, base) : new URL(raw);
-    return url.origin;
+    return new URL(raw, currentOrigin()).origin;
   } catch {
     return '[invalid-url]';
   }
@@ -116,8 +112,11 @@ function scrubUrlFields(
   // Sentry の外向き fetch breadcrumb は `url` から query を剥がす一方で、query 文字列を `http.query` に
   // **別のキーで丸ごと**入れる (@sentry/node-core outgoingFetchRequest の getBreadcrumbData)。
   // 上流 API のキーを query で渡す fetch (例: Etherscan の apikey) が、エラー event に載って Sentry へ波及するのを断つ。
+  // span は OpenTelemetry の名前 (url.query / url.fragment) でも持つ。`=` の無い値もあるので、形を見ずに欄ごと落とす。
   delete data['http.query'];
   delete data['http.fragment'];
+  delete data['url.query'];
+  delete data['url.fragment'];
   for (const key of keys) {
     if (typeof data[key] === 'string') assign(data, key, urlOriginForTelemetry(data[key]));
   }
@@ -295,7 +294,6 @@ function scrubTraceHeader(data: Record<string, unknown>, key: string): void {
 function scrubServerTraceData(span: TraceSpan | undefined): void {
   const data = span?.data;
   if (!data) return;
-  delete data['url.query'];
   // SDK の受信 HTTP の計測 (@sentry/node-core の httpServerSpansIntegration・@sentry/core の http/server-subscription) は、
   // 受けた request の span に接続元の IP を http.client_ip (x-forwarded-for の先頭) と net.peer.ip (socket の相手) で
   // 付ける。今は instrumentation.ts の disableIncomingRequestSpans: true で作られないが、その設定が外れたときに接続元の IP が
@@ -382,16 +380,14 @@ function withoutUrlQueries(text: string): string {
 // 使うのは transaction だけ。error の event (beforeSend) には通さない: ここの失敗で error の通知まで捨てる (null) のを断つ。
 // 限界: 文字列でない属性 (配列) と span の links は見ない (今の計測で URL が入る所は無い)。
 function scrubTransactionSpanUrls(event: TransactionEvent): void {
-  const scrub = (target: object) => {
-    for (const [key, value] of Object.entries(target)) {
-      // url は fetch / XHR の呼び出し時の URL そのもの (`x?a=b` のような相対 URL もある)。形を見ずに切る。
-      if (typeof value === 'string') assign(target, key, key === 'url' ? withoutQueryOrFragment(value) : withoutUrlQueries(value));
-    }
-  };
   if (event.transaction) assign(event, 'transaction', withoutUrlQueries(event.transaction));
-  for (const span of [event.contexts?.trace, ...(event.spans ?? [])]) {
-    scrub(span ?? {});
-    scrub(span?.data ?? {});
+  for (const span of [event.contexts?.trace, ...(event.spans ?? [])] as (TraceSpan | undefined)[]) {
+    if (span?.description) assign(span, 'description', withoutUrlQueries(span.description));
+    const data = span?.data ?? {};
+    for (const [key, value] of Object.entries(data)) {
+      // url は fetch / XHR の呼び出し時の URL そのもの (`x?a=b` のような相対 URL もある)。形を見ずに切る。
+      if (typeof value === 'string') assign(data, key, key === 'url' ? withoutQueryOrFragment(value) : withoutUrlQueries(value));
+    }
   }
 }
 
@@ -471,9 +467,6 @@ export function scrubSentryServerTransaction(
   const clean = scrubSentryServerEvent(event);
   if (!clean) return null;
   try {
-    // 切り分けた後の query と # だけを持つ欄 (`=` の無い値もあるので、欄ごと落とす)。作るのは server の SDK だけなので、
-    // browser の bundle に入れない。url.query は scrubSentryServerEvent が落としている。
-    for (const span of [clean.contexts?.trace, ...(clean.spans ?? [])]) delete span?.data?.['url.fragment'];
     scrubTransactionSpanUrls(clean);
     return clean;
   } catch {
