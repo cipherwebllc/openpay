@@ -225,6 +225,7 @@ const viemBuilders: ViemBuilderCase[] = [
         walletClient: fakeWalletClient(chain),
         publicClient: fakePublicClient,
         chainId: chain.id,
+        account: ACCOUNT,
         deployment,
       }),
   },
@@ -307,6 +308,7 @@ describe('mav2 (aa-sdk の feeEstimator の middleware・relay OFF のときの 
       publicClient: fakePublicClient,
       chain: polygon,
       chainId: polygon.id,
+      account: ACCOUNT,
       deployment: jpycPolygon,
     });
   }

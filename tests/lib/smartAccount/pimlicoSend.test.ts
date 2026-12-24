@@ -321,7 +321,12 @@ const builders: BuilderCase[] = [
     impl: SIMPLE_7702_IMPL,
     entryPoint: entryPoint08Address,
     build: (deployment, chain) =>
-      buildSimpleSmartAccountClient({ ...clientsFor(chain), chainId: chain.id, deployment }),
+      buildSimpleSmartAccountClient({
+        ...clientsFor(chain),
+        chainId: chain.id,
+        account: OWNER.address,
+        deployment,
+      }),
   },
   {
     name: 'MetaMask (delegation-toolkit Stateless7702・EntryPoint 0.7)',
@@ -572,6 +577,7 @@ describe('送信は 1 回だけ・失敗の分類 (実物の http transport・HT
     const bundle = await buildSimpleSmartAccountClient({
       ...clientsFor(polygon),
       chainId: polygon.id,
+      account: OWNER.address,
       deployment: jpycPolygon,
     });
     const client = splitClientOf(bundle);
@@ -784,6 +790,7 @@ describe('readBundlerOpStatus (bundler にその op の状態を 1 回聞く)', 
     const bundle = await buildSimpleSmartAccountClient({
       ...clientsFor(polygon),
       chainId: polygon.id,
+      account: OWNER.address,
       deployment: jpycPolygon,
     });
     rpcCalls = [];

@@ -735,6 +735,7 @@ describe('buildCircleSmartAccountClient', () => {
         walletClient: {} as never,
         publicClient: fakePublicClient({}) as never,
         chainId: 80002,
+        account: OWNER,
         deployment: jpyc,
       }),
     ).rejects.toThrow(/USDC 専用/);
