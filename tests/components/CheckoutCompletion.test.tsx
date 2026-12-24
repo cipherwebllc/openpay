@@ -418,7 +418,7 @@ function setDefaults() {
 }
 
 const realLocation = window.location;
-// 電子レシートは遅延の読み込み (components/checkout/payerReceiptCompletionLazy.ts)。枠の DOM を同じ描画で比べられるよう、先に
+// 電子レシートは遅延の読み込み (components/checkout/payerReceiptCompletionLazy.tsx)。枠の DOM を同じ描画で比べられるよう、先に
 // 1 度読み込んでおく (読み込む前の 1 描画だけ、電子レシートの所が空になる)。
 beforeAll(async () => {
   vi.mocked(PayerReceiptCompletion).mockImplementationOnce(() => null);
