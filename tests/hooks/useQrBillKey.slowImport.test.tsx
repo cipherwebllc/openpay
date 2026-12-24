@@ -125,11 +125,12 @@ describe('useQrBillKey — 見張りの読み込みが、QR を閉じた後に�
       BigInt(paid.find((p) => p.block === block)!.at / 1000),
     );
 
-    // 見張りの回: T0 + 76 秒 (B は閉じて 51 秒)・T0 + 82 秒 (57 秒) は読み、T0 + 88 秒 (63 秒) で B も捨てて止まる。
+    // 見張りの回: T0 + 76 秒 (B は閉じて 51 秒) ・T0 + 82 秒 (57 秒) と、60 秒を過ぎた T0 + 88 秒から
+    // T0 + 112 秒までの 5 回を読み、その次の回に止まる。
     await vi.advanceTimersByTimeAsync(6_000);
     expect(rpc.head).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(6_000 * 4);
-    expect(rpc.head).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(6_000 * 10);
+    expect(rpc.head).toHaveBeenCalledTimes(7);
     expect(vi.getTimerCount()).toBe(0);
     // 行になるのは B の支払いだけ (A の会計は持っていない)。
     expect(loadHistory().map((e) => [e.txHash, e.receiptNo])).toEqual([[`0x${'b1'.repeat(32)}`, 'B']]);

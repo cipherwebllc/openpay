@@ -583,7 +583,7 @@ describe('印・額・受取先・時刻・送り手がそろわなければ書�
     expect(rpc.tx.mock.calls.map(([, hash]) => hash)).toEqual([tx(2), tx(3)]);
   });
 
-  it('表示をやめた後 60 秒は切り替えた入金も読み続け、その間の入金を行にする。60 秒を過ぎたら、どちらも読むのをやめる', async () => {
+  it('表示をやめた後 60 秒は切り替えた入金も読み続け、その間の入金を行にする。会計を捨てたら、どちらも読むのをやめる', async () => {
     showGasless();
     await tick();
     hideQrBill(BK, Date.now());
@@ -594,15 +594,19 @@ describe('印・額・受取先・時刻・送り手がそろわなければ書�
     expect(rows()).toEqual([[stdId(tx(1)), 'G-1']]);
     expect(rpc.switched).toHaveBeenCalledTimes(10);
     expect(rpc.logs).toHaveBeenCalledTimes(10);
-    // やめて 60 秒ちょうどの回は読み、その次の回 (66 秒後) に会計を捨てて止まる。
-    await tick(2);
+    // やめて 90 秒の回 (60 秒を過ぎてから 5 回目) が最後で、その回に初めて読めた入金も行にする。その次の回に止まる。
+    await tick(5);
+    pay(1_016n, 3);
+    await tick();
+    expect(rows()).toHaveLength(2);
+    await tick();
     expect(vi.getTimerCount()).toBe(0);
     const reads = [rpc.head.mock.calls.length, rpc.logs.mock.calls.length, rpc.switched.mock.calls.length];
     chain.head = 1_040n;
     pay(1_036n, 2);
     await tick(5);
     expect([rpc.head.mock.calls.length, rpc.logs.mock.calls.length, rpc.switched.mock.calls.length]).toEqual(reads);
-    expect(rows()).toEqual([[stdId(tx(1)), 'G-1']]);
+    expect(rows()).toHaveLength(2);
   });
 });
 
@@ -1142,9 +1146,11 @@ describe('回は 1 つずつ (並行に走らせない): 全チェーンの Sett
       release(chain.txs.get(tx(1))!);
       await vi.advanceTimersByTimeAsync(0);
       expect(rows()).toEqual([[stdId(tx(1)), receiptNo]]);
-      // その次の回に、会計を捨てて止まる。
-      await tick();
+      // その後 5 回読んで会計を捨て、その次の回に止まる。
+      await tick(6);
       expect(vi.getTimerCount()).toBe(0);
+      // 60 秒までの 11 回 + 5 回 (60 秒ちょうどに始まった回は、終わりが 60 秒を過ぎても 5 回に数えない)。
+      expect(rpc.head).toHaveBeenCalledTimes(16);
     },
   );
 

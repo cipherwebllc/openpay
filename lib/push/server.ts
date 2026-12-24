@@ -212,8 +212,11 @@ async function sendOne(
   } catch (e) {
     const status = responseStatus(e);
     if (status === 404 || status === 410) {
-      await removePushSubscription(wallet, { endpointHash: sub.endpointHash });
-      return 'pruned';
+      const removed = await removePushSubscription(wallet, { endpointHash: sub.endpointHash });
+      if (removed.ok) return 'pruned';
+      // 消せたと確かめられなければ「消した」と数えず failed にする (残っていれば次の送信でまた消す)。
+      logger.warn('push.gone_prune_failed', { endpointHash: sub.endpointHash, reason: removed.reason });
+      return 'failed';
     }
     logger.warn('push.send_failed', {
       endpointHash: sub.endpointHash,

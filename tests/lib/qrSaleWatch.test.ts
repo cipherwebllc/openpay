@@ -1,4 +1,4 @@
-// lib/qrSaleWatch.ts: QR を出している間と閉じた後 60 秒、forwarder の Settled を読み、bill key の nonce と一致した入金だけを
+// lib/qrSaleWatch.ts: QR を出している間と閉じてからしばらく、forwarder の Settled を読み、bill key の nonce と一致した入金だけを
 // 取引履歴に書く見張り。RPC の読み取り (lib/qrSaleRpc.ts) と nonce の式 (軽い差し替え・下) を差し替え、一致の判定・行の組み立て・
 // 履歴と印 (localStorage) は実物。時間は fake timer で進める。
 // nonce の本物の式 (keccak) と一致の判定が合うことは tests/lib/qrSaleHistory.test.ts と
@@ -92,6 +92,7 @@ import type { QrSaleLog } from '@/lib/qrSaleRpc';
 import {
   QR_SALE_CLOCK_SKEW_MS,
   QR_SALE_KEEP_AFTER_HIDE_MS,
+  QR_SALE_LATE_READS,
   QR_SALE_MAX_BACK_BLOCKS,
   QR_SALE_MAX_GETLOGS_PER_PASS,
   QR_SALE_MAX_PAIRS_PER_PASS,
@@ -1036,7 +1037,7 @@ describe('初めての回の範囲と、古い順', () => {
 });
 
 describe('表示をやめた後・止めた後', () => {
-  it('QR を閉じた後 60 秒は読み続け、その間の入金を行にする。60 秒を過ぎたら読むのをやめる', async () => {
+  it('QR を閉じた後 60 秒は読み続け、過ぎたらあと 5 回読んでから、読むのをやめる', async () => {
     show();
     await tick();
     hide();
@@ -1045,20 +1046,143 @@ describe('表示をやめた後・止めた後', () => {
     await tick(5);
     expect(loadHistory().map((e) => e.id)).toEqual([`batch-${tx(1)}`]);
     expect(loadHistory()[0].receiptNo).toBe('R-1');
-    // 閉じてから 60 秒ちょうどの回までは読む。
-    await tick(5);
-    const callsAt60 = rpc.head.mock.calls.length;
-    expect(callsAt60).toBe(11);
+    // 閉じてから 60 秒ちょうどの回までと、66 秒から 90 秒までの 5 回を読む。
+    await tick(11);
+    const lastCalls = rpc.head.mock.calls.length;
+    expect(lastCalls).toBe(16);
     expect(QR_SALE_KEEP_AFTER_HIDE_MS).toBe(60_000);
+    expect(QR_SALE_LATE_READS).toBe(5);
     chain.head = 1_100n;
     settle(1_090n, 2);
     await tick(10);
-    expect(rpc.head).toHaveBeenCalledTimes(callsAt60);
+    expect(rpc.head).toHaveBeenCalledTimes(lastCalls);
     expect(loadHistory()).toHaveLength(1);
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('出し直した QR: 前の bill key も 60 秒は生きていて、その会計の明細で行になる。過ぎたら前の会計の入金は行にしない', async () => {
+  it('閉じて 58 秒後に取り込まれた入金: 先頭から遅れて読めるようになるのが 60 秒を過ぎた後でも、行にする', async () => {
+    show();
+    await tick();
+    hide();
+    // やめて 60 秒の回: 先頭 1,033 で、読めるのは 1,030 まで。入金の block 1,032 はまだ読めない。
+    settle(1_032n, 1);
+    chain.head = 1_033n;
+    await tick(10);
+    expect(loadHistory()).toEqual([]);
+    chain.head = 1_036n;
+    await tick();
+    expect(loadHistory().map((e) => e.id)).toEqual([`batch-${tx(1)}`]);
+  });
+
+  it('閉じてすぐ裏に回り、持つ時間を過ぎて戻った: 戻って 5 回読んでから捨てる', async () => {
+    show();
+    await tick();
+    hide();
+    hold.visibility = 'hidden';
+    settle(1_010n, 1);
+    chain.head = 1_090n;
+    await tick(30);
+    expect(rpc.head).toHaveBeenCalledTimes(1);
+    hold.visibility = 'visible';
+    await tick();
+    expect(loadHistory().map((e) => [e.id, e.receiptNo])).toEqual([[`batch-${tx(1)}`, 'R-1']]);
+    await tick(10);
+    expect(rpc.head).toHaveBeenCalledTimes(1 + QR_SALE_LATE_READS);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('戻った最初の回を読めなくても、次の回で読む。読んでいる間に出し直した会計は残す', async () => {
+    show(BK);
+    show(BK2);
+    hide(BK);
+    hide(BK2);
+    hold.visibility = 'hidden';
+    await tick(20);
+    hold.visibility = 'visible';
+    let fail!: (error: Error) => void;
+    rpc.head.mockImplementationOnce(() => new Promise<bigint>((_resolve, reject) => { fail = reject; }));
+    await tick();
+    show(BK2);
+    fail(new Error('rpc down'));
+    await vi.advanceTimersByTimeAsync(0);
+    chain.head = 1_100n;
+    settle(1_020n, 1);
+    await tick();
+    expect(loadHistory().map((e) => e.id)).toEqual([`batch-${tx(1)}`]);
+    // BK は捨てた後、出し直した BK2 はまだ見張っている。
+    await tick(10);
+    chain.head = 1_110n;
+    settle(1_105n, 2, { billKey: BK2 });
+    await tick();
+    expect(loadHistory().map((e) => e.id)).toEqual([`batch-${tx(2)}`, `batch-${tx(1)}`]);
+  });
+
+  it('最後の回を読んでいる間に出し直した会計は残り、もう一度閉じたら、また 5 回読む', async () => {
+    show();
+    hide();
+    await tick(14); // 60 秒までの 10 回と、その後の 4 回
+    let release!: (head: bigint) => void;
+    rpc.head.mockImplementationOnce(() => new Promise<bigint>((resolve) => { release = resolve; }));
+    await tick();
+    show();
+    release(chain.head);
+    await vi.advanceTimersByTimeAsync(0);
+    await tick();
+    expect(rpc.head).toHaveBeenCalledTimes(16);
+    hide();
+    await tick(16);
+    expect(rpc.head).toHaveBeenCalledTimes(16 + 10 + QR_SALE_LATE_READS);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('RPC の障害が続いても、5 回で捨てて止まる', async () => {
+    show();
+    hide();
+    hold.visibility = 'hidden';
+    await tick(20);
+    hold.visibility = 'visible';
+    rpc.head.mockRejectedValue(new Error('rpc down'));
+    await tick(10);
+    expect(rpc.head).toHaveBeenCalledTimes(QR_SALE_LATE_READS);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('読んでいる途中でまた裏に回った回は数えない (戻ってから 5 回読む)', async () => {
+    show();
+    hide();
+    hold.visibility = 'hidden';
+    await tick(20);
+    hold.visibility = 'visible';
+    rpc.head.mockImplementationOnce(async () => {
+      hold.visibility = 'hidden';
+      throw new Error('suspended');
+    });
+    await tick(3);
+    expect(rpc.head).toHaveBeenCalledTimes(1);
+    hold.visibility = 'visible';
+    await tick(10);
+    expect(rpc.head).toHaveBeenCalledTimes(1 + QR_SALE_LATE_READS);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('裏にいた間に、同じ金額の会計の入金が重なった: 照合の上限で次の回に回した分も、捨てる前に行にする', async () => {
+    show(BK);
+    show(BK2);
+    show(BK3);
+    for (const key of [BK, BK2, BK3]) hide(key);
+    hold.visibility = 'hidden';
+    settle(1_010n, 1);
+    settle(1_011n, 2, { billKey: BK2 });
+    chain.head = 1_090n;
+    await tick(20);
+    hold.visibility = 'visible';
+    await tick();
+    expect(loadHistory()).toHaveLength(1);
+    await tick();
+    expect(loadHistory().map((e) => e.id)).toEqual([`batch-${tx(2)}`, `batch-${tx(1)}`]);
+  });
+
+  it('出し直した QR: 前の bill key も 60 秒は生きていて、その会計の明細で行になる。捨てた後は前の会計の入金は行にしない', async () => {
     show(BK, { receiptNo: 'OLD' });
     await tick();
     hide();
@@ -1070,7 +1194,7 @@ describe('表示をやめた後・止めた後', () => {
     const byId = Object.fromEntries(loadHistory().map((e) => [e.id, e]));
     expect(byId[`batch-${tx(1)}`].receiptNo).toBe('OLD');
     expect(byId[`batch-${tx(2)}`].receiptNo).toBe('NEW');
-    await tick(11);
+    await tick(17);
     chain.head += 30n;
     settle(chain.head - 5n, 3);
     settle(chain.head - 5n, 4, { billKey: BK2, merchantValue: 698n * ONE, logIndex: 1 });
@@ -1101,11 +1225,11 @@ describe('表示をやめた後・止めた後', () => {
     // 表示を始めたのは 55 秒前・やめたのは 50 秒前 (見張りの読み込みが遅く、今まとめて届いた)。
     show(BK, {}, NOW - 55_000);
     hide(BK, NOW - 50_000);
-    // やめてから 56 秒の回は読む。62 秒の回で捨てて、読むのをやめる。
-    await tick();
-    expect(rpc.head).toHaveBeenCalledTimes(1);
+    // やめてから 56 秒の回と、62 秒から 86 秒までの 5 回を読む。
+    await tick(6);
+    expect(rpc.head).toHaveBeenCalledTimes(6);
     await tick(4);
-    expect(rpc.head).toHaveBeenCalledTimes(1);
+    expect(rpc.head).toHaveBeenCalledTimes(6);
     expect(vi.getTimerCount()).toBe(0);
   });
 
