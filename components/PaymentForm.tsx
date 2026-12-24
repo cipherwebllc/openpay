@@ -35,6 +35,7 @@ const CrossChainHint = dynamic(
 const SignReassurance = dynamic(
   () => import('./SignReassurance').then((m) => m.SignReassurance),
 );
+import { useOnStoppedAttempt } from '@/hooks/useOnStoppedAttempt';
 import { useBatchPayment } from '@/hooks/useBatchPayment';
 import { useStandardPayment } from '@/hooks/useStandardPayment';
 import { useStdBillMark } from '@/hooks/useStdBillMark';
@@ -261,6 +262,12 @@ function PaymentDetails({ params }: { params: PayParams }) {
   );
   const [crossChainResult, setCrossChainResult] = useState<ExecuteResult>();
   const directAttemptSnapshotRef = useRef<PaymentAttemptSnapshot | null>(null);
+  const forgetStoppedAttempt = () => {
+    attemptRouteRef.current = null;
+    directAttemptSnapshotRef.current = null;
+  };
+  useOnStoppedAttempt(relay.stoppedAttempt, forgetStoppedAttempt);
+  useOnStoppedAttempt(gasless.stoppedAttempt, forgetStoppedAttempt);
   const crossChainAttemptSnapshotRef =
     useRef<PaymentAttemptSnapshot | null>(null);
 

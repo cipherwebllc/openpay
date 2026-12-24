@@ -3369,6 +3369,30 @@ describe('PaymentForm — relayer preflight degraded (B1 Layer B)', () => {
     ).toHaveLength(1);
   });
 
+  it('口座が替わって止めた支払いの後は、通常決済へ切り替えられる (止まるまでは切り替えない)', async () => {
+    const user = userEvent.setup();
+    const switchName = /通常支払い（自分でガスを払う）に切り替える/;
+    setupRelayFree();
+    vi.mocked(useRelayHealth).mockReturnValue({ degraded: true });
+    const { rerender } = render(<PaymentForm />);
+    await user.click(screen.getByRole('button', { name: /300 JPYC を支払う/ }));
+    expect(relayMutate).toHaveBeenCalledOnce();
+    // 押した後、まだ止まったと分からない間は経路を固定したまま。
+    rerender(<PaymentForm />);
+    await user.click(screen.getByRole('button', { name: switchName }));
+    expect(screen.getByRole('button', { name: switchName })).toBeInTheDocument();
+
+    const idle = vi.mocked(useJpycEip3009Payment).getMockImplementation()!;
+    vi.mocked(useJpycEip3009Payment).mockImplementation((...args) => ({
+      ...idle(...args),
+      stoppedAttempt,
+    }));
+    const stoppedAttempt = new Error('wallet_changed');
+    rerender(<PaymentForm />);
+    await user.click(screen.getByRole('button', { name: switchName }));
+    expect(screen.queryByRole('button', { name: switchName })).toBeNull();
+  });
+
   it('degraded で署名を拒否したあとは、まだ送っていないので preflight 文言を出す', () => {
     setupRelayFree();
     vi.mocked(useRelayHealth).mockReturnValue({ degraded: true });

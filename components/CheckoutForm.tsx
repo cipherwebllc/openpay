@@ -36,6 +36,7 @@ import {
   type PaymentSuccessOverlayPayload,
 } from './PaymentSuccessOverlay';
 import type { SignReassuranceProps } from './SignReassurance';
+import { useOnStoppedAttempt } from '@/hooks/useOnStoppedAttempt';
 import { useBatchPayment } from '@/hooks/useBatchPayment';
 import { useStandardPayment } from '@/hooks/useStandardPayment';
 import { useStdBillMark } from '@/hooks/useStdBillMark';
@@ -542,6 +543,14 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
   } | null>(null);
   // 遠隔の注文の確認の署名をしてもらうウォレット (支払いを送った時点の接続先)。
   const submittedPayerRef = useRef<Address | undefined>(undefined);
+  const forgetStoppedAttempt = () => {
+    attemptRouteRef.current = null;
+    submitSnapshotRef.current = null;
+    submittedPayerRef.current = undefined;
+    boundOrderRef.current = null;
+  };
+  useOnStoppedAttempt(relay.stoppedAttempt, forgetStoppedAttempt);
+  useOnStoppedAttempt(gasless.stoppedAttempt, forgetStoppedAttempt);
   // このタブで払った記録は、リンクが受け付ける全部のチェーンで探す (別のチェーンを選んで二重に払わせない)。
   // 記録があれば払うボタンを止める。何度でも使えるリンクは「新しい注文として払う」で別の注文として払える
   // (番号つきの注文は同じ注文なので払わせない・Codex P1)。
@@ -785,8 +794,8 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
   // 支払いを送ったウォレット (第 9 回レビュー A-4)。履歴と控えの支払者・注文の確認の署名をするウォレット (notifyPayer)
   // の両方に使う。確定を待つ間に拡張機能で別のウォレットへ切り替えても、切り替えた先にしない (控えは pending →
   // confirmed の昇格しか受けないので、後から直らない)。通常決済は hook が記録した送り主、relay は hook が署名に使った
-  // from (admission・注文の束縛の読み込みの await の間に切り替えると、クリックしたときの接続先と実際の送金元がずれる
-  // ため、実際の送金元を優先する)、それ以外は onSubmit で固定した submittedPayerRef。
+  // from (admission・注文の束縛の読み込みの await の間に切り替えた口座では署名を求めずに止まるが、再送では今の接続先と
+  // 実際の送金元がずれることがあるため、実際の送金元を優先する)、それ以外は onSubmit で固定した submittedPayerRef。
   const paidFrom =
     (isStandard ? standard.lastSubmittedFrom : useRelay ? relay.lastSignedFrom : undefined) ??
     submittedPayerRef.current;

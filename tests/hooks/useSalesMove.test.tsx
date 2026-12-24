@@ -1478,7 +1478,7 @@ describe('useSalesMove: 押した後で口座が替わったとき (lib/paymentW
     const view = await mount();
     act(() => onlineManager.setOnline(false));
     act(() => view.result.current.move({ destination: DEST, amount: AMOUNT }));
-    await act(async () => {});
+    await waitFor(() => expect(view.result.current.isPending).toBe(true));
     h.account.address = B;
     view.rerender();
     act(() => onlineManager.setOnline(true));
@@ -1487,7 +1487,8 @@ describe('useSalesMove: 押した後で口座が替わったとき (lib/paymentW
     expect(fetchMock).not.toHaveBeenCalled();
     expect(view.result.current.error).toBeNull();
 
-    await press(view);
+    const { result } = await press(view);
+    expect(result?.txHash).toBe(TX);
     expect(h.signTypedData).toHaveBeenCalledTimes(1);
     expect(h.signTypedData.mock.calls[0][0].account).toBe(B);
   });

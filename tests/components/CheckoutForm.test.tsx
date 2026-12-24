@@ -6243,7 +6243,6 @@ describe('CheckoutForm — 履歴と控えの支払者は送信した時点の�
 
   // ここから下は、クリックしたときの接続先 (submittedPayerRef = CUSTOMER) と hook が実際に使った送り主 (SIGNER) を
   // 別の値にし、履歴・控え・注文の確認の署名をするウォレット (払った記録の payer) が hook の値を優先することを固定する。
-  // (admission や注文の束縛の読み込みの await の間にウォレットを切り替えると、hook は切り替えた先で送る。)
   const SIGNER: Address = '0x7777777777777777777777777777777777777777';
   // hook の送り主が受取先のとき (クリックしたときの接続先 CUSTOMER は受取先でない) は、履歴の行も書く = 判定も hook の値。
   const SIGNERS = [

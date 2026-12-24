@@ -38,7 +38,7 @@ import {
 import { env } from '@/lib/env';
 import { logger } from '@/lib/logger';
 import { isUserRejection } from '@/lib/walletErrors';
-import { assertSameWallet, visiblePaymentError } from '@/lib/paymentWalletChanged';
+import { assertSameWallet, stoppedAttemptOf, visiblePaymentError } from '@/lib/paymentWalletChanged';
 import type { GasMode } from '@/lib/fee';
 import type { TokenDeployment } from '@/lib/tokens';
 import {
@@ -232,9 +232,9 @@ export function useJpycEip3009Payment(
   const retainedPayloadRef = useRef<RetainedRelayPayload | null>(null);
   // この mount の最後の試みで署名を求めた (同じ payload の再送なら、その payload の) authorization の from
   // (第 9 回レビュー A-4)。記録のために読ませるだけで、署名・POST・保存・エラー処理には使わない。呼び出し側は
-  // await を挟んで mutate することがあり (CheckoutForm の admission と注文の束縛の読み込み)、その間にウォレットを
-  // 切り替えると、クリックしたときの接続先と実際の送金元がずれる。履歴・控え・確認の署名のウォレットを実際の
-  // 送金元にそろえるために出す。署名の前に止まった試み (未接続・保留中の注文) では undefined。
+  // await を挟んで mutate することがあり (CheckoutForm の admission と注文の束縛の読み込み)、その間に切り替えた口座は
+  // 署名の前に止まる (attemptAccountRef)。再送では、今の接続先と実際の送金元がずれることがある。履歴・控え・確認の署名の
+  // ウォレットを実際の送金元にそろえるために出す。署名の前に止まった試み (未接続・保留中の注文) では undefined。
   const lastSignedFromRef = useRef<Address | undefined>(undefined);
   // この mount で、bill key の署名に使った有効期限 (lib/relay/billKeySalt の billKeyIntent が書き足す)。bill key の
   // intentSalt は毎回同じなので、同じ有効期限の署名し直しは同じ nonce になる。それを避けるために持つ (memory だけ)。
@@ -707,11 +707,11 @@ export function useJpycEip3009Payment(
       // 復元済み revert/失効後の新規署名を古い intent の復元結果として扱い続け、
       // 現在ページの完了処理が誤って抑止される波及を断つ。
       setRestoredIntent(null);
+      // 保持した payload の再送・照会 (上で分かれる) は、署名し直さないのでここを通らない。
+      assertSameWallet(attemptAccountRef.current, address);
       if (!walletClient || !address || chainId === undefined) {
         throw new Error('wallet_not_connected');
       }
-      // 保持した payload の再送・照会 (上で分かれる) は、署名し直さないのでここを通らない。
-      assertSameWallet(attemptAccountRef.current, address);
       const from = address as Address;
       lastSignedFromRef.current = from;
       const nowSec = Math.floor(Date.now() / 1000);
@@ -1093,6 +1093,17 @@ export function useJpycEip3009Payment(
     mutationMutate(queued.variables);
   }, [claimAttempt, mutationIsPending, mutationMutate, restoredResult, storageReady, isOrderPaymentHeld]);
 
+  // どの画面も使っていない入口。試み中の印 (claimAttempt) を通らないので、支払いの入口には使わない (二度押しを止めるのは包みの
+  // mutate だけ)。押したときの口座だけは、ほかの入口と同じく覚える。
+  const mutationMutateAsync = mutation.mutateAsync;
+  const mutateAsync = useCallback<typeof mutationMutateAsync>(
+    (variables, options) => {
+      attemptAccountRef.current = address;
+      return mutationMutateAsync(variables, options);
+    },
+    [address, mutationMutateAsync],
+  );
+
   const retryRelay = useCallback(() => {
     if (
       !retainedPayloadRef.current?.payload ||
@@ -1146,10 +1157,9 @@ export function useJpycEip3009Payment(
   const isError = error !== null;
 
   return {
-    // raw の mutateAsync もここから出ている (呼ぶ所は無い)。試み中の印 (claimAttempt) を通らないので、支払いの入口には使わない
-    // (二度押しを止めるのは包みの mutate だけ)。
     ...mutation,
     mutate,
+    mutateAsync,
     data,
     error,
     variables: mutationVariables,
@@ -1158,6 +1168,7 @@ export function useJpycEip3009Payment(
     isPending,
     isSuccess,
     isError,
+    stoppedAttempt: stoppedAttemptOf(mutation.error),
     recoveryState,
     retryRelay,
     retrySamePayload,

@@ -588,10 +588,10 @@ export function useSalesMove(
         }
       }
 
+      assertSameWallet(account, address);
       if (!walletClient || !address || chainId === undefined) {
         throw new Error('wallet_not_connected');
       }
-      assertSameWallet(account, address);
       if (chainId !== deployment.chainId || !isSalesMoveChain(chainId)) {
         throw new Error('unsupported_chain');
       }

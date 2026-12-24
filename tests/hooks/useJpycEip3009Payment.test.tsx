@@ -2186,13 +2186,13 @@ describe('useJpycEip3009Payment — 記録用の送金元 lastSignedFrom (第 9 
   const OTHER: Address = getAddress('0x8888888888888888888888888888888888888888');
   const VALUE = 300n * 10n ** 18n;
 
-  it('mutate の前に B へ切り替えると、署名・POST の from と lastSignedFrom はどれも B。後で A に戻しても B のまま', async () => {
+  it('B へ切り替えてから押すと、署名・POST の from と lastSignedFrom はどれも B。後で A に戻しても B のまま', async () => {
     mount();
     const { result, rerender } = renderHook(() => useJpycEip3009Payment(jpycDep), { wrapper: makeWrapper() });
     await flushStorageLoad();
     await waitFor(() => expect(result.current.isRestoring).toBe(false));
     expect(result.current.lastSignedFrom).toBeUndefined();
-    // 呼び出し側の await (admission・注文の束縛の読み込み) の間に B へ切り替えた
+    // 押す前に B へ切り替えた (押した後の切り替えは useJpycEip3009Payment.walletChanged.test.tsx)
     mockHook(useAccount, { address: OTHER, chainId: jpycDep.chainId });
     rerender();
     act(() => result.current.mutate({ merchant: MERCHANT, value: VALUE }));

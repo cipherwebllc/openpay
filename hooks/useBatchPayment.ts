@@ -36,7 +36,12 @@ import type { ConnectedWalletClient } from '@/lib/smartAccount/simpleAccount';
 import type { PublicClient } from 'viem';
 import { assertGasCeiling } from '@/lib/gasCeiling';
 import { resolveNativeJpycRate } from '@/lib/gasReimbursement';
-import { assertSameWallet, visiblePaymentError } from '@/lib/paymentWalletChanged';
+import {
+  PaymentWalletChangedError,
+  assertSameWallet,
+  stoppedAttemptOf,
+  visiblePaymentError,
+} from '@/lib/paymentWalletChanged';
 import { logger } from '@/lib/logger';
 import {
   buildPaymentLogEvent,
@@ -584,11 +589,18 @@ export function useBatchPayment(
   // (hooks/useJpycEip3009Payment.ts・hooks/useUsageFeePayment.ts と同じ形)。
   const attemptInFlightRef = useRef(false);
   // 今の試みを押したときの口座 (印を立てる所が一緒に書く・lib/paymentWalletChanged.ts)。
-  const attemptAccountRef = useRef<Address | undefined>(undefined);
+  // recheck = 結果の分からない支払いの確認 (retryReceipt)。
+  const attemptRef = useRef<{ account: Address | undefined; recheck: boolean }>({ account: undefined, recheck: false });
 
   // 確定した Pimlico の記録の chain (settleRetained が残す)。別の intent の確定を、今の画面の chain・token の支払いとして
   // 履歴・控えに書いてよいかを確かめるのに使う (recoveredIntent・第 10 回レビュー A-1 の Codex 第 2 回 MUST 2)。
   const [settledChainId, setSettledChainId] = useState<number | null>(null);
+
+  // 画面 (フォーム) から最後に送った支払いの内容 (calls の fingerprint)。retryReceipt は保存した intent の params で
+  // 送るので、ここには入れない (第 10 回レビュー A-1 の MUST 2: 成功の表示を確定した intent に結び付ける)。
+  const [submittedFingerprint, setSubmittedFingerprint] = useState<Hex | null>(
+    null,
+  );
 
   const mutation = useMutation<BatchPaymentResult, Error, BatchPaymentParams>({
     mutationFn: async (params) => {
@@ -597,7 +609,7 @@ export function useBatchPayment(
       // 署名の要求へ進むこと。この先は何も読まず・書かず・求めない (relay の hook の入口と同じ文字列)。
       if (!mountedRef.current) throw new Error('payment_cancelled');
       // 口座が替わっていたら、記録も読まずに止める (記録は口座ごとなので、替わった後の口座の未解決の支払いを動かさない)。
-      assertSameWallet(attemptAccountRef.current, customer);
+      assertSameWallet(attemptRef.current.account, customer, attemptRef.current.recheck);
       // memory の記録を差し替える。応答不明として画面に出す記録なら、画面の hash も合わせる。
       const holdRecord = (record: PimlicoPendingRecord, latched: boolean) => {
         const held = { storageKey: pimlicoStorageKey, record };
@@ -916,6 +928,12 @@ export function useBatchPayment(
       }
     },
     onError: (error, params) => {
+      // 口座が替わって止めた試みは何も送っていないので、失敗として記録しない。その内容も「最後に送った支払い」から外す
+      // (残すと、後で確定した別の口座の同じ金額の支払いを、この試みの確定とみなす)。
+      if (error instanceof PaymentWalletChangedError) {
+        if (!error.recheck) setSubmittedFingerprint(null);
+        return;
+      }
       // CirclePendingError は broadcast 済 op を持つ「確認待ち」(失敗ではない)。
       // userOpHash と provider を監査に残し、未 retry でも submitted op を追跡可能にする。
       // circleSend を静的 import しないよう (bundle budget) instanceof でなく name で判定。
@@ -952,15 +970,10 @@ export function useBatchPayment(
     const params = deserializeBatchPaymentParams(retained.params);
     if (attemptInFlightRef.current) return;
     attemptInFlightRef.current = true;
-    attemptAccountRef.current = customer;
+    attemptRef.current = { account: customer, recheck: true };
     mutation.mutate(params);
   }, [customer, mutation, pimlicoStorageKey]);
 
-  // 画面 (フォーム) から最後に送った支払いの内容 (calls の fingerprint)。retryReceipt は保存した intent の params で
-  // 送るので、ここには入れない (第 10 回レビュー A-1 の MUST 2: 成功の表示を確定した intent に結び付ける)。
-  const [submittedFingerprint, setSubmittedFingerprint] = useState<Hex | null>(
-    null,
-  );
   const { mutate: rawMutate, mutateAsync: rawMutateAsync } = mutation;
   const mutate = useCallback<typeof rawMutate>(
     (params, options) => {
@@ -969,7 +982,7 @@ export function useBatchPayment(
       if (attemptInFlightRef.current) return;
       setSubmittedFingerprint(attemptFingerprint(params));
       attemptInFlightRef.current = true;
-      attemptAccountRef.current = customer;
+      attemptRef.current = { account: customer, recheck: false };
       rawMutate(params, options);
     },
     [customer, rawMutate],
@@ -983,7 +996,7 @@ export function useBatchPayment(
       }
       setSubmittedFingerprint(attemptFingerprint(params));
       attemptInFlightRef.current = true;
-      attemptAccountRef.current = customer;
+      attemptRef.current = { account: customer, recheck: false };
       return rawMutateAsync(params, options);
     },
     [customer, rawMutateAsync],
@@ -1032,6 +1045,8 @@ export function useBatchPayment(
       mutation.error instanceof PimlicoIntentClosedError
         ? null
         : visiblePaymentError(mutation.error),
+    isError: mutation.isError && !(mutation.error instanceof PaymentWalletChangedError),
+    stoppedAttempt: stoppedAttemptOf(mutation.error),
     isUnknown: activeUnknown !== null,
     settledOtherIntent,
     recoveredIntent,

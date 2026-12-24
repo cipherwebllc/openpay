@@ -20,6 +20,7 @@ vi.mock('wagmi', () => ({
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
 import { useJpycEip3009Payment } from '@/hooks/useJpycEip3009Payment';
+import { PaymentWalletChangedError } from '@/lib/paymentWalletChanged';
 import { defaultDeploymentForSymbol } from '@/lib/tokens';
 
 const DEPLOYMENT = defaultDeploymentForSymbol('jpyc');
@@ -29,15 +30,24 @@ const PARAMS = { merchant: '0x1111111111111111111111111111111111111111', value: 
 const ok = () => new Response(JSON.stringify({ ok: true, txHash: `0x${'b'.repeat(64)}` }), { status: 200 });
 const fetchMock = vi.fn(async () => ok());
 
+let client: QueryClient;
 function mount() {
-  const client = new QueryClient();
+  client = new QueryClient();
   return renderHook(() => useJpycEip3009Payment(DEPLOYMENT), {
     wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   });
 }
 type View = ReturnType<typeof mount>;
 const ready = (view: View) => waitFor(() => expect(view.result.current.isRestoring).toBe(false));
-const settled = (view: View) => waitFor(() => expect(view.result.current.isPending).toBe(false));
+// 押下が mutation になり、口座の違いで止まった (始まっていないだけの状態では通らない)。
+const stopped = async (view: View) => {
+  await waitFor(() => {
+    const all = client.getMutationCache().getAll();
+    expect(all).toHaveLength(1);
+    expect(all[0].state.error).toBeInstanceOf(PaymentWalletChangedError);
+  });
+  await waitFor(() => expect(view.result.current.stoppedAttempt).not.toBeNull());
+};
 const switchTo = (view: View, address: string) => {
   wallet.address = address;
   view.rerender();
@@ -72,7 +82,7 @@ describe('useJpycEip3009Payment: 押した後で口座が替わったとき', ()
     const view = await pressOffline();
     switchTo(view, B);
     act(() => onlineManager.setOnline(true));
-    await settled(view);
+    await stopped(view);
     expect(wallet.sign).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
     expect(view.result.current).toMatchObject({ error: null, isError: false, hasActiveIntent: false, lastSignedFrom: undefined });
@@ -97,9 +107,27 @@ describe('useJpycEip3009Payment: 押した後で口座が替わったとき', ()
     act(() => view.result.current.mutate(PARAMS));
     switchTo(view, B);
     await ready(view);
-    await settled(view);
+    await stopped(view);
     expect(wallet.sign).not.toHaveBeenCalled();
     expect(view.result.current.error).toBeNull();
+  });
+
+  it('替わった後の口座の client がまだ無くても、未接続の失敗にせずに止める', async () => {
+    const view = await pressOffline();
+    wallet.client.data = undefined as never;
+    switchTo(view, B);
+    act(() => onlineManager.setOnline(true));
+    await stopped(view);
+    expect(view.result.current.error).toBeNull();
+  });
+
+  it('口座の表記 (大文字・小文字) が違うだけなら止めない', async () => {
+    const mixed = '0xAbCdEf0123456789aBcDeF0123456789AbCdEf01';
+    wallet.address = mixed;
+    const view = await pressOffline();
+    switchTo(view, mixed.toLowerCase());
+    act(() => onlineManager.setOnline(true));
+    await waitFor(() => expect(view.result.current.data?.success).toBe(true));
   });
 
   it('準備を待つ間に口座が替わった後で、押したときの描画の mutate が呼ばれても止める', async () => {
@@ -108,7 +136,7 @@ describe('useJpycEip3009Payment: 押した後で口座が替わったとき', ()
     const pressed = view.result.current.mutate;
     switchTo(view, B);
     act(() => pressed(PARAMS));
-    await settled(view);
+    await stopped(view);
     expect(wallet.sign).not.toHaveBeenCalled();
   });
 
