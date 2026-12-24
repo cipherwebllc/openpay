@@ -5,6 +5,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
+
+const siwe = vi.hoisted(() => ({ sessionAddress: '0xA' }));
+vi.mock('@/hooks/useSiweSession', () => ({ useSiweSession: () => siwe }));
+
 import { useBillingInvoice } from '@/hooks/useBillingInvoice';
 
 function wrapper({ children }: { children: ReactNode }) {
@@ -24,6 +28,7 @@ const sampleData = {
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  siwe.sessionAddress = '0xA';
 });
 
 describe('useBillingInvoice (実コード)', () => {
@@ -43,6 +48,24 @@ describe('useBillingInvoice (実コード)', () => {
     expect(fetchSpy).toHaveBeenCalledWith('/api/billing/invoice');
     expect(result.current.data?.due.feeWei).toBe('50');
     expect(result.current.data?.feeCurrent).toBe(false);
+  });
+
+  it('別の本人でサインインし直したら、前の本人の請求を出さずに読み直す', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    let answer: (response: Response) => void = () => {};
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify(sampleData), { status: 200 }))
+      .mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const { result, rerender } = renderHook(() => useBillingInvoice(true), {
+      wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
+    });
+    await waitFor(() => expect(result.current.data?.due.feeWei).toBe('50'));
+
+    siwe.sessionAddress = '0xB';
+    rerender();
+    expect(result.current.data).toBeUndefined();
+    answer(new Response(JSON.stringify({ ...sampleData, due: { ...sampleData.due, feeWei: '7' } }), { status: 200 }));
+    await waitFor(() => expect(result.current.data?.due.feeWei).toBe('7'));
   });
 
   it('エラー応答 (ok:false) → isError・error 伝播', async () => {

@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
 import { rejectCrossOriginWrite } from '@/lib/net/crossOriginWrite';
-import { requireSession } from '@/app/api/auth/siwe/_session';
 import { requireScreenSession } from '@/lib/net/screenWallet';
 import { env } from '@/lib/env';
 import { checkClientIpBucketRateLimit } from '@/lib/net/clientRateLimit';
@@ -53,7 +52,7 @@ export async function GET(req: Request): Promise<NextResponse> {
   const limited = await rateLimitResponse(req);
   if (limited) return limited;
 
-  const session = await requireSession();
+  const session = await requireScreenSession(req);
   if (!session.ok) return privateResponse(session.response);
 
   const records = await listTipMessages(session.address);

@@ -52,6 +52,8 @@ vi.mock('@/hooks/useResolveAddress', () => ({
 vi.mock('@/hooks/useSiweSession', () => ({
   useSiweSession: () => ({
     isSignedIn: h.signedIn,
+    sessionAddress: h.signedIn ? h.connected : null,
+    refreshSession: vi.fn(),
     isSigningIn: false,
     signInError: null,
     signIn: vi.fn(),
@@ -635,7 +637,7 @@ describe('TipEmbedGenerator pre-split pinning (F-8 PR-20)', () => {
     });
     const items = [item(1, '1 行目\n<b>2 行目</b>'), item(2, 'thanks')];
     const renderInbox = () => {
-      const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 }, mutations: { retry: false } } });
       return renderWithIntl(
         <QueryClientProvider client={client}>
           <TipEmbedGenerator />
@@ -668,6 +670,7 @@ describe('TipEmbedGenerator pre-split pinning (F-8 PR-20)', () => {
       items.map((it) => [new Date(it.ts).toISOString(), format.format(new Date(it.ts))]),
     );
     const withItems = hashDom(view.container);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
     fireEvent.click(within(inbox).getByRole('button', { name: 'すべて削除' }));
     await within(inbox).findByText('削除できませんでした。もう一度お試しください。');
     const deleteError = hashDom(view.container);

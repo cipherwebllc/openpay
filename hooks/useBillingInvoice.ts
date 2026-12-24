@@ -5,6 +5,7 @@
 // 支払い確定後に ['billing-invoice'] を invalidate して最新状態へ更新する。
 
 import { useQuery } from '@tanstack/react-query';
+import { useSiweSession } from '@/hooks/useSiweSession';
 
 export type BillingInvoiceLine = {
   period: string;
@@ -28,8 +29,10 @@ export type BillingInvoiceData = {
 };
 
 export function useBillingInvoice(enabled: boolean) {
+  // 本人ごとに分ける (サインインし直した後に、前の本人の請求を出さない)。
+  const { sessionAddress } = useSiweSession();
   return useQuery<BillingInvoiceData>({
-    queryKey: ['billing-invoice'],
+    queryKey: ['billing-invoice', sessionAddress],
     enabled,
     queryFn: async () => {
       const res = await fetch('/api/billing/invoice');

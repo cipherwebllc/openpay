@@ -9,20 +9,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
-import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, MessageCircleHeart } from 'lucide-react';
 import { formatUnits } from 'viem';
 import { env } from '@/lib/env';
 import { useSiweSession } from '@/hooks/useSiweSession';
-
-type TipInboxItem = {
-  from: string;
-  amountWei: string;
-  chainId: number;
-  txHash: string;
-  message: string;
-  ts: number;
-};
+import { useTipMessages } from '@/hooks/useTipMessages';
 
 function lastSeenKey(address: string): string {
   return `openpay:tip-inbox-seen:${address.toLowerCase()}`;
@@ -45,13 +36,6 @@ function writeLastSeen(address: string, ts: number): void {
   } catch {
     // 保存失敗は次回も未読表示になるだけ (害なし)。
   }
-}
-
-async function fetchTipInbox(): Promise<TipInboxItem[]> {
-  const res = await fetch('/api/tip-messages', { cache: 'no-store' });
-  if (!res.ok) throw new Error(`tip_inbox_${res.status}`);
-  const body = (await res.json()) as { items?: TipInboxItem[] };
-  return Array.isArray(body.items) ? body.items : [];
 }
 
 function formatJpyc(amountWei: string): string {
@@ -79,13 +63,7 @@ function EnabledTipInboxCard() {
     if (sessionAddress) setLastSeen(readLastSeen(sessionAddress));
   }, [sessionAddress]);
 
-  const inbox = useQuery({
-    queryKey: ['tip-inbox', sessionAddress],
-    queryFn: fetchTipInbox,
-    enabled: isSignedIn && !!sessionAddress,
-    staleTime: 30_000,
-    retry: 1,
-  });
+  const inbox = useTipMessages();
 
   const items = useMemo(() => inbox.data ?? [], [inbox.data]);
   const unread = useMemo(

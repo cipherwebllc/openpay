@@ -965,6 +965,7 @@
     "tipInboxAmount": "{amount}",
     "tipInboxFrom": "From {address}",
     "tipInboxDeleteAll": "Delete all",
+    "tipInboxDeleteConfirm": "Delete all the messages of support you've received? (cannot be undone)",
     "tipInboxDeleting": "Deleting…",
     "tipInboxDeleteError": "Could not delete the messages. Please try again.",
     "receiverLabel": "Receiving wallet address",

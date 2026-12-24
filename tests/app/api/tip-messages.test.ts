@@ -185,6 +185,16 @@ describe('/api/tip-messages', () => {
     expectPrivate(response);
   });
 
+  it('GET: 画面のウォレットがサインイン中の本人と違えば 401 で何も読まない・同じなら読む', async () => {
+    const from = (wallet: string) => new Request('https://open-pay.jp/api/tip-messages', { headers: { 'x-openpay-wallet': wallet } });
+    const response = await GET(from(STRANGER));
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ ok: false, error: 'session_mismatch' });
+    expectPrivate(response);
+    expect(listTipMessages).not.toHaveBeenCalled();
+    expect((await GET(from(OWNER.toLowerCase()))).status).toBe(200);
+  });
+
   it('DELETE は body/query の address を受けず session owner の全件だけを削除する', async () => {
     const response = await DELETE(
       request('DELETE', `?address=${STRANGER}`),
