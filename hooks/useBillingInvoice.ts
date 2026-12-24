@@ -33,7 +33,7 @@ export type BillingInvoiceData = {
 export function useBillingInvoice(enabled: boolean) {
   // 本人ごとに分ける (サインインし直した後に、前の本人の請求を出さない)。
   const { sessionAddress, refreshSession } = useSiweSession();
-  const query = useQuery<BillingInvoiceData>({
+  return useQuery<BillingInvoiceData>({
     queryKey: ['billing-invoice', sessionAddress],
     enabled,
     retry: retryUnlessRefused(3),
@@ -54,12 +54,4 @@ export function useBillingInvoice(enabled: boolean) {
       return json;
     },
   });
-  return {
-    // 本人が違うと分かった後は、前に取れた請求も出さない (その額で支払いに進ませない)。
-    data: isSignedOutError(query.error) ? undefined : query.data,
-    isLoading: query.isLoading,
-    isSuccess: query.isSuccess,
-    isError: query.isError,
-    error: query.error,
-  };
 }

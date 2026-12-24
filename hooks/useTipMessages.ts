@@ -30,29 +30,34 @@ async function fetchTipMessages(wallet: string | null): Promise<TipMessageItem[]
   return json.items as TipMessageItem[];
 }
 
+/** cache の値。null = サインインが切れた・本人が違った (失敗にすると前の一覧が残り、後の別の失敗でまた出てしまう)。 */
+export type TipMessagesData = TipMessageItem[] | null;
+
 /** latest: 開いたときに必ず取り直す (全件を消せる受信箱で、もう一方の画面が取った少し前の一覧だけを見せない)。 */
 export function useTipMessages({ latest = false }: { latest?: boolean } = {}) {
   const { isSignedIn, sessionAddress, refreshSession } = useSiweSession();
-  const query = useQuery({
+  const query = useQuery<TipMessagesData>({
     queryKey: tipMessagesKey(sessionAddress),
     queryFn: async () => {
       try {
         return await fetchTipMessages(sessionAddress);
       } catch (error) {
         // サインイン中の本人が替わった・切れた: 画面の表示を実際の本人に合わせる。
-        if (isSignedOutError(error)) void refreshSession();
-        throw error;
+        if (!isSignedOutError(error)) throw error;
+        void refreshSession();
+        return null;
       }
     },
     enabled: isSignedIn && !!sessionAddress,
     retry: retryUnlessRefused(1),
-    ...(latest ? { refetchOnMount: 'always' as const } : {}),
+    ...(latest ? { staleTime: 0, refetchOnMount: 'always' as const } : {}),
   });
   return {
-    items: isSignedOutError(query.error) ? NO_ITEMS : (query.data ?? NO_ITEMS),
+    items: query.data ?? NO_ITEMS,
     isLoading: query.isLoading,
-    isFetching: query.isFetching,
-    isError: query.isError,
+    /** 取り直しが終わっていない (通信が切れて止まっている間を含む)。 */
+    isRefreshing: query.fetchStatus !== 'idle',
+    isError: query.isError || query.data === null,
     refetch: query.refetch,
   };
 }

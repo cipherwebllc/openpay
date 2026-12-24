@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderWithIntl } from '../_helpers/i18n';
 import ja from '@/messages/ja.json';
 
@@ -34,6 +34,7 @@ describe('TipInboxCard', () => {
     vi.restoreAllMocks();
     window.localStorage.clear();
     siwe.sessionAddress = OWNER;
+    siwe.isSignedIn = true;
     siwe.refreshSession.mockReset();
     vi.spyOn(window, 'confirm').mockReturnValue(true);
   });
@@ -81,6 +82,68 @@ describe('TipInboxCard', () => {
     await act(() => client.invalidateQueries({ queryKey: ['tip-messages'] }));
     await waitFor(() => expect(screen.queryAllByText(item.message)).toHaveLength(0));
     expect(deleteButton()).toBeNull();
+    // 続く取り直しが別の失敗でも、前の本文は戻らない。
+    fetchSpy.mockImplementation(async () => reply({ ok: false }, 503));
+    await act(() => client.invalidateQueries({ queryKey: ['tip-messages'] }));
+    expect(screen.queryAllByText(item.message)).toHaveLength(0);
+    expect(deleteButton()).toBeNull();
+  });
+
+  it('「すべて削除」が 401 なら、本文も「すべて削除」も出さない', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) =>
+      init?.method === 'DELETE' ? reply({ ok: false }, 401) : reply({ items: [item] }));
+    renderBoth(<><TipInboxCard /><TipMessageInbox /></>);
+    await userEvent.click(await cardButton());
+    await userEvent.click(deleteButton()!);
+    await waitFor(() => expect(siwe.refreshSession).toHaveBeenCalledTimes(1));
+    expect(screen.queryAllByText(item.message)).toHaveLength(0);
+    expect(deleteButton()).toBeNull();
+  });
+
+  it('通信が切れて取り直しが止まっている間は「すべて削除」を押せない', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => reply({ items: [item] }));
+    const { show } = renderBoth(<TipInboxCard />);
+    await userEvent.click(await cardButton());
+    await screen.findByText(item.message);
+    onlineManager.setOnline(false);
+    try {
+      show(<TipMessageInbox />);
+      expect(await screen.findByText(item.message)).toBeInTheDocument();
+      expect(deleteButton()).toBeDisabled();
+    } finally {
+      await act(async () => onlineManager.setOnline(true));
+    }
+    await waitFor(() => expect(deleteButton()).toBeEnabled());
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('一覧を出した後に通信が切れたら、「すべて削除」は後で送らず、すぐ失敗にする', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => reply({ items: [item] }));
+    renderBoth(<TipMessageInbox />);
+    await waitFor(() => expect(deleteButton()).toBeEnabled());
+    onlineManager.setOnline(false);
+    fetchSpy.mockRejectedValue(new TypeError('offline'));
+    try {
+      await userEvent.click(deleteButton()!);
+      expect(await screen.findByText(ja.TipEmbedGenerator.tipInboxDeleteError)).toBeInTheDocument();
+    } finally {
+      await act(async () => onlineManager.setOnline(true));
+    }
+    expect(fetchSpy.mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(1);
+  });
+
+  it('サインインが外れている間に届いた一覧は既読にせず、戻っても閉じている', async () => {
+    let answer: (response: Response) => void = () => {};
+    vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const { show } = renderBoth(<TipInboxCard />);
+    await userEvent.click(await cardButton());
+    siwe.isSignedIn = false;
+    show(<TipInboxCard />);
+    await act(async () => answer(reply({ items: [item] })));
+    siwe.isSignedIn = true;
+    show(<TipInboxCard />);
+    expect(await screen.findByText(ja.MePage.tipInbox.unread.replace('{count}', '1'))).toBeInTheDocument();
+    expect(screen.queryByText(item.message)).toBeNull();
   });
 
   it('読み込みの前に開いても、一覧が見えたら既読になる・別の本人に替わったら閉じる', async () => {

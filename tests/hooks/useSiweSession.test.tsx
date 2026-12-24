@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -232,6 +232,35 @@ describe('useSiweSession', () => {
     });
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ['tip-messages'],
+      refetchType: 'none',
     });
+  });
+
+  it('サインアウトの直後に、本人だけの内容を取り直さない (その 401 で、進行中の /me を取り消さない)', async () => {
+    let meCalls = 0;
+    const reads: string[] = [];
+    fetchSpy.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/auth/siwe/me') {
+        meCalls += 1;
+        return jsonResponse(true, { ok: true, address: meCalls === 1 ? wallet.address : null }, 200);
+      }
+      if (url === '/api/auth/siwe/logout') return jsonResponse(true, { ok: true }, 200);
+      reads.push(url);
+      return jsonResponse(true, { ok: true }, 200);
+    });
+    const { result } = renderHook(() => {
+      const session = useSiweSession();
+      for (const key of ['tip-messages', 'billing-invoice']) {
+        // eslint-disable-next-line react-hooks/rules-of-hooks -- 個数は固定。
+        useQuery({ queryKey: [key, wallet.address], queryFn: async () => (await fetch(`/${key}`)).status, enabled: session.isSignedIn });
+      }
+      return session;
+    }, { wrapper: wrapper(makeClient()) });
+    await waitFor(() => expect(reads).toHaveLength(2));
+    await act(async () => { await result.current.signOut(); });
+    await waitFor(() => expect(result.current.isSignedIn).toBe(false));
+    expect(reads).toHaveLength(2);
+    expect(meCalls).toBe(2);
   });
 });

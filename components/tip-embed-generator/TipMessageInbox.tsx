@@ -9,7 +9,7 @@ import { formatUnits } from 'viem';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Inbox } from 'lucide-react';
 import { useSiweSession } from '@/hooks/useSiweSession';
-import { tipMessagesKey, useTipMessages, type TipMessageItem } from '@/hooks/useTipMessages';
+import { tipMessagesKey, useTipMessages, type TipMessagesData } from '@/hooks/useTipMessages';
 import { SignInGate } from '@/components/SignInGate';
 import { shortAddress } from '@/lib/format';
 import { HttpStatusError, isSignedOutError } from '@/lib/net/httpStatusError';
@@ -33,16 +33,20 @@ export function TipMessageInbox() {
   const inbox = useTipMessages({ latest: true });
   const clearInbox = useMutation({
     mutationFn: deleteTipMessages,
+    // 通信が切れている間は、つながったときに送らず、すぐ失敗にする (その間の新着まで、見せる前に消さない)。
+    networkMode: 'always',
     onSuccess: async (_data, wallet) => {
       const queryKey = tipMessagesKey(wallet);
       // 消したことは確かなので、先に手元の一覧を空にする (取り直しに失敗しても、消した本文を出さない)。
       await queryClient.cancelQueries({ queryKey });
-      queryClient.setQueryData<TipMessageItem[]>(queryKey, []);
+      queryClient.setQueryData<TipMessagesData>(queryKey, []);
       await queryClient.invalidateQueries({ queryKey });
     },
     // サインイン中の本人が替わった・切れた: 画面の表示を実際の本人に合わせる。
-    onError: (error) => {
-      if (isSignedOutError(error)) void refreshSession();
+    onError: (error, wallet) => {
+      if (!isSignedOutError(error)) return;
+      queryClient.setQueryData<TipMessagesData>(tipMessagesKey(wallet), null);
+      void refreshSession();
     },
   });
   const dateFormatter = useMemo(
@@ -79,7 +83,7 @@ export function TipMessageInbox() {
         {isSignedIn && items.length > 0 && !inbox.isError ? (
           <button
             type="button"
-            disabled={clearInbox.isPending || inbox.isFetching}
+            disabled={clearInbox.isPending || inbox.isRefreshing}
             onClick={() => {
               if (window.confirm(t('tipInboxDeleteConfirm'))) clearInbox.mutate(sessionAddress);
             }}

@@ -58,7 +58,10 @@ function EnabledTipInboxCard() {
   const { isSignedIn, sessionAddress } = useSiweSession();
   // 開いた本人を持つ (別の本人に替わったら閉じた状態に戻る)。
   const [expandedFor, setExpandedFor] = useState<string | null>(null);
-  const expanded = expandedFor !== null && expandedFor === sessionAddress;
+  const expanded = isSignedIn && expandedFor !== null && expandedFor === sessionAddress;
+  useEffect(() => {
+    if (!expanded) setExpandedFor(null);
+  }, [expanded]);
   const [lastSeen, setLastSeen] = useState(0);
 
   useEffect(() => {
