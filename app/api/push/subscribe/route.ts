@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { rejectCrossOriginWrite } from '@/lib/net/crossOriginWrite';
 import { requireSession } from '@/app/api/auth/siwe/_session';
+import { requireScreenSession } from '@/lib/net/screenWallet';
 import { env } from '@/lib/env';
 import { isAllowedPushEndpoint } from '@/lib/push/endpoints';
 import { hasSendablePushKeys, pushKeyByteLengths } from '@/lib/push/subscriptionKeys';
@@ -63,7 +64,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     return NextResponse.json({ ok: false, error: 'push_misconfigured' }, { status: 503 });
   }
 
-  const session = await requireSession();
+  const session = await requireScreenSession(req);
   if (!session.ok) return session.response;
 
   const limited = await rateLimited(req, session.address);
@@ -104,7 +105,7 @@ export async function DELETE(req: Request): Promise<NextResponse> {
   const csrf = rejectCrossOriginWrite(req, { json: true });
   if (csrf) return csrf;
 
-  const session = await requireSession();
+  const session = await requireScreenSession(req);
   if (!session.ok) return session.response;
 
   const limited = await rateLimited(req, session.address);

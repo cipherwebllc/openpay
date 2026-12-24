@@ -180,6 +180,7 @@ describe('CreatorStoreLibrary', () => {
       '/api/store/content/h_product-a?revision=1',
       {
         cache: 'no-store',
+        headers: { 'x-openpay-wallet': ADDRESS },
       },
     );
     expect(
@@ -333,7 +334,7 @@ describe('license library', () => {
     fireEvent.click(screen.getByRole('button', { name: '利用開始の案内を開く' }));
     await screen.findByText('Received instructions');
     expect(screen.getByText('現在の NFT 保有に基づく提供です。このウォレットの購入記録ではありません。')).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith('/api/store/content/h_held?revision=1', { cache: 'no-store' });
+    expect(fetchMock).toHaveBeenCalledWith('/api/store/content/h_held?revision=1', { cache: 'no-store', headers: { 'x-openpay-wallet': ADDRESS } });
   });
   it('受取 API の不明/障害を空や購入履歴のエラーに変えない', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => String(url).includes('source=holders')

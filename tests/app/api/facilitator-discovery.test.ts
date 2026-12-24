@@ -374,6 +374,21 @@ describe('x402 facilitator /resources', () => {
     expect((await resources.POST(postReq(validBody))).status).toBe(401);
   });
 
+  it('画面の本人とサインイン中の本人が違えば 401・登録しない (同じなら 201)', async () => {
+    const { resources } = await load();
+    mockRequireSession.mockResolvedValue({ ok: true, address: OWNER });
+    const from = (wallet: string) => {
+      const req = postReq(validBody);
+      req.headers.set('x-openpay-wallet', wallet);
+      return resources.POST(req);
+    };
+    const mismatch = await from(`0x${'9'.repeat(40)}`);
+    expect(mismatch.status).toBe(401);
+    expect(await mismatch.json()).toEqual({ ok: false, error: 'session_mismatch' });
+    expect(await (await resources.GET()).json()).toEqual({ resources: [] });
+    expect((await from(OWNER.toLowerCase())).status).toBe(201);
+  });
+
   it('認証 + 正常 → 201 + resource + paywallSnippet (owner=session)', async () => {
     const { resources } = await load();
     mockRequireSession.mockResolvedValue({ ok: true, address: OWNER });

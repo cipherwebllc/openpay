@@ -58,8 +58,8 @@ vi.mock('@/lib/push/server', () => ({
 
 import { POST } from '@/app/api/push/test/route';
 
-function req(): Request {
-  return new Request('http://localhost/api/push/test', { method: 'POST' });
+function req(headers?: HeadersInit): Request {
+  return new Request('http://localhost/api/push/test', { method: 'POST', headers });
 }
 
 beforeEach(() => {
@@ -113,6 +113,14 @@ describe('POST /api/push/test', () => {
     };
     expect(resolver('ja').title).toBe('テスト通知');
     expect(resolver('en').title).toBe('Test notification');
+  });
+
+  it('画面の本人とサインイン中の本人が違えば 401・送らない (同じなら送る)', async () => {
+    const res = await POST(req({ 'x-openpay-wallet': `0x${'9'.repeat(40)}` }));
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ ok: false, error: 'session_mismatch' });
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect((await POST(req({ 'x-openpay-wallet': SESSION_ADDR }))).status).toBe(200);
   });
 
   it('購読 0 件 (attempted=0) → 404 no_subscription', async () => {

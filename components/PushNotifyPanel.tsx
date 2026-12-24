@@ -17,6 +17,7 @@ import { useTranslations, useLocale } from 'next-intl';
 import { useAccount } from 'wagmi';
 import { sha256, stringToHex } from 'viem';
 import { env } from '@/lib/env';
+import { screenWalletHeaders } from '@/lib/net/screenWalletHeader';
 import { useSiweSession } from '@/hooks/useSiweSession';
 import { usePwaDisplayMode } from '@/hooks/usePwaDisplayMode';
 import { detectMobilePlatform, type MobilePlatform } from '@/lib/walletDeepLink';
@@ -60,6 +61,8 @@ function PushNotifySettings({ session }: { session: ReturnType<typeof useSiweSes
   // 出ない構成があり、「サインインしてください」だけ出して導線が無い不到達 (CsvPassPaywall の
   // 教訓と同型) になるため、ここで完結させる。文言は WalletBadge と同じ Nav.siweStatement。
   const { isSignedIn, signIn, isSigningIn } = session;
+  // 画面の本人。この部品は本人が替わるたびに作り直される (上の key)。
+  const walletHeaders = screenWalletHeaders(session.sessionAddress);
   const { isConnected } = useAccount();
   const tNav = useTranslations('Nav');
   const [signInFailed, setSignInFailed] = useState(false);
@@ -81,7 +84,7 @@ function PushNotifySettings({ session }: { session: ReturnType<typeof useSiweSes
   async function sendTest() {
     setTestState('sending');
     try {
-      const res = await fetch('/api/push/test', { method: 'POST' });
+      const res = await fetch('/api/push/test', { method: 'POST', headers: walletHeaders });
       const json = (await res.json().catch(() => null)) as {
         ok?: boolean;
         sent?: number;
@@ -158,7 +161,7 @@ function PushNotifySettings({ session }: { session: ReturnType<typeof useSiweSes
       });
       const res = await fetch('/api/push/subscribe', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...walletHeaders },
         body: JSON.stringify({
           subscription: sub.toJSON(),
           locale: pushLocale,
@@ -183,7 +186,7 @@ function PushNotifySettings({ session }: { session: ReturnType<typeof useSiweSes
       const sub = await reg?.pushManager.getSubscription();
       const res = await fetch('/api/push/subscribe', {
         method: 'DELETE',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...walletHeaders },
         body: JSON.stringify({ endpoint: subscribedEndpoint }),
       });
       if (!res.ok) throw new Error('unsubscribe_failed');
@@ -214,7 +217,7 @@ function PushNotifySettings({ session }: { session: ReturnType<typeof useSiweSes
       if (sub) {
         const res = await fetch('/api/push/subscribe', {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', ...walletHeaders },
           body: JSON.stringify({
             subscription: sub.toJSON(),
             locale: pushLocale,

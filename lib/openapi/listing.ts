@@ -233,7 +233,10 @@ export const LISTING_OPENAPI_PATHS = {
           'usdc_arc_contract_pay_to',
           'resource_not_gated',
         ]),
-        '401': errorResponse('Not signed in.', ['unauthenticated']),
+        '401': errorResponse(
+          'Not signed in, or the optional x-openpay-wallet header (sent by the OpenPay website) names a wallet other than the signed-in one.',
+          ['unauthenticated', 'session_mismatch'],
+        ),
         '403': errorResponse('A browser request from another origin (including another subdomain of the same site).', [
           'cross_site_request',
         ]),

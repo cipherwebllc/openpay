@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { screenWalletHeaders } from '@/lib/net/screenWalletHeader';
 import type { OwnedResource, RegisteredResource } from './discoveryTypes';
 
 const EMPTY_FORM = {
@@ -171,7 +172,8 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
             })
           : await fetch('/api/facilitator/resources', {
               method: 'POST',
-              headers: { 'content-type': 'application/json' },
+              // 画面の本人 (サインイン済みなら接続中のウォレットと同じ)。編集・削除は掲載の持ち主を server が確かめる。
+              headers: { 'content-type': 'application/json', ...screenWalletHeaders(address) },
               body: JSON.stringify(payload),
             });
         const body = (await res.json().catch(() => ({}))) as {

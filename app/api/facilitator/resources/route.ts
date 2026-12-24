@@ -7,6 +7,7 @@ import { NextResponse } from 'next/server';
 import { rejectCrossOriginWrite } from '@/lib/net/crossOriginWrite';
 import { env } from '@/lib/env';
 import { requireSession } from '@/app/api/auth/siwe/_session';
+import { requireScreenSession } from '@/lib/net/screenWallet';
 import { readJsonBodyCapped } from '@/lib/httpBodyCap';
 import { logger } from '@/lib/logger';
 import { clientIp, hashIpBucket } from '@/lib/net/ipHash';
@@ -74,7 +75,7 @@ export async function POST(req: Request): Promise<NextResponse> {
       { status: 429, headers: { 'Retry-After': '60' } },
     );
   }
-  const session = await requireSession();
+  const session = await requireScreenSession(req);
   if (!session.ok) return session.response;
 
   if (!(await checkResourceWalletRateLimit(session.address))) {

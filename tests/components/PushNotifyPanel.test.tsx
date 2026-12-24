@@ -188,6 +188,7 @@ describe('PushNotifyPanel', () => {
     const [url, init] = fetchFn.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('/api/push/subscribe');
     expect(init.method).toBe('POST');
+    expect(init.headers).toMatchObject({ 'x-openpay-wallet': h.sessionAddress });
     const body = JSON.parse(init.body as string);
     expect(body).toMatchObject({
       locale: 'ja',
@@ -239,6 +240,7 @@ describe('PushNotifyPanel', () => {
     const [url, init] = fetchFn.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('/api/push/test');
     expect(init.method).toBe('POST');
+    expect(init.headers).toEqual({ 'x-openpay-wallet': h.sessionAddress });
   });
 
   it('テスト通知が rate limit (429) → 失敗文言 (再試行誘導)', async () => {
@@ -308,7 +310,8 @@ it('D6: disables the server endpoint even if the browser subscription has disapp
   fetchFn.mockClear();
   await act(async () => fireEvent.click(screen.getByRole('button', { name: '通知を無効にする' })));
   expect(fetchFn).toHaveBeenCalledWith('/api/push/subscribe', expect.objectContaining({
-    method: 'DELETE', body: JSON.stringify({ endpoint: 'https://push.example/sub/xyz' }),
+    method: 'DELETE', headers: { 'content-type': 'application/json', 'x-openpay-wallet': h.sessionAddress },
+    body: JSON.stringify({ endpoint: 'https://push.example/sub/xyz' }),
   }));
   expect(screen.queryByText('通知は有効です')).toBeNull();
 });

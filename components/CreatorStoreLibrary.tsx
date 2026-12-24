@@ -20,6 +20,7 @@ import { env } from '@/lib/env';
 import type { StoreLicenseProof, StoreLicenseSummary } from '@/lib/licenseUi';
 import { CreatorStoreLicenseNftState } from '@/components/CreatorStoreLicenseNftState';
 import { useSiweSession } from '@/hooks/useSiweSession';
+import { screenWalletHeaders } from '@/lib/net/screenWalletHeader';
 import { useStoreCacheScope } from '@/hooks/useStoreCacheScope';
 import { normalizeHostedUsdcPaymentSnapshot } from '@/lib/x402/hostedUsdcPurchaseWire';
 
@@ -91,8 +92,8 @@ class StoreLibraryRequestError extends Error {
   }
 }
 
-async function requestStoreJson<T>(url: string): Promise<T> {
-  const response = await fetch(url, { cache: 'no-store' });
+async function requestStoreJson<T>(url: string, wallet: string | null): Promise<T> {
+  const response = await fetch(url, { cache: 'no-store', headers: screenWalletHeaders(wallet) });
   // Proxy/障害時の非 JSON body が HTTP status を隠す波及だけを断ち、ok:true は必須にする。
   const body = (await response.json().catch(() => null)) as
     | { ok?: boolean; error?: string }
@@ -106,17 +107,19 @@ async function requestStoreJson<T>(url: string): Promise<T> {
   return body as T;
 }
 
-async function fetchLibraryPage(cursor: string | null): Promise<LibraryPage> {
+async function fetchLibraryPage(cursor: string | null, wallet: string | null): Promise<LibraryPage> {
   const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
-  return requestStoreJson<LibraryPage>(`/api/store/library${query}`);
+  return requestStoreJson<LibraryPage>(`/api/store/library${query}`, wallet);
 }
 
 async function fetchOwnedContent(
   resourceId: string,
   contentRevision: number,
+  wallet: string | null,
 ): Promise<StoreContent> {
   return requestStoreJson<StoreContent>(
     `/api/store/content/${encodeURIComponent(resourceId)}?revision=${contentRevision}`,
+    wallet,
   );
 }
 
@@ -162,7 +165,7 @@ function EnabledCreatorStoreLibrary({ source }: { source: 'purchases' | 'holders
 
   const library = useInfiniteQuery({
     queryKey: ['store', 'library', sessionAddress],
-    queryFn: ({ pageParam }) => fetchLibraryPage(pageParam),
+    queryFn: ({ pageParam }) => fetchLibraryPage(pageParam, sessionAddress),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     enabled: isSignedIn && !!sessionAddress,
@@ -181,6 +184,7 @@ function EnabledCreatorStoreLibrary({ source }: { source: 'purchases' | 'holders
       fetchOwnedContent(
         selectedResourceId as string,
         selectedRevision as number,
+        sessionAddress,
       ),
     enabled:
       isSignedIn &&
@@ -609,6 +613,7 @@ function ReceivedLicenses({ sessionAddress, onOpen }: { sessionAddress: string; 
     queryKey: ['store', 'library-holders', sessionAddress],
     queryFn: ({ pageParam }) => requestStoreJson<{ ok: true; items: HeldLicense[]; nextCursor: string | null }>(
       `/api/store/library?source=holders${pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : ''}`,
+      sessionAddress,
     ),
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.nextCursor ?? undefined,

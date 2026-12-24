@@ -410,7 +410,9 @@ describe('R10a pre-extraction pinning', () => {
     expect(mutationCall).toEqual(method === 'DELETE'
       ? ['/api/facilitator/resources/owned-a', { method: 'DELETE' }]
       : [method === 'POST' ? '/api/facilitator/resources' : '/api/facilitator/resources/owned-a', {
-          method, headers: { 'content-type': 'application/json' },
+          method,
+          // 新しく登録するときだけ画面の本人を添える (編集・削除は掲載の持ち主を server が確かめる)。
+          headers: { 'content-type': 'application/json', ...(method === 'POST' ? { 'x-openpay-wallet': ADDRESS_A } : {}) },
           body: method === 'POST'
             ? '{"url":"https://example.com/new","description":"","priceJpyc":"","category":"","attested":true}'
             : '{"url":"https://example.com/owned","description":"Owned description","priceJpyc":"101","category":"api","payTo":"0x1111111111111111111111111111111111111111","title":"Owned fixture","docsUrl":"https://example.com/docs","license":"Owned license","usdc":{"priceUsd":"0.02","payTo":"0x1111111111111111111111111111111111111111","serviceName":"Fixture"}}',

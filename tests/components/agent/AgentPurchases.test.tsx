@@ -147,7 +147,7 @@ describe('AgentPurchases', () => {
     h.sessionAddress = owner; view.update();
     await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));
     expect(screen.getByRole('status')).toHaveTextContent(c.verifying);
-    expect(mockFetch).toHaveBeenCalledWith('/api/agent/proof/verify', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ proof: encodeProof() }) });
+    expect(mockFetch).toHaveBeenCalledWith('/api/agent/proof/verify', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'x-openpay-wallet': owner }, body: JSON.stringify({ proof: encodeProof() }) });
     expect(view.container.textContent).not.toContain(encodeProof());
     await act(async () => { verification.resolve(response({ address, boundAt: '2026-09-23T09:00:00Z' })); });
     await screen.findByRole('table');
@@ -393,9 +393,9 @@ describe('AgentPurchases', () => {
     expect(screen.queryByRole('table')).toBeNull();
   });
 
-  it('asks for sign-in when proof verification finds an expired cookie, without replaying proof', async () => {
+  it.each(['not_signed_in', 'session_mismatch'])('asks for sign-in when proof verification answers %s, without replaying proof', async (reason) => {
     h.sessionAddress = owner; landing();
-    mockFetch.mockResolvedValueOnce(response({ reason: 'not_signed_in' }, 401));
+    mockFetch.mockResolvedValueOnce(response({ reason }, 401));
     mount();
     await screen.findByRole('button', { name: c.signIn });
     fireEvent.click(screen.getByRole('button', { name: c.signIn }));

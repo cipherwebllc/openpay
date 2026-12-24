@@ -95,12 +95,13 @@ const subscription = {
   },
 };
 
-function req(method: 'POST' | 'DELETE', body: unknown): Request {
+function req(method: 'POST' | 'DELETE', body: unknown, headers: Record<string, string> = {}): Request {
   return new Request('http://localhost/api/push/subscribe', {
     method,
     headers: {
       'content-type': 'application/json',
       'x-forwarded-for': '203.0.113.55',
+      ...headers,
     },
     body: JSON.stringify(body),
   });
@@ -135,6 +136,16 @@ describe('/api/push/subscribe', () => {
     const res = await POST(req('POST', { subscription, locale: 'ja' }));
     expect(res.status).toBe(401);
     expect(storeSpy.upsert).not.toHaveBeenCalled();
+  });
+
+  it.each([['POST', POST], ['DELETE', DELETE]] as const)('%s: 画面の本人とサインイン中の本人が違えば 401・購読を変えない', async (method, run) => {
+    const res = await run(req(method, {}, { 'x-openpay-wallet': `0x${'9'.repeat(40)}` }));
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ ok: false, error: 'session_mismatch' });
+    expect(storeSpy.upsert).not.toHaveBeenCalled();
+    expect(storeSpy.remove).not.toHaveBeenCalled();
+    // 同じ本人なら照合を通り、本文の検査まで進む。
+    expect((await run(req(method, {}, { 'x-openpay-wallet': SESSION_ADDR }))).status).toBe(400);
   });
 
   it('不正 shape → 400', async () => {
