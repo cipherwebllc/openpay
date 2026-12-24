@@ -34,7 +34,7 @@
 
 import { NextResponse } from 'next/server';
 import { getAddress, isAddress, isAddressEqual, isHex, type Hex } from 'viem';
-import { env } from '@/lib/env';
+import { env, isMainnet } from '@/lib/env';
 import { logger } from '@/lib/logger';
 import { isKvConfigured } from '@/lib/kv';
 import { readTextBodyCapped } from '@/lib/httpBodyCap';
@@ -112,7 +112,8 @@ export async function POST(req: Request): Promise<NextResponse> {
     return json({ ok: false, error: 'invalid_payload' }, 400);
   }
   const chainId = raw.chainId;
-  if (!isSalesMoveChain(chainId)) {
+  // mainnet の配備では testnet (Amoy) を受け付けない (画面は送らない)。
+  if (!isSalesMoveChain(chainId) || (isMainnet && !MAINNET_CHAINS.has(chainId))) {
     return json({ ok: false, error: 'unsupported_chain' }, 400);
   }
 
