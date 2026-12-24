@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   isSignedIn: true,
   isConnected: true,
   signIn: undefined as ReturnType<typeof vi.fn> | undefined,
+  refreshSession: undefined as ReturnType<typeof vi.fn> | undefined,
   isStandalone: false,
   platform: 'other' as 'ios' | 'android' | 'other',
 }));
@@ -34,6 +35,7 @@ vi.mock('@/hooks/useSiweSession', () => ({
     sessionAddress: h.sessionAddress,
     signIn: h.signIn,
     isSigningIn: false,
+    refreshSession: h.refreshSession,
   }),
 }));
 
@@ -111,6 +113,8 @@ beforeEach(() => {
   h.sessionAddress = '0x1111111111111111111111111111111111111111';
   h.isConnected = true;
   h.signIn = vi.fn().mockResolvedValue(undefined);
+  h.refreshSession = vi.fn().mockResolvedValue(undefined);
+  localStorage.clear();
   h.isStandalone = false;
   h.platform = 'other';
   installBrowserPush();
@@ -188,6 +192,7 @@ describe('PushNotifyPanel', () => {
     const [url, init] = fetchFn.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('/api/push/subscribe');
     expect(init.method).toBe('POST');
+    expect(init.headers).toMatchObject({ 'x-openpay-wallet': h.sessionAddress });
     const body = JSON.parse(init.body as string);
     expect(body).toMatchObject({
       locale: 'ja',
@@ -220,6 +225,59 @@ describe('PushNotifyPanel', () => {
     const [, init] = fetchFn.mock.calls[0] as [string, RequestInit];
     const body = JSON.parse(init.body as string);
     expect(body.includeAmount).toBe(true);
+    expect(init.headers).toMatchObject({ 'x-openpay-wallet': h.sessionAddress });
+  });
+
+  it.each([false, true])('購読済みの金額の変更が 401 (元の設定 %s): 表示を元に戻し、画面の本人を取り直す', async (before) => {
+    installBrowserPush({ existingSub: true });
+    fetchFn.mockResolvedValue({ ok: true, json: async () => ({ subscribed: true, includeAmount: before }) });
+    renderWithIntl(<PushNotifyPanel />);
+    expect(await screen.findByText('通知は有効です')).toBeInTheDocument();
+    expect(fetchFn.mock.calls[0][1]).toMatchObject({ headers: { 'x-openpay-wallet': h.sessionAddress } });
+    expect(h.refreshSession).not.toHaveBeenCalled();
+
+    fetchFn.mockResolvedValue({ ok: false, status: 401, json: async () => ({ ok: false, error: 'session_mismatch' }) });
+    fireEvent.click(screen.getByRole('checkbox'));
+    await waitFor(() => expect(h.refreshSession).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(before));
+  });
+
+  it.each(['0', '1'])('ウォレットを替えた後に届いた失敗は、替えた後に選んだ金額の好み (%s) を変えない', async (chosen) => {
+    installBrowserPush({ existingSub: true });
+    fetchFn.mockResolvedValue({ ok: true, json: async () => ({ subscribed: true, includeAmount: true }) });
+    const view = renderWithIntl(<PushNotifyPanel />);
+    expect(await screen.findByText('通知は有効です')).toBeInTheDocument();
+    let respond!: (value: unknown) => void;
+    fetchFn.mockImplementationOnce(() => new Promise((resolve) => { respond = resolve; }));
+    fireEvent.click(screen.getByRole('checkbox'));
+    await waitFor(() => expect(respond).toBeDefined());
+    h.sessionAddress = '0x2222222222222222222222222222222222222222';
+    await act(async () => view.rerender(<PushNotifyPanel />));
+    // 切り替えた後の本人が選び直した状態。
+    localStorage.setItem('openpay:pushIncludeAmount:v1', chosen);
+    const shown = (screen.getByRole('checkbox') as HTMLInputElement).checked;
+    await act(async () => respond({ ok: false, status: 503, json: async () => ({}) }));
+    expect(localStorage.getItem('openpay:pushIncludeAmount:v1')).toBe(chosen);
+    // 前の本人の失敗は、今の本人の画面にも出ない。
+    expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(shown);
+    expect(screen.queryByText('通知の設定に失敗しました。しばらくしてからもう一度お試しください。')).not.toBeInTheDocument();
+  });
+
+  it('購読の読み取りが 401 なら、画面の本人を取り直す', async () => {
+    installBrowserPush({ existingSub: true });
+    fetchFn.mockResolvedValue({ ok: false, status: 401, json: async () => ({ ok: false, error: 'session_mismatch' }) });
+    renderWithIntl(<PushNotifyPanel />);
+    await waitFor(() => expect(h.refreshSession).toHaveBeenCalledTimes(1));
+  });
+
+  it('ブラウザの購読が消えていたら、金額の変更を送れたことにしない', async () => {
+    installBrowserPush({ existingSub: true });
+    renderWithIntl(<PushNotifyPanel />);
+    expect(await screen.findByText('通知は有効です')).toBeInTheDocument();
+    getSubscriptionFn.mockResolvedValue(null);
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(await screen.findByText('通知の設定に失敗しました。しばらくしてからもう一度お試しください。')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
   });
 
   it('購読済み → 「テスト通知を送る」で /api/push/test に POST・成功文言を出す', async () => {
@@ -239,6 +297,7 @@ describe('PushNotifyPanel', () => {
     const [url, init] = fetchFn.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('/api/push/test');
     expect(init.method).toBe('POST');
+    expect(init.headers).toEqual({ 'x-openpay-wallet': h.sessionAddress });
   });
 
   it('テスト通知が rate limit (429) → 失敗文言 (再試行誘導)', async () => {
@@ -308,7 +367,8 @@ it('D6: disables the server endpoint even if the browser subscription has disapp
   fetchFn.mockClear();
   await act(async () => fireEvent.click(screen.getByRole('button', { name: '通知を無効にする' })));
   expect(fetchFn).toHaveBeenCalledWith('/api/push/subscribe', expect.objectContaining({
-    method: 'DELETE', body: JSON.stringify({ endpoint: 'https://push.example/sub/xyz' }),
+    method: 'DELETE', headers: { 'content-type': 'application/json', 'x-openpay-wallet': h.sessionAddress },
+    body: JSON.stringify({ endpoint: 'https://push.example/sub/xyz' }),
   }));
   expect(screen.queryByText('通知は有効です')).toBeNull();
 });
@@ -328,5 +388,5 @@ it('D6 review: reads only this endpoint status without putting the endpoint URL 
   renderWithIntl(<PushNotifyPanel />);
   await waitFor(() => expect(fetchFn).toHaveBeenCalled());
   const hash = createHash('sha256').update('https://push.example/sub/xyz').digest('hex');
-  expect(fetchFn).toHaveBeenCalledWith(`/api/push/subscribe?endpointHash=${hash}`, { cache: 'no-store' });
+  expect(fetchFn).toHaveBeenCalledWith(`/api/push/subscribe?endpointHash=${hash}`, { cache: 'no-store', headers: { 'x-openpay-wallet': h.sessionAddress } });
 });

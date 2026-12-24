@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { X402DiscoveryView } from '@/components/X402DiscoveryView';
 import { renderWithIntl } from '../_helpers/i18n';
 
@@ -209,19 +209,19 @@ describe('R10a pre-extraction pinning', () => {
           ],
         },
         "editing": {
-          "all": "cfb825f5079a010783f452a4ca74cdee541b6a097e873bc1ad9e44a51e86a8fd",
+          "all": "67a5b5a53ac42ccfec5c706d12716859d1d9a022b92c0c7535eac470a9c127eb",
           "parts": [
-            "section 493dd455d9cc あなたの登録公開中 0非表示 1",
-            "section 88bcb7185c9a 掲載を編集402 ゲートを置くだ",
+            "section a20522adf6e7 あなたの登録公開中 0非表示 1",
+            "section 1aa36b0c313f 掲載を編集402 ゲートを置くだ",
             "section 8969272b516b カタログ2カタログ検索すべて2J",
             "section b95b8297850d エージェントから使う発見: /a",
           ],
         },
         "signedIn": {
-          "all": "088a11780e5fc2474c3351ed99629e7036f20798c201cd39fb1c0bc474453b07",
+          "all": "2751eb55672cacfff507496646286c927155eca22dacae1fcc370b1a6020df17",
           "parts": [
-            "section 493dd455d9cc あなたの登録公開中 0非表示 1",
-            "section c93d64f955e1 新しい API を出品する402",
+            "section a20522adf6e7 あなたの登録公開中 0非表示 1",
+            "section d09b3fb6dadc 新しい API を出品する402",
             "section 8969272b516b カタログ2カタログ検索すべて2J",
             "section b95b8297850d エージェントから使う発見: /a",
           ],
@@ -261,19 +261,19 @@ describe('R10a pre-extraction pinning', () => {
           ],
         },
         "editing": {
-          "all": "db102938296fd290980aee283ec86bb7c85ed372a0bba67015caf678e689c8fe",
+          "all": "db85e7b72a523d3abbdce41de8badad5e048857df4be23ba2b0b0e277daa7a8f",
           "parts": [
-            "section afebba364463 Your registratio",
-            "section 277734881da0 Edit listingPut ",
+            "section a01ebd03f79a Your registratio",
+            "section 0a10646578fa Edit listingPut ",
             "section 3dbddc53c707 Catalog2Catalog ",
             "section 573668e8f979 Use from your ag",
           ],
         },
         "signedIn": {
-          "all": "c09c15ae148446611c7b2af794effd0e665795c653f4f0f3ce5a36cfddc12ccb",
+          "all": "001768facf5eb2fa005435f616a67653a130882f73efbed809617cb2c7588cec",
           "parts": [
-            "section afebba364463 Your registratio",
-            "section 62560c867b1c List a new APIPu",
+            "section a01ebd03f79a Your registratio",
+            "section f8143a6fed07 List a new APIPu",
             "section 3dbddc53c707 Catalog2Catalog ",
             "section 573668e8f979 Use from your ag",
           ],
@@ -410,7 +410,9 @@ describe('R10a pre-extraction pinning', () => {
     expect(mutationCall).toEqual(method === 'DELETE'
       ? ['/api/facilitator/resources/owned-a', { method: 'DELETE' }]
       : [method === 'POST' ? '/api/facilitator/resources' : '/api/facilitator/resources/owned-a', {
-          method, headers: { 'content-type': 'application/json' },
+          method,
+          // 新しく登録するときだけ画面の本人を添える (編集・削除は掲載の持ち主を server が確かめる)。
+          headers: { 'content-type': 'application/json', ...(method === 'POST' ? { 'x-openpay-wallet': ADDRESS_A } : {}) },
           body: method === 'POST'
             ? '{"url":"https://example.com/new","description":"","priceJpyc":"","category":"","attested":true}'
             : '{"url":"https://example.com/owned","description":"Owned description","priceJpyc":"101","category":"api","payTo":"0x1111111111111111111111111111111111111111","title":"Owned fixture","docsUrl":"https://example.com/docs","license":"Owned license","usdc":{"priceUsd":"0.02","payTo":"0x1111111111111111111111111111111111111111","serviceName":"Fixture"}}',
@@ -518,35 +520,35 @@ describe('R10a pre-extraction pinning', () => {
           ],
         },
         "confirmDelete": {
-          "all": "6c51bc0dee684e75b90cfc11f8c3cc89067387203336aa04b9969e0a274e3334",
+          "all": "99055bf389913aae073a398c1ca69a51c83f3152e686711aadda1b247bacf3fd",
           "parts": [
             "section 830bfebf3f3b あなたの登録公開中 1Regis",
-            "section dbb9cd29d0fb 新しい API を出品する402",
+            "section 55ae88181aba 新しい API を出品する402",
             "section 6721adf76859 カタログ11カタログ検索すべて1",
             "section b95b8297850d エージェントから使う発見: /a",
           ],
         },
         "created": {
-          "all": "0bcad46737a0be0cd61b725c5b7651f2a7e069eda779c51aca53b6f0a325a260",
+          "all": "568d92670753eabc05cbf15d456cae3e9ed1e24d2c0a23c2e15effa6d578358a",
           "parts": [
-            "section 16a9d57db594 あなたの登録公開中 1Regis",
-            "section dbb9cd29d0fb 新しい API を出品する402",
+            "section 58b2c4f95c80 あなたの登録公開中 1Regis",
+            "section 55ae88181aba 新しい API を出品する402",
             "section 6721adf76859 カタログ11カタログ検索すべて1",
             "section b95b8297850d エージェントから使う発見: /a",
           ],
         },
         "gateError": {
-          "all": "698be6029e22624bfe85aa0c68e80e2e2a273f0325c027b66b5cd872bacffd85",
+          "all": "5cef5423fd2fcfce126d4fc4f1cd59c0ccd746f8ef942bd72542b538c4b6cd28",
           "parts": [
-            "section fac41f08985a API を出品する402 ゲート",
+            "section 31fc62e36612 API を出品する402 ゲート",
             "section 6721adf76859 カタログ11カタログ検索すべて1",
             "section b95b8297850d エージェントから使う発見: /a",
           ],
         },
         "gateErrorCopied": {
-          "all": "9729e5bce7808196ce86f193934e30e371e85184d93b9bcb6130ce92cb0e8ecb",
+          "all": "cbb549ac40cf8c182818de30694789df8804b1335b98199c12b37eda8ca22cb4",
           "parts": [
-            "section 966969628f9c API を出品する402 ゲート",
+            "section b2185b53af75 API を出品する402 ゲート",
             "section 6721adf76859 カタログ11カタログ検索すべて1",
             "section b95b8297850d エージェントから使う発見: /a",
           ],
@@ -561,9 +563,9 @@ describe('R10a pre-extraction pinning', () => {
           ],
         },
         "ownerEmpty": {
-          "all": "7a6692cd36f9ea15adeefc06728477f9637f4bbdf697ffb88a6b4abe2b43067a",
+          "all": "e1b4840e6466ed12dc1781d37172c3ed0bc9d679d6bd60d8006781a57cfeaef7",
           "parts": [
-            "section c4c613cb9582 API を出品する402 ゲート",
+            "section a5e13d472e75 API を出品する402 ゲート",
             "section 6721adf76859 カタログ11カタログ検索すべて1",
             "section b95b8297850d エージェントから使う発見: /a",
           ],
@@ -587,10 +589,10 @@ describe('R10a pre-extraction pinning', () => {
           ],
         },
         "snippetOpen": {
-          "all": "13b7b9ede20767eadde7a7df1cb9aca64b4410597ffd4ae342b4a96b95831a68",
+          "all": "84f049da49bf5cb8921660d279e3fcc65634dfc0271d76115113953a5be7ea89",
           "parts": [
-            "section b5e37fa7a587 あなたの登録公開中 1Regis",
-            "section dbb9cd29d0fb 新しい API を出品する402",
+            "section f1e217ce6a84 あなたの登録公開中 1Regis",
+            "section 55ae88181aba 新しい API を出品する402",
             "section 6721adf76859 カタログ11カタログ検索すべて1",
             "section b95b8297850d エージェントから使う発見: /a",
           ],
@@ -760,6 +762,124 @@ describe('B-R10c owner mutation regressions', () => {
     }
   }
 
+  it.each([
+    ['未接続', () => { auth.connected = false; auth.address = undefined; auth.signedIn = false; }],
+    ['別のウォレット', () => owner(ADDRESS_B)],
+  ] as const)('新規登録の送信を待つ間に%sになっても、押したときの本人と入力を送る', async (_name, change) => {
+    owner();
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method) return reply({ resource: OWNED, paywallSnippet: '' });
+      return reply(url === '/api/discovery' ? { items: [ITEM] } : { resources: [OWNED] });
+    });
+    vi.stubGlobal('fetch', fetchFn);
+    const view = mount();
+    await ownerReady();
+    try {
+      onlineManager.setOnline(false);
+      startMutation('POST');
+      await waitFor(() => expect(view.qc.isMutating()).toBe(1));
+      change();
+      view.refresh();
+      expect(fetchFn.mock.calls.some(([, init]) => init?.method)).toBe(false);
+    } finally {
+      await act(async () => onlineManager.setOnline(true));
+    }
+    await waitFor(() => expect(fetchFn.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(true));
+    const [, init] = fetchFn.mock.calls.find(([, i]) => i?.method === 'POST')!;
+    expect(init!.headers).toMatchObject({ 'x-openpay-wallet': ADDRESS_A });
+    expect(JSON.parse(String(init!.body))).toMatchObject({ url: 'https://example.com/new', attested: true });
+  });
+
+  it('登録した後の次の登録が 401 なら、前の「登録しました」を残さない', async () => {
+    owner();
+    let posts = 0;
+    const first = deferred<Response>();
+    const second = deferred<Response>();
+    // details の toggle は後から届くので、開閉が落ち着くのを待つ。
+    const settleToggle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method) {
+        posts += 1;
+        return posts === 1
+          ? first.promise
+          : second.promise;
+      }
+      return reply(url === '/api/discovery' ? { items: [ITEM] } : { resources: [OWNED] });
+    });
+    vi.stubGlobal('fetch', fetchFn);
+    mount();
+    await ownerReady();
+    startMutation('POST');
+    await settleToggle();
+    await act(async () => first.resolve(reply({ resource: OWNED, paywallSnippet: 'first snippet' })));
+    await screen.findByText(/first snippet/);
+    // フォームは開いたまま (見出しは押さない)。
+    fireEvent.change(screen.getByPlaceholderText(URL_PLACEHOLDER), { target: { value: 'https://example.com/second' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: '正当な権利と支払い制限を確認しました' }));
+    fireEvent.click(screen.getByRole('button', { name: '登録する' }));
+    await settleToggle();
+    await act(async () => second.resolve(reply({ ok: false, error: 'session_mismatch' }, false)));
+    // 掲載が既にあってもフォームは開いたままで、失敗の理由が見える。
+    await waitFor(() => expect(screen.getByText(/session_mismatch/)).toBeVisible());
+    expect(screen.queryByText(/first snippet/)).toBeNull();
+  });
+
+  it.each(['POST', 'PATCH'] as const)('%s の送信中は入力も別の編集も始められず、終わったら空のフォームに戻る', async (method) => {
+    owner();
+    const pending = deferred<Response>();
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method) return pending.promise;
+      return reply(url === '/api/discovery' ? { items: [ITEM] } : { resources: [OWNED] });
+    });
+    vi.stubGlobal('fetch', fetchFn);
+    const view = mount();
+    await ownerReady();
+    expect(screen.getByRole('button', { name: '編集' })).toBeEnabled();
+    startMutation(method);
+    // 押した直後から止まる (待たずに見る)。
+    expect(screen.getByRole('button', { name: '編集' })).toBeDisabled();
+    expect(view.qc.isMutating()).toBe(1);
+    expect(screen.getByPlaceholderText(URL_PLACEHOLDER)).toBeDisabled();
+    if (method === 'POST') expect(screen.getByRole('checkbox', { name: '正当な権利と支払い制限を確認しました' })).toBeDisabled();
+    await act(async () => pending.resolve(reply({ resource: OWNED, paywallSnippet: 'snippet' })));
+    await waitFor(() => expect(screen.getByRole('button', { name: '編集' })).toBeEnabled());
+    expect(screen.getByPlaceholderText(URL_PLACEHOLDER)).toHaveValue('');
+    expect(screen.getByPlaceholderText(URL_PLACEHOLDER)).toBeEnabled();
+    // 次の出品に、前の出品の表明を持ち越さない。
+    expect(screen.getByRole('checkbox', { name: '正当な権利と支払い制限を確認しました' })).not.toBeChecked();
+  });
+
+  it('同じ画面での 2 回目の更新も、押した直後の次の操作より前に止まる', async () => {
+    owner();
+    // USDC の無い掲載: 送信で変わる表示がほかに無く、止める記録だけが再描画を起こす。
+    const plain = { ...OWNED, usdc: undefined };
+    const pending = [deferred<Response>(), deferred<Response>()];
+    let sends = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method) return pending[sends++].promise;
+      return reply(url === '/api/discovery' ? { items: [ITEM] } : { resources: [plain] });
+    }));
+    const view = mount();
+    await ownerReady();
+    for (const answer of pending) {
+      fireEvent.click(screen.getByRole('button', { name: '編集' }));
+      // 編集を始めたときの再描画が落ち着いてから押す。
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+      const edit = screen.getByRole('button', { name: '編集' });
+      const send = screen.getByRole('button', { name: '更新する' });
+      // fireEvent は act が再描画まで済ませて隙間を隠すので、素の click と、先に予約した次の task (= 次の操作) で見る。
+      const lockedAtNextTask = await new Promise<boolean>((resolve) => {
+        setTimeout(() => send.click(), 0);
+        setTimeout(() => resolve(edit.matches(':disabled')), 0);
+      });
+      expect(lockedAtNextTask).toBe(true);
+      await act(async () => answer.resolve(reply({ resource: plain, paywallSnippet: '' })));
+      await waitFor(() => expect(view.qc.isMutating()).toBe(0));
+      await waitFor(() => expect(screen.getByRole('button', { name: '編集' })).toBeEnabled());
+    }
+    expect(sends).toBe(2);
+  });
+
   describe.each(['POST', 'PATCH', 'DELETE'] as const)('%s', (method) => {
     it.each([
       ['wallet switch', true], ['wallet switch', false],
@@ -787,7 +907,12 @@ describe('B-R10c owner mutation regressions', () => {
       }
       await ownerReady(transition === 'wallet switch' ? 'Other account fixture' : 'Owned fixture');
       await waitFor(() => expect(view.qc.isFetching()).toBe(0));
+      // 一覧は、今の画面の本人の名前で読む。
+      expect(fetchFn.mock.calls.filter(([url, init]) => url === '/api/facilitator/resources' && !init?.method).at(-1)![1]!.headers)
+        .toEqual({ 'x-openpay-wallet': auth.address });
       fireEvent.click(screen.getByRole('button', { name: '編集' }));
+      // 前の本人の送信中でも、今の本人は入力できる (fireEvent.change は無効な欄も変えるので、先に確かめる)。
+      expect(screen.getByPlaceholderText(URL_PLACEHOLDER)).toBeEnabled();
       fireEvent.change(screen.getByPlaceholderText(URL_PLACEHOLDER), { target: { value: 'https://example.com/current-draft' } });
       const invalidate = vi.spyOn(view.qc, 'invalidateQueries');
       const callsBeforeCompletion = fetchFn.mock.calls.length;
@@ -1035,7 +1160,7 @@ describe('B-R10c owner mutation regressions', () => {
 
   it.each([
     ['POST', true], ['POST', false], ['PATCH', true], ['PATCH', false],
-  ] as const)('uses submitted USDC enabled=%s/%s for the reminder after toggling during fetch', async (method, submittedUsdc) => {
+  ] as const)('%s: 送った USDC の設定 (%s) に合わせて案内を出し、送信中は切り替えられない', async (method, submittedUsdc) => {
     owner();
     const pending = deferred<Response>();
     const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
@@ -1057,8 +1182,7 @@ describe('B-R10c owner mutation regressions', () => {
     await waitFor(() => expect(fetchFn.mock.calls.some(([, init]) => init?.method === method)).toBe(true));
     const body = JSON.parse(String(fetchFn.mock.calls.find(([, init]) => init?.method === method)![1]!.body));
     expect(Boolean(body.usdc)).toBe(submittedUsdc);
-    fireEvent.click(checkbox);
-    expect((checkbox as HTMLInputElement).checked).toBe(!submittedUsdc);
+    expect(checkbox).toBeDisabled();
     await act(async () => pending.resolve(reply({ resource: OWNED, paywallSnippet: 'gate' })));
     await screen.findByText(method === 'POST' ? '登録しました。' : '更新しました。');
     await waitFor(() => expect(view.qc.isMutating()).toBe(0));

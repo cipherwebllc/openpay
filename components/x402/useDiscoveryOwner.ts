@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { screenWalletHeaders } from '@/lib/net/screenWalletHeader';
 import type { OwnedResource, RegisteredResource } from './discoveryTypes';
 
 const EMPTY_FORM = {
@@ -25,6 +26,8 @@ const EMPTY_FORM = {
   usdcServiceName: '',
   usdcArc: false,
 };
+
+type Submission = { wallet: string; form: typeof EMPTY_FORM; editId: string | null; attested: boolean };
 
 export function useDiscoveryOwner(address: string | undefined, isSignedIn: boolean) {
   const [form, setForm] = useState(EMPTY_FORM);
@@ -47,7 +50,7 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
   // url_not_canonical のときにサーバーが返す、入れ直せば通る URL の形 (直しようがない書き方では空)。
   const [errorCanonical, setErrorCanonical] = useState('');
   // error を返した送信が編集 (PATCH) だったか。文言を送信の種類で選ぶ (編集の 422 は「掲載は変わっていない・もう一度保存」、
-  // 新規登録の 422 は「もう一度登録」)。送信中も一覧の「編集」は押せるので、今の editId ではなく送信したときの値で持つ。
+  // 新規登録の 422 は「もう一度登録」)。今の editId ではなく、送信したときの値で持つ。
   const [errorWasEdit, setErrorWasEdit] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   // 登録時 1 回きりだったスニペット表示を owner 一覧から再表示するためのトグル。
@@ -70,7 +73,7 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
     queryKey: ['x402', 'owned', address],
     enabled: isSignedIn,
     queryFn: async () => {
-      const res = await fetch('/api/facilitator/resources', { cache: 'no-store' });
+      const res = await fetch('/api/facilitator/resources', { cache: 'no-store', headers: screenWalletHeaders(address) });
       if (!res.ok) throw new Error(`http_${res.status}`);
       const body = (await res.json()) as { resources?: OwnedResource[] };
       return body.resources ?? [];
@@ -128,8 +131,9 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
   // 登録 (editId 無し → POST) / 編集 (editId 有り → PATCH) を出し分ける。成功後は catalog / owned を
   // invalidate して再取得する (従来の void loadCatalog(); void loadOwned(); の置換)。fetch/parse の
   // 例外・!ok・resource 欠落はいずれも {ok:false} を返し、従来と同じエラー文言 (error コード) を出す。
+  // 送る値は、押したときのものを変数で受け取る (送信を待つ間の再描画で、別の本人や消した後の下書きに替わらない)。
   const submitMutation = useMutation({
-    mutationFn: async (): Promise<
+    mutationFn: async ({ wallet, form, editId, attested }: Submission): Promise<
       | { ok: true; wasEdit: boolean; usdcEnabled: boolean; resource: RegisteredResource; paywallSnippet: string }
       | { ok: false; wasEdit: boolean; error: string; paywallSnippet: string; mismatch: string; canonical: string }
     > => {
@@ -171,7 +175,8 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
             })
           : await fetch('/api/facilitator/resources', {
               method: 'POST',
-              headers: { 'content-type': 'application/json' },
+              // 押したときの画面の本人。編集・削除は掲載の持ち主を server が確かめる。
+              headers: { 'content-type': 'application/json', ...screenWalletHeaders(wallet) },
               body: JSON.stringify(payload),
             });
         const body = (await res.json().catch(() => ({}))) as {
@@ -208,6 +213,10 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
       setErrorMismatch('');
       setErrorCanonical('');
       setNotice(null);
+      // 前の登録の完了表示を、次の送信の失敗と並べて残さない (スニペットは一覧から出し直せる)。
+      setCreated(null);
+      // 完了表示が消えて「自動で開く」条件が外れても、送信中のフォームを閉じない (次の失敗の理由が見えなくなる)。
+      setFormOpen(true);
       setUsdcReminder(false);
       return { wallet: walletScope.current };
     },
@@ -238,12 +247,25 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
           paywallSnippet: result.paywallSnippet,
         });
       }
+      // 送信中は入力も別の編集も始められないので、ここで消えるのは送った内容だけ。
       setForm(EMPTY_FORM);
       setEditId(null);
       setAttested(false);
       setFormOpen(null);
     },
   });
+
+  // この画面の本人が送信中 (切り替える前の本人の送信では、今の本人の入力を止めない)。
+  // 押したときに state へ入れる: mutation の context は遅れて届くので、押した直後の操作を通してしまう。
+  // 送信ごとに新しい object にする (同じ値だと、2 回目の送信で再描画が起きない)。
+  const [sent, setSent] = useState<{ scope: typeof scope } | null>(null);
+  const formLocked = submitMutation.isPending && sent?.scope === scope;
+
+  const submit = () => {
+    if (!address) return;
+    setSent({ scope });
+    submitMutation.mutate({ wallet: address, form, editId, attested });
+  };
 
   // 無効化 (DELETE)。通信例外も登録/編集と同じエラー表示に流し、確認 UI から再試行できるようにする。
   // 成功後は catalog / owned を invalidate して再取得する。
@@ -287,7 +309,7 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
     form, setForm, formOpen, setFormOpen, registrationRef, editId, created, notice, setNotice,
     usdcReminder, error, errorSnippet, errorMismatch, errorCanonical, errorWasEdit, confirmDeleteId, setConfirmDeleteId, snippetOpenId,
     setSnippetOpenId, attested, setAttested, ownedQuery, owned, onEdit, onCancelEdit,
-    submitMutation, deleteMutation,
+    submitMutation, submit, formLocked, deleteMutation,
   };
 }
 

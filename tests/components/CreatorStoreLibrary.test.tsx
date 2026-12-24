@@ -6,6 +6,7 @@ import { CreatorStoreLibrary } from '@/components/CreatorStoreLibrary';
 
 const ADDRESS = '0x1234567890123456789012345678901234567890';
 const state = vi.hoisted(() => ({
+  refreshSession: vi.fn(),
   sessionAddress: '0x1234567890123456789012345678901234567890' as
     | string
     | null,
@@ -32,6 +33,7 @@ vi.mock('@/hooks/useSiweSession', () => ({
     signIn: vi.fn(),
     isSigningIn: false,
     signInError: null,
+    refreshSession: state.refreshSession,
   }),
 }));
 
@@ -180,6 +182,7 @@ describe('CreatorStoreLibrary', () => {
       '/api/store/content/h_product-a?revision=1',
       {
         cache: 'no-store',
+        headers: { 'x-openpay-wallet': ADDRESS },
       },
     );
     expect(
@@ -195,7 +198,7 @@ describe('CreatorStoreLibrary', () => {
 
   it('安定 cursor をそのまま次ページへ渡し、提供終了 state を明示する', async () => {
     const cursor = '1750000000000:h_product-a';
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = String(input);
       if (url === '/api/store/library') {
         return Promise.resolve(
@@ -284,6 +287,7 @@ describe('CreatorStoreLibrary', () => {
     expect(
       screen.getByText(/購入記録は残っていますが/),
     ).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(`/api/store/library?cursor=${encodeURIComponent(cursor)}`, { cache: 'no-store', headers: { 'x-openpay-wallet': ADDRESS } });
   });
 });
 
@@ -327,13 +331,29 @@ describe('license library', () => {
     const section = (await screen.findByRole('heading', { name: '受け取ったライセンス' })).closest('section')!;
     fireEvent.click(await within(section).findByRole('button', { name: 'さらに読み込む' }));
     await screen.findByText('Incoming license');
+    expect(fetchMock).toHaveBeenCalledWith('/api/store/library?source=holders&cursor=h_cursor', { cache: 'no-store', headers: { 'x-openpay-wallet': ADDRESS } });
     expect(within(section).queryByText(/購入日時/)).not.toBeInTheDocument();
     expect(within(section).getByRole('link', { name: '発行トランザクションを見る' })).toHaveAttribute('href', `https://amoy.polygonscan.com/tx/${tx}`);
     expect(queryClient.getQueryData(['store', 'library-holders', ADDRESS])).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: '利用開始の案内を開く' }));
     await screen.findByText('Received instructions');
     expect(screen.getByText('現在の NFT 保有に基づく提供です。このウォレットの購入記録ではありません。')).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith('/api/store/content/h_held?revision=1', { cache: 'no-store' });
+    expect(fetchMock).toHaveBeenCalledWith('/api/store/content/h_held?revision=1', { cache: 'no-store', headers: { 'x-openpay-wallet': ADDRESS } });
+  });
+  it('一覧・受取一覧に画面の本人を添える。401 はやり直さず、画面の本人を取り直す', async () => {
+    state.refreshSession.mockClear();
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({ ok: false, error: 'session_mismatch' }, 401));
+    renderLibrary();
+    await screen.findByText('受け取ったライセンスを確認できませんでした。', { exact: false });
+    // やり直すなら 1 秒後。一覧が失敗の表示になる = やり直しが終わった後に数える。
+    await screen.findByText('ライブラリを読み込めませんでした。', undefined, { timeout: 3_000 });
+    expect(state.refreshSession).toHaveBeenCalledTimes(2);
+    const init = { cache: 'no-store', headers: { 'x-openpay-wallet': ADDRESS } };
+    expect(fetchMock.mock.calls).toHaveLength(2);
+    expect(fetchMock.mock.calls).toEqual(expect.arrayContaining([
+      ['/api/store/library', init],
+      ['/api/store/library?source=holders', init],
+    ]));
   });
   it('受取 API の不明/障害を空や購入履歴のエラーに変えない', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => String(url).includes('source=holders')

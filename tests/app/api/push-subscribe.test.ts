@@ -95,12 +95,13 @@ const subscription = {
   },
 };
 
-function req(method: 'POST' | 'DELETE', body: unknown): Request {
+function req(method: 'POST' | 'DELETE', body: unknown, headers: Record<string, string> = {}): Request {
   return new Request('http://localhost/api/push/subscribe', {
     method,
     headers: {
       'content-type': 'application/json',
       'x-forwarded-for': '203.0.113.55',
+      ...headers,
     },
     body: JSON.stringify(body),
   });
@@ -135,6 +136,28 @@ describe('/api/push/subscribe', () => {
     const res = await POST(req('POST', { subscription, locale: 'ja' }));
     expect(res.status).toBe(401);
     expect(storeSpy.upsert).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['POST', POST, { subscription, locale: 'ja' }, storeSpy.upsert],
+    ['DELETE', DELETE, { endpoint: subscription.endpoint }, storeSpy.remove],
+  ] as const)('%s: 画面の本人とサインイン中の本人が違えば 401・購読を変えない (同じなら変える)', async (method, run, body, write) => {
+    const res = await run(req(method, body, { 'x-openpay-wallet': `0x${'9'.repeat(40)}` }));
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ ok: false, error: 'session_mismatch' });
+    expect(write).not.toHaveBeenCalled();
+    expect((await run(req(method, body, { 'x-openpay-wallet': SESSION_ADDR.toLowerCase() }))).status).toBe(200);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it('GET: 画面の本人とサインイン中の本人が違えば 401・購読を読まない', async () => {
+    const res = await subscribeRoute.GET(
+      new Request(`http://localhost/api/push/subscribe?endpointHash=${'a'.repeat(64)}`, {
+        headers: { 'x-openpay-wallet': `0x${'9'.repeat(40)}` },
+      }),
+    );
+    expect(res.status).toBe(401);
+    expect(storeSpy.list).not.toHaveBeenCalled();
   });
 
   it('不正 shape → 400', async () => {

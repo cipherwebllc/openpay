@@ -166,6 +166,19 @@ describe('Agent purchases routes', () => {
     expect(kv.kvGet).not.toHaveBeenCalled();
   });
 
+  it('verify: 画面の本人とサインイン中の本人が違えば 401・1 回限りの proof は使わない', async () => {
+    const proof = await signedProof();
+    kv.kvGetDel.mockClear();
+    const mismatch = await verifyPOST(post('proof/verify', { proof }, { ...POST_HEADERS, 'x-openpay-wallet': A }));
+    expect(mismatch.status).toBe(401);
+    expect(await mismatch.json()).toEqual({ reason: 'session_mismatch' });
+    noStore(mismatch);
+    expect(kv.kvGetDel).not.toHaveBeenCalled();
+    expect(kv.kvEval).not.toHaveBeenCalled();
+    const same = await verifyPOST(post('proof/verify', { proof }, { ...POST_HEADERS, 'x-openpay-wallet': O.toUpperCase().replace('0X', '0x') }));
+    expect(same.status).toBe(200);
+  });
+
   it('rejects non-JSON and oversized JSON even without Content-Length', async () => {
     // 非 JSON は共通の CSRF 検査 (lib/net/crossOriginWrite) が本文を読む前に 415 で返す。
     const nonJson = await verifyPOST(post('proof/verify', { proof: SHAPED_PROOF }, { 'content-type': 'text/plain' }));

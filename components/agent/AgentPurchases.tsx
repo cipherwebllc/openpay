@@ -14,6 +14,7 @@ import { parseAgentProof } from '@/lib/agent/proofEnvelope';
 import { normalizeAgentAddress } from '@/lib/agent/purchaseAddress';
 import { txExplorerUrl } from '@/lib/chains';
 import { env } from '@/lib/env';
+import { screenWalletHeaders } from '@/lib/net/screenWalletHeader';
 import { chainIdFromCaip2 } from '@/lib/x402/network';
 
 type Props = { address: string; locale: string; c: AgentPageContent['purchases']; isConnected: boolean };
@@ -35,10 +36,10 @@ async function failure(response: Response, unbinding = false): Promise<PurchaseE
   }
 }
 
-async function post(path: string, body: object) {
+async function post(path: string, body: object, wallet?: string) {
   const response = await fetch(`/api/agent/proof/${path}`, {
     method: 'POST', credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json', ...screenWalletHeaders(wallet) }, body: JSON.stringify(body),
   });
   if (!response.ok) throw await failure(response, path === 'unbind');
 }
@@ -115,14 +116,14 @@ function PurchasesForOwner({ address, locale, c, isConnected, session, proof, pr
     // 1 回限りの proof は再試行しない。StrictMode や持ち主の切替で二重送信しない。
     consumeProof();
     setVerification({ status: 'pending' });
-    void post('verify', { proof }).then(() => {
+    void post('verify', { proof }, owner).then(() => {
       setVerification({ status: 'success', address: parsedProof.address });
       trackAgentEvent('agent_proof_bound', { locale });
       void qc.invalidateQueries({ queryKey: ['agent-purchases', parsedProof.address, owner] });
       void qc.invalidateQueries({ queryKey: ['agent-bindings', owner] });
     }, (error: Error) => {
       setVerification({ status: 'error', error });
-      if (error instanceof PurchaseError && error.reason === 'not_signed_in') setAuthRequired(true);
+      if (error instanceof PurchaseError && ['not_signed_in', 'session_mismatch'].includes(error.reason)) setAuthRequired(true);
     });
   }, [proof, parsedProof, owner, consumeProof, locale, qc]);
   useEffect(() => {

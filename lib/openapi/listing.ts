@@ -44,6 +44,9 @@ function errorResponse(description: string, codes: readonly string[]) {
   };
 }
 
+const NOT_SIGNED_IN_OR_OTHER_WALLET =
+  'Not signed in, or the optional x-openpay-wallet header (sent by the OpenPay website) names a wallet other than the signed-in one.';
+
 export const LISTING_OPENAPI_PATHS = {
   '/api/auth/siwe/nonce': {
     post: {
@@ -171,7 +174,7 @@ export const LISTING_OPENAPI_PATHS = {
             },
           },
         },
-        '401': errorResponse('Not signed in.', ['unauthenticated']),
+        '401': errorResponse(NOT_SIGNED_IN_OR_OTHER_WALLET, ['unauthenticated', 'session_mismatch']),
         '503': errorResponse('Storage is temporarily unavailable.', [
           'storage_unavailable',
           'session_storage_unavailable',
@@ -233,7 +236,7 @@ export const LISTING_OPENAPI_PATHS = {
           'usdc_arc_contract_pay_to',
           'resource_not_gated',
         ]),
-        '401': errorResponse('Not signed in.', ['unauthenticated']),
+        '401': errorResponse(NOT_SIGNED_IN_OR_OTHER_WALLET, ['unauthenticated', 'session_mismatch']),
         '403': errorResponse('A browser request from another origin (including another subdomain of the same site).', [
           'cross_site_request',
         ]),

@@ -36,7 +36,7 @@ export function DiscoveryRegistrationForm({
   const locale = useLocale();
   const {
     form, setForm, editId, created, notice, usdcReminder,
-    error, errorSnippet, errorMismatch, errorCanonical, errorWasEdit, attested, setAttested, ownedQuery, owned, onCancelEdit, submitMutation,
+    error, errorSnippet, errorMismatch, errorCanonical, errorWasEdit, attested, setAttested, ownedQuery, owned, onCancelEdit, submitMutation, submit, formLocked,
   } = owner;
   const { copiedKey, copyText } = display;
   const atResourceLimit = owned.length >= maxResourcesPerMerchant;
@@ -111,259 +111,262 @@ export function DiscoveryRegistrationForm({
           {t('registrationLimitReached')}
         </p>
       )}
-      <Field label={t('formUrlLabel')}>
-        <input
-          className={inputCls}
-          placeholder={t('formUrl')}
-          value={form.url}
-          onChange={(e) => setForm((f) => ({ ...f, url: e.target.value }))}
-        />
-      </Field>
-      <Field label={t('formDescriptionLabel')}>
-        <input
-          className={inputCls}
-          placeholder={t('formDescription')}
-          value={form.description}
-          onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
-        />
-      </Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label={t('formPriceLabel')}>
+      {/* 送信中は入力も止める (応答が、書き換えた後の別の内容に当たらないように)。 */}
+      <fieldset disabled={formLocked} className="min-w-0 space-y-3">
+        <Field label={t('formUrlLabel')}>
           <input
             className={inputCls}
-            inputMode="numeric"
-            placeholder={t('formPrice')}
-            value={form.priceJpyc}
-            onChange={(e) => setForm((f) => ({ ...f, priceJpyc: e.target.value }))}
+            placeholder={t('formUrl')}
+            value={form.url}
+            onChange={(e) => setForm((f) => ({ ...f, url: e.target.value }))}
           />
         </Field>
-        <Field label={t('formCategoryLabel')}>
-          <div className="flex flex-wrap gap-1.5">
-            {formCategories.map((category) => (
-              <button
-                key={category}
-                type="button"
-                aria-pressed={form.category === category}
-                onClick={() => setForm((f) => ({ ...f, category }))}
-                className={`inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-medium transition ${
-                  form.category === category
-                    ? 'border-brand bg-brand text-white'
-                    : 'border-slate-300 bg-white text-slate-600 hover:border-brand'
-                }`}
-              >
-                {/* 自前のキーだけを訳す (constructor / toString 等の継承プロパティに当てない)。 */}
-                {Object.hasOwn(CATEGORY_LABEL_KEYS, category) ? t(CATEGORY_LABEL_KEYS[category]) : category}
-              </button>
-            ))}
-          </div>
+        <Field label={t('formDescriptionLabel')}>
+          <input
+            className={inputCls}
+            placeholder={t('formDescription')}
+            value={form.description}
+            onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
+          />
         </Field>
-      </div>
-      <Field label={t('formPayToLabel')}>
-        <input
-          className={inputCls}
-          placeholder={t('formPayTo')}
-          value={form.payTo}
-          onChange={(e) => setForm((f) => ({ ...f, payTo: e.target.value }))}
-        />
-        <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
-          {t('formPayToHint')}
-        </p>
-      </Field>
-      {/* dual-rail USDC 面 (opt-in)。UI flag OFF でも既存面 (prefill) があれば出す —
-          見えない状態で面を消させない。 */}
-      {(env.enableX402DualRailUi || form.usdcEnabled) && (
-        <div className="rounded-xl border border-sky-200/80 bg-sky-50/50 px-3 py-2.5">
-          <label className="flex cursor-pointer items-center gap-2.5">
+        <div className="grid grid-cols-2 gap-3">
+          <Field label={t('formPriceLabel')}>
             <input
-              type="checkbox"
-              checked={form.usdcEnabled}
-              onChange={(e) =>
-                setForm((f) => ({ ...f, usdcEnabled: e.target.checked }))
-              }
-              className="h-4 w-4 shrink-0 rounded border-slate-300 text-brand focus:ring-brand/30"
+              className={inputCls}
+              inputMode="numeric"
+              placeholder={t('formPrice')}
+              value={form.priceJpyc}
+              onChange={(e) => setForm((f) => ({ ...f, priceJpyc: e.target.value }))}
             />
-            <span className="text-xs font-semibold text-slate-700">
-              {t('formUsdcEnable')}
-            </span>
-          </label>
-          <p className="mt-1.5 pl-6 text-xs leading-relaxed text-slate-500">
-            {t('formUsdcHint')}
-          </p>
-          {form.usdcEnabled && (
-            <div className="mt-2.5 space-y-3 border-t border-sky-100 pt-3">
-              <Field label={t('formUsdcPriceLabel')}>
-                <input
-                  className={inputCls}
-                  inputMode="decimal"
-                  placeholder={t('formUsdcPrice')}
-                  value={form.usdcPriceUsd}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, usdcPriceUsd: e.target.value }))
-                  }
-                />
-                <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
-                  {t('formUsdcPriceHint')}
-                </p>
-              </Field>
-              <Field label={t('formUsdcPayToLabel')}>
-                <input
-                  className={inputCls}
-                  placeholder={t('formUsdcPayTo')}
-                  value={form.usdcPayTo}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, usdcPayTo: e.target.value }))
-                  }
-                />
-                <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
-                  {t('formUsdcPayToHint')}
-                </p>
-              </Field>
-              <Field label={t('formUsdcServiceNameLabel')}>
-                <input
-                  className={inputCls}
-                  maxLength={60}
-                  placeholder={t('formUsdcServiceName')}
-                  value={form.usdcServiceName}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, usdcServiceName: e.target.value }))
-                  }
-                />
-              </Field>
-              {/* Arc (Circle Gateway) オプトイン。flag OFF でも既存の同意 (prefill) は見せる。 */}
-              {(env.enableX402DualRailArcUi || form.usdcArc) && (
-                <div>
-                  <label className="flex cursor-pointer items-center gap-2.5">
-                    <input
-                      type="checkbox"
-                      checked={form.usdcArc}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, usdcArc: e.target.checked }))
-                      }
-                      className="h-4 w-4 shrink-0 rounded border-slate-300 text-brand focus:ring-brand/30"
-                    />
-                    <span className="text-xs font-semibold text-slate-700">
-                      {t('formUsdcArcEnable')}
-                    </span>
-                  </label>
-                  <p className="mt-1.5 pl-6 text-xs leading-relaxed text-slate-500">
-                    {t('formUsdcArcHint')}
-                  </p>
-                  {env.enableArcPayoutUi && (
-                    <Link
-                      href={`/${locale}/discovery/arc-payout`}
-                      prefetch={false}
-                      className="mt-1 inline-flex pl-6 text-xs font-medium text-brand underline-offset-2 hover:text-brand-dark hover:underline"
-                    >
-                      {t('arcPayoutCta')}
-                    </Link>
-                  )}
-                </div>
-              )}
+          </Field>
+          <Field label={t('formCategoryLabel')}>
+            <div className="flex flex-wrap gap-1.5">
+              {formCategories.map((category) => (
+                <button
+                  key={category}
+                  type="button"
+                  aria-pressed={form.category === category}
+                  onClick={() => setForm((f) => ({ ...f, category }))}
+                  className={`inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                    form.category === category
+                      ? 'border-brand bg-brand text-white'
+                      : 'border-slate-300 bg-white text-slate-600 hover:border-brand'
+                  }`}
+                >
+                  {/* 自前のキーだけを訳す (constructor / toString 等の継承プロパティに当てない)。 */}
+                  {Object.hasOwn(CATEGORY_LABEL_KEYS, category) ? t(CATEGORY_LABEL_KEYS[category]) : category}
+                </button>
+              ))}
             </div>
-          )}
+          </Field>
         </div>
-      )}
-      {/* 任意項目は折りたたみ (既定で閉じる)。編集中か入力済みなら開いた状態で見せる。 */}
-      <details
-        className="group rounded-xl border border-slate-200/70"
-        open={Boolean(editId || form.title || form.trigger || form.docsUrl || form.license)}
-      >
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-sm font-semibold text-slate-700">
-          {t('formOptionalGroupTitle')}
-          <ChevronDown
-            className="h-4 w-4 shrink-0 text-slate-400 transition group-open:rotate-180"
-            aria-hidden
+        <Field label={t('formPayToLabel')}>
+          <input
+            className={inputCls}
+            placeholder={t('formPayTo')}
+            value={form.payTo}
+            onChange={(e) => setForm((f) => ({ ...f, payTo: e.target.value }))}
           />
-        </summary>
-        <div className="space-y-3 border-t border-slate-100 px-3 py-3">
-          <Field label={t('formTitleLabel')}>
-            <input
-              className={inputCls}
-              placeholder={t('formTitle')}
-              maxLength={60}
-              value={form.title}
-              onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
-            />
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
-              {t('formTitleHint')}
-            </p>
-          </Field>
-          <Field label={t('formTriggerLabel')}>
-            <input
-              className={inputCls}
-              placeholder={t('formTrigger')}
-              maxLength={200}
-              value={form.trigger}
-              onChange={(e) => setForm((f) => ({ ...f, trigger: e.target.value }))}
-            />
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
-              {t('formTriggerHint')}
-            </p>
-          </Field>
-          <Field label={t('formDocsUrlLabel')}>
-            <input
-              type="url"
-              className={inputCls}
-              placeholder={t('formDocsUrl')}
-              maxLength={RESOURCE_DOCS_URL_MAX}
-              value={form.docsUrl}
-              onChange={(e) => setForm((f) => ({ ...f, docsUrl: e.target.value }))}
-            />
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
-              {t('formDocsUrlHint')}
-            </p>
-          </Field>
-          <Field label={t('formLicenseLabel')}>
-            <input
-              className={inputCls}
-              placeholder={t('formLicense')}
-              maxLength={RESOURCE_LICENSE_MAX}
-              value={form.license}
-              onChange={(e) => setForm((f) => ({ ...f, license: e.target.value }))}
-            />
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
-              {t('formLicenseHint')}
-            </p>
-          </Field>
-        </div>
-      </details>
-
-      {/* 出品の正当性表明 (新規登録のみ・必須)。サーバ側でも attested を強制する。 */}
-      {!editId && (
-        <div className="rounded-xl border border-slate-200/70 bg-slate-50/60 px-3 py-2.5">
-          <label className="flex cursor-pointer items-center gap-2.5">
-            <input
-              type="checkbox"
-              checked={attested}
-              onChange={(e) => setAttested(e.target.checked)}
-              className="h-4 w-4 shrink-0 rounded border-slate-300 text-brand focus:ring-brand/30"
-            />
-            <span className="text-xs font-medium text-slate-700">
-              {t('attestSummary')}
-            </span>
-          </label>
-          <details className="group mt-1.5 pl-6">
-            <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-700">
-              {t('detailsLabel')}
-              <ChevronDown
-                className="h-3.5 w-3.5 transition group-open:rotate-180"
-                aria-hidden
+          <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
+            {t('formPayToHint')}
+          </p>
+        </Field>
+        {/* dual-rail USDC 面 (opt-in)。UI flag OFF でも既存面 (prefill) があれば出す —
+            見えない状態で面を消させない。 */}
+        {(env.enableX402DualRailUi || form.usdcEnabled) && (
+          <div className="rounded-xl border border-sky-200/80 bg-sky-50/50 px-3 py-2.5">
+            <label className="flex cursor-pointer items-center gap-2.5 has-[:disabled]:cursor-not-allowed">
+              <input
+                type="checkbox"
+                checked={form.usdcEnabled}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, usdcEnabled: e.target.checked }))
+                }
+                className="h-4 w-4 shrink-0 rounded border-slate-300 text-brand focus:ring-brand/30"
               />
-            </summary>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-              {t('listingPolicySummary')}
+              <span className="text-xs font-semibold text-slate-700">
+                {t('formUsdcEnable')}
+              </span>
+            </label>
+            <p className="mt-1.5 pl-6 text-xs leading-relaxed text-slate-500">
+              {t('formUsdcHint')}
             </p>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-              {t('attestLabel')}
-            </p>
-          </details>
-        </div>
-      )}
+            {form.usdcEnabled && (
+              <div className="mt-2.5 space-y-3 border-t border-sky-100 pt-3">
+                <Field label={t('formUsdcPriceLabel')}>
+                  <input
+                    className={inputCls}
+                    inputMode="decimal"
+                    placeholder={t('formUsdcPrice')}
+                    value={form.usdcPriceUsd}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, usdcPriceUsd: e.target.value }))
+                    }
+                  />
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
+                    {t('formUsdcPriceHint')}
+                  </p>
+                </Field>
+                <Field label={t('formUsdcPayToLabel')}>
+                  <input
+                    className={inputCls}
+                    placeholder={t('formUsdcPayTo')}
+                    value={form.usdcPayTo}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, usdcPayTo: e.target.value }))
+                    }
+                  />
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
+                    {t('formUsdcPayToHint')}
+                  </p>
+                </Field>
+                <Field label={t('formUsdcServiceNameLabel')}>
+                  <input
+                    className={inputCls}
+                    maxLength={60}
+                    placeholder={t('formUsdcServiceName')}
+                    value={form.usdcServiceName}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, usdcServiceName: e.target.value }))
+                    }
+                  />
+                </Field>
+                {/* Arc (Circle Gateway) オプトイン。flag OFF でも既存の同意 (prefill) は見せる。 */}
+                {(env.enableX402DualRailArcUi || form.usdcArc) && (
+                  <div>
+                    <label className="flex cursor-pointer items-center gap-2.5 has-[:disabled]:cursor-not-allowed">
+                      <input
+                        type="checkbox"
+                        checked={form.usdcArc}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, usdcArc: e.target.checked }))
+                        }
+                        className="h-4 w-4 shrink-0 rounded border-slate-300 text-brand focus:ring-brand/30"
+                      />
+                      <span className="text-xs font-semibold text-slate-700">
+                        {t('formUsdcArcEnable')}
+                      </span>
+                    </label>
+                    <p className="mt-1.5 pl-6 text-xs leading-relaxed text-slate-500">
+                      {t('formUsdcArcHint')}
+                    </p>
+                    {env.enableArcPayoutUi && (
+                      <Link
+                        href={`/${locale}/discovery/arc-payout`}
+                        prefetch={false}
+                        className="mt-1 inline-flex pl-6 text-xs font-medium text-brand underline-offset-2 hover:text-brand-dark hover:underline"
+                      >
+                        {t('arcPayoutCta')}
+                      </Link>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+        {/* 任意項目は折りたたみ (既定で閉じる)。編集中か入力済みなら開いた状態で見せる。 */}
+        <details
+          className="group rounded-xl border border-slate-200/70"
+          open={Boolean(editId || form.title || form.trigger || form.docsUrl || form.license)}
+        >
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-sm font-semibold text-slate-700">
+            {t('formOptionalGroupTitle')}
+            <ChevronDown
+              className="h-4 w-4 shrink-0 text-slate-400 transition group-open:rotate-180"
+              aria-hidden
+            />
+          </summary>
+          <div className="space-y-3 border-t border-slate-100 px-3 py-3">
+            <Field label={t('formTitleLabel')}>
+              <input
+                className={inputCls}
+                placeholder={t('formTitle')}
+                maxLength={60}
+                value={form.title}
+                onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
+              />
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
+                {t('formTitleHint')}
+              </p>
+            </Field>
+            <Field label={t('formTriggerLabel')}>
+              <input
+                className={inputCls}
+                placeholder={t('formTrigger')}
+                maxLength={200}
+                value={form.trigger}
+                onChange={(e) => setForm((f) => ({ ...f, trigger: e.target.value }))}
+              />
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
+                {t('formTriggerHint')}
+              </p>
+            </Field>
+            <Field label={t('formDocsUrlLabel')}>
+              <input
+                type="url"
+                className={inputCls}
+                placeholder={t('formDocsUrl')}
+                maxLength={RESOURCE_DOCS_URL_MAX}
+                value={form.docsUrl}
+                onChange={(e) => setForm((f) => ({ ...f, docsUrl: e.target.value }))}
+              />
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
+                {t('formDocsUrlHint')}
+              </p>
+            </Field>
+            <Field label={t('formLicenseLabel')}>
+              <input
+                className={inputCls}
+                placeholder={t('formLicense')}
+                maxLength={RESOURCE_LICENSE_MAX}
+                value={form.license}
+                onChange={(e) => setForm((f) => ({ ...f, license: e.target.value }))}
+              />
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
+                {t('formLicenseHint')}
+              </p>
+            </Field>
+          </div>
+        </details>
+
+        {/* 出品の正当性表明 (新規登録のみ・必須)。サーバ側でも attested を強制する。 */}
+        {!editId && (
+          <div className="rounded-xl border border-slate-200/70 bg-slate-50/60 px-3 py-2.5">
+            <label className="flex cursor-pointer items-center gap-2.5 has-[:disabled]:cursor-not-allowed">
+              <input
+                type="checkbox"
+                checked={attested}
+                onChange={(e) => setAttested(e.target.checked)}
+                className="h-4 w-4 shrink-0 rounded border-slate-300 text-brand focus:ring-brand/30"
+              />
+              <span className="text-xs font-medium text-slate-700">
+                {t('attestSummary')}
+              </span>
+            </label>
+            <details className="group mt-1.5 pl-6">
+              <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-700">
+                {t('detailsLabel')}
+                <ChevronDown
+                  className="h-3.5 w-3.5 transition group-open:rotate-180"
+                  aria-hidden
+                />
+              </summary>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+                {t('listingPolicySummary')}
+              </p>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+                {t('attestLabel')}
+              </p>
+            </details>
+          </div>
+        )}
+      </fieldset>
 
       <div className="flex items-center gap-3 pt-1">
         <button
           type="button"
-          onClick={() => submitMutation.mutate()}
+          onClick={submit}
           disabled={
             submitting ||
             (!editId && (ownedQuery.isPending || atResourceLimit || !attested))

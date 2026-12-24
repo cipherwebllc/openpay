@@ -221,7 +221,7 @@ function openpayProbe(merchant: string = OWNER): ProbeDetail {
 }
 
 type ResourcesMod = {
-  GET: () => Promise<Response>;
+  GET: (req: Request) => Promise<Response>;
   POST: (req: Request) => Promise<Response>;
 };
 
@@ -259,6 +259,9 @@ async function load(flag = '1'): Promise<{
   return { resources, idRoute, discovery: discovery.GET as () => Promise<Response> };
 }
 
+function getReq(headers?: HeadersInit): Request {
+  return new Request('http://x/resources', { headers });
+}
 function postReq(body: Record<string, unknown>, ip?: string): Request {
   return new Request('http://x/resources', {
     method: 'POST',
@@ -342,7 +345,7 @@ describe('x402 facilitator /resources', () => {
   it('flag OFF → POST/GET 404', async () => {
     const { resources } = await load('');
     expect((await resources.POST(postReq(validBody))).status).toBe(404);
-    expect((await resources.GET()).status).toBe(404);
+    expect((await resources.GET(getReq())).status).toBe(404);
     expect(ipRate.check).not.toHaveBeenCalled();
   });
 
@@ -372,6 +375,27 @@ describe('x402 facilitator /resources', () => {
       response: NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 }),
     });
     expect((await resources.POST(postReq(validBody))).status).toBe(401);
+  });
+
+  it('画面の本人とサインイン中の本人が違えば 401・登録しない (同じなら 201)', async () => {
+    const { resources } = await load();
+    const owner = getAddress(`0x${'ab'.repeat(20)}`);
+    mockRequireSession.mockResolvedValue({ ok: true, address: owner });
+    const from = (wallet: string) => {
+      const req = postReq({ ...validBody, payTo: OWNER });
+      req.headers.set('x-openpay-wallet', wallet);
+      return resources.POST(req);
+    };
+    const mismatch = await from(`0x${'9'.repeat(40)}`);
+    expect(mismatch.status).toBe(401);
+    expect(await mismatch.json()).toEqual({ ok: false, error: 'session_mismatch' });
+    // 一覧も同じ (別の本人の掲載を、この画面に出さない)。
+    expect((await resources.GET(getReq({ 'x-openpay-wallet': `0x${'9'.repeat(40)}` }))).status).toBe(401);
+    expect(await (await resources.GET(getReq())).json()).toEqual({ resources: [] });
+    expect((await from(owner.toLowerCase())).status).toBe(201);
+    const own = await resources.GET(getReq({ 'x-openpay-wallet': owner.toLowerCase() }));
+    expect(own.status).toBe(200);
+    expect((await own.json()).resources).toHaveLength(1);
   });
 
   it('認証 + 正常 → 201 + resource + paywallSnippet (owner=session)', async () => {
@@ -487,7 +511,7 @@ describe('x402 facilitator /resources', () => {
     const { resources } = await load();
     mockRequireSession.mockResolvedValue({ ok: true, address: OWNER });
     await resources.POST(postReq(validBody));
-    const res = await resources.GET();
+    const res = await resources.GET(getReq());
     const body = (await res.json()) as { resources: Array<{ url: string }> };
     expect(body.resources.map((r) => r.url)).toContain(validBody.url);
   });
@@ -503,7 +527,7 @@ describe('x402 facilitator /resources', () => {
     const { resources } = await load();
     mockRequireSession.mockResolvedValue({ ok: true, address: OWNER });
     store.failLrange = true;
-    expect((await resources.GET()).status).toBe(503);
+    expect((await resources.GET(getReq())).status).toBe(503);
   });
 
   it('不正 JSON → 400 invalid_json', async () => {
@@ -1172,7 +1196,7 @@ describe('x402 /discovery', () => {
       items: Array<{ resource: string }>;
     };
     expect(publicBody.items.map((item) => item.resource)).not.toContain(validBody.url);
-    const ownerBody = (await (await resources.GET()).json()) as {
+    const ownerBody = (await (await resources.GET(getReq())).json()) as {
       resources: Array<{ id: string; hidden?: boolean }>;
     };
     expect(ownerBody.resources).toContainEqual(expect.objectContaining({ id, hidden: true }));
@@ -1294,7 +1318,7 @@ describe('seller title / trigger', () => {
       return body.items.find((item: { resource: string }) => item.resource === validBody.url);
     };
     expect(await publicItem()).toMatchObject(metadata);
-    expect((await (await resources.GET()).json()).resources).toContainEqual(expect.objectContaining({ id: resource.id, ...metadata }));
+    expect((await (await resources.GET(getReq())).json()).resources).toContainEqual(expect.objectContaining({ id: resource.id, ...metadata }));
     const updated = { title: 'Updated weather', trigger: 'When planning a Tokyo trip.' };
     const patched = await idRoute.PATCH(patchReq({ ...validBody, ...updated }), ctx(resource.id));
     expect(patched.status).toBe(200);
@@ -1302,7 +1326,7 @@ describe('seller title / trigger', () => {
     expect(await publicItem()).toMatchObject(updated);
     const cleared = await idRoute.PATCH(patchReq({ ...validBody, title: '', trigger: '' }), ctx(resource.id));
     expect(cleared.status).toBe(200);
-    for (const item of [(await cleared.json()).resource, await publicItem(), (await (await resources.GET()).json()).resources[0]]) {
+    for (const item of [(await cleared.json()).resource, await publicItem(), (await (await resources.GET(getReq())).json()).resources[0]]) {
       expect(item).not.toHaveProperty('title');
       expect(item).not.toHaveProperty('trigger');
     }
@@ -1438,7 +1462,7 @@ describe('public exact-ID discovery', () => {
     const res = await resources.POST(postReq({ ...validBody, payTo: STRANGER,
       usdc: { priceUsd: '0.01', payTo: FIRST_PARTY_SELLER } }));
     const { resource, paywallSnippet } = await res.json();
-    for (const snippet of [paywallSnippet, (await (await resources.GET()).json()).resources[0].paywallSnippet]) {
+    for (const snippet of [paywallSnippet, (await (await resources.GET(getReq())).json()).resources[0].paywallSnippet]) {
       expect(snippet).toContain(`MY_RESOURCE_ID = "${resource.id}"`);
       expect(snippet).toContain(`EXPECTED_RECIPIENT = "${STRANGER}"`);
       expect(snippet).toContain(`EXPECTED_USDC_RECIPIENT = "${FIRST_PARTY_SELLER}"`);
@@ -1609,7 +1633,7 @@ describe('registration probe outcomes', () => {
     }
     // owner の一覧には出る (hidden として)。印も返す: 出品者の画面はこれで「非表示」でなく「公開待ち」と出す
     // (components/x402/DiscoveryOwnedResources.tsx)。
-    const owned = (await (await resources.GET()).json()) as { resources: Array<{ id: string; hidden?: boolean }> };
+    const owned = (await (await resources.GET(getReq())).json()) as { resources: Array<{ id: string; hidden?: boolean }> };
     expect(owned.resources).toEqual([
       expect.objectContaining({ id: resource.id, hidden: true, pendingFirstVerification: true }),
     ]);
@@ -1801,7 +1825,7 @@ describe('PATCH の probe outcomes (URL を替える編集)', () => {
     expect(saved(id)).toMatchObject({ url: MOVED, hidden: true, pendingFirstVerification: true });
     expect(await listedIds(discovery)).not.toContain(id);
     expect((await readById(id)).status).toBe(200);
-    const owned = (await (await resources.GET()).json()) as { resources: Array<Record<string, unknown>> };
+    const owned = (await (await resources.GET(getReq())).json()) as { resources: Array<Record<string, unknown>> };
     expect(owned.resources).toEqual([expect.objectContaining({ id, hidden: true, pendingFirstVerification: true })]);
   });
 

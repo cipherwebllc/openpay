@@ -73,8 +73,8 @@ const verify = LISTING_OPENAPI_PATHS['/api/auth/siwe/verify'].post.responses as 
 
 // operation ごとの handler と、その handler が呼ぶ検査の file (逆向きの照合 = 記述のコードが今もあるか、に使う)。
 const OPERATIONS = [
-  { name: 'POST resources', responses: post, body: () => handler(RESOURCES, 'POST'), helpers: ['lib/x402/arcPayToReachability.ts', 'lib/siweSession.ts', 'lib/net/crossOriginWrite.ts'], input: true },
-  { name: 'GET resources', responses: get, body: () => handler(RESOURCES, 'GET'), helpers: ['lib/siweSession.ts'], input: false },
+  { name: 'POST resources', responses: post, body: () => handler(RESOURCES, 'POST'), helpers: ['lib/x402/arcPayToReachability.ts', 'lib/siweSession.ts', 'lib/net/screenWallet.ts', 'lib/net/crossOriginWrite.ts'], input: true },
+  { name: 'GET resources', responses: get, body: () => handler(RESOURCES, 'GET'), helpers: ['lib/siweSession.ts', 'lib/net/screenWallet.ts'], input: false },
   { name: 'POST nonce', responses: nonce, body: () => handler(NONCE, 'POST'), helpers: ['lib/net/crossOriginWrite.ts'], input: false },
   { name: 'POST verify', responses: verify, body: () => handler(VERIFY, 'POST'), helpers: ['lib/siwe.ts', 'lib/net/crossOriginWrite.ts'], input: false },
 ] as const;
@@ -117,6 +117,12 @@ describe('記述の error のコードと実コードの照合', () => {
       ['401', 'unauthenticated'],
     ]);
     if (calls) expect(missing(pairs, op.responses)).toEqual([]);
+  });
+
+  it.each(OPERATIONS)('$name: 画面のウォレットとの照合を呼ぶときだけ、そのコードを同じ status で載せる', (op) => {
+    const pairs = errorStatusPairs(read('lib/net/screenWallet.ts'));
+    expect(pairs).toEqual([['401', 'session_mismatch']]);
+    expect(missing(pairs, op.responses)).toEqual(op.body().includes('requireScreenSession(') ? [] : ['401 session_mismatch']);
   });
 
   it('POST resources: 入力の判定 (parseResourceInput) の理由は、handler がそれを返す status に、どれも載っている', () => {

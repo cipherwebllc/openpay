@@ -42,7 +42,7 @@ export function DiscoveryOwnedResources({
   const locale = useLocale();
   const {
     owned, snippetOpenId, setSnippetOpenId, confirmDeleteId, setConfirmDeleteId, deleteMutation,
-    onEdit, setNotice,
+    onEdit, setNotice, formLocked,
   } = owner;
   const { cardHead, copiedKey, copyText } = display;
   const resourceActionCls =
@@ -234,7 +234,8 @@ export function DiscoveryOwnedResources({
                     <button
                       type="button"
                       onClick={() => onEdit(r)}
-                      className={resourceActionCls}
+                      disabled={formLocked}
+                      className={`${resourceActionCls} disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-slate-600`}
                     >
                       <Pencil className="h-3.5 w-3.5" aria-hidden />
                       {t('editCta')}

@@ -20,6 +20,7 @@ import { env } from '@/lib/env';
 import type { StoreLicenseProof, StoreLicenseSummary } from '@/lib/licenseUi';
 import { CreatorStoreLicenseNftState } from '@/components/CreatorStoreLicenseNftState';
 import { useSiweSession } from '@/hooks/useSiweSession';
+import { screenWalletHeaders } from '@/lib/net/screenWalletHeader';
 import { useStoreCacheScope } from '@/hooks/useStoreCacheScope';
 import { normalizeHostedUsdcPaymentSnapshot } from '@/lib/x402/hostedUsdcPurchaseWire';
 
@@ -91,8 +92,8 @@ class StoreLibraryRequestError extends Error {
   }
 }
 
-async function requestStoreJson<T>(url: string): Promise<T> {
-  const response = await fetch(url, { cache: 'no-store' });
+async function requestStoreJson<T>(url: string, wallet: string | null): Promise<T> {
+  const response = await fetch(url, { cache: 'no-store', headers: screenWalletHeaders(wallet) });
   // Proxy/障害時の非 JSON body が HTTP status を隠す波及だけを断ち、ok:true は必須にする。
   const body = (await response.json().catch(() => null)) as
     | { ok?: boolean; error?: string }
@@ -106,19 +107,30 @@ async function requestStoreJson<T>(url: string): Promise<T> {
   return body as T;
 }
 
-async function fetchLibraryPage(cursor: string | null): Promise<LibraryPage> {
+async function fetchLibraryPage(cursor: string | null, wallet: string | null): Promise<LibraryPage> {
   const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
-  return requestStoreJson<LibraryPage>(`/api/store/library${query}`);
+  return requestStoreJson<LibraryPage>(`/api/store/library${query}`, wallet);
 }
 
 async function fetchOwnedContent(
   resourceId: string,
   contentRevision: number,
+  wallet: string | null,
 ): Promise<StoreContent> {
   return requestStoreJson<StoreContent>(
     `/api/store/content/${encodeURIComponent(resourceId)}?revision=${contentRevision}`,
+    wallet,
   );
 }
+
+/** 401 (サインイン中の本人が替わった・切れた) は、やり直さずに画面の本人を取り直す (同じ本人の header では何度送っても通らない)。 */
+function refreshOn401<T>(request: Promise<T>, refreshSession: () => unknown): Promise<T> {
+  return request.catch((error: unknown) => {
+    if (isSignedOutError(error)) void refreshSession();
+    throw error;
+  });
+}
+const isSignedOutError = (error: unknown) => error instanceof StoreLibraryRequestError && error.status === 401;
 
 export function CreatorStoreLibrary({ source = 'purchases' }: { source?: 'purchases' | 'holders' }) {
   if (!env.enableCreatorStoreUi) return null;
@@ -136,6 +148,7 @@ function EnabledCreatorStoreLibrary({ source }: { source: 'purchases' | 'holders
     signIn,
     isSigningIn,
     signInError,
+    refreshSession,
   } = useSiweSession();
   useStoreCacheScope(sessionAddress);
   // 選んだ内容は、選んだときのウォレット (owner) と一緒に持つ。ウォレットを替えてサインインし直すと、前の
@@ -162,11 +175,11 @@ function EnabledCreatorStoreLibrary({ source }: { source: 'purchases' | 'holders
 
   const library = useInfiniteQuery({
     queryKey: ['store', 'library', sessionAddress],
-    queryFn: ({ pageParam }) => fetchLibraryPage(pageParam),
+    queryFn: ({ pageParam }) => refreshOn401(fetchLibraryPage(pageParam, sessionAddress), refreshSession),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     enabled: isSignedIn && !!sessionAddress,
-    retry: 1,
+    retry: (failures, error) => failures < 1 && !isSignedOutError(error),
   });
 
   const content = useQuery({
@@ -178,9 +191,9 @@ function EnabledCreatorStoreLibrary({ source }: { source: 'purchases' | 'holders
       selectedRevision,
     ],
     queryFn: () =>
-      fetchOwnedContent(
-        selectedResourceId as string,
-        selectedRevision as number,
+      refreshOn401(
+        fetchOwnedContent(selectedResourceId as string, selectedRevision as number, sessionAddress),
+        refreshSession,
       ),
     enabled:
       isSignedIn &&
@@ -242,7 +255,7 @@ function EnabledCreatorStoreLibrary({ source }: { source: 'purchases' | 'holders
 
   const items = (library.data?.pages.flatMap((page) => page.items) ?? []).filter((item) => env.enableLicenseNftUi || item.productKind !== 'license');
   const receivedLicenses = env.enableLicenseNftUi ? (
-    <ReceivedLicenses key={sessionAddress} sessionAddress={sessionAddress} onOpen={(resourceId) => {
+    <ReceivedLicenses key={sessionAddress} sessionAddress={sessionAddress} refreshSession={refreshSession} onOpen={(resourceId) => {
       if (selectedResourceId === resourceId && selectedRevision === 1) void content.refetch();
       else setSelectedContent({ resourceId, contentRevision: 1 });
     }} />
@@ -603,12 +616,20 @@ type HeldLicense = {
 };
 
 // サインイン済みの親からのみ mount する。取得とページングの障害を購入履歴へ波及させない。
-function ReceivedLicenses({ sessionAddress, onOpen }: { sessionAddress: string; onOpen: (resourceId: string) => void }) {
+function ReceivedLicenses({ sessionAddress, refreshSession, onOpen }: {
+  sessionAddress: string;
+  refreshSession: () => unknown;
+  onOpen: (resourceId: string) => void;
+}) {
   const t = useTranslations('CreatorStoreLibrary');
   const held = useInfiniteQuery({
     queryKey: ['store', 'library-holders', sessionAddress],
-    queryFn: ({ pageParam }) => requestStoreJson<{ ok: true; items: HeldLicense[]; nextCursor: string | null }>(
-      `/api/store/library?source=holders${pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : ''}`,
+    queryFn: ({ pageParam }) => refreshOn401(
+      requestStoreJson<{ ok: true; items: HeldLicense[]; nextCursor: string | null }>(
+        `/api/store/library?source=holders${pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : ''}`,
+        sessionAddress,
+      ),
+      refreshSession,
     ),
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.nextCursor ?? undefined,
