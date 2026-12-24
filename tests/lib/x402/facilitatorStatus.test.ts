@@ -478,6 +478,16 @@ describe('resolveFacilitatorPaymentStatus', () => {
       expect(logger.record).not.toHaveBeenCalled();
     });
 
+    it('関門を通らない失敗 (authorizationState の読み取り) は、今までどおり警告にする', async () => {
+      vi.mocked(readAuthorizationUsed).mockRejectedValueOnce(new Error('rpc down'));
+      expect(await resolveFacilitatorPaymentStatus({})).toMatchObject({ ok: true, state: 'indeterminate' });
+      expect(claimNonceLookupNarrowSearch).not.toHaveBeenCalled();
+      expect(vi.mocked(logger.warn).mock.calls).toEqual([
+        ['x402.facilitator.status.indeterminate', { chainId: 80002, error: expect.any(Error) }],
+      ]);
+      expect(logger.record).not.toHaveBeenCalled();
+    });
+
     it('関門が許せば探して settled', async () => {
       h.used = true;
       vi.mocked(claimNonceLookupNarrowSearch).mockResolvedValueOnce(true);

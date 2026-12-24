@@ -293,7 +293,8 @@ async function resolveValidatedPaymentStatus({
   } catch (error) {
     // status の KV/RPC/receipt 障害は payment の真実を変えない。既存 verify/settle の応答や
     // 呼出元の本処理へ波及させず、read-only 回復だけを indeterminate として再試行可能に保つ。
-    // 関門が断ったときは、Sentry に送らず log にだけ残す (理由は app/api/relay/jpyc/status/route.ts の catch と同じ)。
+    // 関門が断ったときは、Sentry に送らず log にだけ残す (理由は app/api/relay/jpyc/status/route.ts の catch と
+    // 同じ・呼び出し元の route はどれも checkFacilitatorStatusRateLimit を通る)。
     if (searchRefused) logger.record('x402.facilitator.status.search_refused', { chainId, error });
     else logger.warn('x402.facilitator.status.indeterminate', { chainId, error });
     return { ...base, state: 'indeterminate' };

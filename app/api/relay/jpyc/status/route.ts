@@ -190,7 +190,8 @@ export async function POST(req: Request): Promise<NextResponse> {
       const hinted = await readRelayTxHint(parsed.chainId, parsed.from, parsed.nonce);
       if (hinted && await receiptMatchesIntent(parsed, token, hinted, TX_HINT_RECEIPT_TRANSPORT)) {
         // 控えで解けたことの記録 (info・NEXT_PUBLIC_LOG_LEVEL=info のときだけ出る)。本番の効き目は、Sentry の
-        // relay.jpyc.status.indeterminate (100 ブロックの RpcRequestError)・AuthorizationLookupIncomplete が止まることで見る。
+        // relay.jpyc.status.indeterminate (100 ブロックの RpcRequestError)・AuthorizationLookupIncomplete が止まることで見る
+        // (関門が断った照会は Sentry に出ない・log の relay.jpyc.status.search_refused で見る)。
         logger.info('relay.jpyc.status.settled_by_tx_hint', { chainId: parsed.chainId });
         return json({ ok: true, state: 'settled', txHash: hinted });
       }
