@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { Address } from 'viem';
 import type { SessionSigner } from '@/lib/siwe';
-import { requireSession } from '@/app/api/auth/siwe/_session';
+import { requireScreenSession } from '@/lib/net/screenWallet';
 import { clientIp, hashIpBucket } from '@/lib/net/ipHash';
 import {
   checkIpRateLimit,
@@ -57,7 +57,7 @@ export async function requireStoreSeller(
     return { ok: false, response: rateLimitedResponse() };
   }
 
-  const session = await requireSession();
+  const session = await requireScreenSession(req);
   if (!session.ok) {
     session.response.headers.set('Cache-Control', 'private, no-store');
     session.response.headers.set('Vary', 'Cookie');

@@ -124,6 +124,7 @@ export function LookGroup({
         // 画像の欄 (横長)。下書きが丸ごと入れ替わったら作り直す。ガイドへの導線は「URL で指定する ›」を開いたときに出す。
         <ImageField
           key={images.session}
+          wallet={images.wallet}
           id="handle-profile-cover"
           label={t('coverImageLabel')}
           urlLabel={t('coverLabel')}

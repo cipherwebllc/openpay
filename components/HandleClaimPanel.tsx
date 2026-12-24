@@ -21,6 +21,7 @@ import { env } from '@/lib/env';
 import { useAccount } from 'wagmi';
 import { shortAddress } from '@/lib/format';
 import { useSiweSession } from '@/hooks/useSiweSession';
+import { screenWalletHeaders } from '@/lib/net/screenWalletHeader';
 import { SignInGate } from '@/components/SignInGate';
 import { useOrigin } from '@/hooks/useOrigin';
 import {
@@ -125,6 +126,8 @@ type PublishMutationSnapshot = {
   draftRevision?: number;
   /** 押された公開の通し番号 (publishSeqRef)。競合の「再読込」が、その後に押された公開を知るために使う。 */
   publishSeq: number;
+  /** 押したときの画面の本人 (セッションのアドレス)。server がサインイン中の本人と照合する。 */
+  wallet: string | null;
 };
 
 class HandlePublishError extends Error {
@@ -204,9 +207,10 @@ export function HandleClaimPanel({
   onPublished?: (snapshot: PublishedHandleSnapshot) => void;
   /**
    * プロフの画像の欄 (アップロード) を出してよいかを親へ知らせる (持ち主の GET /api/handle の imageUpload・この部品が
-   * その GET を読むため)。サインインしていない (別のウォレットのセッションを含む) ときは false。
+   * その GET を読むため)。値はアップロードに付ける本人 (セッションのアドレス)。出さないとき (サインインしていない・別のウォレットの
+   * セッションを含む) は null。
    */
-  onImageUploadChange?: (available: boolean) => void;
+  onImageUploadChange?: (wallet: string | null) => void;
   /** 画像をアップロード中 (親の画像の欄)。届く前に公開すると画像が抜けるので、その間は公開を止める。 */
   imageUploadBusy?: boolean;
   /** 受取先は決まっているが、受け取る方法が 1 つも無い (payload が null の理由)。帯の理由を受取先と取り違えない。 */
@@ -291,12 +295,12 @@ export function HandleClaimPanel({
 
   // 画像の欄を出すか。cache に残った別のセッションの値を、サインインしていない画面に使わない。今の取得が成功しているときだけ
   // (再取得が 401 などで失敗すると、react-query は前の成功の data も残すので、data だけでは見ない)。
-  const imageUploadAvailable = isSignedIn && mine.isSuccess && mine.data?.imageUpload === true;
-  // 親へは描画の確定 (layout) で知らせる: effect まで待つと、false を読んだ描画の後に届いた古いアップロードの結果が、まだ
+  const imageUploadWallet = isSignedIn && mine.isSuccess && mine.data?.imageUpload === true ? sessionAddress : null;
+  // 親へは描画の確定 (layout) で知らせる: effect まで待つと、null を読んだ描画の後に届いた古いアップロードの結果が、まだ
   // 画像の欄のままの親に入る (親は同じ確定の中で欄を外し、操作の番号を進める)。
   useLayoutEffect(() => {
-    onImageUploadChange?.(imageUploadAvailable);
-  }, [onImageUploadChange, imageUploadAvailable]);
+    onImageUploadChange?.(imageUploadWallet);
+  }, [onImageUploadChange, imageUploadWallet]);
 
   const publish = useMutation({
     mutationFn: async (snapshot: PublishMutationSnapshot) => {
@@ -307,7 +311,7 @@ export function HandleClaimPanel({
       }
       const { ok, status, json } = await fetchJson('/api/handle', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...screenWalletHeaders(snapshot.wallet) },
         body: JSON.stringify({
           handle: snapshot.handle,
           ...snapshot.payload,
@@ -347,6 +351,8 @@ export function HandleClaimPanel({
     },
     onError: async (error, snapshot) => {
       if (!draftRevision || snapshot.draftRevision === draftRevision.latest.current) onPublishEnd?.();
+      // 401 (本人が替わった・切れた) でもサインインの状態は取り直さない: 同じ画面の出品フォーム (CreatorStoreSellerPanel) が
+      // 外れて、保存していない入力が消える。
       if (!isConflictError(error)) return;
       setPublished(null);
       // editor の baseline は進めず、一覧だけ最新 record へ更新する。ユーザが明示的に
@@ -498,6 +504,7 @@ export function HandleClaimPanel({
       expectedUpdatedAt: normalized === editingHandle ? expectedUpdatedAt : undefined,
       draftRevision: draftRevision?.rendered,
       publishSeq: publishSeqRef.current,
+      wallet: sessionAddress,
     });
   };
   // 帯の左: 押せない理由を 1 行 (サインイン / 受取先 / @handle)、押せるときは対象の @handle と状態。

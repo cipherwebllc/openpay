@@ -11,6 +11,7 @@ import { env } from '@/lib/env';
 import { readJsonBodyCapped } from '@/lib/httpBodyCap';
 import { logger } from '@/lib/logger';
 import { requireSession } from '../auth/siwe/_session';
+import { requireScreenSession } from '@/lib/net/screenWallet';
 import {
   validateHandle,
   CLEARABLE_HANDLE_TIP_FIELDS,
@@ -200,7 +201,7 @@ export async function POST(req: Request) {
   // SIWE は誰でも無料で取れるので、書き込みごとの KV/外部 fetch をサーバに使わせる連打を IP で止める
   // (兄弟の SIWE 書き込み route と同じ形・第 7 回レビュー C9)。
   if (!(await checkClientIpBucketRateLimit(req, 'handle-write', 30, 60))) return rateLimited();
-  const session = await requireSession();
+  const session = await requireScreenSession(req);
   if (!session.ok) return session.response;
 
   const capped = await readJsonBodyCapped(req, HANDLE_BODY_MAX_BYTES);

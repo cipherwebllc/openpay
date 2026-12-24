@@ -3,6 +3,7 @@
 // lib/images/usage.ts (使っている所)・lib/images/blobStore.ts (Blob の list・head・del)。
 
 import type { ImagePurpose } from '@/lib/images/purpose';
+import { SCREEN_WALLET_HEADER } from '@/lib/net/screenWalletHeader';
 
 export const IMAGE_LIBRARY_ENDPOINT = '/api/images';
 export const IMAGE_DELETE_ENDPOINT = '/api/images/delete';
@@ -15,7 +16,7 @@ export const IMAGE_LIBRARY_PAGE_SIZE = 24;
  * session_mismatch (別のタブで別のウォレットにサインインし直した後の古い画面から、cookie の本人の画像を消した・並べたと
  * 見せない)。本文と URL には載せない (URL はログに残る・削除の本文は {purpose,id,ext} だけ)。
  */
-export const IMAGE_LIBRARY_WALLET_HEADER = 'x-openpay-wallet';
+export const IMAGE_LIBRARY_WALLET_HEADER = SCREEN_WALLET_HEADER;
 
 /** 削除の本文の上限 (byte)。本文は {purpose,id,ext} だけ。 */
 export const IMAGE_DELETE_MAX_BODY_BYTES = 1024;

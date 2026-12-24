@@ -11,7 +11,7 @@ import {
   loadReconciliation,
 } from '@/lib/feeRevenue';
 import { toFeeRevenueCsv } from '@/lib/feeRevenueCsv';
-import { IMAGE_LIBRARY_WALLET_HEADER } from '@/lib/images/library';
+import { screenWalletMismatch } from '@/lib/net/screenWallet';
 import { previousPeriod } from '@/lib/feeGate';
 import { logger } from '@/lib/logger';
 import { clientIp, hashIpBucket } from '@/lib/net/ipHash';
@@ -57,8 +57,7 @@ export async function GET(req: Request): Promise<NextResponse> {
   // x-openpay-wallet)。cookie の本人と違えば収益を返さない: 別のタブで運営者がサインインした後、古い画面
   // (/me がまだ前の人を返している) の取得が共有の cookie で通ると、運営者でない前の人の key の cache に収益が入り、
   // その人に戻った後も取り直しの前に描かれる。header の無い要求 (CSV のリンク・直接の呼び出し) は今までどおり。
-  const screenWallet = req.headers.get(IMAGE_LIBRARY_WALLET_HEADER);
-  if (screenWallet !== null && screenWallet.trim().toLowerCase() !== session.address.toLowerCase()) {
+  if (screenWalletMismatch(req, session.address)) {
     return NextResponse.json(
       { ok: false, error: 'session_mismatch' },
       { status: 401, headers: { 'cache-control': 'private, no-store' } },

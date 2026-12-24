@@ -93,6 +93,7 @@ export function ProfileSection({
           // 画像の欄。下書きが丸ごと入れ替わったら作り直す (前の下書きに向けたアップロードの応答を入れない)。
           <ImageField
             key={images.session}
+            wallet={images.wallet}
             id="handle-profile-avatar"
             label={t('avatarImageLabel')}
             urlLabel={t('avatarLabel')}

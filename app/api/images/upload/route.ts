@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireSession } from '@/app/api/auth/siwe/_session';
+import { requireScreenSession } from '@/lib/net/screenWallet';
 import { readBytesBodyCapped } from '@/lib/httpBodyCap';
 import {
   BlobDeadlineError,
@@ -136,7 +136,7 @@ async function upload(
     return rateLimited(IP_RATE_LIMIT_WINDOW_SEC);
   }
   // 4) SIWE のセッション。
-  const session = await requireSession();
+  const session = await requireScreenSession(req);
   if (!session.ok) {
     session.response.headers.set('Cache-Control', 'private, no-store');
     session.response.headers.set('Vary', 'Cookie');

@@ -133,8 +133,8 @@ export function MobileOrderBuilder({
   // 画像の欄を出すか (StorefrontPublishPanel が /me の imageUpload から知らせる)。下書きを読み込むまでは出さない (読み込みで
   // 下書きが入れ替わるため)。
   const [imageUploadScope, setImageUploadScope] = useState<ImageUploadScope>(IMAGE_UPLOAD_OFF);
-  const onImageUploadChange = useCallback((access: ImageUploadAccess, key: string) => {
-    setImageUploadScope((current) => (current.key === key ? current : { access, key }));
+  const onImageUploadChange = useCallback((access: ImageUploadAccess, key: string, wallet: string | null) => {
+    setImageUploadScope((current) => (current.key === key ? current : { access, key, wallet }));
   }, []);
   const imageScope = hydrated ? imageUploadScope : IMAGE_UPLOAD_OFF;
   const imageFields = imageScope.access === 'upload';
@@ -469,6 +469,7 @@ export function MobileOrderBuilder({
                     value={draft.avatar}
                     onChange={(avatar) => update({ avatar })}
                     purpose="storefront"
+                    wallet={imageScope.wallet}
                     maxEdge={IMAGE_MAX_EDGE.storefront}
                     onBusyChange={(busy) => imageBusy.setBusy(imageBusyKey('avatar'), busy)}
                     operation={imageOperation('avatar')}
@@ -489,6 +490,7 @@ export function MobileOrderBuilder({
                     value={draft.cover}
                     onChange={(cover) => update({ cover })}
                     purpose="storefront"
+                    wallet={imageScope.wallet}
                     maxEdge={STOREFRONT_COVER_MAX_EDGE}
                     onBusyChange={(busy) => imageBusy.setBusy(imageBusyKey('cover'), busy)}
                     operation={imageOperation('cover')}

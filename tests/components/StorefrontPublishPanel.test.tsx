@@ -10,7 +10,7 @@ import type { Address } from 'viem';
 
 const ADDR = '0x52d4901142e2B5680027da5EB47C86CB02a3cA81';
 const ADDR2 = '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2';
-const h = vi.hoisted(() => ({ isSignedIn: true, enableShopsApi: false, isConnected: true, sessionAddress: undefined as string | undefined }));
+const h = vi.hoisted(() => ({ refreshSession: vi.fn(), isSignedIn: true, enableShopsApi: false, isConnected: true, sessionAddress: undefined as string | undefined }));
 vi.mock('wagmi', () => ({
   useAccount: () => ({ isConnected: h.isConnected, address: h.isConnected ? ADDR : undefined }),
 }));
@@ -39,6 +39,7 @@ vi.mock('@/hooks/useSiweSession', () => ({
     isSignedIn: h.isSignedIn,
     // sessionAddress だけ残って isSignedIn=false = 別のウォレットのセッション (ウォレット切替直後) を表せる。
     sessionAddress: h.sessionAddress ?? (h.isSignedIn ? ADDR : null),
+    refreshSession: h.refreshSession,
     signIn: vi.fn(),
     isSigningIn: false,
     signInError: null,
@@ -173,6 +174,22 @@ describe('StorefrontPublishPanel', () => {
     expect(body.expectedUpdatedAt).toBe(100);
     // 固定店舗 URL。
     expect(screen.getByText('https://open-pay.jp/@shop')).toBeInTheDocument();
+  });
+
+  it.each([[401, 1], [503, 0]])('公開は画面の本人を付けて送り、失敗 %i でサインインの状態を取り直す回数は %i', async (status, times) => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === 'POST'
+        ? { ok: false, status, json: async () => ({ ok: false, error: 'x' }) }
+        : { ok: true, status: 200, json: async () => ({ handles: [{ handle: 'shop', config: CFG, updatedAt: 100 }] }) },
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    renderPanel({ storefront: STORE_WITH_TIME });
+    fireEvent.click(await readyButton('公開する'));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(true));
+    const [, init] = fetchMock.mock.calls.find(([, i]) => i?.method === 'POST')!;
+    expect(new Headers(init?.headers).get('x-openpay-wallet')).toBe(ADDR);
+    await waitFor(() => expect(screen.getAllByText(/公開に失敗しました/).length).toBeGreaterThan(0));
+    expect(h.refreshSession).toHaveBeenCalledTimes(times);
   });
 
   it('公開に失敗したら帯にも 1 行出す (画面下の帯から押した人が気づける)', async () => {

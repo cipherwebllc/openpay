@@ -108,6 +108,20 @@ afterEach(() => {
 });
 
 describe('POST /api/handle', () => {
+  it('画面のウォレットがサインイン中の本人と違えば 401 で保存しない・同じなら (大文字小文字は問わず) 保存する', async () => {
+    store.reserveOrUpdateHandle.mockResolvedValue({ status: 'updated', record: savedRecord(102) });
+    const from = (wallet: string) => {
+      const req = postReq({ handle: 'alice', expectedUpdatedAt: 101, config: CFG });
+      req.headers.set('x-openpay-wallet', wallet);
+      return POST(req);
+    };
+    const res = await from('0x9999999999999999999999999999999999999999');
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ ok: false, error: 'session_mismatch' });
+    expect(store.reserveOrUpdateHandle).not.toHaveBeenCalled();
+    expect((await from(OWNER.toLowerCase())).status).toBe(200);
+  });
+
   describe.each(['message', 'thanks', 'thanksUrl'] as const)('%s tri-state input', (field) => {
     it.each(['clear', 'keep', 'set'] as const)('%s is passed through validation to storage', async (action) => {
       store.reserveOrUpdateHandle.mockResolvedValue({ status: 'updated', record: savedRecord(102) });

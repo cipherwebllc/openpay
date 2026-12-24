@@ -224,6 +224,7 @@ export function LinksGroup({
                         // 下書きが丸ごと入れ替わったら作り直す。操作の番号は行の id ごと。
                         <ImageField
                           key={images.session}
+                          wallet={images.wallet}
                           id={`handle-link-image-${images.linkRowIds[i]}`}
                           label={tb('linkImageLabel')}
                           urlLabel={tb('imageUrlLabel')}

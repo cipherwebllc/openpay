@@ -20,6 +20,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { env } from '@/lib/env';
 import { MobileOrderPlacardModal } from '@/components/MobileOrderPlacardModal';
 import { useSiweSession } from '@/hooks/useSiweSession';
+import { screenWalletHeaders } from '@/lib/net/screenWalletHeader';
 import { imageUploadScopeOf, type ImageUploadAccess } from '@/hooks/useImageUpload';
 import { SignInGate } from '@/components/SignInGate';
 import { useOrigin } from '@/hooks/useOrigin';
@@ -80,7 +81,7 @@ export function StorefrontPublishPanel({
    * 店のアイコン・カバーの画像の欄を出すかを親へ知らせる (/api/auth/siwe/me の imageUpload・imageUploadOpen から
    * hooks/useImageUpload の imageUploadScopeOf)。key は本人・段階が替わったら変わる (親は旧世代のアップロードを失効させる)。
    */
-  onImageUploadChange?: (access: ImageUploadAccess, key: string) => void;
+  onImageUploadChange?: (access: ImageUploadAccess, key: string, wallet: string | null) => void;
   /** 店の画像をアップロード中 (親の画像の欄・1 欄でも)。その間は公開と読み込みを止める。 */
   imageUploadBusy?: boolean;
 }) {
@@ -93,8 +94,8 @@ export function StorefrontPublishPanel({
   // 描画の確定 (layout) で知らせる: effect まで待つと、off を読んだ描画の後に届いた古いアップロードの結果が、まだ画像の欄のままの
   // 親に入る (親は同じ確定の中で欄を外し、操作の番号を進める)。
   useLayoutEffect(() => {
-    onImageUploadChange?.(imageScope.access, imageScope.key);
-  }, [onImageUploadChange, imageScope.access, imageScope.key]);
+    onImageUploadChange?.(imageScope.access, imageScope.key, imageScope.wallet);
+  }, [onImageUploadChange, imageScope.access, imageScope.key, imageScope.wallet]);
   const origin = useOrigin();
   const linkCopy = useCopyToClipboard();
   const qc = useQueryClient();
@@ -191,7 +192,8 @@ export function StorefrontPublishPanel({
   }, [canAutoLoad, onLoadStorefront, isSignedIn, sessionAddress, mine.isSuccess, handles, imageUploadBusy]);
 
   const publish = useMutation({
-    mutationFn: async () => {
+    // wallet = 押したときの画面の本人 (server がサインイン中の本人と照合する)。
+    mutationFn: async (wallet: string | null) => {
       if (!selectedHandle || !publishedStorefront) throw new Error('not_ready');
       // 受取先の権威化: ビルダーの受取先 (receiver) が有効かつ現 @handle の受取先 (config.to) と
       // 異なれば config.to を上書きして送る (= ビルダーで変更 → 公開更新でそのまま反映)。無効/空/同一
@@ -204,7 +206,7 @@ export function StorefrontPublishPanel({
           : selectedHandle.config;
       const { ok, status, json } = await fetchJson('/api/handle', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...screenWalletHeaders(wallet) },
         body: JSON.stringify({
           handle: selectedHandle.handle,
           config: nextConfig,
@@ -244,6 +246,10 @@ export function StorefrontPublishPanel({
           : current,
       );
       qc.invalidateQueries({ queryKey: MY_HANDLES_ROOT_KEY });
+    },
+    // サインイン中の本人が替わった・切れた: 画面の表示を実際の本人に合わせる (下書きは親が持つので残る)。
+    onError: (error) => {
+      if ((error as { status?: number }).status === 401) void session.refreshSession();
     },
   });
   // 409 = 送った更新時刻が古い (別の端末・タブで @handle を更新した・削除した)。この画面は前面に戻っても一覧を読み
@@ -599,7 +605,7 @@ export function StorefrontPublishPanel({
                 onClick={() => {
                   // 押した処理の中でも確かめる (画像を送っている間・読み込み中の公開を止める)。
                   if (!canPublish) return;
-                  publish.mutate();
+                  publish.mutate(sessionAddress);
                 }}
                 className="inline-flex shrink-0 items-center justify-center rounded-xl bg-brand px-5 py-3 text-base font-bold text-white transition-transform hover:bg-brand-dark active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
               >

@@ -264,6 +264,7 @@ export function ProductPresetManager({
                       value={p.image ?? ''}
                       onChange={(url) => updatePreset(p.id, { image: url.trim() || undefined })}
                       purpose="preset"
+                      wallet={imageScope.wallet}
                       onBusyChange={(busy) => onImageBusyChange?.(busyKey(rowKey(p.id)), busy)}
                       operation={images.operation(rowKey(p.id))}
                       urlMaxLength={PRESET_IMAGE_MAX}
@@ -438,6 +439,7 @@ export function ProductPresetManager({
                 value={draft.image}
                 onChange={(url) => setDraft((d) => ({ ...d, image: url }))}
                 purpose="preset"
+                wallet={imageScope.wallet}
                 onBusyChange={onNewRowBusyChange}
                 operation={images.operation(NEW_ROW)}
                 urlMaxLength={PRESET_IMAGE_MAX}

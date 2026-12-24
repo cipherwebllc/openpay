@@ -169,7 +169,7 @@ function scrubTraceUrlFields(event: Event): void {
 // 署名を第三者 (Sentry) へ波及させない。authorization・cookie も同じ理由で落とす。
 // x-vercel-oidc-token は Vercel が関数への request に付ける OIDC の token (画像のアップロードの Blob の認証に使う・
 // lib/images/blobStore)。持っていればその project として Blob などに書けるので、同じく落とす。
-// x-openpay-wallet は画像の一覧・削除の画面が送る「今つないでいるウォレット」(lib/images/library の IMAGE_LIBRARY_WALLET_HEADER)。
+// x-openpay-wallet は画面が送る、画面の本人のウォレット (lib/net/screenWalletHeader)。
 // 秘密ではないが、画像の route はアドレスをログに出さない方針なので、Sentry にも載せない。
 // x-openpay-origin-key は Cloudflare が open-pay.jp 宛ての request に付ける合い言葉 (Vercel の firewall の規則が値の一致を
 // 求め、Cloudflare を通らない直接の接続を断る)。値は Cloudflare と Vercel の画面にだけ置き、repo にも env にも置かない。

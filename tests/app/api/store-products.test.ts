@@ -212,6 +212,25 @@ beforeEach(() => {
 });
 
 describe('creator store seller routes', () => {
+  it('画面のウォレットがサインイン中の本人と違えば、商品の作成と販売者情報の保存は 401 で何も書かない', async () => {
+    const from = (req: Request) => {
+      req.headers.set('x-openpay-wallet', '0x9999999999999999999999999999999999999999');
+      return req;
+    };
+    const responses = [
+      await createProduct(from(request('/api/store/products', 'POST', validBody()))),
+      await putSeller(from(request('/api/store/seller', 'PUT', { name: 'Alice', contact: 'alice@example.com' }))),
+    ];
+    for (const response of responses) {
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({ ok: false, error: 'session_mismatch' });
+      expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    }
+    expect(createHostedProduct).not.toHaveBeenCalled();
+    expect(putSellerDisclosure).not.toHaveBeenCalled();
+    expect(checkReadRateLimit).not.toHaveBeenCalled();
+  });
+
   it('server flag OFF は全 seller route で auth/rate limit より先に 404', async () => {
     state.enabled = false;
 

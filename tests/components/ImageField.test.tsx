@@ -9,6 +9,7 @@ import ja from '@/messages/ja.json';
 import en from '@/messages/en.json';
 import type { ImageUploadResult } from '@/lib/images/uploadClient';
 
+const WALLET = '0x52d4901142e2B5680027da5EB47C86CB02a3cA81';
 const uploadImageFile = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/images/uploadClient', () => ({ uploadImageFile }));
 
@@ -45,6 +46,7 @@ function Harness({
           setValue(next);
         }}
         purpose="product"
+        wallet={WALLET}
         onBusyChange={onBusyChange}
         operation={operation}
         urlMaxLength={512}
@@ -85,7 +87,7 @@ const value = () => screen.getByTestId('value').textContent;
 beforeEach(() => {
   pending = [];
   uploadImageFile.mockImplementation(
-    (_file: Blob, _purpose: string, signal: AbortSignal) =>
+    (_file: Blob, _purpose: string, _wallet: string | null, signal: AbortSignal) =>
       new Promise<ImageUploadResult>((resolve) => pending.push({ resolve, signal })),
   );
 });
@@ -114,7 +116,7 @@ describe('ImageField', () => {
     const onBusyChange = vi.fn();
     const { container } = renderWithIntl(<Harness onBusyChange={onBusyChange} />);
     choose(container);
-    expect(uploadImageFile).toHaveBeenCalledWith(expect.any(File), 'product', expect.any(AbortSignal));
+    expect(uploadImageFile).toHaveBeenCalledWith(expect.any(File), 'product', WALLET, expect.any(AbortSignal));
     expect(await screen.findByRole('status')).toHaveTextContent(T.uploading);
     expect(screen.getByRole('button', { name: T.choose })).toBeDisabled();
     expect(onBusyChange).toHaveBeenLastCalledWith(true);
@@ -134,12 +136,13 @@ describe('ImageField', () => {
         value=""
         onChange={() => undefined}
         purpose="storefront"
+        wallet={WALLET}
         maxEdge={1280}
         urlMaxLength={512}
       />,
     );
     choose(container);
-    expect(uploadImageFile).toHaveBeenCalledWith(expect.any(File), 'storefront', expect.any(AbortSignal), 1280);
+    expect(uploadImageFile).toHaveBeenCalledWith(expect.any(File), 'storefront', WALLET, expect.any(AbortSignal), 1280);
     await act(async () => pending[0].resolve({ ok: true, url: NEW }));
   });
 
@@ -312,6 +315,7 @@ describe('ImageField', () => {
         value=""
         onChange={onChange}
         purpose="product"
+        wallet={WALLET}
         onBusyChange={onBusyChange}
         urlMaxLength={512}
       />,

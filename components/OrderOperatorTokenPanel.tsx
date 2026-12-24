@@ -10,18 +10,15 @@ import { useTranslations, useLocale } from 'next-intl';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy, KeyRound, RefreshCw, Trash2 } from 'lucide-react';
 import { env } from '@/lib/env';
-
-async function fetchToken(): Promise<string | null> {
-  const res = await fetch('/api/order/token');
-  if (!res.ok) throw new Error(`http_${res.status}`);
-  const json = (await res.json()) as { token?: unknown };
-  return typeof json.token === 'string' ? json.token : null;
-}
+import { screenWalletHeaders } from '@/lib/net/screenWalletHeader';
 
 export function OrderOperatorTokenPanel({
   sessionAddress,
+  onSessionLost,
 }: {
   sessionAddress: string | null | undefined;
+  /** サインイン中の本人が替わった・切れた (401)。親が /me を取り直し、画面の表示を実際の本人に合わせる。 */
+  onSessionLost: () => void;
 }) {
   const t = useTranslations('OrderToken');
   const locale = useLocale();
@@ -29,19 +26,29 @@ export function OrderOperatorTokenPanel({
   const key = ['order-token', sessionAddress] as const;
   const [copied, setCopied] = useState<string | null>(null);
 
-  const tokenQ = useQuery({ queryKey: key, enabled: Boolean(sessionAddress), queryFn: fetchToken });
-  const issue = useMutation({
-    mutationFn: async () => {
-      const res = await fetch('/api/order/token', { method: 'POST' });
-      if (!res.ok) throw new Error(`http_${res.status}`);
+  // 本人 (wallet) を付けて呼ぶ (server がサインイン中の本人と照合する)。
+  const requestToken = async (method: 'GET' | 'POST' | 'DELETE', wallet: string | null | undefined) => {
+    const res = await fetch('/api/order/token', { method, headers: screenWalletHeaders(wallet) });
+    if (res.status === 401) onSessionLost();
+    if (!res.ok) throw Object.assign(new Error(`http_${res.status}`), { status: res.status });
+    return res;
+  };
+  const tokenQ = useQuery({
+    queryKey: key,
+    enabled: Boolean(sessionAddress),
+    queryFn: async () => {
+      const json = (await (await requestToken('GET', sessionAddress)).json()) as { token?: unknown };
+      return typeof json.token === 'string' ? json.token : null;
     },
+    // 401 はやり直しても変わらない (やり直すたびに親の /me の取り直しも始めからになる)。ほかは TanStack Query の既定と同じ 3 回。
+    retry: (count, error) => (error as { status?: number }).status !== 401 && count < 3,
+  });
+  const issue = useMutation({
+    mutationFn: (wallet: string | null | undefined) => requestToken('POST', wallet),
     onSuccess: () => qc.invalidateQueries({ queryKey: key }),
   });
   const revoke = useMutation({
-    mutationFn: async () => {
-      const res = await fetch('/api/order/token', { method: 'DELETE' });
-      if (!res.ok) throw new Error(`http_${res.status}`);
-    },
+    mutationFn: (wallet: string | null | undefined) => requestToken('DELETE', wallet),
     onSuccess: () => qc.invalidateQueries({ queryKey: key }),
   });
 
@@ -111,7 +118,7 @@ export function OrderOperatorTokenPanel({
             <div className="flex gap-2">
               <button
                 type="button"
-                onClick={() => issue.mutate()}
+                onClick={() => issue.mutate(sessionAddress)}
                 disabled={issue.isPending}
                 className="flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 hover:border-brand hover:text-brand disabled:opacity-50"
               >
@@ -119,7 +126,7 @@ export function OrderOperatorTokenPanel({
               </button>
               <button
                 type="button"
-                onClick={() => revoke.mutate()}
+                onClick={() => revoke.mutate(sessionAddress)}
                 disabled={revoke.isPending}
                 className="flex items-center gap-1 rounded-lg border border-red-300 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
               >
@@ -130,7 +137,7 @@ export function OrderOperatorTokenPanel({
         ) : (
           <button
             type="button"
-            onClick={() => issue.mutate()}
+            onClick={() => issue.mutate(sessionAddress)}
             disabled={issue.isPending || tokenQ.isLoading}
             className="flex items-center gap-1 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
           >

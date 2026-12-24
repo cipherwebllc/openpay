@@ -235,7 +235,7 @@ describe.each(CASES.map((c) => [`${c.method} /api/${c.file.replace(/\/route\.ts$
 const API_DIR = join(process.cwd(), 'app/api');
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 // route ファイルがこれらを参照していれば SIWE の cookie を読む (直接・共有 helper 経由)。
-const SESSION_READERS = /\b(requireSession|readSession|purchasesSession|requireStoreSeller|resolveOrderFeedMerchant|sessionCookieName)\b|\bcookies\(\)/;
+const SESSION_READERS = /\b(requireSession|requireScreenSession|readSession|purchasesSession|requireStoreSeller|resolveOrderFeedMerchant|sessionCookieName)\b|\bcookies\(\)/;
 
 function routeFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
