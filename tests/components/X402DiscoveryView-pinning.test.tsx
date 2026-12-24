@@ -847,12 +847,37 @@ describe('B-R10c owner mutation regressions', () => {
     expect(screen.getByPlaceholderText(URL_PLACEHOLDER)).toBeEnabled();
     // 次の出品に、前の出品の表明を持ち越さない。
     expect(screen.getByRole('checkbox', { name: '正当な権利と支払い制限を確認しました' })).not.toBeChecked();
+  });
 
-    // 同じ画面での 2 回目の送信も、押した直後から止まる。
-    startMutation(method);
-    expect(screen.getByRole('button', { name: '編集' })).toBeDisabled();
-    await waitFor(() => expect(view.qc.isMutating()).toBe(0));
-    await waitFor(() => expect(screen.getByRole('button', { name: '編集' })).toBeEnabled());
+  it('同じ画面での 2 回目の更新も、押した直後の次の操作より前に止まる', async () => {
+    owner();
+    // USDC の無い掲載: 送信で変わる表示がほかに無く、止める記録だけが再描画を起こす。
+    const plain = { ...OWNED, usdc: undefined };
+    const pending = [deferred<Response>(), deferred<Response>()];
+    let sends = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method) return pending[sends++].promise;
+      return reply(url === '/api/discovery' ? { items: [ITEM] } : { resources: [plain] });
+    }));
+    const view = mount();
+    await ownerReady();
+    for (const answer of pending) {
+      fireEvent.click(screen.getByRole('button', { name: '編集' }));
+      // 編集を始めたときの再描画が落ち着いてから押す。
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+      const edit = screen.getByRole('button', { name: '編集' });
+      const send = screen.getByRole('button', { name: '更新する' });
+      // fireEvent は act が再描画まで済ませて隙間を隠すので、素の click と、先に予約した次の task (= 次の操作) で見る。
+      const lockedAtNextTask = await new Promise<boolean>((resolve) => {
+        setTimeout(() => send.click(), 0);
+        setTimeout(() => resolve(edit.matches(':disabled')), 0);
+      });
+      expect(lockedAtNextTask).toBe(true);
+      await act(async () => answer.resolve(reply({ resource: plain, paywallSnippet: '' })));
+      await waitFor(() => expect(view.qc.isMutating()).toBe(0));
+      await waitFor(() => expect(screen.getByRole('button', { name: '編集' })).toBeEnabled());
+    }
+    expect(sends).toBe(2);
   });
 
   describe.each(['POST', 'PATCH', 'DELETE'] as const)('%s', (method) => {
