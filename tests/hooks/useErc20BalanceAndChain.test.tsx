@@ -12,8 +12,8 @@ const readBalance = vi.hoisted(() => vi.fn<(address: string) => Promise<bigint>>
 // 残高の読み取りの状態 (読み込み中・再試行・一時停止) は、本物の TanStack Query に作らせる。
 vi.mock('wagmi', () => ({
   useAccount: () => ({ address: wallet.address, isConnected: !!wallet.address, chainId: 137 }),
-  useReadContract: ({ address, args, query }: { address: string; args?: [string]; query: { enabled: boolean } }) =>
-    useQuery({ queryKey: ['balance', address, args?.[0]], queryFn: () => readBalance(args![0]), ...query }),
+  useReadContract: ({ address, chainId, args, query }: { address: string; chainId: number; args?: [string]; query: { enabled: boolean } }) =>
+    useQuery({ queryKey: ['balance', chainId, address, args?.[0]], queryFn: () => readBalance(args![0]), ...query }),
 }));
 vi.mock('@/hooks/useAutoSwitchChain', () => ({ useAutoSwitchChain: vi.fn() }));
 
@@ -134,11 +134,14 @@ describe('useErc20BalanceAndChain の balanceLoading', () => {
     expect(result.current.balanceLoading).toBe(false);
   });
 
-  it('待ち切った後でトークンが変わったら待ち直す', async () => {
+  it.each([
+    ['トークン', { address: '0x4444444444444444444444444444444444444444' as const }],
+    ['チェーン (JPYC はどのチェーンでも同じアドレス)', { chainId: 8217 }],
+  ])('待ち切った後で%sが変わったら待ち直す', async (_name, change) => {
     const { result, rerender } = setup();
     await pass(5_000);
     expect(result.current.balanceLoading).toBe(false);
-    rerender({ token: { ...deployment, address: '0x4444444444444444444444444444444444444444' } });
+    rerender({ token: { ...deployment, ...change } });
     expect(result.current.balanceLoading).toBe(true);
   });
 

@@ -10,7 +10,7 @@ import { useAccount } from 'wagmi';
 import { useSwitchChainWithFeedback } from '@/hooks/useSwitchChainWithFeedback';
 import { formatUnits } from 'viem';
 import { ConnectButton } from './ConnectButton';
-import { PayerReceiptCompletion } from './PayerReceiptCompletion';
+import { PayerReceiptCompletion } from './checkout/payerReceiptCompletionLazy';
 import { useErc20BalanceAndChain } from '@/hooks/useErc20BalanceAndChain';
 import { useGaslessUnsupportedWallet } from '@/hooks/useGaslessUnsupportedWallet';
 import { usePaymentHistory, type GaslessSnapshot } from '@/hooks/usePaymentHistory';

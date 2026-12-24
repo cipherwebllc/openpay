@@ -1189,7 +1189,7 @@ describe('CheckoutForm — 成功時の挙動', () => {
     expect(screen.getByText('ord-42')).toBeInTheDocument();
   });
 
-  it('orderId あり・receiptNo なしの checkout 成功 → 控えからスタッフ呼び出しボタンまで到達', () => {
+  it('orderId あり・receiptNo なしの checkout 成功 → 控えからスタッフ呼び出しボタンまで到達', async () => {
     window.localStorage.clear();
     setAccount({ connected: true, chainId: baseSepolia.id });
     setBalance(200_000_000n);
@@ -1205,8 +1205,8 @@ describe('CheckoutForm — 成功時の挙動', () => {
     expect(receipts[0].orderId).toBe('ord-42');
     expect(receipts[0].receiptNo).toBeUndefined();
     expect(receipts[0].lineItems?.map((li) => li.name)).toEqual(['Tシャツ', 'マグ']);
-    // (b) 完了画面に控え詳細 (PayerReceiptDetail) + 明細 + /scan 導線が描画される。
-    expect(screen.getByText('OpenPay 電子レシート')).toBeInTheDocument();
+    // (b) 完了画面に控え詳細 (PayerReceiptDetail) + 明細 + /scan 導線が描画される (控えの部品は遅延の読み込み)。
+    expect(await screen.findByText('OpenPay 電子レシート')).toBeInTheDocument();
     expect(screen.getByText(/\/scan で支払い履歴/).closest('a')).toHaveAttribute(
       'href',
       '/scan',
@@ -2529,7 +2529,7 @@ describe('CheckoutForm — JPYC EIP-3009 relay 経路', () => {
     expect(receipt).toMatchObject({ subtotalAmount: '3000', discountAmount: '300', totalAmount: '2700' });
   });
 
-  it('relay 成功: txHash パネル + 顧客向け控え埋込 (/checkout) + 履歴保存', () => {
+  it('relay 成功: txHash パネル + 顧客向け控え埋込 (/checkout) + 履歴保存', async () => {
     window.localStorage.clear();
     setupRelayReady(MERCHANT); // 受取先 = 自分 (履歴の行も書く)
     setRelayPayment('success', {
@@ -2548,7 +2548,7 @@ describe('CheckoutForm — JPYC EIP-3009 relay 経路', () => {
     expect(receipts[0].sourceRoute).toBe('/checkout');
     expect(receipts[0].receiptId).toBe(`0x${'e'.repeat(64)}`);
     // 完了画面に控え詳細が埋め込まれる。
-    expect(screen.getByText('OpenPay 電子レシート')).toBeInTheDocument();
+    expect(await screen.findByText('OpenPay 電子レシート')).toBeInTheDocument();
 
     // 履歴: relay は gasless variant・gross=saleAmount=3000・merchant=3000 (free/customer)。
     const e = loadHistory().find((x) => x.txHash === `0x${'e'.repeat(64)}`);
