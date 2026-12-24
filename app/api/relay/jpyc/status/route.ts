@@ -147,6 +147,8 @@ export async function POST(req: Request): Promise<NextResponse> {
     return NextResponse.json({ ok: false, error: 'signature_mismatch' }, { status: 400 });
   }
 
+  // 小分けの探索を関門が断ったか (下の catch で、障害の警告と分ける)。
+  let searchRefused = false;
   try {
     const idem = await readIdempotency(
       'relay:idem:',
@@ -205,15 +207,15 @@ export async function POST(req: Request): Promise<NextResponse> {
     // さらに別の予算 ('relayed') を使う: 置き換え・先回りの後の復旧を、使用済みにした署名による 'signed' の予算の
     // 使い切りで止めない。断られたら finder は元のエラーを投げ、下の catch で indeterminate に戻る (RPC が範囲を
     // 拒んだときに探索を足す前と同じ応答)。署名は上で確かめてある。
-    const allowSignedNarrowSearch = parsed.signed && {
-      allowNarrowSearch: () =>
+    const claimNarrowSearch = parsed.signed
+      ? () =>
         claimNonceLookupNarrowSearch(
           parsed.chainId,
           parsed.from,
           parsed.nonce,
           idem.state === 'hash' ? 'relayed' : 'signed',
-        ),
-    };
+        )
+      : parsed.validity?.allowNarrowSearch;
     const txHash = await findAuthorizationUsedTransactionHash(
       parsed.chainId,
       token,
@@ -222,7 +224,11 @@ export async function POST(req: Request): Promise<NextResponse> {
       parsed.validity && {
         ...parsed.validity,
         maxWindowSec: AUTHORIZATION_LOOKUP_WINDOW_SEC,
-        ...allowSignedNarrowSearch,
+        allowNarrowSearch: claimNarrowSearch && (async () => {
+          const allowed = await claimNarrowSearch();
+          searchRefused = !allowed;
+          return allowed;
+        }),
       },
     );
     if (!txHash || !(await receiptMatchesIntent(parsed, token, txHash))) {
@@ -232,11 +238,11 @@ export async function POST(req: Request): Promise<NextResponse> {
   } catch (error) {
     // KV/RPC の一過性障害を HTTP error にすると client の停止条件が分岐する。解決不能だけを
     // ok:true indeterminate に閉じ込め、既存 relay 送金処理へ波及させない。
-    logger.warn('relay.jpyc.status.indeterminate', {
-      chainId: parsed.chainId,
-      ipPrefix: anonymizeIp(ip ?? ''),
-      error,
-    });
+    const detail = { chainId: parsed.chainId, ipPrefix: anonymizeIp(ip ?? ''), error };
+    // 関門が断ったのは予定どおりの動きなので、最初の広い検索のエラーは Sentry に送らず log にだけ残す (1 回の照会に 1 行・
+    // IP の limiter が正常なら IP ごとに 1 分 30 行まで)。関門が許した探索の失敗と、関門を通らない失敗は警告にする。
+    if (searchRefused) logger.record('relay.jpyc.status.search_refused', detail);
+    else logger.warn('relay.jpyc.status.indeterminate', detail);
     return json({ ok: true, state: 'indeterminate' });
   }
 }

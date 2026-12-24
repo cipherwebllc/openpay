@@ -62,7 +62,7 @@ vi.mock('@/lib/env', () => ({
   },
 }));
 vi.mock('@/lib/logger', () => ({
-  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), record: vi.fn() },
 }));
 vi.mock('@/lib/relay/relayGuards', () => ({
   checkIpRateLimit: vi.fn(async () => h.rateAllowed),

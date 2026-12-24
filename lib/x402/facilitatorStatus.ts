@@ -202,6 +202,8 @@ async function resolveValidatedPaymentStatus({
   nonce,
   base,
 }: StatusRequestContext): Promise<Extract<FacilitatorPaymentStatus, { ok: true }>> {
+  // 小分けの探索を関門が断ったか (下の catch で、障害の警告と分ける)。
+  let searchRefused = false;
   try {
     const idem = await readIdempotency(
       'x402fac:idem:',
@@ -260,8 +262,16 @@ async function resolveValidatedPaymentStatus({
       validAfter: params.validAfter,
       validBefore: params.validBefore,
       maxWindowSec: AUTHORIZATION_LOOKUP_WINDOW_SEC,
-      allowNarrowSearch: () =>
-        claimNonceLookupNarrowSearch(chainId, params.from, nonce, idem.state === 'hash' ? 'relayed' : 'signed'),
+      allowNarrowSearch: async () => {
+        const allowed = await claimNonceLookupNarrowSearch(
+          chainId,
+          params.from,
+          nonce,
+          idem.state === 'hash' ? 'relayed' : 'signed',
+        );
+        searchRefused = !allowed;
+        return allowed;
+      },
     });
     if (
       !txHash ||
@@ -283,10 +293,9 @@ async function resolveValidatedPaymentStatus({
   } catch (error) {
     // status の KV/RPC/receipt 障害は payment の真実を変えない。既存 verify/settle の応答や
     // 呼出元の本処理へ波及させず、read-only 回復だけを indeterminate として再試行可能に保つ。
-    logger.warn('x402.facilitator.status.indeterminate', {
-      chainId,
-      error,
-    });
+    // 関門が断ったときは、Sentry に送らず log にだけ残す (理由は app/api/relay/jpyc/status/route.ts の catch と同じ)。
+    if (searchRefused) logger.record('x402.facilitator.status.search_refused', { chainId, error });
+    else logger.warn('x402.facilitator.status.indeterminate', { chainId, error });
     return { ...base, state: 'indeterminate' };
   }
 }
