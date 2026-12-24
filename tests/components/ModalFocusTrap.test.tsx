@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRef } from 'react';
@@ -20,6 +20,13 @@ vi.mock('@/components/CsvPassPaywall', () => ({
     </>
   ),
 }));
+
+// CsvPassModal の中身は後から読み込まれる。一度読めば次からは枠と同時に出るので、先に読んでおく。
+beforeAll(async () => {
+  const { unmount } = render(<CsvPassModal open onClose={vi.fn()} />);
+  await screen.findByRole('link', { name: 'Terms' });
+  unmount();
+});
 
 function qrModal(withDetails = false, onClose = vi.fn()) {
   return (

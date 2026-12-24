@@ -30,7 +30,7 @@ import { useSiweSession } from '@/hooks/useSiweSession';
 import { useBillingInvoice } from '@/hooks/useBillingInvoice';
 import { useCsvPassStatus } from '@/hooks/useCsvPassStatus';
 import { NonCustodialNotice } from './NonCustodialNotice';
-import { safeDynamic } from './safeDynamic';
+import { CsvPassModal } from './CsvPassModal';
 import { BillingDueBanner } from './BillingDueBanner';
 import { HistoryEmptyState } from './HistoryEmptyState';
 import { HistoryRow } from './HistoryRow';
@@ -41,9 +41,6 @@ import { FreeeSyncPanel } from './FreeeSyncPanel';
 import { PushNotifyPanel } from './PushNotifyPanel';
 import { AccountingAffiliates } from './AccountingAffiliates';
 import { PwaInstallHint } from './PwaInstallHint';
-
-// 押したときだけ開くので First Load JS から外し、ページを開いた後に先読みする (bundle 予算)。
-const CsvPassModal = safeDynamic('CsvPassModal', () => import('./CsvPassModal').then((m) => m.CsvPassModal));
 
 export function HistoryView() {
   const t = useTranslations('History');
@@ -56,11 +53,7 @@ export function HistoryView() {
   const [filters, setFilters] = useState<HistoryFilters>(EMPTY_HISTORY_FILTERS);
   // CSV パス購入モーダルの開閉 (W1)。CSV ボタン押下 (pass ロック時) で開く。購入成功で passLocked が
   // flip しても自動で閉じない (中の success 表示を見せる・閉じるのは利用者の close 操作のみ)。
-  // CSV パスの購入モーダル。0 = 閉じている。押すたびに増やして key にし、読み込みに失敗しても次に押せば読み直す。
-  const [passModal, setPassModal] = useState(0);
-  useEffect(() => {
-    if (env.enableCsvPass) CsvPassModal.preload();
-  }, []);
+  const [passModalOpen, setPassModalOpen] = useState(false);
   // push 通知タップの着地 (?from=push): 最新の受取エントリを短時間ハイライトして
   // 「鳴った→開いた→この着金」を 1 動作で閉じる。query は読了後に除去 (リロード再発火と
   // SW の既存タブ focus 一致を素の URL に戻すため)。useSearchParams は Suspense 境界を
@@ -197,7 +190,7 @@ export function HistoryView() {
         csvLocked={csvLocked}
         csvLockReason={a1Locked ? 'fee' : 'pass'}
         // pass ロック時に CSV ボタン押下で購入モーダルを開く (a1 延滞 'fee' では disabled なので無効)。
-        onCsvPassRequired={() => setPassModal((n) => n + 1)}
+        onCsvPassRequired={() => setPassModalOpen(true)}
         // パス保持中の有効期限 (パス点灯 + status active 時のみ・bypass/未付与は null で「有効: …」非表示)。
         csvPassExpiresAt={
           passActive && passStatus.data?.active === true
@@ -310,7 +303,10 @@ export function HistoryView() {
 
       {/* CSV パス購入モーダル (W1)。CSV ボタン押下 (pass ロック時) で開く。購入成功で passLocked が
           flip しても自動で閉じない (中の success 表示を見せる)。 */}
-      {passModal > 0 && <CsvPassModal key={passModal} open onClose={() => setPassModal(0)} />}
+      <CsvPassModal
+        open={passModalOpen}
+        onClose={() => setPassModalOpen(false)}
+      />
     </div>
   );
 }

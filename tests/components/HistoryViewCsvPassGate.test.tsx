@@ -29,22 +29,19 @@ vi.mock('@/components/FreeeSyncPanel', () => ({ FreeeSyncPanel: () => null }));
 // 落ちないよう download を境界モック (本テストの関心は「モーダルを開かない」点のみ)。
 vi.mock('@/lib/download', () => ({ downloadBlob: vi.fn() }));
 // CsvPassPaywall は wagmi/React Query を引くので boundary mock (描画有無のみ assert する)。
+const paywallChunk = vi.hoisted(() => ({ failures: 0, reads: 0 }));
 vi.mock('@/components/CsvPassPaywall', () => ({
-  CsvPassPaywall: () => <div data-testid="csvpass-paywall">CSVPASS_PAYWALL</div>,
+  get CsvPassPaywall() {
+    paywallChunk.reads += 1;
+    if (paywallChunk.failures-- > 0) throw Object.assign(new Error('Loading chunk 1 failed.'), { name: 'ChunkLoadError' });
+    return function Paywall() { return <div data-testid="csvpass-paywall">CSVPASS_PAYWALL</div>; };
+  },
 }));
-
-// 本番の app router の next/dynamic (React.lazy の実装) を使い、購入モーダルの読み込みの失敗を modalChunk で決める。
+// 本番の app router の next/dynamic (React.lazy の実装) を使い、中身の読み込みの失敗を paywallChunk で決める。
 vi.mock('next/dynamic', async () => ({ default: (await import('next/dist/shared/lib/app-dynamic')).default }));
-const modalChunk = vi.hoisted(() => ({ failures: 0, reads: 0 }));
-vi.mock('@/components/CsvPassModal', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/components/CsvPassModal')>();
-  return {
-    get CsvPassModal() {
-      modalChunk.reads += 1;
-      if (modalChunk.failures-- > 0) throw Object.assign(new Error('Loading chunk 1 failed.'), { name: 'ChunkLoadError' });
-      return actual.CsvPassModal;
-    },
-  };
+vi.mock('@/lib/logger', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/logger')>();
+  return { ...actual, logger: { ...actual.logger, warn: vi.fn() } };
 });
 
 const flags = vi.hoisted(() => ({ enableUsageFee: false, enableCsvPass: false }));
@@ -133,6 +130,7 @@ vi.mock('@/hooks/usePayerReceipts', () => ({
   usePayerReceipts: () => ({ receipts: [], hydrated: true }),
 }));
 
+import { logger } from '@/lib/logger';
 import { HistoryView } from '@/components/HistoryView';
 
 function makeEntry(): HistoryEntry {
@@ -196,34 +194,38 @@ beforeEach(() => {
   siweHold.isSignedIn = true;
   siweHold.isLoading = false;
   entryHold.entries = [makeEntry()];
-  modalChunk.failures = 0;
-  modalChunk.reads = 0;
+  paywallChunk.failures = 0;
+  paywallChunk.reads = 0;
 });
 
 // 読めた部品は使い回されるので、モーダルを開くほかの test より前に置く。
-describe('購入モーダルの読み込み', () => {
-  it('購入モーダルを読めなくても履歴は残り、もう一度押せば開く。閉じたら押したボタンへ戻る', async () => {
-    const user = userEvent.setup();
-    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
-    flags.enableCsvPass = true;
-    modalChunk.failures = 2; // 先読みと 1 回目の押下
-    render(<HistoryView />);
-    await waitFor(() => expect(modalChunk.reads).toBe(1));
-    await user.click(exportButton());
-    await waitFor(() => expect(modalChunk.reads).toBe(2));
-    expect(screen.queryByRole('dialog')).toBeNull();
-    await user.click(exportButton());
-    expect(await screen.findByTestId('csvpass-paywall')).toBeInTheDocument();
-    await user.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(exportButton()).toHaveFocus();
-    quiet.mockRestore();
-  });
-
-  it('CSV パスが OFF なら、購入モーダルを先読みしない', async () => {
+describe('購入モーダルの中身の読み込み', () => {
+  it('CSV パスが OFF なら先読みしない', async () => {
     render(<HistoryView />);
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(modalChunk.reads).toBe(0);
+    expect(paywallChunk.reads).toBe(0);
+  });
+
+  it('中身を読めなくても、枠はすぐ出て履歴も残り、閉じたら押したボタンへ戻る。開き直すと読み直す', async () => {
+    const user = userEvent.setup();
+    // React は境界で受け止めた例外も console.error に出す (想定どおりの出力)。
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    flags.enableCsvPass = true;
+    paywallChunk.failures = 2; // 先読みと 1 回目
+    render(<HistoryView />);
+    await waitFor(() => expect(paywallChunk.reads).toBe(1));
+    await user.click(exportButton());
+    expect(screen.getByRole('dialog')).toHaveFocus();
+    await waitFor(() => expect(logger.warn).toHaveBeenCalledWith(
+      'payment.part.display_failed', { part: 'CsvPassPaywall', reason: expect.any(String) },
+    ));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.queryByTestId('csvpass-paywall')).toBeNull();
+    await user.keyboard('{Escape}');
+    expect(exportButton()).toHaveFocus();
+    await user.click(exportButton());
+    expect(await screen.findByTestId('csvpass-paywall')).toBeInTheDocument();
+    quiet.mockRestore();
   });
 });
 
@@ -259,8 +261,8 @@ describe('HistoryView CSV パスゲート (W2 モーダル化・9 状態 × 閲�
     expect(screen.queryByTestId('csvpass-paywall')).toBeNull();
     // CSV ボタン click → モーダルが開き中に paywall (購入ファネル) が描画される。
     await user.click(exportButton());
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByTestId('csvpass-paywall')).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(await screen.findByTestId('csvpass-paywall')).toBeInTheDocument();
     // パスゲートは閲覧をぼかさない (blur ラッパなし)。
     expect(document.querySelector('.blur-sm')).toBeNull();
   });

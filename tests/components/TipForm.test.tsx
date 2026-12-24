@@ -1337,6 +1337,7 @@ describe('TipForm — CrossChainHint props 統合 (USDC cross-chain wiring)', ()
       requiredAtomic: bigint;
       displayDecimals: number;
       tokenAddress: Address;
+      onAttemptStart: (amount: bigint) => void;
     };
     expect(props.token).toBe('usdc');
     // crossChain 未指定 → default true (parseTipParams で true 解釈)
@@ -1347,6 +1348,10 @@ describe('TipForm — CrossChainHint props 統合 (USDC cross-chain wiring)', ()
     // cross-chain は決済額を bridge する想定で、gas/fee は requiredAtomic に含めない。
     expect(props.requiredAtomic).toBe(1_000_000n);
     expect(props.displayDecimals).toBe(6);
+    // 別チェーンからの送金も、始めたときに結果の部品を読む。
+    const preload = vi.spyOn(TipSuccessPanel, 'preload');
+    act(() => props.onAttemptStart(1_000_000n));
+    expect(preload).toHaveBeenCalledOnce();
   });
 
   it('JPYC + 接続済 → CrossChainHint module は呼出されない (USDC 専用機能 = token guard)', async () => {

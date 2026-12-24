@@ -6,12 +6,19 @@
 // focus・portal なし・close ボタン・overlay クリック close は付けない (QrPreviewModal に合わせる)。
 // 中身は <CsvPassPaywall /> をそのまま内包する (購入成功で passLocked が flip しても自動で閉じない =
 // 中の success 表示を見せる。閉じるのは利用者の close 操作のみ)。
+// 中身は押すまで要らないので First Load JS から外し (bundle 予算)、ページを開いた後に先読みする。枠は同期で出すので、focus の
+// 管理と閉じる操作は中身の読み込みを待たない。読めなければ枠だけが残り、開き直すと読み直す (safeDynamic)。
 
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { useTranslations } from 'next-intl';
 import { X } from 'lucide-react';
 import { useModalFocus } from '@/hooks/useModalFocus';
-import { CsvPassPaywall } from './CsvPassPaywall';
+import { env } from '@/lib/env';
+import { safeDynamic } from './safeDynamic';
+
+const CsvPassPaywall = safeDynamic('CsvPassPaywall', () =>
+  import('./CsvPassPaywall').then((m) => m.CsvPassPaywall),
+);
 
 export function CsvPassModal({
   open,
@@ -24,6 +31,9 @@ export function CsvPassModal({
   const dialogRef = useRef<HTMLDivElement>(null);
   // 開いたら dialog へ focus・Tab は中だけ・Escape で閉じる・閉じたら元の要素へ戻す。
   useModalFocus(dialogRef, { open, onEscape: onClose });
+  useEffect(() => {
+    if (env.enableCsvPass) CsvPassPaywall.preload();
+  }, []);
 
   if (!open) return null;
 

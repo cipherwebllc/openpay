@@ -11,7 +11,7 @@
 import { useTranslations } from 'next-intl';
 import type { useJpycEip3009Payment } from '@/hooks/useJpycEip3009Payment';
 import { RelayFallbackBanner } from '../RelayFallbackBanner';
-// CheckoutForm と同じ lazy wrapper (読み込みの状態を共有する・./paymentStatusPanelLazy.ts の冒頭)。
+// CheckoutForm と同じ lazy wrapper (読み込みの状態を共有する・./paymentStatusPanelLazy.tsx の冒頭)。
 import { PaymentStatusPanel } from './paymentStatusPanelLazy';
 
 type Props = {

@@ -184,7 +184,13 @@ describe('支払いの部品の最小の表示', () => {
     ['PaymentForm', ['CrossChainHint', 'SignReassurance']],
     ['TipForm', ['CrossChainHint', 'TipStandardEngine', 'SignReassurance']],
     ['CheckoutForm', ['SignReassurance']],
+    ['StoreDeviceCheckoutForm', []],
+    ['TipSuccessPanel', []],
+    ['HistoryView', []],
+    ['CsvPassModal', []],
     ['PaymentSuccessOverlay', []],
+    ['checkout/CheckoutCompletion', []],
+    ['checkout/RelayStatusBanners', []],
     ['checkout/paymentStatusPanelLazy', []],
     ['checkout/paymentResultPanelLazy', []],
     ['checkout/tipSuccessPanelLazy', []],
@@ -193,7 +199,7 @@ describe('支払いの部品の最小の表示', () => {
     const source = readFileSync(`components/${file}.tsx`, 'utf8');
     expect([...source.matchAll(/const (\w+) = dynamic\(/g)].map((m) => m[1])).toEqual(allowed);
     // 包んだ部品だけの module は、next/dynamic (と React.lazy) を読み込まない。
-    if (allowed.length === 0) expect(source).not.toMatch(/from 'next\/dynamic'|\blazy\b/);
+    if (allowed.length === 0) expect(source).not.toMatch(/['"]next\/dynamic['"]|import[^;]*\blazy\b/);
     expect(source).not.toMatch(/dynamic<|dynamic as /);
   });
 });
