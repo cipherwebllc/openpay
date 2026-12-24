@@ -42,8 +42,8 @@ export function useErc20BalanceAndChain(
     chainId: deployment.chainId,
     query: {
       enabled,
-      // 残高が足りないと出した後で入金した人が、ページを開き直さなくても払えるようにする。足りている間は読み直さない
-      // (支払いの直後に減った残高を読んで、完了の画面に「残高不足」を出さないため)。隠れたタブでは止まる (react-query の既定)。
+      // 残高が足りないと出した後で入金した人が、ページを開き直さなくても払えるようにする。足りている間は、この 2 つの
+      // 読み直しを始めない (支払いの直後に減った残高を読んで、完了の画面に「残高不足」を出さないため)。隠れたタブでは止まる (react-query の既定)。
       refetchInterval: (query) => (isShort(query.state.data) ? BALANCE_RECHECK_MS : false),
       refetchOnWindowFocus: (query) => (isShort(query.state.data) ? 'always' : false),
     },

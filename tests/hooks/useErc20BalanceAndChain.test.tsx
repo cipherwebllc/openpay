@@ -159,9 +159,9 @@ describe('useErc20BalanceAndChain の balanceLoading', () => {
 });
 
 describe('useErc20BalanceAndChain の読み直し', () => {
-  // app/providers.tsx と同じ既定 (10 秒は新しいとみなす・タブに戻っても読み直さない)。
-  function setupLikeApp(outflow = 100n) {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 10_000, refetchOnWindowFocus: false } } });
+  // app/providers.tsx と同じ既定 (10 秒は新しいとみなす・タブに戻っても読み直さない)。再試行だけは、指定が無ければ止める。
+  function setupLikeApp(outflow = 100n, retry: number | false = false) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry, staleTime: 10_000, refetchOnWindowFocus: false } } });
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     );
@@ -239,10 +239,29 @@ describe('useErc20BalanceAndChain の読み直し', () => {
     expect(readBalance).toHaveBeenCalledTimes(1);
     rerender({ total: 41n });
     readBalance.mockRejectedValueOnce(new Error('rpc'));
-    await pass(10_000);
+    await pass(9_999);
+    expect(readBalance).toHaveBeenCalledTimes(1);
+    await pass(100);
     expect(readBalance).toHaveBeenCalledTimes(2);
     expect(result.current).toMatchObject({ balance: 40n, insufficientBalance: true, balanceLoading: false });
+    readBalance.mockResolvedValue(500n);
     await pass(10_000);
     expect(readBalance).toHaveBeenCalledTimes(3);
+    expect(result.current.insufficientBalance).toBe(false);
+  });
+
+  it('残高 0 で、読み直しが失敗して再試行している間に戻っても、二重に読まず、届いたら払えるようになる', async () => {
+    readBalance.mockResolvedValue(0n);
+    const { result } = setupLikeApp(100n, 3);
+    await pass(10);
+    expect(result.current.insufficientBalance).toBe(true);
+    readBalance.mockRejectedValueOnce(new Error('rpc')).mockResolvedValue(500n);
+    leaveAndReturn();
+    await pass(500);
+    leaveAndReturn();
+    expect(readBalance).toHaveBeenCalledTimes(2);
+    await pass(1_000);
+    expect(readBalance).toHaveBeenCalledTimes(3);
+    expect(result.current).toMatchObject({ balance: 500n, insufficientBalance: false });
   });
 });
