@@ -89,6 +89,23 @@ const ROUTES = [
   ['POST /api/admin/shops/relist', () => RELIST(post('relist', { handles: ['alice'] })), 'admin-shops-relist'],
 ] as const;
 
+describe('画面のウォレットとサインイン中の本人の照合', () => {
+  const stranger = { 'x-openpay-wallet': OWNER };
+  it.each([
+    ['delist', () => DELIST(post('delist', { handles: ['alice'], reason: 'flood' }, stranger))],
+    ['relist', () => RELIST(post('relist', { handles: ['alice'] }, stranger))],
+    ['一覧', () => GET(get(stranger))],
+  ])('%s: 違えば 401 session_mismatch (private, no-store) で store を呼ばない', async (_name, call) => {
+    const res = await call();
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ ok: false, error: 'session_mismatch' });
+    await expectPrivate(res);
+    expect(h.delist).not.toHaveBeenCalled();
+    expect(h.relist).not.toHaveBeenCalled();
+    expect(h.snapshot).not.toHaveBeenCalled();
+  });
+});
+
 describe.each(ROUTES)('%s: 認可と回数制限', (_name, call, scope) => {
   it('未サインイン → 401 (private, no-store・Vary: Cookie が 401 にも付く)・store を呼ばない', async () => {
     h.signedIn = false;

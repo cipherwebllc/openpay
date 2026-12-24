@@ -236,6 +236,23 @@ describe('Agent purchases routes', () => {
     expect(store.strings.has(`agent:owner:${OTHER}`)).toBe(false);
   });
 
+  it('画面の本人とサインイン中の本人が違えば 401: 紐づけを解除せず、履歴も一覧も返さない', async () => {
+    await bindAgent(A, O);
+    const headers = { ...POST_HEADERS, 'x-openpay-wallet': OTHER };
+    const responses = [
+      await unbindPOST(post('proof/unbind', { address: A }, headers)),
+      await purchasesGET(new Request(`https://open-pay.jp/api/agent/purchases?address=${A}`, { headers })),
+      await bindingsGET(new Request('https://open-pay.jp/api/agent/purchases/bindings', { headers })),
+    ];
+    for (const response of responses) {
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({ reason: 'session_mismatch' });
+      noStore(response);
+    }
+    expect(store.strings.has(`agent:bound:${A}`)).toBe(true);
+    expect(kv.kvLrange).not.toHaveBeenCalled();
+  });
+
   it('missing and other-owner bindings have the same private response without reading history', async () => {
     const first = await purchasesGET(get('purchases', `?address=${A}`));
     await bindAgent(A, OTHER);

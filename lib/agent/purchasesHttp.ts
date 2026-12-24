@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { NextResponse } from 'next/server';
+import { screenWalletMismatch } from '@/lib/net/screenWallet';
 import { readSession } from '@/lib/siweSession';
 import { normalizeAgentAddress } from './purchaseAddress';
 import { agentPurchasesEnabled } from './purchasesEnv';
@@ -19,11 +20,13 @@ export async function purchasesGate(req: Request, route: PurchasesRoute): Promis
   return window === null ? null : purchasesJson({ reason: 'rate_limited' }, 429, { 'Retry-After': String(window) });
 }
 
-export async function purchasesSession() {
+/** サインイン中の本人。画面のウォレット (header) が違えば 401 session_mismatch (lib/net/screenWallet)。 */
+export async function purchasesSession(req: Request) {
   try {
     const session = await readSession();
     if (session.status === 'storage-error') return { ok: false as const, response: purchasesJson({ reason: 'storage_error' }, 503) };
     if (session.status === 'missing') return { ok: false as const, response: purchasesJson({ reason: 'not_signed_in' }, 401) };
+    if (screenWalletMismatch(req, session.address)) return { ok: false as const, response: purchasesJson({ reason: 'session_mismatch' }, 401) };
     return { ok: true as const, address: session.address };
   } catch {
     // Session read exceptions (KV helper internals such as error formatting, cookies()) must fail

@@ -12,7 +12,7 @@ export async function POST(req: Request) {
   if (gated) return gated;
   const csrf = rejectCrossOriginWrite(req, { json: true });
   if (csrf) return csrf;
-  const session = await purchasesSession();
+  const session = await purchasesSession(req);
   if (!session.ok) return session.response;
   const body = await purchasesBody(req);
   const address = body && Object.keys(body).join(',') === 'address' ? normalizeAgentAddress(body.address) : null;
