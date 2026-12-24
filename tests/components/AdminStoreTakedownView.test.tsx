@@ -315,7 +315,7 @@ describe('AdminStoreTakedownView', () => {
     ['別のウォレットに替わった後に切れた', 'switchedThenOut'],
     ['画面を離れた', 'unmount'],
   ] as const)('止めている間に画面の本人が変わったら (%s)、残りを送らず、別の本人には前の結果を出さない', async (_name, change) => {
-    listingResponses = [{ ok: true, items: [item(ID_A, 'SSRFProd A'), item(ID_B, 'SSRFProd B')] }];
+    listingResponses = [{ ok: true, items: [item(ID_A, 'SSRFProd A'), item(ID_B, 'SSRFProd B')] }, new Promise(() => {})];
     const base = vi.mocked(fetch).getMockImplementation()!;
     let release: () => void = () => {};
     vi.mocked(fetch).mockImplementation(async (input, init) => {
@@ -339,8 +339,8 @@ describe('AdminStoreTakedownView', () => {
     await act(async () => release());
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(calls.filter((c) => c.method === 'POST').map((c) => c.url)).toEqual([`/api/admin/store/products/${ID_A}/takedown`]);
-    // 途中で止めたら、一覧の読み直しを待たせない。
-    expect(calls.at(-1)?.method).toBe('POST');
+    // 途中で止めても一覧は読み直す。その間もサインインはできる。
+    expect(calls.at(-1)?.method).toBe('GET');
     if (signedOut) expect(screen.getByRole('button', { name: 'サインインして始める' })).toBeEnabled();
     if (signedOut || change === 'back') expect(screen.getByText('止めました')).toBeInTheDocument();
     else expect(screen.queryByText('止めました')).toBeNull();

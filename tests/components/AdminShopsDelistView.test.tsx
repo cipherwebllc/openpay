@@ -250,6 +250,7 @@ describe('AdminShopsDelistView', () => {
     await user.click(screen.getByRole('button', { name: '外す' }));
     expect(await screen.findByText('外しました: 60 件')).toBeInTheDocument();
     expect(posted().map((c) => c.body!.handles.length)).toEqual([25, 25, 10]);
+    expect(posted().map((c) => c.wallet)).toEqual([ADMIN, ADMIN, ADMIN]);
     expect(posted().flatMap((c) => c.body!.handles)).toEqual(many.map((s) => s.handle));
   });
 

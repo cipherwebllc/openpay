@@ -45,6 +45,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   onlineManager.setOnline(true);
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -58,7 +59,7 @@ async function mountMismatched() {
   const button = await screen.findByRole('button', { name: c.signIn });
   me = async () => json({ ok: true, address: cookie });
   log = [];
-  return { button, rerender: () => view.rerender(tree()) };
+  return { button, client, rerender: () => view.rerender(tree()) };
 }
 
 describe('AgentPurchases と実物の useSiweSession', () => {
@@ -97,6 +98,44 @@ describe('AgentPurchases と実物の useSiweSession', () => {
     await act(async () => onlineManager.setOnline(true));
     await screen.findByRole('button', { name: c.unbind });
     expect(log).toEqual(['verify', 'me', 'read A']);
+  });
+
+  it('長く切れた後につながっても、本人が決まるまでは履歴を取らず、解除のボタンも出さない', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { button } = await mountMismatched();
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const res = await base(input, init);
+      if (String(input).endsWith('/verify')) onlineManager.setOnline(false);
+      return res;
+    });
+    let answer: (response: Response) => void = () => {};
+    me = () => new Promise((resolve) => { answer = resolve; });
+    await act(async () => { fireEvent.click(button); });
+    await waitFor(() => expect(log).toEqual(['verify']));
+    vi.setSystemTime(Date.now() + 31_000);
+    await act(async () => { onlineManager.setOnline(true); await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(log).toEqual(['verify', 'me']);
+    expect(screen.queryByRole('button', { name: c.unbind })).toBeNull();
+    await act(async () => answer(json({ ok: true, address: A })));
+    await screen.findByRole('button', { name: c.unbind });
+    expect(log).toEqual(['verify', 'me', 'read A']);
+  });
+
+  it('別の本人に替わった後、元の本人に戻っても、履歴は 1 回だけ取る', async () => {
+    const { button, rerender, client } = await mountMismatched();
+    wallet.address = B;
+    rerender();
+    await act(async () => { fireEvent.click(button); });
+    await screen.findByRole('button', { name: c.unbind });
+    log = [];
+    cookie = A;
+    wallet.address = A;
+    rerender();
+    await act(async () => { await client.invalidateQueries({ queryKey: ['siwe', 'me'] }); });
+    await waitFor(() => expect(log).toContain('read A'));
+    await screen.findByRole('button', { name: c.unbind });
+    expect(log.filter((x) => x === 'read A')).toHaveLength(1);
   });
 
   it('/me を取れなければ失敗と出し、次は署名せずに /me だけを取り直す', async () => {

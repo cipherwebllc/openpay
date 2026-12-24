@@ -168,8 +168,9 @@ export function AdminStoreTakedownView() {
           type="button"
           // 署名の失敗 (断った場合を含む) は握りつぶし、エラーの文は signInError で出す (WalletBadge と同じ)。
           onClick={() => void signIn(t('signInStatement')).catch(() => undefined)}
-          // 送っている間は押せない (途中で別のウォレットのセッションに替えない)。
-          disabled={isSigningIn || running}
+          // 送っている間は押せない (途中で別のウォレットのセッションに替えない)。送り終えた後の一覧の読み直し (公開の
+          // 一覧) の間は押せる。
+          disabled={isSigningIn || (running && !loading)}
           className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
         >
           {isSigningIn ? t('signingIn') : t('signIn')}
@@ -266,8 +267,7 @@ export function AdminStoreTakedownView() {
     setSelected(new Set());
     // 止めた商品は数分のうちに公開の一覧から消える (一覧はキャッシュされる)。止まったか分からない商品を選び直せる
     // ように、同じ店の一覧を読み直す。読み直しが終わるまでは、次の操作 (止める・別の店の表示) をできないままにする。
-    // 本人が替わって途中で止めたときは待たない (サインインのボタンを押せるようにする)。
-    if (shownHandle && epochRef.current === epoch) await load(shownHandle);
+    if (shownHandle) await load(shownHandle);
     setRunning(false);
   }
 

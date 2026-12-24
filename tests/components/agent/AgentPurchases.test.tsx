@@ -665,6 +665,32 @@ describe('G4: linked agents', () => {
     expect(mockFetch.mock.calls.filter(([url]) => String(url).endsWith('/unbind'))).toHaveLength(1);
   });
 
+  it('ignores a late unlink 401 after the history recovers on its own', async () => {
+    h.sessionAddress = owner;
+    stubBindings();
+    const original = mockFetch.getMockImplementation()!;
+    const late = deferred<Response>();
+    let signedOut = false;
+    mockFetch.mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/unbind')) return late.promise;
+      if (signedOut && String(url).includes('/purchases?')) return response({ reason: 'not_signed_in' }, 401);
+      return original(url, init);
+    });
+    const view = mount();
+    await openList();
+    const row = (await screen.findByText(other)).closest('li')!;
+    const button = within(row).getByRole('button', { name: c.unbindAddress.replace('{address}', other) });
+    fireEvent.click(button); fireEvent.click(button);
+    signedOut = true;
+    await act(async () => { await view.qc.invalidateQueries({ queryKey: ['agent-purchases'] }); });
+    await screen.findByRole('button', { name: c.signIn });
+    signedOut = false; // 別のタブでサインインし直した
+    await act(async () => { await view.qc.invalidateQueries({ queryKey: ['agent-purchases'] }); });
+    await screen.findByRole('table');
+    await act(async () => { late.resolve(response({ reason: 'not_signed_in' }, 401)); await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(screen.getByRole('table')).toBeVisible();
+  });
+
   it('ignores a 401 that answers an unlink sent before signing in again', async () => {
     h.sessionAddress = owner;
     stubBindings();

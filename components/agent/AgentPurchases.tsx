@@ -97,7 +97,7 @@ function PurchasesForOwner({ address, locale, c, isConnected, session, proof, pr
   const qc = useQueryClient();
   const [authRequired, setAuthRequired] = useState(false);
   const [signInFailed, setSignInFailed] = useState(false);
-  // サインインし直すたびに進む。前のサインインの間に送った操作の 401 が、後から届いても今の画面を閉じないようにする。
+  // サインインが切れる・し直すたびに進む。前のサインインの間に送った操作の 401 が、後から届いても今の画面を閉じないようにする。
   const authEpoch = useRef(0);
   const [confirmUnbind, setConfirmUnbind] = useState(false);
   const [bindingsOpen, setBindingsOpen] = useState(false);
@@ -165,7 +165,8 @@ function PurchasesForOwner({ address, locale, c, isConnected, session, proof, pr
       return body;
     },
     // 検証に失敗しても、既に紐づいている一覧は隠さない (期限切れリンクを開いた持ち主が一覧を失わない)。
-    enabled: !!owner && !authRequired && proof === null && !verify.isPending,
+    // 署名の後、本人が決まるまでは、通信の再開などの自動の取り直しもしない。
+    enabled: !!owner && !authRequired && !reauthed && proof === null && !verify.isPending,
     staleTime: 30_000, refetchOnWindowFocus: false, retry: false,
     // mount ごとの key と gcTime で、再ログイン直後にも古い認可の履歴を再表示しない。
     gcTime: 0, refetchOnMount: 'always',
@@ -193,7 +194,7 @@ function PurchasesForOwner({ address, locale, c, isConnected, session, proof, pr
       }
     },
   });
-  const signedOut = !owner || authRequired || (query.data?.ok === false && query.data.reason === 'not_signed_in');
+  const signedOut = !owner || authRequired || reauthed || (query.data?.ok === false && query.data.reason === 'not_signed_in');
   const result = !signedOut && !query.isError && proof === null && !verify.isPending && query.data?.ok === true ? query.data : undefined;
   useEffect(() => {
     if (!result || viewed.current) return;
@@ -215,8 +216,11 @@ function PurchasesForOwner({ address, locale, c, isConnected, session, proof, pr
     void qc.resetQueries({ queryKey: ['agent-purchases', address, owner, instance] });
   }, [reauthed, setReauthed, check, qc, address, owner, instance, resetVerify, resetUnbind]);
   useEffect(() => {
+    if (!signedOut) return;
     // サインインし直した後の 1 回目の押下で、解除を送らない。
-    if (signedOut) setConfirmUnbind(false);
+    setConfirmUnbind(false);
+    // 一覧が自動で戻った後に、それより前に送った操作の 401 が届いても閉じない。
+    authEpoch.current += 1;
   }, [signedOut]);
 
   async function signIn() {
