@@ -1561,6 +1561,95 @@ describe('PaymentForm — 分配 (split) つきの QR を払えない組み合�
     },
   );
 
+  it('ガスレス: A の結果が分からない間に B の口座で押した試みが止まっても、控えの支払者は A のまま', async () => {
+    const user = userEvent.setup();
+    const B = '0x8888888888888888888888888888888888888888';
+    window.localStorage.clear();
+    setURL(`to=${MERCHANT}&token=usdc&amount=100`);
+    setAccount({ connected: true, chainId: baseSepolia.id });
+    const payer = vi.mocked(useAccount)().address;
+    setBalance(200_000_000n);
+    setSmartAccount(true);
+    setGasQuote('ready', 100_000n);
+    const view = render(<PaymentForm />);
+    const draw = () => view.rerender(<PaymentForm />);
+    const pay = () => user.click(screen.getByRole('button', { name: /を支払う/ }));
+    await pay();
+    setPayment('pending');
+    draw();
+    setPayment('unknown');
+    draw();
+    mockHook(useAccount, { address: B, isConnected: true, chainId: baseSepolia.id });
+    setPayment('idle');
+    draw();
+    await pay();
+    expect(mutate).toHaveBeenCalledOnce();
+    setPayment('pending');
+    draw();
+    setAccount({ connected: true, chainId: baseSepolia.id });
+    setPayment('unknown', undefined, { stoppedAttempt: new Error('wallet_changed') });
+    draw();
+    setPayment('success');
+    draw();
+    expect(payer).not.toBe(B);
+    expect(loadPayerReceipts()[0]).toMatchObject({ payerAddress: payer });
+  });
+
+  describe('ガスレスの試みが保留中に通常決済へ切り替えた後で、その試みが止まった (口座が替わった) とき', () => {
+    const incompatible = () =>
+      new IncompatibleSmartAccountError({ delegateAddress: null, i18nKey: 'errorPristineNoBootstrap' });
+    const stopped = () => setPayment('idle', undefined, { stoppedAttempt: new Error('wallet_changed') });
+    const payButton = () => screen.getByRole('button', { name: /100 USDC を支払う/ });
+    // 1 回目は署名を拒否、2 回目が保留のまま通常決済へ切り替える。
+    async function switchWhilePending() {
+      const user = userEvent.setup();
+      setURL(`to=${MERCHANT}&token=usdc&amount=100`);
+      setAccount({ connected: true, chainId: baseSepolia.id });
+      setBalance(200_000_000n);
+      setSmartAccount(true);
+      setGasQuote('ready', 100_000n);
+      const view = render(<PaymentForm />);
+      const draw = () => view.rerender(<PaymentForm />);
+      await user.click(screen.getByRole('button', { name: /を支払う/ }));
+      expect(mutate).toHaveBeenCalledOnce();
+      setPayment('pending');
+      draw();
+      setPayment('error', new Error('User rejected the request.'));
+      draw();
+      await user.click(screen.getByRole('button', { name: /を支払う|再試行|もう一度/ }));
+      expect(mutate).toHaveBeenCalledOnce();
+      setPayment('pending');
+      setSmartAccount(false, incompatible());
+      draw();
+      await user.click(screen.getByRole('button', { name: /通常決済に切替/ }));
+      return { user, draw };
+    }
+
+    it('通常決済のまま変わらず、通常決済で払える', async () => {
+      const { user, draw } = await switchWhilePending();
+      stopped();
+      draw();
+      draw();
+      await user.click(payButton());
+      expect(standardMutate).toHaveBeenCalledOnce();
+      expect(mutate).not.toHaveBeenCalled();
+    });
+
+    it('先に押した通常決済の金額を戻さない (完了の表示に出る)', async () => {
+      const { user, draw } = await switchWhilePending();
+      await user.click(payButton());
+      expect(standardMutate).toHaveBeenCalledOnce();
+      setStandardPayment('merchant-sending');
+      draw();
+      stopped();
+      draw();
+      setStandardPayment('success-no-fee');
+      draw();
+      expect((await screen.findAllByText(/100 USDC/)).length).toBeGreaterThan(0);
+      expect(await screen.findByRole('dialog')).toHaveTextContent('100 USDC');
+    });
+  });
+
   it('回帰: split の無い QR は従来どおり SA fallback から通常決済へ切り替えて主受取人へ送れる', async () => {
     const user = userEvent.setup();
     setURL(`to=${MERCHANT}&token=usdc&amount=100`);
@@ -3367,6 +3456,55 @@ describe('PaymentForm — relayer preflight degraded (B1 Layer B)', () => {
     expect(
       screen.getAllByText(/ガスレス決済が一時的に利用できません/),
     ).toHaveLength(1);
+  });
+
+  it('口座が替わって止めた支払いの後は、通常決済へ切り替えられる (止まるまでは切り替えない)', async () => {
+    const user = userEvent.setup();
+    const switchName = /通常支払い（自分でガスを払う）に切り替える/;
+    setupRelayFree();
+    vi.mocked(useRelayHealth).mockReturnValue({ degraded: true });
+    const { rerender } = render(<PaymentForm />);
+    await user.click(screen.getByRole('button', { name: /300 JPYC を支払う/ }));
+    expect(relayMutate).toHaveBeenCalledOnce();
+    // 押した後、まだ止まったと分からない間は経路を固定したまま。
+    rerender(<PaymentForm />);
+    await user.click(screen.getByRole('button', { name: switchName }));
+    expect(screen.getByRole('button', { name: switchName })).toBeInTheDocument();
+
+    const idle = vi.mocked(useJpycEip3009Payment).getMockImplementation()!;
+    vi.mocked(useJpycEip3009Payment).mockImplementation((...args) => ({
+      ...idle(...args),
+      stoppedAttempt,
+    }));
+    const stoppedAttempt = new Error('wallet_changed');
+    rerender(<PaymentForm />);
+    await user.click(screen.getByRole('button', { name: switchName }));
+    expect(screen.queryByRole('button', { name: switchName })).toBeNull();
+  });
+
+  it('署名の拒否の後に押し直した支払いが、口座が替わって止まっても、通常決済へ切り替えられる', async () => {
+    const user = userEvent.setup();
+    const switchName = /通常支払い（自分でガスを払う）に切り替える/;
+    const pay = () => user.click(screen.getByRole('button', { name: /300 JPYC を支払う/ }));
+    setupRelayFree();
+    vi.mocked(useRelayHealth).mockReturnValue({ degraded: true });
+    const { rerender } = render(<PaymentForm />);
+    await pay();
+    setRelay('pending-flow');
+    rerender(<PaymentForm />);
+    setRelay('error', { errMsg: 'User rejected the request.' });
+    rerender(<PaymentForm />);
+    await pay();
+    expect(relayMutate).toHaveBeenCalledOnce();
+    setRelay('pending-flow');
+    rerender(<PaymentForm />);
+    setRelay('idle');
+    const idle = vi.mocked(useJpycEip3009Payment).getMockImplementation()!;
+    const stoppedAttempt = new Error('wallet_changed');
+    vi.mocked(useJpycEip3009Payment).mockImplementation((...args) => ({ ...idle(...args), stoppedAttempt }));
+    rerender(<PaymentForm />);
+    await user.click(screen.getByRole('button', { name: switchName }));
+    expect(screen.queryByRole('button', { name: switchName })).toBeNull();
   });
 
   it('degraded で署名を拒否したあとは、まだ送っていないので preflight 文言を出す', () => {

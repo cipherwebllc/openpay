@@ -37,7 +37,7 @@ import {
 } from '@/lib/mobileOrderFee';
 import { env } from '@/lib/env';
 import { logger } from '@/lib/logger';
-import { isUserRejection } from '@/lib/walletErrors';
+import { assertSameWallet, isUserRejection, stoppedAttemptOf, visiblePaymentError } from '@/lib/walletErrors';
 import type { GasMode } from '@/lib/fee';
 import type { TokenDeployment } from '@/lib/tokens';
 import {
@@ -231,9 +231,10 @@ export function useJpycEip3009Payment(
   const retainedPayloadRef = useRef<RetainedRelayPayload | null>(null);
   // この mount の最後の試みで署名を求めた (同じ payload の再送なら、その payload の) authorization の from
   // (第 9 回レビュー A-4)。記録のために読ませるだけで、署名・POST・保存・エラー処理には使わない。呼び出し側は
-  // await を挟んで mutate することがあり (CheckoutForm の admission と注文の束縛の読み込み)、その間にウォレットを
-  // 切り替えると、クリックしたときの接続先と実際の送金元がずれる。履歴・控え・確認の署名のウォレットを実際の
-  // 送金元にそろえるために出す。署名の前に止まった試み (未接続・保留中の注文) では undefined。
+  // await を挟んで mutate することがあり (CheckoutForm の admission と注文の束縛の読み込み)、その間に切り替えた口座は
+  // 署名の前に止まる (attemptAccountRef)。再送では、今の接続先と実際の送金元がずれることがある。履歴・控え・確認の署名の
+  // ウォレットを実際の送金元にそろえるために出す。署名を求める準備の前に止まった試み (口座の違い・未接続・
+  // 保留中の注文) では undefined。
   const lastSignedFromRef = useRef<Address | undefined>(undefined);
   // この mount で、bill key の署名に使った有効期限 (lib/relay/billKeySalt の billKeyIntent が書き足す)。bill key の
   // intentSalt は毎回同じなので、同じ有効期限の署名し直しは同じ nonce になる。それを避けるために持つ (memory だけ)。
@@ -288,13 +289,16 @@ export function useJpycEip3009Payment(
     useState<JpycEip3009Params | null>(null);
   const [restoredIntent, setRestoredIntent] =
     useState<RelayIntentMetadata | null>(null);
-  const queuedMutationRef = useRef<JpycEip3009Params | null>(null);
+  // storageReady の前の押下。流すときに口座が替わっていないかを見るため、押したときの口座も持つ。
+  const queuedMutationRef = useRef<{ variables: JpycEip3009Params; account: Address | undefined } | null>(null);
   // 試み中の印 (同期)。包みの mutate と、storageReady の前に積んだ押下を流す効果が、react-query に渡す前に立てる (claimAttempt)。
   // その mutation が終わった (成功・失敗・throw のどれでも) ときに useMutation の onSettled で外す。
   // 何の波及を断つか: 同じ描画のうちの二度押し (main thread が詰まり、isPending を描いた再描画より前に 2 回押された) が 2 つ目の
   // mutation を作り、別の署名 (別の nonce) を求めて両方 POST すること (両方成立する = 二重払い)。呼出側のボタンを止める isPending は
   // react-query が知らせた後の再描画まで変わらないので、ref で同期に見る。
   const attemptInFlightRef = useRef(false);
+  // 今の試みを押したときの口座 (claimAttempt が書く)。新しい署名はこの口座にだけ求める (lib/walletErrors.ts)。
+  const attemptAccountRef = useRef<Address | undefined>(undefined);
   const [recoveryState, setRecoveryState] =
     useState<JpycRelayRecoveryState>(null);
   const mountedRef = useRef(true);
@@ -703,6 +707,8 @@ export function useJpycEip3009Payment(
       // 復元済み revert/失効後の新規署名を古い intent の復元結果として扱い続け、
       // 現在ページの完了処理が誤って抑止される波及を断つ。
       setRestoredIntent(null);
+      // 保持した payload の再送・照会 (上で分かれる) は、署名し直さないのでここを通らない。
+      assertSameWallet(attemptAccountRef.current, address);
       if (!walletClient || !address || chainId === undefined) {
         throw new Error('wallet_not_connected');
       }
@@ -1034,16 +1040,17 @@ export function useJpycEip3009Payment(
 
   // 試み中なら false (新しい mutation を作らない)。そうでなければ印を立てて true。true のときは同期のまま mutationMutate を呼ぶ
   // (印を立てて mutation を作らない筋を作らない = 印が外れないまま残らない)。
-  const claimAttempt = useCallback((): boolean => {
+  const claimAttempt = useCallback((account: Address | undefined): boolean => {
     if (attemptInFlightRef.current) return false;
     attemptInFlightRef.current = true;
+    attemptAccountRef.current = account;
     return true;
   }, []);
 
   const mutate = useCallback(
     (variables: JpycEip3009Params) => {
       if (!storageReady) {
-        queuedMutationRef.current = variables;
+        queuedMutationRef.current = { variables, account: address };
         return;
       }
       if (isOrderPaymentHeld(variables.merchant)) return;
@@ -1057,13 +1064,13 @@ export function useJpycEip3009Payment(
       }
       // 二度押し: 前の押下の mutation が mutationFn を始める前も、その途中も、新しい mutation を作らない (断った押下は状態も
       // 変えない = react-query の observer が見る 1 つ目の mutation と、その結果を画面から外さない)。
-      if (!claimAttempt()) return;
+      if (!claimAttempt(address)) return;
       setRestoredResult(null);
       setRestoredError(null);
       setRestoredVariables(null);
       mutationMutate(variables);
     },
-    [claimAttempt, mutationData, mutationMutate, restoredResult, storageReady, isOrderPaymentHeld],
+    [address, claimAttempt, mutationData, mutationMutate, restoredResult, storageReady, isOrderPaymentHeld],
   );
 
   useEffect(() => {
@@ -1079,12 +1086,23 @@ export function useJpycEip3009Payment(
     if (!queued) return;
     queuedMutationRef.current = null;
     // Discard a queued click blocked by an earlier payment; resolving it must not auto-pay the new cart.
-    if (isOrderPaymentHeld(queued.merchant)) return;
+    if (isOrderPaymentHeld(queued.variables.merchant)) return;
     // 流す瞬間に重なった押下 (先に印を立てた試み) があれば、積んだ押下は流さずに捨てる。何の波及を断つか: 同じ瞬間の 2 つの
     // 押下が 2 つの署名・2 本の POST になること。積んだまま残すと、その試みが終わった後で古い押下が自動で払う。
-    if (!claimAttempt()) return;
-    mutationMutate(queued);
+    if (!claimAttempt(queued.account)) return;
+    mutationMutate(queued.variables);
   }, [claimAttempt, mutationIsPending, mutationMutate, restoredResult, storageReady, isOrderPaymentHeld]);
+
+  // どの画面も使っていない入口。storageReady と注文の保留は見ないので、支払いの入口には使わない。試み中の 2 回目は断る
+  // (useBatchPayment の mutateAsync と同じ)。
+  const mutationMutateAsync = mutation.mutateAsync;
+  const mutateAsync = useCallback<typeof mutationMutateAsync>(
+    (variables, options) => {
+      if (!claimAttempt(address)) return Promise.reject(new Error('payment_in_progress'));
+      return mutationMutateAsync(variables, options);
+    },
+    [address, claimAttempt, mutationMutateAsync],
+  );
 
   const retryRelay = useCallback(() => {
     if (
@@ -1132,17 +1150,16 @@ export function useJpycEip3009Payment(
   ]);
 
   const data = mutation.data ?? restoredResult ?? undefined;
-  const error = mutation.error ?? restoredError;
+  const error = visiblePaymentError(mutation.error) ?? restoredError;
   const isPending =
     !storageReady || mutation.isPending || recoveryState === 'auto';
   const isSuccess = mutation.isSuccess || restoredResult !== null;
-  const isError = mutation.isError || restoredError !== null;
+  const isError = error !== null;
 
   return {
-    // raw の mutateAsync もここから出ている (呼ぶ所は無い)。試み中の印 (claimAttempt) を通らないので、支払いの入口には使わない
-    // (二度押しを止めるのは包みの mutate だけ)。
     ...mutation,
     mutate,
+    mutateAsync,
     data,
     error,
     variables: mutationVariables,
@@ -1151,6 +1168,7 @@ export function useJpycEip3009Payment(
     isPending,
     isSuccess,
     isError,
+    stoppedAttempt: stoppedAttemptOf(mutation.error),
     recoveryState,
     retryRelay,
     retrySamePayload,

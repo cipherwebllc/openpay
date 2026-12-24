@@ -14,7 +14,7 @@
 // 最後に作った client の bundlerSend へ届く (URL が同じ) ので、古い試みの送信も新しい client の bundlerSend に数えられる。
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render as renderView, renderHook, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import { getAddress, type Address, type Hex } from 'viem';
 import { UserOperationReceiptNotFoundError } from 'viem/account-abstraction';
 import { baseSepolia } from 'viem/chains';
@@ -33,12 +33,18 @@ vi.mock('wagmi', () => ({
   useWalletClient: vi.fn(() => ({ data: undefined })),
   usePublicClient: vi.fn(() => undefined),
 }));
+vi.mock('@/lib/paymentLog', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/paymentLog')>()),
+  logPaymentEvent: vi.fn(async () => undefined),
+}));
 vi.mock('@/lib/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 import { useSmartAccount } from '@/hooks/useSmartAccount';
 import { useAccount } from 'wagmi';
 import { logger } from '@/lib/logger';
+import { logPaymentEvent } from '@/lib/paymentLog';
+import { PaymentWalletChangedError } from '@/lib/walletErrors';
 import { mockHook } from '../_helpers/wagmiMock';
 import {
   createFakeBundlerWorld,
@@ -667,6 +673,128 @@ describe('試み中の印は、試みが終わると外れる (A-3)', () => {
     expect(hook.mutationCount()).toBe(2);
     expect(fake.bundlerSend).toHaveBeenCalledTimes(2);
     expect(world.mined).toHaveLength(2);
+    expect(hook.result.current.settledOtherIntent).toBe(false);
+  });
+});
+
+describe('押した後で口座が替わったら、替わった後の口座に署名を求めない (lib/walletErrors.ts)', () => {
+  const A = getAddress('0x9999999999999999999999999999999999999999');
+  const B = getAddress('0x8888888888888888888888888888888888888888');
+  // address の口座と、その口座の op を作る smart account をつなぐ。
+  const connect = (address: Address) => {
+    const fake = fakePimlicoClients({ world, sender: address });
+    mockHook(useSmartAccount, { data: fake.data, isLoading: false, error: null });
+    mockHook(useAccount, { address, chainId: baseSepolia.id });
+    return fake as Fake;
+  };
+  const stopped = (hook: ReturnType<typeof render>) =>
+    waitFor(() => expect(hook.lastMutation().error).toBeInstanceOf(PaymentWalletChangedError));
+  const paused = (hook: ReturnType<typeof render>) =>
+    waitFor(() => expect(hook.result.current.isPaused).toBe(true));
+  const loggedErrors = () =>
+    vi.mocked(logPaymentEvent).mock.calls.filter(([event]) => event.result === 'error').length;
+  // 応答不明の支払いを 1 件作る。
+  const leaveUnknown = async (hook: ReturnType<typeof render>, fake: Fake) => {
+    acceptThenLoseResponse(fake);
+    hook.result.current.mutate(PARAMS);
+    await waitFor(() => expect(hook.result.current.isUnknown).toBe(true));
+    await waitFor(() => expect(hook.result.current.isPending).toBe(false));
+    world.mine();
+  };
+  afterEach(() => onlineManager.setOnline(true));
+
+  it('offline で押して口座を替え、online に戻っても、署名も保存も失敗の記録もしない。もう一度押せば今の口座で払える', async () => {
+    const a = connect(A);
+    const hook = render();
+    onlineManager.setOnline(false);
+    hook.result.current.mutate(PARAMS);
+    await paused(hook);
+    const b = connect(B);
+    hook.rerender();
+    onlineManager.setOnline(true);
+    await stopped(hook);
+    await waitFor(() => expect(hook.result.current.stoppedAttempt).toBe(hook.lastMutation().error));
+    expect(a.signUserOperation).not.toHaveBeenCalled();
+    expect(b.signUserOperation).not.toHaveBeenCalled();
+    expect(pendingKeys()).toHaveLength(0);
+    expect(loggedErrors()).toBe(0);
+    expect(hook.result.current).toMatchObject({ error: null, isError: false, isPending: false });
+
+    acceptAndMine(b);
+    hook.result.current.mutate(PARAMS);
+    await waitFor(() => expect(hook.result.current.data?.success).toBe(true));
+    expect(b.signUserOperation).toHaveBeenCalledTimes(1);
+    expect(b.bundlerSend.mock.calls[0][0].params[0]).toMatchObject({ sender: B });
+    expect(hook.result.current).toMatchObject({ settledOtherIntent: false, stoppedAttempt: null });
+  });
+
+  it('止めた試みと同じ内容の、替わった後の口座の前の支払いを確認で確定しても、止めた試みの確定とみなさない', async () => {
+    const before = connect(B);
+    const earlier = render();
+    await leaveUnknown(earlier, before);
+    earlier.unmount();
+
+    connect(A);
+    const hook = render();
+    onlineManager.setOnline(false);
+    hook.result.current.mutate(PARAMS);
+    await paused(hook);
+    const b = connect(B);
+    hook.rerender();
+    onlineManager.setOnline(true);
+    await stopped(hook);
+    await waitFor(() => expect(hook.result.current.isUnknown).toBe(true));
+    hook.result.current.retryReceipt();
+    await waitFor(() => expect(hook.result.current.data?.success).toBe(true));
+    expect(b.signUserOperation).not.toHaveBeenCalled();
+    expect(hook.result.current.settledOtherIntent).toBe(true);
+  });
+
+  it.each([
+    ['同じ', PARAMS],
+    ['別の', OTHER_PARAMS],
+  ])('同じ画面で前に送った、結果の分からない支払いは、別の口座の%s内容の試みを止めた後に確定しても、この画面の支払いのまま', async (_label, pressed) => {
+    const a = connect(A);
+    const hook = render();
+    await leaveUnknown(hook, a);
+    const b = connect(B);
+    hook.rerender();
+    await waitFor(() => expect(hook.result.current.isUnknown).toBe(false));
+    onlineManager.setOnline(false);
+    hook.result.current.mutate(pressed);
+    await paused(hook);
+    const again = connect(A);
+    hook.rerender();
+    onlineManager.setOnline(true);
+    await stopped(hook);
+    await waitFor(() => expect(hook.result.current.isUnknown).toBe(true));
+    hook.result.current.retryReceipt();
+    await waitFor(() => expect(hook.result.current.data?.success).toBe(true));
+    expect(b.signUserOperation).not.toHaveBeenCalled();
+    expect(again.signUserOperation).not.toHaveBeenCalled();
+    expect(hook.result.current.settledOtherIntent).toBe(false);
+  });
+
+  it('送信済みかもしれない支払いの確認を止めても、元の口座に戻して確認すれば、この画面の支払いとして確定する', async () => {
+    const a = connect(A);
+    const hook = render();
+    await leaveUnknown(hook, a);
+    onlineManager.setOnline(false);
+    hook.result.current.retryReceipt();
+    await paused(hook);
+    connect(B);
+    hook.rerender();
+    onlineManager.setOnline(true);
+    await stopped(hook);
+    expect(hook.lastMutation().error).toMatchObject({ recheck: true });
+    await waitFor(() => expect(hook.result.current.isPending).toBe(false));
+    expect(hook.result.current.stoppedAttempt).toBeNull();
+    const again = connect(A);
+    hook.rerender();
+    await waitFor(() => expect(hook.result.current.isUnknown).toBe(true));
+    hook.result.current.retryReceipt();
+    await waitFor(() => expect(hook.result.current.data?.success).toBe(true));
+    expect(again.signUserOperation).not.toHaveBeenCalled();
     expect(hook.result.current.settledOtherIntent).toBe(false);
   });
 });

@@ -37,6 +37,7 @@ const TipStandardEngine = dynamic(
 const SignReassurance = dynamic(
   () => import('./SignReassurance').then((m) => m.SignReassurance),
 );
+import { useAttemptUndo } from '@/hooks/useAttemptUndo';
 import { useBatchPayment } from '@/hooks/useBatchPayment';
 import { useJpycEip3009Payment } from '@/hooks/useJpycEip3009Payment';
 import { usePaymentRoute } from '@/hooks/usePaymentRoute';
@@ -543,6 +544,7 @@ export function TipForm({
   // 成功 overlay の表示額は送信時点を固定 (送信後に金額編集しても overlay が live 値で
   // ぶれないように・Codex P2)。onSubmit で fmt(totalCustomerOutflow) を保存。
   const submittedAmountDisplayRef = useRef<string | null>(null);
+  const undoAttemptRef = useAttemptUndo(relay, gasless);
 
   const onCrossChainAttemptStart = useCallback(
     (attemptAmount: bigint) => {
@@ -674,6 +676,13 @@ export function TipForm({
     primeChimeAudio();
     preloadPaymentParts(TipSuccessPanel);
     // 送信時点の値を固定 (控えはこのスナップショットを使い、後続の編集による drift を排除する)。
+    const previous = submittedRef.current;
+    const previousAmountDisplay = submittedAmountDisplayRef.current;
+    if (isStandard) undoAttemptRef.current = null;
+    else undoAttemptRef.current ??= () => {
+      submittedRef.current = previous;
+      submittedAmountDisplayRef.current = previousAmountDisplay;
+    };
     submittedRef.current = { amount: amountStr, payer: address };
     submittedAmountDisplayRef.current = fmt(totalCustomerOutflow);
     if (isStandard) {

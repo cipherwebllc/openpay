@@ -1466,3 +1466,46 @@ describe('useSalesMove: 成立の後の resetAfterSuccess (第 10 回レビュ�
     view.unmount();
   });
 });
+
+describe('useSalesMove: 押した後で口座が替わったとき (lib/walletErrors.ts)', () => {
+  const B = '0x8888888888888888888888888888888888888888';
+  afterEach(() => {
+    h.account.address = FROM;
+    act(() => onlineManager.setOnline(true));
+  });
+
+  it('offline で押して口座を替え、online に戻っても、署名を求めず送らず、エラーも出さない。もう一度押せば今の口座で移せる', async () => {
+    const view = await mount();
+    act(() => onlineManager.setOnline(false));
+    act(() => view.result.current.move({ destination: DEST, amount: AMOUNT }));
+    await waitFor(() => expect(view.result.current.isPending).toBe(true));
+    h.account.address = B;
+    view.rerender();
+    act(() => onlineManager.setOnline(true));
+    await waitFor(() => expect(view.result.current.isPending).toBe(false));
+    expect(h.signTypedData).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(view.result.current.error).toBeNull();
+
+    act(() => view.result.current.move({ destination: DEST, amount: AMOUNT }));
+    await waitFor(() => expect(view.result.current.result?.txHash).toBe(TX));
+    expect(h.signTypedData).toHaveBeenCalledTimes(1);
+    expect(h.signTypedData.mock.calls[0][0].account).toBe(B);
+  });
+
+  it('429 で保持した payload の再送は、口座が替わっていても、署名し直さずに同じ物を送る', async () => {
+    replies = [{ status: 429, body: { error: 'ip_rate_limited' }, headers: { 'Retry-After': '30' } }];
+    const view = await mount();
+    await press(view);
+    expect(view.result.current.held).toBe('retry');
+    act(() => onlineManager.setOnline(false));
+    act(() => view.result.current.move({ destination: DEST, amount: AMOUNT }));
+    await waitFor(() => expect(view.result.current.isPending).toBe(true));
+    h.account.address = B;
+    view.rerender();
+    act(() => onlineManager.setOnline(true));
+    await waitFor(() => expect(view.result.current.result?.txHash).toBe(TX));
+    expect(h.signTypedData).toHaveBeenCalledTimes(1);
+    expect(posted()[1]).toEqual(posted()[0]);
+  });
+});
