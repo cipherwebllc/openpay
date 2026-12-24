@@ -56,7 +56,7 @@ export function OrderFeedPanel({
   const tF = useTranslations('OrderFulfillment'); // 厨房/ホール導線ラベル
   const tLive = useTranslations('ShopLive'); // 営業中の操作 見出し
   const locale = useLocale();
-  const { isSignedIn, sessionAddress } = useSiweSession();
+  const { isSignedIn, sessionAddress, refreshSession } = useSiweSession();
   const qc = useQueryClient();
 
   // 営業中の操作 (ShopLivePanel) 用の所有 handle (公開済み店舗のみ)。enableShopLive のときだけ取得。
@@ -334,7 +334,7 @@ export function OrderFeedPanel({
             </section>
           )}
           {/* 店員用リンク (受注閲覧トークン)。オーナーが発行し、店員端末は資金鍵なしで厨房/ホールへ。 */}
-          {env.enableOrderToken && <OrderOperatorTokenPanel sessionAddress={sessionAddress} />}
+          {env.enableOrderToken && <OrderOperatorTokenPanel sessionAddress={sessionAddress} onSessionLost={refreshSession} />}
           {/* 受注フィード本体は enableOrderRelay のときだけ描画 (shop-live 単独では営業中の操作のみ)。 */}
           {env.enableOrderRelay && (
             <>

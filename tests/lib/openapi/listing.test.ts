@@ -110,7 +110,7 @@ describe('記述の error のコードと実コードの照合', () => {
   });
 
   it.each(OPERATIONS)('$name: サインインの確認を呼ぶなら、そのコードを同じ status で全部載せる', (op) => {
-    const calls = op.body().includes('requireSession(');
+    const calls = /\brequire(Screen)?Session\(/.test(op.body());
     const pairs = errorStatusPairs(read('lib/siweSession.ts'));
     expect(pairs).toEqual([
       ['503', 'session_storage_unavailable'],

@@ -121,9 +121,11 @@ export function HandleProfileBuilder({
   } = useHandleProfileDraft(imageBusy);
   // 画像の欄 (アップロード) を出すか: 持ち主の GET /api/handle の imageUpload (段階・権限・設定がそろったとき) を、その GET を
   // 読む HandleClaimPanel が知らせる。下書きを読み込むまでは出さない (読み込みで下書きが入れ替わるため)。false なら今の URL の欄。
-  const [imageUploadAvailable, setImageUploadAvailable] = useState(false);
+  // 値はアップロードに付ける本人 (セッションのアドレス)。null なら欄を出さない。
+  const [imageUploadWallet, setImageUploadWallet] = useState<string | null>(null);
   const images = useProfileImageUploads({
-    enabled: hydrated && imageUploadAvailable,
+    enabled: hydrated && imageUploadWallet !== null,
+    wallet: imageUploadWallet,
     links: draft.links,
     setBusy: setImageBusy,
     // リンクの行の画像は最新の下書きに重ねる (描画のときの links を丸ごと書き戻さない)。
@@ -504,7 +506,7 @@ export function HandleProfileBuilder({
                   // @handle の公開が失敗した (編集に移っていない) ときだけ、新規作成の下書きの同期に戻す。
                   if (editingRef.current === null) releaseOwn();
                 }}
-                onImageUploadChange={setImageUploadAvailable}
+                onImageUploadChange={setImageUploadWallet}
                 imageUploadBusy={imageBusy}
                 draftRevision={{ rendered: draftRevision, latest: draftOperation }}
                 draftSettled={settled}

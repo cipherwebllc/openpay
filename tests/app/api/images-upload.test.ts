@@ -268,6 +268,20 @@ describe('images upload: 段階と入口', () => {
   });
 });
 
+describe('images upload: 画面のウォレットとの照合', () => {
+  it('サインイン中の本人と違えば、本文を読まずに 401 で止める', async () => {
+    const req = post({ headers: { 'x-openpay-wallet': '0x9999999999999999999999999999999999999999' } });
+    const res = await POST(req);
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ ok: false, error: 'session_mismatch' });
+    expectStoppedBeforeBody(req);
+  });
+
+  it('同じなら (大文字小文字は問わず) 今までどおり置く', async () => {
+    expect((await POST(post({ headers: { 'x-openpay-wallet': OWNER.toLowerCase() } }))).status).toBe(200);
+  });
+});
+
 describe('images upload: 1 日の回数', () => {
   it('ウォレット 30 回・IP 60 回 (UTC 日) を数える', async () => {
     await POST(post());

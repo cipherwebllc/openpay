@@ -5,7 +5,7 @@ import { renderWithIntl } from '../_helpers/i18n';
 import type { HandleProfile, HandleTipConfig } from '@/lib/handle';
 
 // env フラグ / SIWE 状態を制御する hoisted state。
-const h = vi.hoisted(() => ({ enableHandles: true, isSignedIn: false, isConnected: true, walletAddress: '0x52d4901142e2B5680027da5EB47C86CB02a3cA81' as string | undefined, signInError: null as string | null }));
+const h = vi.hoisted(() => ({ refreshSession: vi.fn(), enableHandles: true, isSignedIn: false, isConnected: true, walletAddress: '0x52d4901142e2B5680027da5EB47C86CB02a3cA81' as string | undefined, signInError: null as string | null }));
 vi.mock('@/lib/env', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/env')>();
   return {
@@ -32,6 +32,7 @@ vi.mock('@/hooks/useSiweSession', () => ({
     sessionAddress: h.isSignedIn
       ? '0x52d4901142e2B5680027da5EB47C86CB02a3cA81'
       : null,
+    refreshSession: h.refreshSession,
     signIn: vi.fn(),
     isSigningIn: false,
     signInError: h.signInError,
@@ -445,6 +446,23 @@ describe('HandleClaimPanel', () => {
     document.body.appendChild(slot);
     renderPanel(null, { barSlots: [slot] });
     expect(await within(slot).findByText('受取先を設定すると公開できます')).toBeInTheDocument();
+  });
+
+  it.each([401, 409, 503])('公開は (受取先ではなく) 画面の本人を付けて送り、失敗 %i でもサインインの状態を取り直さない', async (status) => {
+    h.isSignedIn = true;
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === 'POST'
+        ? new Response(JSON.stringify({ ok: false, error: 'refused' }), { status })
+        : new Response(JSON.stringify({ ok: true, available: true, handles: [], max: 3 }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const onPublishEnd = vi.fn();
+    renderPanel({ ...CONFIG, to: '0x9999999999999999999999999999999999999999' }, { onPublishEnd });
+    fireEvent.change(screen.getByPlaceholderText('alice'), { target: { value: 'bob' } });
+    fireEvent.click(screen.getByRole('button', { name: '公開する' }));
+    await waitFor(() => expect(onPublishEnd).toHaveBeenCalled());
+    const [, init] = fetchMock.mock.calls.find(([, i]) => i?.method === 'POST')!;
+    expect(new Headers(init?.headers).get('x-openpay-wallet')).toBe(CONFIG.to);
+    expect(h.refreshSession).not.toHaveBeenCalled();
   });
 
   it('publish (新規): POST body に handle/config/profile・成功メッセージ + onPublished', async () => {

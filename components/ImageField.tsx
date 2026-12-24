@@ -141,6 +141,8 @@ type Props = {
   value: string;
   onChange: (url: string) => void;
   purpose: ImagePurpose;
+  /** 画面の本人 (セッションのアドレス・hooks/useImageUpload)。 */
+  wallet: string | null;
   onBusyChange?: (busy: boolean) => void;
   /**
    * value をほかの部品も書き換えるときに共有する操作の番号 (hooks/useImageUpload)。渡さないと、この欄が送っている間の
@@ -166,6 +168,7 @@ export function ImageField({
   value,
   onChange,
   purpose,
+  wallet,
   onBusyChange,
   operation,
   urlMaxLength,
@@ -179,6 +182,7 @@ export function ImageField({
   const [urlOpen, setUrlOpen] = useState(false);
   const { busy, error, cancel, clearError, onFileChange } = useImageUpload({
     purpose,
+    wallet,
     onUploaded: onChange,
     onBusyChange,
     operation,

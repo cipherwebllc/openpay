@@ -381,6 +381,19 @@ describe('GET /api/store/purchased/{id}', () => {
     expect(h.gets).toEqual([]);
   });
 
+  it('画面のウォレットがサインイン中の本人と違えば 401 で、購入の記録も本人ごとの枠も読まない', async () => {
+    h.store.set(ownKey(ADDRESS), ownershipRecord(ADDRESS, [grant]));
+    const [req, ctx] = request(`/api/store/purchased/${ID}`);
+    const from = (wallet: string) => GET(new Request(req.url, { headers: { 'x-openpay-wallet': wallet } }), ctx);
+    const res = await from(OTHER_ADDRESS);
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ ok: false, error: 'session_mismatch' });
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+    expect(h.gets).toEqual([]);
+    expect(h.incrs.filter((key) => key.includes(ADDRESS))).toEqual([]);
+    expect(await (await from(ADDRESS)).json()).toMatchObject({ ok: true, purchased: true });
+  });
+
   describe('rate limit は content と別の枠', () => {
     it('IP と session のウォレットの枠は creator-store:purchased の名前 (content の枠の key に触れない)', async () => {
       await purchased();

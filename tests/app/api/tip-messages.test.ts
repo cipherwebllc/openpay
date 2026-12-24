@@ -196,6 +196,19 @@ describe('/api/tip-messages', () => {
     expectPrivate(response);
   });
 
+  it('DELETE: 画面のウォレットがサインイン中の本人と違えば 401 で何も消さない・同じなら (大文字小文字は問わず) 消す', async () => {
+    const from = (wallet: string) => new Request('https://open-pay.jp/api/tip-messages', { method: 'DELETE', headers: { 'x-openpay-wallet': wallet } });
+    for (const wallet of [STRANGER, '']) {
+      const response = await DELETE(from(wallet));
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({ ok: false, error: 'session_mismatch' });
+      expectPrivate(response);
+    }
+    expect(deleteTipMessages).not.toHaveBeenCalled();
+    expect((await DELETE(from(OWNER.toLowerCase()))).status).toBe(200);
+    expect(deleteTipMessages).toHaveBeenCalledTimes(1);
+  });
+
   it('DELETE の KV 障害は 503 + private no-store', async () => {
     deleteTipMessages.mockResolvedValue(false);
 

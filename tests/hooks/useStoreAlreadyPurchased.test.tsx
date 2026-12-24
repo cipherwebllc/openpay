@@ -69,6 +69,14 @@ beforeEach(() => {
 });
 
 describe('useStoreAlreadyPurchased', () => {
+  it('確かめる相手 (サインイン中のアドレス) を付けて読む', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(purchasedBody(), 200));
+    const { rerender } = renderKnown();
+    rerender({ sessionAddress: WALLET_B, enabled: true, refreshKey: null, resourceId: RESOURCE_ID });
+    await flush();
+    expect(fetchMock.mock.calls.map(([, init]) => new Headers(init?.headers).get('x-openpay-wallet'))).toEqual([WALLET_A, WALLET_B]);
+  });
+
   it('購入の有無の route が購入の記録を返したら、購入日時つきで購入済みを返す (cookie つき)', async () => {
     const fetchMock = vi
       .spyOn(globalThis, 'fetch')

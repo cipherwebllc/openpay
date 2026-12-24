@@ -3,6 +3,7 @@ import 'server-only';
 import { NextResponse } from 'next/server';
 import { isAddress } from 'viem';
 import { requireSession } from '@/lib/siweSession';
+import { screenWalletMismatch } from '@/lib/net/screenWallet';
 import { IMAGE_LIBRARY_DEADLINE_MS } from '@/lib/images/blobStore';
 import { imageBlobStoreConfigured, imageOwnerSecret, imageUploadAllowedFor, imageUploadMode } from '@/lib/images/config';
 import {
@@ -166,7 +167,7 @@ async function guarded(
   // 6) SIWE のセッションと、画面のウォレットとの照合。
   const session = await requireSession();
   if (!session.ok) return privateHeaders(session.response);
-  if (session.address.toLowerCase() !== expected.toLowerCase()) return imageLibraryFail('session_mismatch', 401);
+  if (screenWalletMismatch(req, session.address)) return imageLibraryFail('session_mismatch', 401);
   // 7) 段階と権限・設定。
   if (!imageUploadAllowedFor(mode, session.address)) return imageLibraryFail('forbidden', 403);
   const secret = imageOwnerSecret();

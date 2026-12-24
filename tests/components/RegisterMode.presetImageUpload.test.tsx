@@ -110,9 +110,11 @@ function stubApi() {
   uploads = [];
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.startsWith('/api/images/upload')) {
+        // どの欄から送っても、画面の本人を付ける。
+        expect(new Headers(init?.headers).get('x-openpay-wallet')).toBe(h.sessionAddress);
         const purpose = new URL(url, 'https://test.local').searchParams.get('purpose') ?? '';
         return new Promise<Response>((resolve) => uploads.push({ purpose, resolve }));
       }

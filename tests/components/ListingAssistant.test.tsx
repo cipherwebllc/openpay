@@ -58,6 +58,7 @@ function Harness({ initial }: { initial: ProductForm }) {
         手で直す
       </button>
       <ListingAssistant
+        wallet="0x52d4901142e2B5680027da5EB47C86CB02a3cA81"
         productForm={form}
         updateProduct={(patch) => {
           updates.push(patch);
@@ -184,6 +185,7 @@ describe('ListingAssistant: 送る中身', () => {
     const init = fetchMock().mock.calls[0][1];
     expect(init?.method).toBe('POST');
     expect(new Headers(init?.headers).get('content-type')).toBe('application/json');
+    expect(new Headers(init?.headers).get('x-openpay-wallet')).toBe('0x52d4901142e2B5680027da5EB47C86CB02a3cA81');
   });
 
   it('画像だけで送れる (描き直した JPEG の base64・メモの key を付けない)', async () => {

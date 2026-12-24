@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   handles: [] as unknown[], // GET /api/handle (営業中の操作 用所有 handle)
   calls: [] as unknown[],
   isConnected: true,
+  refreshSession: vi.fn(),
 }));
 
 // サインインの入口 (SignInGate) は接続状態で出し分ける: 未接続 = 接続ボタン / 接続済み = サインインボタン。
@@ -29,6 +30,7 @@ vi.mock('@/hooks/useSiweSession', () => ({
   useSiweSession: () => ({
     isSignedIn: h.isSignedIn,
     sessionAddress: h.isSignedIn ? ADDR : null,
+    refreshSession: h.refreshSession,
     signIn: vi.fn(),
     isSigningIn: false,
     signInError: null,
@@ -340,6 +342,15 @@ describe('OrderFeedPanel', () => {
     expect(screen.queryByRole('link', { name: /ホール配膳/ })).toBeNull();
     // 代わりに店員用リンク発行パネルを出す。
     expect(screen.getByText(/店員用リンク/)).toBeInTheDocument();
+  });
+
+  it('店員用リンクの取得が 401 なら、サインインの状態を取り直す', async () => {
+    envHold.enableOrderToken = true;
+    const base = global.fetch;
+    global.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) =>
+      String(url).includes('/api/order/token') ? jsonRes({ ok: false, error: 'session_mismatch' }, 401) : base(url, init)) as unknown as typeof fetch;
+    render();
+    await waitFor(() => expect(h.refreshSession).toHaveBeenCalledTimes(1));
   });
 
   it('完了フローのヒント: fulfillment OFF=物販向け / ON=飲食(配膳済み=対応済み)', async () => {

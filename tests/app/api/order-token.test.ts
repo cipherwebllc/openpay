@@ -80,30 +80,30 @@ beforeEach(() => {
 describe('GET /api/order/token (現行トークンの再表示)', () => {
   it('flag OFF → 404', async () => {
     hold.enableOrderToken = false;
-    expect((await GET()).status).toBe(404);
+    expect((await GET(new Request('https://test.local/api/order/token'))).status).toBe(404);
   });
   it('未ログイン → 401', async () => {
     hold.session = { ok: false };
-    expect((await GET()).status).toBe(401);
+    expect((await GET(new Request('https://test.local/api/order/token'))).status).toBe(401);
   });
   it('KV 未設定 → 503', async () => {
     hold.kvConfigured = false;
-    expect((await GET()).status).toBe(503);
+    expect((await GET(new Request('https://test.local/api/order/token'))).status).toBe(503);
   });
   it('未発行 → token:null', async () => {
-    const res = await GET();
+    const res = await GET(new Request('https://test.local/api/order/token'));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, token: null });
   });
   it('発行済み → そのトークンを返す (再表示)', async () => {
     hold.store[orderTokenKey(SESSION)] = 'x'.repeat(43);
-    const res = await GET();
+    const res = await GET(new Request('https://test.local/api/order/token'));
     expect(await res.json()).toEqual({ ok: true, token: 'x'.repeat(43) });
   });
   // C11: トークンは秘密。共有キャッシュ (CDN/proxy) に載せない。
   it('成功応答に Cache-Control: private, no-store', async () => {
     hold.store[orderTokenKey(SESSION)] = 'x'.repeat(43);
-    const res = await GET();
+    const res = await GET(new Request('https://test.local/api/order/token'));
     expect(res.headers.get('Cache-Control')).toBe('private, no-store');
   });
 });
@@ -180,5 +180,27 @@ describe('DELETE /api/order/token (取消)', () => {
     hold.store[orderTokenKey(SESSION)] = 't'.repeat(43);
     hold.kvOk = false;
     expect((await DELETE(tokenReq())).status).toBe(503);
+  });
+});
+
+describe('画面のウォレットとの照合', () => {
+  const from = (method: string, wallet: string) =>
+    new Request('https://test.local/api/order/token', { method, headers: { 'x-openpay-wallet': wallet } });
+
+  it('サインイン中の本人と違えば、表示・発行・取り消しのどれも 401 で、トークンを返さず・変えない', async () => {
+    hold.store[orderTokenKey(SESSION)] = 'x'.repeat(43);
+    const before = { ...hold.store };
+    for (const [handler, method] of [[GET, 'GET'], [POST, 'POST'], [DELETE, 'DELETE']] as const) {
+      const res = await handler(from(method, '0x9999999999999999999999999999999999999999'));
+      expect(res.status).toBe(401);
+      expect(await res.json()).toEqual({ ok: false, error: 'session_mismatch' });
+    }
+    expect(hold.store).toEqual(before);
+    expect(delSpy).not.toHaveBeenCalled();
+  });
+
+  it('同じなら (大文字小文字は問わず) 今までどおり', async () => {
+    hold.store[orderTokenKey(SESSION)] = 'x'.repeat(43);
+    expect(await (await GET(from('GET', SESSION.toUpperCase().replace('0X', '0x')))).json()).toEqual({ ok: true, token: 'x'.repeat(43) });
   });
 });

@@ -353,7 +353,7 @@ describe('seller extraction DOM and request pins', () => {
     fireEvent.submit(screen.getByLabelText('商品名').closest('form')!);
     await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(true));
     expect(fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')).toEqual(['/api/store/products', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-openpay-wallet': A },
       body: '{"title":"New","desc":null,"details":null,"specs":null,"demoUrl":null,"usage":null,"emoji":null,"imageUrl":null,'
         + (delivery ? '"deliveryUrl":"",' : '')
         + '"galleryUrls":[],"priceJpyc":"500","contentKind":"url","content":"https://example.com/private","label":"download","category":null,"tags":[],"handle":"alice","featured":false,"saleActive":false,"usdcEnabled":true}',
@@ -369,7 +369,7 @@ describe('seller extraction DOM and request pins', () => {
     fireEvent.submit(screen.getByLabelText('氏名・名称').closest('form')!);
     await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true));
     expect(fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')).toEqual(['/api/store/seller', {
-      method: 'PUT', headers: { 'content-type': 'application/json' },
+      method: 'PUT', headers: { 'content-type': 'application/json', 'x-openpay-wallet': A },
       body: '{"name":" Seller ","contact":" seller@example.com ","disclosure":null}',
     }]);
   });
@@ -377,7 +377,9 @@ describe('seller extraction DOM and request pins', () => {
 
 describe('seller request pins for update, license and sale toggles', () => {
   // omitted と null / "" の区別・キー順を生の JSON 文字列で固定する (JSON.parse 比較では順序と省略を見落とす)。
-  const JSON_HEADERS = { 'content-type': 'application/json' };
+  // 画面の本人 (サインイン中のアドレス) を、読み取りにも書き込みにも付ける。
+  const OWNER_HEADERS = { 'x-openpay-wallet': A };
+  const JSON_HEADERS = { 'content-type': 'application/json', ...OWNER_HEADERS };
   const rich = {
     id: 'h_rich', payTo: A, title: 'Rich', desc: 'Short', emoji: '🎁', imageUrl: 'https://img.example/a.png',
     deliveryUrl: 'https://files.example/gate', galleryUrls: ['https://img.example/b.png', 'https://img.example/c.png'],
@@ -424,9 +426,9 @@ describe('seller request pins for update, license and sale toggles', () => {
     edit('Product A');
     await waitFor(() => expect(content()).toHaveValue(`Secret ${A}`));
     expect(fetchMock.mock.calls).toEqual([
-      ['/api/store/products', { cache: 'no-store' }],
-      ['/api/store/seller', { cache: 'no-store' }],
-      ['/api/store/products/h_a', { cache: 'no-store' }],
+      ['/api/store/products', { cache: 'no-store', headers: OWNER_HEADERS }],
+      ['/api/store/seller', { cache: 'no-store', headers: OWNER_HEADERS }],
+      ['/api/store/products/h_a', { cache: 'no-store', headers: OWNER_HEADERS }],
     ]);
   });
 

@@ -12,6 +12,7 @@ import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Store } from 'lucide-react';
 import { env } from '@/lib/env';
+import { screenWalletHeaders } from '@/lib/net/screenWalletHeader';
 import { useSiweSession } from '@/hooks/useSiweSession';
 import { SignInGate } from '@/components/SignInGate';
 import { useStoreCacheScope } from '@/hooks/useStoreCacheScope';
@@ -226,10 +227,14 @@ function SignedInSellerPanel({
   const deliveryFormat = deliveryFormatOf(productForm);
   const licenseReadOnly = isLicense && editingId !== null;
 
+  // 画面の本人を付けて呼ぶ (server がサインイン中の本人と照合する)。この部品は sessionAddress ごとに作り直される。
+  const requestAsOwner = <T,>(url: string, init: RequestInit) =>
+    requestJson<T>(url, { ...init, headers: { ...init.headers, ...screenWalletHeaders(sessionAddress) } });
+
   const productsQuery = useQuery({
     queryKey: ['creator-store', 'products', sessionAddress],
     queryFn: async (): Promise<ProductsResponse> => {
-      const body = await requestJson<ProductsResponse>(
+      const body = await requestAsOwner<ProductsResponse>(
         '/api/store/products',
         { cache: 'no-store' },
       );
@@ -245,7 +250,7 @@ function SignedInSellerPanel({
   const sellerQuery = useQuery({
     queryKey: ['creator-store', 'seller', sessionAddress],
     queryFn: async (): Promise<SellerResponse> =>
-      requestJson<SellerResponse>('/api/store/seller', {
+      requestAsOwner<SellerResponse>('/api/store/seller', {
         cache: 'no-store',
       }),
     retry: false,
@@ -280,7 +285,7 @@ function SignedInSellerPanel({
     gcTime: 0,
     onMutate: () => sessionAddress.toLowerCase(),
     mutationFn: async (form: SellerForm) =>
-      requestJson<SellerResponse>('/api/store/seller', {
+      requestAsOwner<SellerResponse>('/api/store/seller', {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -310,7 +315,7 @@ function SignedInSellerPanel({
     gcTime: 0,
     onMutate: () => loadGeneration.current,
     mutationFn: async (id: string) => {
-      const detail = await requestJson<ProductDetailResponse>(
+      const detail = await requestAsOwner<ProductDetailResponse>(
         `/api/store/products/${id}`,
         {
           cache: 'no-store',
@@ -380,7 +385,7 @@ function SignedInSellerPanel({
       version?: number;
       generation: number;
     }) =>
-      requestJson<{ ok: true; product: ProductSummary }>(
+      requestAsOwner<{ ok: true; product: ProductSummary }>(
         id ? `/api/store/products/${id}` : '/api/store/products',
         {
           method: id ? 'PATCH' : 'POST',
@@ -489,7 +494,7 @@ function SignedInSellerPanel({
       saleActive: boolean;
       version?: number;
     }) =>
-      requestJson<{ ok: true; product: ProductSummary }>(
+      requestAsOwner<{ ok: true; product: ProductSummary }>(
         `/api/store/products/${id}`,
         {
           method: 'PATCH',
@@ -625,6 +630,7 @@ function SignedInSellerPanel({
         productsQuery={productsQuery}
       />
       <ProductEditorSection
+        wallet={sessionAddress}
         productForm={productForm}
         editingId={editingId}
         editingProductState={editingProductState}

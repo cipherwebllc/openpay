@@ -12,6 +12,7 @@ import { Inbox } from 'lucide-react';
 import { useSiweSession } from '@/hooks/useSiweSession';
 import { SignInGate } from '@/components/SignInGate';
 import { shortAddress } from '@/lib/format';
+import { screenWalletHeaders } from '@/lib/net/screenWalletHeader';
 
 type TipMessageItem = {
   from: string;
@@ -30,12 +31,13 @@ async function fetchTipMessages(): Promise<TipMessageItem[]> {
   return json.items as TipMessageItem[];
 }
 
-async function deleteTipMessages(): Promise<void> {
+async function deleteTipMessages(wallet: string | null): Promise<void> {
   const res = await fetch('/api/tip-messages', {
     method: 'DELETE',
+    headers: screenWalletHeaders(wallet),
     cache: 'no-store',
   });
-  if (!res.ok) throw new Error(`tip_messages_delete_http_${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(`tip_messages_delete_http_${res.status}`), { status: res.status });
 }
 
 export function TipMessageInbox() {
@@ -43,7 +45,7 @@ export function TipMessageInbox() {
   const tNav = useTranslations('Nav');
   const locale = useLocale();
   const { address } = useAccount();
-  const { isSignedIn } = useSiweSession();
+  const { isSignedIn, sessionAddress, refreshSession } = useSiweSession();
   const queryClient = useQueryClient();
   const queryKey = ['tip-messages', address] as const;
   const inbox = useQuery({
@@ -54,6 +56,10 @@ export function TipMessageInbox() {
   const clearInbox = useMutation({
     mutationFn: deleteTipMessages,
     onSuccess: () => queryClient.invalidateQueries({ queryKey }),
+    // サインイン中の本人が替わった・切れた: 画面の表示を実際の本人に合わせる。
+    onError: (error) => {
+      if ((error as { status?: number }).status === 401) void refreshSession();
+    },
   });
   const dateFormatter = useMemo(
     () =>
@@ -89,7 +95,7 @@ export function TipMessageInbox() {
           <button
             type="button"
             disabled={clearInbox.isPending}
-            onClick={() => clearInbox.mutate()}
+            onClick={() => clearInbox.mutate(sessionAddress)}
             className="shrink-0 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
           >
             {clearInbox.isPending

@@ -33,6 +33,8 @@ export function nextImageOperation(operation: ImageOperationCounter): number {
 
 export type UseImageUploadOptions = {
   purpose: ImagePurpose;
+  /** 画面の本人 (セッションのアドレス)。upload を呼んだときの値を送り、server がサインイン中の本人と照合する。 */
+  wallet: string | null;
   onUploaded: (url: string) => void;
   onBusyChange?: (busy: boolean) => void;
   /**
@@ -105,9 +107,11 @@ export type ImageUploadScope = {
   access: ImageUploadAccess;
   /** 画像の欄を出すか・本人 (セッションのアドレス) が替わったら変わる値 (useImageFieldOperations の scope・欄の key)。 */
   key: string;
+  /** access が upload のときの本人 (セッションのアドレス)。それ以外は null。 */
+  wallet: string | null;
 };
 
-export const IMAGE_UPLOAD_OFF: ImageUploadScope = { access: 'off', key: 'off' };
+export const IMAGE_UPLOAD_OFF: ImageUploadScope = { access: 'off', key: 'off', wallet: null };
 
 /**
  * useSiweSession の値から、画像の欄を出すかを決める (純関数)。
@@ -125,9 +129,9 @@ export function imageUploadScopeOf(session: {
   imageUploadOpen?: boolean;
 }): ImageUploadScope {
   if (session.isSignedIn && session.imageUpload === true && session.sessionAddress) {
-    return { access: 'upload', key: `upload:${session.sessionAddress.toLowerCase()}` };
+    return { access: 'upload', key: `upload:${session.sessionAddress.toLowerCase()}`, wallet: session.sessionAddress };
   }
-  if (!session.isSignedIn && session.imageUploadOpen === true) return { access: 'signIn', key: 'signIn' };
+  if (!session.isSignedIn && session.imageUploadOpen === true) return { access: 'signIn', key: 'signIn', wallet: null };
   return IMAGE_UPLOAD_OFF;
 }
 
@@ -143,6 +147,7 @@ export type ImageUploadState = {
 
 export function useImageUpload({
   purpose,
+  wallet,
   onUploaded,
   onBusyChange,
   operation,
@@ -199,8 +204,8 @@ export function useImageUpload({
       callbacks.current.onBusyChange?.(true);
       const result =
         maxEdge === undefined
-          ? await uploadImageFile(file, purpose, abort.signal)
-          : await uploadImageFile(file, purpose, abort.signal, maxEdge);
+          ? await uploadImageFile(file, purpose, wallet, abort.signal)
+          : await uploadImageFile(file, purpose, wallet, abort.signal, maxEdge);
       if (id !== request.current) return;
       inFlight.current = false;
       controller.current = null;
@@ -217,7 +222,7 @@ export function useImageUpload({
         callbacks.current.onUploaded(result.url);
       });
     },
-    [purpose, operation, maxEdge],
+    [purpose, wallet, operation, maxEdge],
   );
 
   const onFileChange = useCallback(

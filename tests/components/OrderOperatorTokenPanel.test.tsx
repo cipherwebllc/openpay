@@ -33,16 +33,19 @@ vi.mock('@/lib/env', async (importOriginal) => {
 });
 
 const TOKEN = 'a'.repeat(43);
+const WALLET = '0x52d4901142e2B5680027da5EB47C86CB02a3cA81';
+const onSessionLost = vi.fn();
 // getOk/postOk で GET(再表示)/POST(発行) の失敗を注入し、loadError/opError 分岐を実行させる。
-const fetchHold: { token: string | null; getOk: boolean; postOk: boolean } = {
+const fetchHold: { token: string | null; getOk: boolean; postOk: boolean; failStatus: number } = {
   token: null,
   getOk: true,
   postOk: true,
+  failStatus: 503,
 };
 const fetchSpy = vi.fn((_url: string, init?: RequestInit) => {
   const method = init?.method ?? 'GET';
   if (method === 'POST') {
-    if (!fetchHold.postOk) return Promise.resolve({ ok: false, status: 500, json: async () => ({ ok: false }) } as Response);
+    if (!fetchHold.postOk) return Promise.resolve({ ok: false, status: fetchHold.failStatus, json: async () => ({ ok: false }) } as Response);
     fetchHold.token = 'b'.repeat(43);
     return Promise.resolve({ ok: true, json: async () => ({ ok: true, token: fetchHold.token }) } as Response);
   }
@@ -50,16 +53,16 @@ const fetchSpy = vi.fn((_url: string, init?: RequestInit) => {
     fetchHold.token = null;
     return Promise.resolve({ ok: true, json: async () => ({ ok: true }) } as Response);
   }
-  if (!fetchHold.getOk) return Promise.resolve({ ok: false, status: 503, json: async () => ({ ok: false }) } as Response);
+  if (!fetchHold.getOk) return Promise.resolve({ ok: false, status: fetchHold.failStatus, json: async () => ({ ok: false }) } as Response);
   return Promise.resolve({ ok: true, json: async () => ({ ok: true, token: fetchHold.token }) } as Response);
 });
 
 function renderPanel() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const qc = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 }, mutations: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
       <NextIntlClientProvider locale="ja" messages={messages}>
-        <OrderOperatorTokenPanel sessionAddress="0x52d4901142e2B5680027da5EB47C86CB02a3cA81" />
+        <OrderOperatorTokenPanel sessionAddress={WALLET} onSessionLost={onSessionLost} />
       </NextIntlClientProvider>
     </QueryClientProvider>,
   );
@@ -71,6 +74,7 @@ beforeEach(() => {
   fetchHold.token = null;
   fetchHold.getOk = true;
   fetchHold.postOk = true;
+  fetchHold.failStatus = 503;
   flags.enableOrderFulfillment = true;
   flags.enableOrderRelay = true;
   flags.enableOrderPickup = true;
@@ -147,6 +151,38 @@ describe('OrderOperatorTokenPanel', () => {
     await waitFor(() => expect(btn).not.toBeDisabled());
     fireEvent.click(btn);
     expect(await screen.findByText(messages.OrderToken.opError)).toBeInTheDocument();
+  });
+
+  it('表示・発行・取り消しのどれも、画面の本人を付けて送る', async () => {
+    renderPanel();
+    const btn = await screen.findByRole('button', { name: /リンクを発行/ });
+    await waitFor(() => expect(btn).not.toBeDisabled());
+    fireEvent.click(btn);
+    fireEvent.click(await screen.findByRole('button', { name: /取り消し/ }));
+    await waitFor(() => expect(fetchSpy.mock.calls.map(([, init]) => init?.method)).toContain('DELETE'));
+    expect(new Set(fetchSpy.mock.calls.map(([, init]) => init?.method))).toEqual(new Set(['GET', 'POST', 'DELETE']));
+    for (const [, init] of fetchSpy.mock.calls) expect(init?.headers).toEqual({ 'x-openpay-wallet': WALLET });
+    expect(onSessionLost).not.toHaveBeenCalled();
+  });
+
+  it.each([[401, 1], [503, 0]])('発行の失敗 %i: サインイン中の本人が替わったと親へ知らせる回数は %i', async (status, times) => {
+    fetchHold.postOk = false;
+    fetchHold.failStatus = status;
+    renderPanel();
+    const btn = await screen.findByRole('button', { name: /リンクを発行/ });
+    await waitFor(() => expect(btn).not.toBeDisabled());
+    fireEvent.click(btn);
+    expect(await screen.findByText(messages.OrderToken.opError)).toBeInTheDocument();
+    expect(onSessionLost).toHaveBeenCalledTimes(times);
+  });
+
+  it('表示が 401: リンクを出さず、やり直さずに 1 回だけ親へ知らせる', async () => {
+    fetchHold.getOk = false;
+    fetchHold.failStatus = 401;
+    renderPanel();
+    expect(await screen.findByText(messages.OrderToken.loadError)).toBeInTheDocument();
+    expect(onSessionLost).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
   it('コピー: clipboard.writeText に厨房リンクを渡す', async () => {

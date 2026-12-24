@@ -38,6 +38,8 @@ vi.mock('@/lib/env', async (importOriginal) => {
 
 const siwe = vi.hoisted(() => ({
   isSignedIn: false,
+  sessionAddress: null as string | null,
+  refreshSession: vi.fn(),
   isSigningIn: false,
   signInError: null as Error | null,
   signIn: vi.fn().mockResolvedValue(undefined),
@@ -137,6 +139,7 @@ function renderWithQueryClient() {
 function enableTipMessageInbox(signedIn: boolean) {
   tipMessageFlags.enableTipMessage = true;
   siwe.isSignedIn = signedIn;
+  siwe.sessionAddress = signedIn ? VALID : null;
   vi.mocked(useAccount).mockReturnValue({
     address: VALID,
     isConnected: true,
@@ -305,6 +308,21 @@ describe('TipEmbedGenerator — 受け取った応援メッセージ inbox', () 
     fetchSpy.mockRestore();
   });
 
+  it.each([[401, 1], [503, 0]])('「すべて削除」の失敗 %i: 失敗の文を出し、サインインの状態を取り直す回数は %i', async (status, times) => {
+    enableTipMessageInbox(true);
+    const item = { from: VALID, amountWei: '1', chainId: POLYGON_ID, txHash: `0x${'b'.repeat(64)}`, message: '残る', ts: Date.UTC(2026, 6, 28) };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) =>
+      init?.method === 'DELETE'
+        ? new Response(JSON.stringify({ ok: false }), { status })
+        : new Response(JSON.stringify({ items: [item] }), { status: 200 }));
+    const user = userEvent.setup();
+    renderWithQueryClient();
+    const inbox = await screen.findByTestId('tip-message-inbox');
+    await user.click(await within(inbox).findByRole('button', { name: /すべて削除/ }));
+    expect(await within(inbox).findByText('削除できませんでした。もう一度お試しください。')).toBeInTheDocument();
+    expect(siwe.refreshSession).toHaveBeenCalledTimes(times);
+  });
+
   it('「すべて削除」は DELETE no-store 後に同じ address query key を invalidate', async () => {
     enableTipMessageInbox(true);
     const item = {
@@ -348,7 +366,9 @@ describe('TipEmbedGenerator — 受け取った応援メッセージ inbox', () 
     expect(fetchSpy).toHaveBeenCalledWith('/api/tip-messages', {
       method: 'DELETE',
       cache: 'no-store',
+      headers: { 'x-openpay-wallet': VALID },
     });
+    expect(siwe.refreshSession).not.toHaveBeenCalled();
     await waitFor(() =>
       expect(within(inbox).queryByText('削除対象')).toBeNull(),
     );

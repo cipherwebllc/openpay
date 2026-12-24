@@ -35,10 +35,12 @@ type Props = {
    */
   onAppend: (url: string) => void;
   onBusyChange: (busy: boolean) => void;
+  /** 画面の本人 (セッションのアドレス・hooks/useImageUpload)。 */
+  wallet: string | null;
   isLicense: boolean;
 };
 
-export function ProductGalleryField({ value, onChange, onAppend, onBusyChange, isLicense }: Props) {
+export function ProductGalleryField({ value, onChange, onAppend, onBusyChange, wallet, isLicense }: Props) {
   const t = useTranslations('CreatorStoreSeller');
   const tImage = useTranslations('ImageField');
   const fileInput = useRef<HTMLInputElement>(null);
@@ -46,6 +48,7 @@ export function ProductGalleryField({ value, onChange, onAppend, onBusyChange, i
   const urls = galleryUrlsOf(value);
   const { busy, error, cancel, onFileChange } = useImageUpload({
     purpose: 'product',
+    wallet,
     // 届いたときの最新の欄の値の末尾に足す (送っている間に外した・書き換えた行を戻さない)。
     onUploaded: onAppend,
     onBusyChange,

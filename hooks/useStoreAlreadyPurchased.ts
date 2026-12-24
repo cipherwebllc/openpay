@@ -15,6 +15,7 @@
 // この読み取りは 1 回きりで cache を共有する相手もいない。
 
 import { useEffect, useState } from 'react';
+import { screenWalletHeaders } from '@/lib/net/screenWalletHeader';
 
 export type StoreKnownPurchase = {
   /** 最新の購入の日時 (ms)。server の購入記録の値。 */
@@ -75,7 +76,7 @@ export function useStoreAlreadyPurchased({
           `/api/store/purchased/${encodeURIComponent(resourceId)}`,
           {
             method: 'GET',
-            headers: { accept: 'application/json' },
+            headers: { accept: 'application/json', ...screenWalletHeaders(sessionAddress) },
             cache: 'no-store',
             credentials: 'same-origin',
             signal: controller.signal,
@@ -93,7 +94,7 @@ export function useStoreAlreadyPurchased({
       }
     })();
     return () => controller.abort();
-  }, [scope, resourceId, refreshKey]);
+  }, [scope, resourceId, sessionAddress, refreshKey]);
 
   // 別のウォレット・別の商品で分かった結果を、今の買い手・今の商品に使わない。
   return scope !== null && known !== null && known.scope === scope

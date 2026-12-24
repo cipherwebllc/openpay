@@ -20,6 +20,7 @@ describe('imageUploadScopeOf', () => {
     expect(imageUploadScopeOf({ isSignedIn: true, sessionAddress: ADDR, imageUpload: true })).toEqual({
       access: 'upload',
       key: `upload:${ADDR.toLowerCase()}`,
+      wallet: ADDR,
     });
     expect(imageUploadScopeOf({ isSignedIn: true, sessionAddress: '0x000000000000000000000000000000000000dEaD', imageUpload: true }).key).not.toBe(
       `upload:${ADDR.toLowerCase()}`,
@@ -38,7 +39,7 @@ describe('imageUploadScopeOf', () => {
   });
 
   it('サインインしていなくて imageUploadOpen (段階 all) なら signIn', () => {
-    expect(imageUploadScopeOf({ isSignedIn: false, sessionAddress: null, imageUploadOpen: true })).toEqual({ access: 'signIn', key: 'signIn' });
+    expect(imageUploadScopeOf({ isSignedIn: false, sessionAddress: null, imageUploadOpen: true })).toEqual({ access: 'signIn', key: 'signIn', wallet: null });
   });
 });
 

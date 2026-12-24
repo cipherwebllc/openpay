@@ -13,6 +13,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { useTranslations } from 'next-intl';
 import { Check, Copy, Undo2 } from 'lucide-react';
+import { screenWalletHeaders } from '@/lib/net/screenWalletHeader';
 import { MAX_HOSTED_TAGS, MAX_HOSTED_TAG_LEN, parseHostedTags } from '@/lib/x402/storeMeta';
 import {
   LISTING_ASSISTANT_CHECKS_MAX,
@@ -129,13 +130,13 @@ export function draftOf(body: unknown): ListingAssistantDraft | null {
 
 type DraftResult = { ok: true; draft: ListingAssistantDraft } | { ok: false; error: AssistantError };
 
-/** 案を頼む。例外を投げない (通信の失敗も code にして、画面の入力と直前の案を保つ)。 */
-export async function requestListingDraft(body: ListingAssistantRequest): Promise<DraftResult> {
+/** 案を頼む (wallet = 画面の本人)。例外を投げない (通信の失敗も code にして、画面の入力と直前の案を保つ)。 */
+export async function requestListingDraft(body: ListingAssistantRequest, wallet: string | null): Promise<DraftResult> {
   let response: Response;
   try {
     response = await fetch(LISTING_ASSISTANT_ENDPOINT, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...screenWalletHeaders(wallet) },
       body: JSON.stringify(body),
       cache: 'no-store',
     });
@@ -256,6 +257,8 @@ type Props = {
   updateProduct: (patch: Partial<ProductForm>) => void;
   /** 出品者の GET の imageUpload。true のときだけ「この画像を表紙に使う」を出す。 */
   imageUpload?: boolean;
+  /** 画面の本人 (セッションのアドレス・hooks/useImageUpload)。 */
+  wallet: string | null;
   /** 表紙のアップロード中か (親はその間の保存を止める)。 */
   onImageBusyChange?: (busy: boolean) => void;
   /**
@@ -266,7 +269,7 @@ type Props = {
 };
 
 export function ListingAssistant({
-  productForm, updateProduct, imageUpload = false, onImageBusyChange, coverOperation,
+  productForm, updateProduct, imageUpload = false, wallet, onImageBusyChange, coverOperation,
 }: Props) {
   const t = useTranslations('CreatorStoreSeller.assistant');
   const [memo, setMemo] = useState('');
@@ -276,6 +279,7 @@ export function ListingAssistant({
   const [coverApplied, setCoverApplied] = useState<{ before: string; after: string } | null>(null);
   const cover = useImageUpload({
     purpose: 'product',
+    wallet,
     onUploaded: (url) => {
       // 届いたときの表紙 (押してから表紙の操作が無かった = 押したときの表紙) を「元に戻す」の先にする。
       setCoverApplied({ before: productForm.imageUrl, after: url });
@@ -366,7 +370,7 @@ export function ListingAssistant({
       facts: listingAssistantFactsOf(productForm),
     };
     try {
-      const result = await requestListingDraft(body);
+      const result = await requestListingDraft(body, wallet);
       if (result.ok) {
         setDraft(result.draft);
         setEdited({});

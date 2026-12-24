@@ -65,12 +65,14 @@ function ListingAssistantEntry({
   productForm,
   updateProduct,
   imageUpload,
+  wallet,
   onImageBusyChange,
   coverOperation,
 }: {
   productForm: ProductForm;
   updateProduct: (patch: Partial<ProductForm>) => void;
   imageUpload: boolean;
+  wallet: string | null;
   onImageBusyChange: (busy: boolean) => void;
   coverOperation: ImageOperationCounter;
 }) {
@@ -133,6 +135,7 @@ function ListingAssistantEntry({
               productForm={productForm}
               updateProduct={updateProduct}
               imageUpload={imageUpload}
+              wallet={wallet}
               onImageBusyChange={onImageBusyChange}
               coverOperation={coverOperation}
             />
@@ -185,6 +188,8 @@ type Props = {
    * (アップロード) にする。false なら今の URL の欄のまま。
    */
   imageUpload?: boolean;
+  /** 画面の本人 (セッションのアドレス)。画像のアップロードが送る。 */
+  wallet: string | null;
   /**
    * フォームを別の商品・新規に入れ替えるたびに変わる値。アシスタントの key にして、前の商品の案・画像・メモ・「元に戻す」の
    * 履歴を捨てる (A に入れた案の「元に戻す」が、同じ値を持つ B で効かないように)。
@@ -204,7 +209,7 @@ export function ProductEditorSection({
   productForm, editingId, editingProductState, isLicense, licenseReadOnly, deliveryFormat,
   handle, locale, sellerComplete, canChangeUsdc, atLimit, licenseValidationError,
   productSaved, updateProduct, cancelEdit, onSubmit, saveProduct, loadProduct, conflict, onReload, saleTogglePending = false, listingAssistant = false, formSession = 0, imageBusy, setImageBusy,
-  imageUpload = false, open, onOpenChange, focusRequest,
+  imageUpload = false, wallet, open, onOpenChange, focusRequest,
 }: Props) {
   const t = useTranslations('CreatorStoreSeller');
   const tCatalog = useTranslations('StoreCatalog');
@@ -276,6 +281,7 @@ export function ProductEditorSection({
           productForm={productForm}
           updateProduct={updateProduct}
           imageUpload={imageUpload}
+          wallet={wallet}
           onImageBusyChange={(busy) => setImageBusy('assistant', busy)}
           coverOperation={coverOperation}
         />
@@ -569,6 +575,7 @@ export function ProductEditorSection({
                     value={productForm.imageUrl}
                     onChange={(imageUrl) => updateProduct({ imageUrl })}
                     purpose="product"
+                    wallet={wallet}
                     onBusyChange={(busy) => setImageBusy('cover', busy)}
                     operation={coverOperation}
                     urlMaxLength={512}
@@ -588,6 +595,7 @@ export function ProductEditorSection({
                   />
                 </div>
                 <ProductGalleryField
+                  wallet={wallet}
                   value={productForm.galleryUrls}
                   onChange={(galleryUrls) => updateProduct({ galleryUrls })}
                   // 届いた画像は最新のフォームの追加画像の末尾に足す (描画のときの値を丸ごと書き戻さない)。

@@ -20,6 +20,7 @@ const BLOB = 'https://teststore.public.blob.vercel-storage.com/v1/k';
 
 const h = vi.hoisted(() => ({
   signedIn: true,
+  sessionAddress: '0x52d4901142e2B5680027da5EB47C86CB02a3cA81',
   /** GET /api/handle の HTTP status (200 以外は本文 { ok: false })。 */
   mineStatus: 200,
   imageUpload: true as boolean | undefined,
@@ -39,7 +40,7 @@ vi.mock('wagmi', () => ({ useAccount: () => ({ address: ADDR, isConnected: true 
 vi.mock('@/hooks/useSiweSession', () => ({
   useSiweSession: () => ({
     isSignedIn: h.signedIn,
-    sessionAddress: h.signedIn ? ADDR : null,
+    sessionAddress: h.signedIn ? h.sessionAddress : null,
     signIn: vi.fn(),
     isSigningIn: false,
     signInError: null,
@@ -97,6 +98,8 @@ function stubApi() {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.startsWith('/api/images/upload')) {
+        // どの欄から送っても、画面の本人を付ける。
+        expect(new Headers(init?.headers).get('x-openpay-wallet')).toBe(ADDR);
         const purpose = new URL(url, 'https://test.local').searchParams.get('purpose') ?? '';
         return new Promise<Response>((resolve) => uploads.push({ purpose, resolve }));
       }
@@ -205,6 +208,7 @@ async function renderWithImageFields() {
 
 beforeEach(() => {
   h.signedIn = true;
+  h.sessionAddress = ADDR;
   h.mineStatus = 200;
   h.imageUpload = true;
   h.handles = [];
@@ -455,6 +459,22 @@ describe('遅れて届いた結果を捨てる', () => {
     await pick(await screen.findByRole('group', { name: HP.avatarImageLabel }), 1);
     await answer(0, `${BLOB}/avatar/new.jpg`);
     await waitFor(() => expect(stored().avatar).toBe(`${BLOB}/avatar/new.jpg`));
+  });
+
+  it('欄を出したまま本人だけが替わった後に届いた、前の本人の画像は入らない', async () => {
+    const view = await renderWithImageFields();
+    await pick(avatarGroup(), 1);
+    const next = '0x9999999999999999999999999999999999999999';
+    view.qc.setQueryData<MineResponse>(myHandlesQueryKey(next), { handles: [], max: 3, imageUpload: true });
+    h.sessionAddress = next;
+    view.rerender(
+      <QueryClientProvider client={view.qc}>
+        <HandleProfileBuilder />
+      </QueryClientProvider>,
+    );
+    await answer(0, `${BLOB}/avatar/late.jpg`);
+    await expectPublishNotHeld();
+    expect(stored().avatar ?? '').toBe('');
   });
 
   it('サインインが外れたら (別のウォレットのセッション) 今の URL の欄に戻る', async () => {

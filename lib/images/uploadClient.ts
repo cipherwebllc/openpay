@@ -1,6 +1,7 @@
 // 画像のアップロードのブラウザ側: 下ごしらえ (lib/images/prepare) → POST /api/images/upload → 公開の URL。
 // 例外を投げない (通信の失敗も code にして、画面の元の画像と入力を保つ)。
 
+import { screenWalletHeaders } from '@/lib/net/screenWalletHeader';
 import { prepareUploadImage, type ImagePrepareError } from '@/lib/images/prepare';
 import {
   IMAGE_UPLOAD_ENDPOINT,
@@ -33,18 +34,19 @@ function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
-/** 下ごしらえ済みの画像を送る。signal で取り消せる (取り消した応答は呼び元が捨てる)。 */
+/** 下ごしらえ済みの画像を送る。wallet は送り始めた画面の本人 (server がサインイン中の本人と照合する)。signal で取り消せる (取り消した応答は呼び元が捨てる)。 */
 export async function postImage(
   blob: Blob,
   type: ImageUploadMimeType,
   purpose: ImagePurpose,
+  wallet: string | null,
   signal?: AbortSignal,
 ): Promise<ImageUploadResult> {
   let response: Response;
   try {
     response = await fetch(`${IMAGE_UPLOAD_ENDPOINT}?purpose=${purpose}`, {
       method: 'POST',
-      headers: { 'content-type': type },
+      headers: { 'content-type': type, ...screenWalletHeaders(wallet) },
       body: blob,
       cache: 'no-store',
       signal,
@@ -62,11 +64,12 @@ export async function postImage(
 export async function uploadImageFile(
   file: Blob,
   purpose: ImagePurpose,
+  wallet: string | null,
   signal?: AbortSignal,
   maxEdge?: number,
 ): Promise<ImageUploadResult> {
   const prepared =
     maxEdge === undefined ? await prepareUploadImage(file, purpose) : await prepareUploadImage(file, purpose, maxEdge);
   if (!prepared.ok) return { ok: false, error: prepared.error };
-  return postImage(prepared.image.blob, prepared.image.type, purpose, signal);
+  return postImage(prepared.image.blob, prepared.image.type, purpose, wallet, signal);
 }

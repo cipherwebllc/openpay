@@ -6,7 +6,7 @@
 //   後だけ true)。false のとき各節は今の URL の欄を出す。
 // - 欄ごとに操作の番号 (hooks/useImageUpload) を 1 つ持つ: アバター・カバー・リンクの各行 (行の id ごと)。その欄の「画像を選ぶ」・
 //   「外す」・URL の手入力が番号を進め、アップロードの結果は送り始めの番号のままのときだけ入る (後から届いた古い画像で上書きしない)。
-// - enabled が切り替わったとき・下書きが丸ごと入れ替わったとき (編集に入る・やめる) は、全部の欄の番号を進める (その前に始まった
+// - enabled・本人 (wallet) が切り替わったとき・下書きが丸ごと入れ替わったとき (編集に入る・やめる) は、全部の欄の番号を進める (その前に始まった
 //   アップロードの結果を入れない)。入れ替わりでは欄も作り直す (session を key に使う: 送信をやめ「アップロード中」を消す)。
 // - アップロード中の欄が 1 つでもあれば busy (親は公開を止め、別のタブの下書きの取り込みを待たせる)。
 
@@ -88,6 +88,8 @@ export type ProfileImageField = {
 export type ProfileImageUploads = {
   /** 画像の欄を出すか (false なら今の URL の欄)。 */
   enabled: boolean;
+  /** 画面の本人 (セッションのアドレス)。欄がアップロードに付ける。 */
+  wallet: string | null;
   /** 下書きが丸ごと入れ替わるたびに変わる値 (画像の欄の key に使い、欄を作り直す)。 */
   session: number;
   avatar: ProfileImageField;
@@ -104,11 +106,13 @@ export type ProfileImageUploads = {
 
 export function useProfileImageUploads({
   enabled,
+  wallet,
   links,
   setBusy,
   updateLinks,
 }: {
   enabled: boolean;
+  wallet: string | null;
   links: readonly DraftLink[];
   setBusy: (key: string, busy: boolean) => void;
   /** 最新の下書きの links を関数で更新する (親の setSettings の関数の形)。 */
@@ -130,18 +134,20 @@ export function useProfileImageUploads({
     operation: operationFor(key),
     onBusyChange: (busy) => setBusy(key, busy),
   });
-  // enabled が切り替わったら全部の欄の番号を進める (切り替わる前に始まったアップロードの結果を入れない)。layout effect にして
+  // 欄を出すか (enabled) か本人 (wallet) が切り替わったら全部の欄の番号を進める (切り替わる前に始まったアップロードの結果を入れない)。layout effect にして
   // 描画の前に進める (切り替えの後に出た欄で始めた新しい送信が、後から走る effect に番号を進められて捨てられないように・
   // components/creator-store-seller/ProductEditorSection の表紙と同じ型)。
-  const enabledSeen = useRef(enabled);
+  const scope = enabled ? wallet : null;
+  const scopeSeen = useRef(scope);
   useLayoutEffect(() => {
-    if (enabledSeen.current === enabled) return;
-    enabledSeen.current = enabled;
+    if (scopeSeen.current === scope) return;
+    scopeSeen.current = scope;
     advanceAll(operations.current);
-  }, [enabled]);
+  }, [scope]);
 
   return {
     enabled,
+    wallet,
     session,
     avatar: field('avatar'),
     cover: field('cover'),

@@ -63,6 +63,8 @@ function stubApi(seller: { imageUpload?: boolean; listingAssistant?: boolean }) 
   uploads = [];
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url.startsWith('/api/images/upload')) {
+      // 表紙・追加画像・AI の表紙のどれから送っても、画面の本人を付ける。
+      expect(new Headers(init?.headers).get('x-openpay-wallet')).toBe(ADDRESS);
       return new Promise<Response>((resolve) => uploads.push({ resolve, init: init! }));
     }
     if (url === '/api/store/seller') return jsonResponse({ ok: true, seller: null, ...seller });
