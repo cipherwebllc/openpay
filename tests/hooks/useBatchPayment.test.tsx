@@ -1624,6 +1624,8 @@ describe('useBatchPayment', () => {
 
       const arg = vi.mocked(executeCirclePayment).mock.calls[0][0];
       expect(arg.owner).toBe(CUSTOMER);
+      // 署名を求める walletClient も、払う口座を指定して取得したもの。
+      expect(useWalletClient).toHaveBeenLastCalledWith({ account: CUSTOMER });
       expect(arg.permitAmount).toBe(5_000_000n);
       expect(arg.paymentAttemptId).toBe('order-42');
       // merchant 転送 1 件 (feeAmount=0 なので fee transfer なし)

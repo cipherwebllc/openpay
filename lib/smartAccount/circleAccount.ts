@@ -62,6 +62,7 @@ import {
 import type { SmartAccountBundle } from '@/lib/smartAccount/simpleAccount';
 import type { ConnectedWalletClient } from '@/lib/smartAccount/simpleAccount';
 import type { TokenDeployment } from '@/lib/tokens';
+import { assertBuiltFor } from '@/lib/accountDetection';
 
 // permissionless の 7702 SimpleAccount (EntryPoint v0.8 固定・walletClient owner 可、
 // 委任先 impl は viem 既定の 0xe6Cae83 = 現行 Pimlico simple-7702 と同一)。viem の
@@ -95,6 +96,8 @@ export async function buildCircleSmartAccountClient(args: {
   walletClient: ConnectedWalletClient;
   publicClient: PublicClient;
   chainId: number;
+  // 支払う口座 (useAccount の address)。組み立てた account がこの口座のものかを確かめる。
+  account: Address;
   deployment: TokenDeployment;
 }): Promise<CircleSmartAccountBundle> {
   const { walletClient, publicClient, chainId, deployment } = args;
@@ -111,6 +114,7 @@ export async function buildCircleSmartAccountClient(args: {
     client: publicClient,
     owner: walletClient,
   });
+  assertBuiltFor(account.address, args.account);
 
   const bundlerClient = createBundlerClient({
     account,
