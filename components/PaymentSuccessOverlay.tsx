@@ -12,18 +12,55 @@
 // userOpHash を省く、tip は merchantAddress を省く — いずれも payload に該当フィールドを載せない
 // ことで再現する)。
 //
-// SuccessOverlay は従来どおり next/dynamic (ssr:false) で遅延ロードする (bundle 予算)。各 form は
+// SuccessOverlay は遅延ロードする (bundle 予算・読めなければ最小の完了の表示 = safeDynamic)。各 form は
 // 個別に dynamic import していたが、本ラッパ内に 1 度だけ集約する。ラッパ自身は描画選択のみで
 // 重い依存を持たないため、各 form は静的 import して良い (SuccessOverlay の重いグラフは dynamic
 // chunk に残る = First Load JS は不変)。
 
-import dynamic from 'next/dynamic';
+import { useTranslations } from 'next-intl';
+import { PayerReceiptCompletion } from './checkout/payerReceiptCompletionLazy';
+import { PaymentStatusPanel } from './checkout/paymentStatusPanelLazy';
 import type { NotifyShopData } from './NotifyShopButton';
+import { safeDynamic } from './safeDynamic';
 
-const SuccessOverlay = dynamic(
+// 出たら focus を移す (画面の外にあっても見える所へ動き、読み上げもされる)。描き直しで奪わないよう module に 1 つだけ置く。
+const focusOnMount = (el: HTMLElement | null) => el?.focus();
+
+/** 大きな完了画面を出せなかったときの、最小の完了の表示。 */
+function MinimalSuccess({ amountDisplay, txHash, orderNo }: PaymentSuccessOverlayPayload) {
+  const t = useTranslations('SuccessOverlay');
+  return (
+    <div
+      ref={focusOnMount}
+      tabIndex={-1}
+      role="status"
+      data-minimal-success
+      className="rounded-xl bg-emerald-700 p-4 text-center text-white"
+    >
+      <p className="text-2xl font-bold">{t('title')}</p>
+      <p className="text-3xl font-bold">{amountDisplay}</p>
+      {orderNo && <p>{t('orderNoLabel')}: {orderNo}</p>}
+      <p className="break-all text-xs">{t('txHashLabel')}: {txHash}</p>
+    </div>
+  );
+}
+
+const SuccessOverlay = safeDynamic(
+  'SuccessOverlay',
   () => import('./SuccessOverlay').then((m) => m.SuccessOverlay),
-  { ssr: false },
+  (props) => <MinimalSuccess {...props} />,
 );
+
+/**
+ * 支払いのボタンを押した時に、完了・確認待ちの部品を先に読んでおく (通信が切れてからでは読めない。押さない人の読み込みは
+ * 増やさない)。待たず、失敗も投げない。
+ */
+export function preloadPaymentParts(resultPanel?: { preload: () => void }): void {
+  SuccessOverlay.preload();
+  PaymentStatusPanel.preload();
+  PayerReceiptCompletion.preload();
+  resultPanel?.preload();
+}
 
 /**
  * mode 中立に正規化した overlay 表示 payload。各経路の差異 (relay は userOpHash/blockNumber 無し、

@@ -15,9 +15,14 @@ import { OnrampCta } from './OnrampCta';
 import { SmartAccountFallbackBanner } from './SmartAccountFallbackBanner';
 import { RelayFallbackBanner } from './RelayFallbackBanner';
 import { AlertCircle } from 'lucide-react';
+import { PayerReceiptCompletion } from './checkout/payerReceiptCompletionLazy';
+import { PaymentStatusPanel } from './checkout/paymentStatusPanelLazy';
+import { PlainPanel } from './PlainPanel';
+import { safeDynamic } from './safeDynamic';
 import type { SignReassuranceProps } from './SignReassurance';
 import {
   PaymentSuccessOverlay,
+  preloadPaymentParts,
   type PaymentSuccessOverlayPayload,
 } from './PaymentSuccessOverlay';
 
@@ -28,20 +33,17 @@ const CrossChainHint = dynamic(
   () => import('./CrossChainHint').then((m) => m.CrossChainHint),
   { ssr: false },
 );
-const PayerReceiptCompletion = dynamic(
-  () =>
-    import('./PayerReceiptCompletion').then((m) => m.PayerReceiptCompletion),
-  { ssr: false },
-);
-const PaymentStatusPanel = dynamic(
-  () =>
-    import('./PaymentStatusPanel').then((m) => m.PaymentStatusPanel),
-  { ssr: false },
-);
-const PaymentResultPanel = dynamic(
-  () =>
-    import('./PaymentResultPanel').then((m) => m.PaymentResultPanel),
-  { ssr: false },
+const PaymentResultPanel = safeDynamic(
+  'PaymentResultPanel',
+  () => import('./PaymentResultPanel').then((m) => m.PaymentResultPanel),
+  ({ title, reload, rows }) => (
+    <PlainPanel
+      title={title}
+      lines={[reload?.body, ...rows.map((row) => `${row.label}: ${row.value}`)]}
+      actionLabel={reload?.label}
+      onAction={() => window.location.reload()}
+    />
+  ),
 );
 const SignReassurance = dynamic(
   () => import('./SignReassurance').then((m) => m.SignReassurance),
@@ -834,6 +836,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
 
   const onCrossChainAttemptStart = useCallback(
     (attemptAmount: bigint) => {
+      preloadPaymentParts(PaymentResultPanel);
       const amountHuman = formatUnits(attemptAmount, deployment.decimals);
       const attemptHistoryCtx = snapshotHistoryCtx({
         ...historyCtx,
@@ -937,6 +940,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
     };
     // 完了画面のチャイムを iOS でも鳴らせるよう、この gesture 内で AudioContext を解錠。
     primeChimeAudio();
+    preloadPaymentParts(PaymentResultPanel);
     if (isStandard) {
       // standard mode: EOA から merchant transfer + fee transfer の 2 件直列。
       // split つきの QR は standard で送信させない (splitBlock) ため breakdown を直接使う。
