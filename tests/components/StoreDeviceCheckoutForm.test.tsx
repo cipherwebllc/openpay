@@ -288,6 +288,8 @@ describe('StoreDeviceCheckoutForm', () => {
 
   it('結果を確かめられない (used_unresolved) はウォレットでの確認を案内し、支払い済み・未払いを言わない', () => {
     hold.status = { phase: 'used_unresolved', intent: INTENT, otherCheckout: false };
+    // 残高の読み込み中でも、確かめた印は付けられる。
+    hold.balance = { balance: undefined, balanceLoading: true, insufficientBalance: false, wrongChain: false };
     render(<StoreDeviceCheckoutForm params={params} />);
     expect(screen.getByRole('alert')).toHaveTextContent(/こちらでは確かめられませんでした/);
     expect(screen.queryByText('お支払いが完了しました')).toBeNull();

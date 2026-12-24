@@ -12,8 +12,8 @@ const readBalance = vi.hoisted(() => vi.fn<(address: string) => Promise<bigint>>
 // 残高の読み取りの状態 (読み込み中・再試行・一時停止) は、本物の TanStack Query に作らせる。
 vi.mock('wagmi', () => ({
   useAccount: () => ({ address: wallet.address, isConnected: !!wallet.address, chainId: 137 }),
-  useReadContract: ({ args, query }: { args?: [string]; query: { enabled: boolean } }) =>
-    useQuery({ queryKey: ['balance', args?.[0]], queryFn: () => readBalance(args![0]), ...query }),
+  useReadContract: ({ address, args, query }: { address: string; args?: [string]; query: { enabled: boolean } }) =>
+    useQuery({ queryKey: ['balance', address, args?.[0]], queryFn: () => readBalance(args![0]), ...query }),
 }));
 vi.mock('@/hooks/useAutoSwitchChain', () => ({ useAutoSwitchChain: vi.fn() }));
 
@@ -31,7 +31,10 @@ function setup(retry: number | false = false) {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return renderHook(() => useErc20BalanceAndChain(deployment, polygon, 100n), { wrapper });
+  return renderHook(({ token }) => useErc20BalanceAndChain(token, polygon, 100n), {
+    wrapper,
+    initialProps: { token: deployment },
+  });
 }
 const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
@@ -107,11 +110,36 @@ describe('useErc20BalanceAndChain の balanceLoading', () => {
     const { result, rerender } = setup();
     await pass(4_999);
     wallet.address = B;
-    rerender();
+    rerender({ token: deployment });
     await pass(4_999);
     expect(result.current.balanceLoading).toBe(true);
     await pass(1);
     expect(result.current.balanceLoading).toBe(false);
+  });
+
+  it('待っている途中で別の口座へ替えて戻ったら、戻った時点から 5 秒待つ', async () => {
+    const { result, rerender } = setup();
+    await pass(4_000);
+    wallet.address = B;
+    rerender({ token: deployment });
+    await pass(500);
+    wallet.address = A;
+    rerender({ token: deployment });
+    // 最初の A の期限 (5 秒) を過ぎた所。その timer が残っていれば、ここで待ちが終わってしまう。
+    await pass(1_000);
+    expect(result.current.balanceLoading).toBe(true);
+    await pass(3_999);
+    expect(result.current.balanceLoading).toBe(true);
+    await pass(1);
+    expect(result.current.balanceLoading).toBe(false);
+  });
+
+  it('待ち切った後でトークンが変わったら待ち直す', async () => {
+    const { result, rerender } = setup();
+    await pass(5_000);
+    expect(result.current.balanceLoading).toBe(false);
+    rerender({ token: { ...deployment, address: '0x4444444444444444444444444444444444444444' } });
+    expect(result.current.balanceLoading).toBe(true);
   });
 
   it('待ち切った口座から別の口座へ替えて戻っても、それぞれ待ち直す', async () => {
@@ -120,7 +148,7 @@ describe('useErc20BalanceAndChain の balanceLoading', () => {
     expect(result.current.balanceLoading).toBe(false);
     for (const next of [B, A]) {
       wallet.address = next;
-      rerender();
+      rerender({ token: deployment });
       expect(result.current.balanceLoading).toBe(true);
     }
   });
