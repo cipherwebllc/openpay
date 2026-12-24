@@ -37,7 +37,7 @@ export function TipMessageInbox() {
     networkMode: 'always',
     onSuccess: async (_data, wallet) => {
       const queryKey = tipMessagesKey(wallet);
-      // 消したことは確かなので、先に手元の一覧を空にする (取り直しに失敗しても、サインアウトして取り直さなくても、
+      // 消したことは確かなので、先に手元の一覧を空にする (取り直しに失敗しても、ウォレットを切り替えて取り直さなくても、
       // 先に送った取得が後から届いて、消した本文を戻さないようにする)。
       await queryClient.cancelQueries({ queryKey });
       queryClient.setQueryData<TipMessagesData>(queryKey, []);

@@ -135,7 +135,7 @@ describe('useSiweSession', () => {
     await waitFor(() => expect(result.current.signOutError?.message).toBe(message));
     expect(invalidateSpy).not.toHaveBeenCalled();
     expect(result.current.isSignedIn).toBe(true);
-    expect(client.getQueryData(['siwe', 'me'])).toEqual({ address: wallet.address, imageUpload: false, imageUploadSignIn: false, imageUploadOpen: false });
+    expect(client.getQueryData(['siwe', 'me'])).toEqual({ ok: true, address: wallet.address });
   });
 
   it('画像: imageUpload は今の取得が成功していて、セッションが接続中の wallet と一致するときだけ true', async () => {
@@ -295,6 +295,35 @@ describe('useSiweSession', () => {
     });
     await waitFor(() => expect(client.getQueryState(['siwe', 'me'])?.status).toBe('error'));
     expect(result.current.isSignedIn).toBe(false);
+  });
+
+  it('最初の /me の応答を待つ間にサインアウトしても、後で届いた応答でサインイン中にしない', async () => {
+    let answerFirst: (response: Response) => void = () => {};
+    let meCalls = 0;
+    fetchSpy.mockImplementation(async (input) => {
+      if (String(input) !== '/api/auth/siwe/me') return jsonResponse(true, { ok: true }, 200);
+      meCalls += 1;
+      if (meCalls === 1) return new Promise<Response>((resolve) => { answerFirst = resolve; });
+      return jsonResponse(true, { ok: true, address: null }, 200);
+    });
+    const { result } = renderHook(() => useSiweSession(), { wrapper: wrapper(makeClient()) });
+    await waitFor(() => expect(meCalls).toBe(1));
+    await act(async () => { await result.current.signOut(); });
+    await act(async () => {
+      answerFirst(jsonResponse(true, { ok: true, address: wallet.address }, 200));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(result.current.signInCheck).toBe('settled'));
+    expect(result.current.isSignedIn).toBe(false);
+  });
+
+  it('サインアウトしたら、読んであった応援メッセージを手元に残さない', async () => {
+    fetchSpy.mockResolvedValue(jsonResponse(true, { ok: true, address: null }, 200));
+    const client = new QueryClient();
+    client.setQueryData(['tip-messages', wallet.address], [{ message: 'secret' }]);
+    const { result } = renderHook(() => useSiweSession(), { wrapper: wrapper(client) });
+    await act(async () => { await result.current.signOut(); });
+    expect(client.getQueryData(['tip-messages', wallet.address])).toBeUndefined();
   });
 
   it('サインアウトできたら、続く /me の取り直しに失敗しても、未サインインのままにする', async () => {
