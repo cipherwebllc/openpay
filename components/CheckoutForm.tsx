@@ -788,9 +788,13 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
   // の両方に使う。確定を待つ間に拡張機能で別のウォレットへ切り替えても、切り替えた先にしない (控えは pending →
   // confirmed の昇格しか受けないので、後から直らない)。通常決済は hook が記録した送り主、relay は hook が署名に使った
   // from (admission・注文の束縛の読み込みの await の間に切り替えた口座では署名を求めずに止まるが、再送では今の接続先と
-  // 実際の送金元がずれることがあるため、実際の送金元を優先する)、それ以外は onSubmit で固定した submittedPayerRef。
+  // 実際の送金元がずれることがあるため、実際の送金元を優先する)、ガスレスは確定した支払いの払った口座、それ以外は onSubmit で固定した submittedPayerRef。
   const paidFrom =
-    (isStandard ? standard.lastSubmittedFrom : useRelay ? relay.lastSignedFrom : undefined) ??
+    (isStandard
+      ? standard.lastSubmittedFrom
+      : useRelay
+        ? relay.lastSignedFrom
+        : gasless.data?.payer) ??
     submittedPayerRef.current;
   // この画面でまだ送っていない間は、今の接続先のまま (従来どおり)。
   const historyCustomer = paidFrom ?? address;

@@ -3182,6 +3182,19 @@ describe('TipForm — 控えの支払者は送信した時点のアドレス (�
     expect(receipts[0]).toMatchObject({ receiptId: `0x${'b'.repeat(64)}`, payerAddress: FAN });
   });
 
+  it('gasless: 最後に押した口座と、確定したチップを払った口座が違うときは、払った口座を残す', () => {
+    setAccount({ connected: true, chainId: baseSepolia.id });
+    setBalance(20_000_000n);
+    setSmartAccount(true);
+    setGasQuote('ready', 0n);
+    const view = render(<TipForm params={USDC_PARAMS} />);
+    fireEvent.click(screen.getByRole('button', { name: /1 USDC を送る/ }));
+    const payer = '0x7777777777777777777777777777777777777777';
+    setBatchPayment('success', undefined, {}, payer);
+    view.rerender(<TipForm params={USDC_PARAMS} />);
+    expect(loadPayerReceipts()[0]).toMatchObject({ payerAddress: payer });
+  });
+
   it('gasless: A の結果が分からない間に B で押した試みが止まっても、控えの支払者は A のまま', async () => {
     const pay = () => fireEvent.click(screen.getByRole('button', { name: /USDC を送る/ }));
     setAccount({ connected: true, chainId: baseSepolia.id });

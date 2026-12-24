@@ -5,7 +5,7 @@ import { resolveOrderDelivery, saveOrderDelivery } from '@/lib/orderDelivery';
 import { latestOrderDelivery } from '../_helpers/orderDeliveryView';
 import type { OrderDelivery } from '@/lib/orderDelivery';
 import { useEffect, useLayoutEffect, useState, type ReactElement } from 'react';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithIntl as render } from '../_helpers/i18n';
 import {
@@ -218,6 +218,7 @@ function setBatchPayment(
   state: 'idle' | 'pending' | 'unknown' | 'success' | 'error',
   errMsg?: string,
   extra?: Partial<ReturnType<typeof useBatchPayment>>,
+  payer?: Address,
 ) {
   mutate = vi.fn();
   gaslessRetryReceipt = vi.fn();
@@ -238,6 +239,7 @@ function setBatchPayment(
             txHash: `0x${'b'.repeat(64)}`,
             blockNumber: 99n,
             success: true,
+            payer,
           }
         : undefined,
     error: state === 'error' ? new Error(errMsg ?? 'AA21 fail') : null,
@@ -6246,6 +6248,7 @@ describe('CheckoutForm — 履歴と控えの支払者は送信した時点の�
     const params: CheckoutParams = { ...USDC_PARAMS, orderId: 'ord-stopped', successUrl: 'https://shop.example/thanks', webhook: `${window.location.origin}/api/order/notify?h=alice` };
     const fetchSpy = vi.fn().mockImplementation(notifyDelivered);
     vi.stubGlobal('fetch', fetchSpy);
+    onTestFinished(() => void vi.unstubAllGlobals());
     const total = 55_000_000n;
     const makeUi = () => <CheckoutForm params={params} />;
     const pay = () => screen.getByRole('button', { name: /を支払う/ });
@@ -6291,7 +6294,6 @@ describe('CheckoutForm — 履歴と控えの支払者は送信した時点の�
     // 受注通知の額は A が押したときの額 (55 + 0.1)。
     await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
     expect(JSON.parse(fetchSpy.mock.calls[0][1].body).customerPays).toBe('55100000');
-    vi.unstubAllGlobals();
     // 送った額の控え (submitSnapshotRef) も消えていないので、お店のページへ戻る案内が始まる。
     expect(await screen.findByText(/秒後/)).toBeInTheDocument();
     // 読み込み直しても、同じ注文はもう払えない。
@@ -6299,6 +6301,29 @@ describe('CheckoutForm — 履歴と控えの支払者は送信した時点の�
     setBatchPayment('idle');
     render(makeUi());
     await waitFor(() => expect(screen.queryByRole('button', { name: /USDC を支払う/ })?.hasAttribute('disabled') ?? true).toBe(true));
+  });
+
+  it('ガスレス: 最後に押した口座と、確定した支払いを払った口座が違うときは、払った口座で控えと払った記録を残す', async () => {
+    const user = userEvent.setup();
+    const params: CheckoutParams = { ...USDC_PARAMS, orderId: 'ord-payer' };
+    const makeUi = () => <CheckoutForm params={params} />;
+    switchToOther(baseSepolia.id);
+    setBalance(200_000_000n);
+    setSmartAccount(true);
+    setGasQuote('ready', 100_000n);
+    setBatchPayment('idle');
+    const { rerender } = render(makeUi());
+    await user.click(screen.getByRole('button', { name: /を支払う/ }));
+    setBatchPayment('success', undefined, {}, CUSTOMER);
+    rerender(makeUi());
+    const key = checkoutIntentContextFingerprint({
+      params,
+      chainId: baseSepolia.id,
+      tokenAddress: deploymentForSlug('usdc', 'base').address,
+      totalAtomic: '55000000',
+    });
+    await waitFor(() => expect(rememberedOrderPayment(key, Date.now())).toMatchObject({ payer: CUSTOMER }));
+    expect(loadPayerReceipts()[0]?.payerAddress).toBe(CUSTOMER);
   });
 
   // ここから下は、クリックしたときの接続先 (submittedPayerRef = CUSTOMER) と hook が実際に使った送り主 (SIGNER) を

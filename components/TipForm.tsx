@@ -639,7 +639,11 @@ export function TipForm({
         amount: sent.amount,
         merchantAddress: params.to,
         merchantName: params.name ?? null,
-        payerAddress: isStandard && !crossChainResult ? submittedByThisFormRef.current?.customer : sent.payer,
+        payerAddress: crossChainResult
+          ? sent.payer
+          : isStandard
+            ? submittedByThisFormRef.current?.customer
+            : ((useRelay ? undefined : gasless.data?.payer) ?? sent.payer),
         paymentMode: crossChainResult ? 'cross-chain' : isStandard ? 'standard' : 'gasless',
         gasMode: 'customer',
         memo: params.message ?? null,

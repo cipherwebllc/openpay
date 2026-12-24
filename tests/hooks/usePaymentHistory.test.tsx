@@ -806,6 +806,17 @@ describe('usePaymentHistory: 別の intent の確定 (settledOtherIntent)', () =
     expect(loadPayerReceipts()[0].payerAddress).toBe('0xPayerA');
   });
 
+  it('この画面の支払いでも、払った口座が結果にあれば、それを支払者として残す', () => {
+    renderHook(() =>
+      usePaymentHistory(
+        SCREEN_B,
+        { data: { ...SETTLED, payer: '0xPayerA' as `0x${string}` }, error: null },
+        NO_STANDARD,
+      ),
+    );
+    expect(loadPayerReceipts()[0]).toMatchObject({ payerAddress: '0xPayerA', merchantName: 'Shop B' });
+  });
+
   it.each([
     { label: '払った口座が受取先 → 履歴に書く', payer: '0xMERCHANTA', screen: '0xCustomer', rows: ['0xMERCHANTA'] },
     { label: '今の接続先だけが受取先 → 履歴に書かない', payer: '0xPayerA', screen: '0xMERCHANTA', rows: [] },
