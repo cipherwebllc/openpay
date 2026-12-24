@@ -311,7 +311,10 @@ describe('AdminStoreTakedownView', () => {
   it.each([
     ['別のウォレットに替わった', { sessionAddress: '0x4444444444444444444444444444444444444444' }],
     ['サインインが切れた', { isSignedIn: false }],
-  ])('止めている間に画面の本人が変わったら (%s)、残りを送らず、別の本人には前の結果を出さない', async (_name, change) => {
+    ['別のウォレットに替わって戻った', 'back'],
+    ['別のウォレットに替わった後に切れた', 'switchedThenOut'],
+    ['画面を離れた', 'unmount'],
+  ] as const)('止めている間に画面の本人が変わったら (%s)、残りを送らず、別の本人には前の結果を出さない', async (_name, change) => {
     listingResponses = [{ ok: true, items: [item(ID_A, 'SSRFProd A'), item(ID_B, 'SSRFProd B')] }];
     const base = vi.mocked(fetch).getMockImplementation()!;
     let release: () => void = () => {};
@@ -324,14 +327,22 @@ describe('AdminStoreTakedownView', () => {
     await user.click(await screen.findByRole('button', { name: 'すべて選ぶ' }));
     await user.click(screen.getByRole('button', { name: '選んだ 2 件の販売を止める' }));
     await user.click(screen.getByRole('button', { name: '止める' }));
-    h.siwe = { ...h.siwe, ...change };
-    view.rerender(<AdminStoreTakedownView />);
-    const signedOut = 'isSignedIn' in change;
+    const signer = h.siwe.sessionAddress;
+    const show = (next: object) => { h.siwe = { ...h.siwe, ...next }; view.rerender(<AdminStoreTakedownView />); };
+    const other = { sessionAddress: '0x4444444444444444444444444444444444444444' };
+    if (change === 'unmount') view.unmount();
+    else if (change === 'back') { show(other); show({ sessionAddress: signer }); }
+    else if (change === 'switchedThenOut') { show(other); show({ isSignedIn: false }); }
+    else show(change);
+    const signedOut = typeof change === 'object' && 'isSignedIn' in change;
     if (signedOut) expect(screen.getByRole('button', { name: 'サインインして始める' })).toBeDisabled();
     await act(async () => release());
-    await waitFor(() => expect(calls.at(-1)?.method).toBe('GET'));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(calls.filter((c) => c.method === 'POST').map((c) => c.url)).toEqual([`/api/admin/store/products/${ID_A}/takedown`]);
-    if (signedOut) expect(screen.getByText('止めました')).toBeInTheDocument();
+    // 途中で止めたら、一覧の読み直しを待たせない。
+    expect(calls.at(-1)?.method).toBe('POST');
+    if (signedOut) expect(screen.getByRole('button', { name: 'サインインして始める' })).toBeEnabled();
+    if (signedOut || change === 'back') expect(screen.getByText('止めました')).toBeInTheDocument();
     else expect(screen.queryByText('止めました')).toBeNull();
   });
 

@@ -108,6 +108,12 @@ export function AdminShopsDelistView() {
   const viewer = isSignedIn && sessionAddress ? sessionAddress.toLowerCase() : null;
   const viewerRef = useRef(viewer);
   viewerRef.current = viewer;
+  // 送り始めたときの本人のまま、画面が続いているか。本人が替わる・サインインが切れる・画面を離れると進む: 進んだら送りかけの
+  // 操作は続けない (元の本人に戻っても再開しない。cookie が前の本人のままだと、API の照合は通るため)。
+  const epochRef = useRef(0);
+  useEffect(() => () => {
+    epochRef.current += 1;
+  }, [viewer]);
 
   const [loaded, setLoaded] = useState<{ viewer: string | null; data: Snapshot } | null>(null);
   const [loading, setLoading] = useState(false);
@@ -156,8 +162,8 @@ export function AdminShopsDelistView() {
 
   const snapshot = loaded && loaded.viewer === viewer ? loaded.data : null;
   // 結果の欄は、サインインが切れて下のサインインの分岐に入っても出す (「サインインし直して」の案内を消さない)。
-  // 別のウォレットでサインインし直したら出さない。
-  const runPanel = run && (viewer === null || run.viewer === viewer) ? (
+  // 出すのは、最後にサインインしていた本人の結果だけ。
+  const runPanel = run && run.viewer === inputsViewer ? (
     <div ref={runPanelRef} className="scroll-mt-20">
       <RunPanel run={run} t={t} />
     </div>
@@ -220,8 +226,14 @@ export function AdminShopsDelistView() {
       error = 'failed';
     }
     setLoading(false);
-    // 読んでいる間に別のウォレットに替わったら、この応答は捨てる。
-    if (viewerRef.current !== who) return null;
+    // 読んでいる間に別のウォレットに替わった・切れたら、この応答は捨てる。読み直そうとした前の一覧と選択も捨てる
+    // (サインインし直したときに、外し終えたお店を選んだまま出さない)。
+    if (viewerRef.current !== who) {
+      setLoaded((prev) => (prev?.viewer === who ? null : prev));
+      setSelectedListed(new Set());
+      setSelectedDelisted(new Set());
+      return null;
+    }
     setLoaded(next ? { viewer: who, data: next } : null);
     setLoadError(error);
     const keep = (prev: Set<string>, items: { handle: string }[] | undefined) =>
@@ -261,12 +273,12 @@ export function AdminShopsDelistView() {
     setRunning(true);
     setRun(null);
     setProgress({ kind, done: 0, total: handles.length });
+    const epoch = epochRef.current;
     const rows: RowResult[] = [];
     let stop: StopReason | null = null;
     const trimmedNote = note.trim();
     for (let i = 0; i < handles.length; i += ADMIN_SHOPS_BATCH) {
-      // 送っている間に画面の本人が替わった・切れたら、残りは送らない (cookie が前の本人のままだと、API の照合は通る)。
-      if (viewerRef.current !== who) {
+      if (epochRef.current !== epoch) {
         stop = 'signIn';
         for (const handle of handles.slice(i)) rows.push({ handle, result: 'notSent' });
         break;

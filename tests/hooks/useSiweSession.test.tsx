@@ -183,20 +183,6 @@ describe('useSiweSession', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 
-  it('refreshSession は取り直した後の本人を返す (未サインインは null・取り直せなければ undefined)', async () => {
-    const other = '0x2222222222222222222222222222222222222222';
-    fetchSpy.mockResolvedValueOnce(jsonResponse(true, { ok: true, address: wallet.address }, 200));
-    const { result } = renderHook(() => useSiweSession(), { wrapper: wrapper(makeClient()) });
-    await waitFor(() => expect(result.current.isSignedIn).toBe(true));
-    const refresh = async () => { let value: unknown; await act(async () => { value = await result.current.refreshSession(); }); return value; };
-    fetchSpy.mockResolvedValueOnce(jsonResponse(true, { ok: true, address: other }, 200));
-    expect(await refresh()).toBe(other);
-    fetchSpy.mockResolvedValueOnce(jsonResponse(true, { ok: true, address: null }, 200));
-    expect(await refresh()).toBeNull();
-    fetchSpy.mockResolvedValue(jsonResponse(false, { ok: false }, 503));
-    expect(await refresh()).toBeUndefined();
-  });
-
   it('画像: server が送らない (段階 off) ときはどれも false', async () => {
     fetchSpy.mockResolvedValue(jsonResponse(true, { ok: true, address: wallet.address }, 200));
     const client = makeClient();

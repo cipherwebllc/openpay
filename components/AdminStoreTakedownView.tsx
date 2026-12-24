@@ -6,7 +6,7 @@
 // (POST /api/admin/store/products/[id]/takedown を 1 件ずつ)。認可は API 側 (SIWE + ADMIN_WALLETS) が決め、
 // client は秘密を持たない。止めると元に戻せない (復元の API はない) ので、押す前に件数と「元に戻せません」を出す。
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { useAccount } from 'wagmi';
 import { useSiweSession } from '@/hooks/useSiweSession';
@@ -86,10 +86,14 @@ export function AdminStoreTakedownView() {
   const t = useTranslations('AdminStore');
   const { isConnected } = useAccount();
   const { isSignedIn, isSigningIn, mismatch, signIn, signInError, refreshSession, sessionAddress } = useSiweSession();
-  // 画面の本人 (サインインが切れている間は null)。送っている間に替わったかを見るため ref にも持つ。
+  // 画面の本人 (サインインが切れている間は null)。
   const viewer = isSignedIn && sessionAddress ? sessionAddress.toLowerCase() : null;
-  const viewerRef = useRef(viewer);
-  viewerRef.current = viewer;
+  // 送り始めたときの本人のまま、画面が続いているか。本人が替わる・サインインが切れる・画面を離れると進む: 進んだら送りかけの
+  // 操作は続けない (元の本人に戻っても再開しない。cookie が前の本人のままだと、API の照合は通るため)。
+  const epochRef = useRef(0);
+  useEffect(() => () => {
+    epochRef.current += 1;
+  }, [viewer]);
 
   const [shopInput, setShopInput] = useState('');
   const [listings, setListings] = useState<Listing[] | null>(null);
@@ -99,19 +103,19 @@ export function AdminStoreTakedownView() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirming, setConfirming] = useState(false);
   const [running, setRunning] = useState(false);
-  const [results, setResults] = useState<Record<string, ItemResult>>({});
+  // 結果は、止めた本人に紐づけて持つ (遅れて届いても、別の本人には出さない)。
+  const [run, setRun] = useState<{ viewer: string | null; results: Record<string, ItemResult> } | null>(null);
   // この画面で止めたと分かった商品 (表示し直しても消さない)。公開の一覧は CDN に少し残ることがあるので、
   // 読み直しても並ぶことがある。もう一度選べないようにする。
   const [doneIds, setDoneIds] = useState<Set<string>>(new Set());
 
-  // 別のウォレットでサインインし直したら、前の本人の選択・確かめ・結果を消す (次の運営がそのまま止めない)。サインインが
+  // 別のウォレットでサインインし直したら、前の本人の選択と確かめを消す (次の運営がそのまま止めない)。サインインが
   // 切れただけ (viewer が null) のときは消さない。描画中に state を合わせる React の型 (AdminShopsDelistView と同じ)。
   const [inputsViewer, setInputsViewer] = useState(viewer);
   if (viewer !== null && viewer !== inputsViewer) {
     setInputsViewer(viewer);
     setSelected(new Set());
     setConfirming(false);
-    setResults({});
   }
 
   const heading = (
@@ -121,7 +125,8 @@ export function AdminStoreTakedownView() {
     </div>
   );
 
-  const resultEntries = Object.entries(results);
+  // 出すのは、最後にサインインしていた本人の結果だけ。
+  const resultEntries = Object.entries(run && run.viewer === inputsViewer ? run.results : {});
   // 結果の欄は、サインインが切れて下のサインインの分岐に入っても出す (「サインインし直して」の案内を消さない)。
   const resultsPanel =
     resultEntries.length > 0 ? (
@@ -207,7 +212,7 @@ export function AdminStoreTakedownView() {
     setListings(null);
     setShownHandle('');
     setSelected(new Set());
-    setResults({});
+    setRun(null);
     setConfirming(false);
     await load(handle);
   }
@@ -233,11 +238,12 @@ export function AdminStoreTakedownView() {
     setConfirming(false);
     setRunning(true);
     const who = viewer;
+    const epoch = epochRef.current;
+    const before = run?.viewer === who ? run.results : {};
     const next: Record<string, ItemResult> = {};
     for (const id of ids) {
       let result: ItemResult;
-      // 送っている間に画面の本人が替わった・切れたら、残りは送らない (cookie が前の本人のままだと、API の照合は通る)。
-      if (viewerRef.current !== who) result = 'signIn';
+      if (epochRef.current !== epoch) result = 'signIn';
       else try {
         const res = await fetch(`/api/admin/store/products/${encodeURIComponent(id)}/takedown`, {
           method: 'POST',
@@ -250,8 +256,7 @@ export function AdminStoreTakedownView() {
         result = 'unknown';
       }
       next[id] = result;
-      // 別の本人に替わった後は、前の本人の結果を出さない。
-      if (viewerRef.current === null || viewerRef.current === who) setResults((prev) => ({ ...prev, ...next }));
+      setRun({ viewer: who, results: { ...before, ...next } });
       if (result === 'stopped' || result === 'alreadyStopped') setDoneIds((prev) => new Set(prev).add(id));
       // サインインが切れたら、画面のサインインの状態を読み直して、サインインのボタンを出す。
       if (result === 'signIn') void refreshSession();
@@ -261,7 +266,8 @@ export function AdminStoreTakedownView() {
     setSelected(new Set());
     // 止めた商品は数分のうちに公開の一覧から消える (一覧はキャッシュされる)。止まったか分からない商品を選び直せる
     // ように、同じ店の一覧を読み直す。読み直しが終わるまでは、次の操作 (止める・別の店の表示) をできないままにする。
-    if (shownHandle) await load(shownHandle);
+    // 本人が替わって途中で止めたときは待たない (サインインのボタンを押せるようにする)。
+    if (shownHandle && epochRef.current === epoch) await load(shownHandle);
     setRunning(false);
   }
 

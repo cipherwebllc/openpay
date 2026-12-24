@@ -514,7 +514,9 @@ describe('AdminShopsDelistView', () => {
   it.each([
     ['別のウォレットに替わった', { sessionAddress: '0x4444444444444444444444444444444444444444' }],
     ['サインインが切れた', { isSignedIn: false }],
-  ])('送っている間に画面の本人が変わったら (%s)、残りの回を送らない', async (_name, change) => {
+    ['別のウォレットに替わって戻った', 'back'],
+    ['画面を離れた', 'unmount'],
+  ] as const)('送っている間に画面の本人が変わったら (%s)、残りの回を送らない', async (_name, change) => {
     const many = Array.from({ length: 26 }, (_, i) => shop(`s${String(i).padStart(2, '0')}`));
     snapshots = [{ status: 200, body: snap(many) }];
     const base = vi.mocked(fetch).getMockImplementation()!;
@@ -531,12 +533,61 @@ describe('AdminShopsDelistView', () => {
     await user.click(screen.getByRole('button', { name: '選んだ 26 件の掲載を外す' }));
     await user.click(screen.getByRole('button', { name: '外す' }));
     await screen.findByText('26 件のうち 0 件を送りました…');
-    h.siwe = { ...h.siwe, ...change };
-    view.rerender(<AdminShopsDelistView />);
+    if (change === 'unmount') view.unmount();
+    else {
+      h.siwe = { ...h.siwe, ...(change === 'back' ? { sessionAddress: OWNER } : change) };
+      view.rerender(<AdminShopsDelistView />);
+      if (change === 'back') {
+        h.siwe = { ...h.siwe, sessionAddress: ADMIN };
+        view.rerender(<AdminShopsDelistView />);
+      }
+    }
     await act(async () => release());
     await waitFor(() => expect(h.siwe.refreshSession).toHaveBeenCalled());
     expect(posted().map((c) => [c.wallet, c.body?.handles.length])).toEqual([[ADMIN, 25]]);
-    if ('isSignedIn' in change) expect(screen.getByText('処理していません: 1 件')).toBeInTheDocument();
+    if (typeof change === 'object' && 'isSignedIn' in change) expect(screen.getByText('処理していません: 1 件')).toBeInTheDocument();
+  });
+
+  it('外し終えた後の読み直しの間にサインインが切れたら、戻ったときに外したお店を選んだまま出さない', async () => {
+    snapshots = [{ status: 200, body: snap([shop('a')]) }, { status: 200, body: snap([]) }];
+    const user = userEvent.setup();
+    const view = renderWithIntl(<AdminShopsDelistView />, { locale: 'ja' });
+    await user.click(screen.getByRole('button', { name: '一覧を読む' }));
+    await user.click(await screen.findByRole('checkbox', { name: /@a/ }));
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    let release: () => void = () => {};
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (init?.method !== 'POST') await new Promise<void>((resolve) => { release = resolve; });
+      return base(input, init);
+    });
+    await user.click(screen.getByRole('button', { name: '選んだ 1 件の掲載を外す' }));
+    await user.click(screen.getByRole('button', { name: '外す' }));
+    await screen.findByText('外しました: 1 件');
+    h.siwe = { ...h.siwe, isSignedIn: false };
+    view.rerender(<AdminShopsDelistView />);
+    await act(async () => release());
+    h.siwe = { ...h.siwe, isSignedIn: true };
+    view.rerender(<AdminShopsDelistView />);
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.getByRole('button', { name: '一覧を読む' })).toBeEnabled();
+    // すべての要求が、画面の本人を伝えている。
+    expect(calls.map((c) => c.wallet)).toEqual([ADMIN, ADMIN, ADMIN]);
+  });
+
+  it('別の本人に替わった後にサインインが切れても、前の本人の結果を出さない', async () => {
+    snapshots = [{ status: 200, body: snap([shop('a')]) }];
+    const user = userEvent.setup();
+    const view = renderWithIntl(<AdminShopsDelistView />, { locale: 'ja' });
+    await user.click(screen.getByRole('button', { name: '一覧を読む' }));
+    await user.click(await screen.findByRole('checkbox', { name: /@a/ }));
+    await user.click(screen.getByRole('button', { name: '選んだ 1 件の掲載を外す' }));
+    await user.click(screen.getByRole('button', { name: '外す' }));
+    await screen.findByText('外しました: 1 件');
+    for (const change of [{ sessionAddress: OWNER }, { isSignedIn: false }]) {
+      h.siwe = { ...h.siwe, ...change };
+      view.rerender(<AdminShopsDelistView />);
+      expect(screen.queryByText('外しました: 1 件')).toBeNull();
+    }
   });
 
   it('結果が分からないときは、送る前の一覧も捨て、外す・戻すの両方の選択を外す', async () => {
