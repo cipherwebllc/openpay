@@ -69,20 +69,30 @@ describe('useBillingInvoice (実コード)', () => {
     await waitFor(() => expect(result.current.data?.due.feeWei).toBe('7'));
   });
 
-  it('取り直しが 401 なら、再試行せずにサインインの状態を 1 回だけ取り直す (その本人の、前に取れた請求は残す)', async () => {
+  it('請求を出した後の取り直しが 401 でも、請求を残し、サインインの状態を変えない・再試行もしない', async () => {
     const qc = new QueryClient();
-    vi.spyOn(globalThis, 'fetch')
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(new Response(JSON.stringify(sampleData), { status: 200 }))
       .mockImplementation(async () => new Response(JSON.stringify({ ok: false, error: 'session_mismatch' }), { status: 401 }));
     const { result } = renderHook(() => useBillingInvoice(true), {
       wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
     });
     await waitFor(() => expect(result.current.data?.due.feeWei).toBe('50'));
+    expect(result.current.isError).toBe(false);
     await act(() => qc.invalidateQueries({ queryKey: ['billing-invoice'] }));
-    expect(qc.getQueryState(['billing-invoice', '0xA'])?.status).toBe('error');
+    await waitFor(() => expect(result.current.isError).toBe(true));
     // 支払いの途中の案内は請求の表示の中にあるので、消さない。
     expect(result.current.data?.due.feeWei).toBe('50');
+    expect(siwe.refreshSession).not.toHaveBeenCalled();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('初めての取得が 401 なら、再試行せずにサインインの状態を取り直す', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ ok: false, error: 'session_mismatch' }), { status: 401 }));
+    const { result } = renderHook(() => useBillingInvoice(true), { wrapper });
+    await waitFor(() => expect(result.current.isError).toBe(true));
     expect(siwe.refreshSession).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
   it('エラー応答 (ok:false) → isError・error 伝播', async () => {

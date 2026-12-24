@@ -84,9 +84,44 @@ describe('TipInboxCard', () => {
     expect(deleteButton()).toBeNull();
     // 続く取り直しが別の失敗でも、前の本文は戻らない。
     fetchSpy.mockImplementation(async () => reply({ ok: false }, 503));
-    await act(() => client.invalidateQueries({ queryKey: ['tip-messages'] }));
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['tip-messages'] });
+      await new Promise((resolve) => setTimeout(resolve, 0)); // 描き直しまで待つ
+    });
+    expect(client.getQueryState(['tip-messages', OWNER])?.status).toBe('error');
+    expect(client.getQueryData(['tip-messages', OWNER])).toBeNull();
     expect(screen.queryAllByText(item.message)).toHaveLength(0);
     expect(deleteButton()).toBeNull();
+  });
+
+  it('「すべて削除」が 401 になった後に、先に送った取得が届いても、本文を戻さない', async () => {
+    let answerDelete: (response: Response) => void = () => {};
+    let answerRead: (response: Response) => void = () => {};
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((_url, init) => init?.method === 'DELETE'
+      ? new Promise((resolve) => { answerDelete = resolve; })
+      : Promise.resolve(reply({ items: [item] })));
+    const { client } = renderBoth(<TipMessageInbox />);
+    await waitFor(() => expect(deleteButton()).toBeEnabled());
+    await userEvent.click(deleteButton()!);
+    fetchSpy.mockImplementationOnce(() => new Promise((resolve) => { answerRead = resolve; }));
+    void client.invalidateQueries({ queryKey: ['tip-messages'] });
+    await act(async () => answerDelete(reply({ ok: false }, 401)));
+    await act(async () => {
+      answerRead(reply({ items: [item] }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByText(item.message)).toBeNull();
+    expect(deleteButton()).toBeNull();
+  });
+
+  it('サインインが切れたという結果は使い回さず、カードを開き直したら取り直す', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(reply({ ok: false }, 401)).mockImplementation(async () => reply({ items: [item] }));
+    const { show } = renderBoth(<TipMessageInbox />);
+    await waitFor(() => expect(siwe.refreshSession).toHaveBeenCalled());
+    await screen.findByText(ja.TipEmbedGenerator.tipInboxError);
+    show(<TipInboxCard />);
+    expect(await screen.findByText(ja.MePage.tipInbox.unread.replace('{count}', '1'))).toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 
   it('「すべて削除」が 401 なら、本文も「すべて削除」も出さない', async () => {

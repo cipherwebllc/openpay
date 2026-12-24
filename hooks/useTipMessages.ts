@@ -50,7 +50,9 @@ export function useTipMessages({ latest = false }: { latest?: boolean } = {}) {
     },
     enabled: isSignedIn && !!sessionAddress,
     retry: retryUnlessRefused(1),
-    ...(latest ? { staleTime: 0, refetchOnMount: 'always' as const } : {}),
+    // サインインが切れたという結果 (null) は使い回さない。
+    staleTime: (q) => (latest || q.state.data === null ? 0 : 10_000),
+    ...(latest ? { refetchOnMount: 'always' as const } : {}),
   });
   return {
     items: query.data ?? NO_ITEMS,

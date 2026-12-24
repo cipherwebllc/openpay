@@ -43,9 +43,12 @@ export function TipMessageInbox() {
       await queryClient.invalidateQueries({ queryKey });
     },
     // サインイン中の本人が替わった・切れた: 画面の表示を実際の本人に合わせる。
-    onError: (error, wallet) => {
+    onError: async (error, wallet) => {
       if (!isSignedOutError(error)) return;
-      queryClient.setQueryData<TipMessagesData>(tipMessagesKey(wallet), null);
+      const queryKey = tipMessagesKey(wallet);
+      // 先に送った取得が後から届いて、本文を戻さないようにする。
+      await queryClient.cancelQueries({ queryKey });
+      queryClient.setQueryData<TipMessagesData>(queryKey, null);
       void refreshSession();
     },
   });

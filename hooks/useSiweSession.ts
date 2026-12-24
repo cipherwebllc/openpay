@@ -75,8 +75,7 @@ export function useSiweSession() {
 
   const invalidateAuthScoped = (signedOut: boolean) => {
     for (const key of AUTH_DEPENDENT_KEYS) {
-      // サインアウトの直後に取り直すと 401 になり、それを受けた画面の refreshSession が、進行中の /me を取り消してしまう。
-      // 失効の印だけを付け、次にサインインしたときに取り直す。
+      // サインアウトの直後に取り直しても 401 になるだけなので、失効の印だけを付け、次にサインインしたときに取り直す。
       const wait = signedOut && (key[0] === 'tip-messages' || key[0] === 'billing-invoice');
       void qc.invalidateQueries({ queryKey: key, ...(wait ? { refetchType: 'none' as const } : {}) });
     }
@@ -117,7 +116,12 @@ export function useSiweSession() {
       // 失効の失敗を成功扱いにして、セッションが残った端末を安全だと誤認させない。
       if (!res.ok) throw new Error(`siwe_logout_http_${res.status}`);
     },
-    onSuccess: () => invalidateAuthScoped(true),
+    onSuccess: async () => {
+      // 失効したことは確かなので、先に未サインインにする (続く /me の取り直しに失敗しても、本人だけの内容を出し続けない)。
+      await qc.cancelQueries({ queryKey: ME_KEY });
+      qc.setQueryData<MeData>(ME_KEY, (old) => old && { ...old, address: null, imageUpload: false });
+      invalidateAuthScoped(true);
+    },
   });
 
   const sessionAddress = me.data?.address ?? null;

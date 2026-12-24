@@ -263,4 +263,20 @@ describe('useSiweSession', () => {
     expect(reads).toHaveLength(2);
     expect(meCalls).toBe(2);
   });
+
+  it('サインアウトできたら、続く /me の取り直しに失敗しても、未サインインのままにする', async () => {
+    let signedOut = false;
+    fetchSpy.mockImplementation(async (input) => {
+      if (String(input) === '/api/auth/siwe/logout') { signedOut = true; return jsonResponse(true, { ok: true }, 200); }
+      return signedOut ? jsonResponse(false, {}, 503) : jsonResponse(true, { ok: true, address: wallet.address, imageUpload: true, imageUploadSignIn: true }, 200);
+    });
+    const client = makeClient();
+    const { result } = renderHook(() => useSiweSession(), { wrapper: wrapper(client) });
+    await waitFor(() => expect(result.current.isSignedIn).toBe(true));
+    await act(async () => { await result.current.signOut(); });
+    await waitFor(() => expect(client.getQueryState(['siwe', 'me'])?.status).toBe('error'));
+    expect(result.current.isSignedIn).toBe(false);
+    expect(result.current.sessionAddress).toBeNull();
+    expect(result.current.imageUpload).toBe(false);
+  });
 });
