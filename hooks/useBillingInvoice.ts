@@ -6,6 +6,8 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { useSiweSession } from '@/hooks/useSiweSession';
+import { HttpStatusError, isSignedOutError, retryUnlessRefused } from '@/lib/net/httpStatusError';
+import { screenWalletHeaders } from '@/lib/net/screenWalletHeader';
 
 export type BillingInvoiceLine = {
   period: string;
@@ -30,21 +32,34 @@ export type BillingInvoiceData = {
 
 export function useBillingInvoice(enabled: boolean) {
   // 本人ごとに分ける (サインインし直した後に、前の本人の請求を出さない)。
-  const { sessionAddress } = useSiweSession();
-  return useQuery<BillingInvoiceData>({
+  const { sessionAddress, refreshSession } = useSiweSession();
+  const query = useQuery<BillingInvoiceData>({
     queryKey: ['billing-invoice', sessionAddress],
     enabled,
+    retry: retryUnlessRefused(3),
     queryFn: async () => {
-      const res = await fetch('/api/billing/invoice');
+      const res = await fetch('/api/billing/invoice', { headers: screenWalletHeaders(sessionAddress) });
       const json = (await res.json().catch(() => ({}))) as
         | (BillingInvoiceData & { ok: true })
         | { ok?: false; error?: string };
       if (!res.ok || !('ok' in json) || !json.ok) {
-        throw new Error(
+        const error = new HttpStatusError(
           'error' in json && json.error ? json.error : 'invoice_failed',
+          res.status,
         );
+        // サインイン中の本人が替わった・切れた: 画面の表示を実際の本人に合わせる。
+        if (isSignedOutError(error)) void refreshSession();
+        throw error;
       }
       return json;
     },
   });
+  return {
+    // 本人が違うと分かった後は、前に取れた請求も出さない (その額で支払いに進ませない)。
+    data: isSignedOutError(query.error) ? undefined : query.data,
+    isLoading: query.isLoading,
+    isSuccess: query.isSuccess,
+    isError: query.isError,
+    error: query.error,
+  };
 }

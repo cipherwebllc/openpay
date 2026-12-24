@@ -56,7 +56,9 @@ function EnabledTipInboxCard() {
   const t = useTranslations('MePage');
   const locale = useLocale();
   const { isSignedIn, sessionAddress } = useSiweSession();
-  const [expanded, setExpanded] = useState(false);
+  // 開いた本人を持つ (別の本人に替わったら閉じた状態に戻る)。
+  const [expandedFor, setExpandedFor] = useState<string | null>(null);
+  const expanded = expandedFor !== null && expandedFor === sessionAddress;
   const [lastSeen, setLastSeen] = useState(0);
 
   useEffect(() => {
@@ -64,25 +66,19 @@ function EnabledTipInboxCard() {
   }, [sessionAddress]);
 
   const inbox = useTipMessages();
-
-  const items = useMemo(() => inbox.data ?? [], [inbox.data]);
+  const { items } = inbox;
   const unread = useMemo(
     () => items.filter((item) => item.ts > lastSeen).length,
     [items, lastSeen],
   );
 
-  const openList = () => {
-    setExpanded((current) => {
-      const next = !current;
-      // 一覧を開いたら既読 (端末ローカルのヒント)。閉じる操作では動かさない。
-      if (next && sessionAddress && items.length > 0) {
-        const newest = Math.max(...items.map((item) => item.ts));
-        writeLastSeen(sessionAddress, newest);
-        setLastSeen(newest);
-      }
-      return next;
-    });
-  };
+  // 一覧が見えたら既読 (端末ローカルのヒント)。開いてから届いた分も含む。
+  useEffect(() => {
+    if (!expanded || !sessionAddress || items.length === 0) return;
+    const newest = Math.max(...items.map((item) => item.ts));
+    writeLastSeen(sessionAddress, newest);
+    setLastSeen(newest);
+  }, [expanded, sessionAddress, items]);
 
   const cardClass =
     'rounded-2xl border border-slate-200/80 bg-white shadow-[0_2px_8px_-2px_rgba(15,23,42,0.07)]';
@@ -118,7 +114,7 @@ function EnabledTipInboxCard() {
 
   return (
     <div className={cardClass}>
-      <button type="button" onClick={openList} className={headClass}>
+      <button type="button" onClick={() => setExpandedFor(expanded ? null : sessionAddress)} className={headClass}>
         <span className="relative grid h-10 w-10 flex-shrink-0 place-items-center rounded-xl bg-rose-50">
           <MessageCircleHeart className="h-5 w-5 text-rose-500" aria-hidden />
           {unread > 0 ? (

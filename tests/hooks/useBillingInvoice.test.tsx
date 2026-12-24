@@ -2,11 +2,11 @@
 // enabled ゲート・エラー伝播を実際に通す。
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 
-const siwe = vi.hoisted(() => ({ sessionAddress: '0xA' }));
+const siwe = vi.hoisted(() => ({ sessionAddress: '0xA', refreshSession: vi.fn() }));
 vi.mock('@/hooks/useSiweSession', () => ({ useSiweSession: () => siwe }));
 
 import { useBillingInvoice } from '@/hooks/useBillingInvoice';
@@ -29,6 +29,7 @@ const sampleData = {
 beforeEach(() => {
   vi.restoreAllMocks();
   siwe.sessionAddress = '0xA';
+  siwe.refreshSession.mockReset();
 });
 
 describe('useBillingInvoice (実コード)', () => {
@@ -45,7 +46,7 @@ describe('useBillingInvoice (実コード)', () => {
       .mockResolvedValue(new Response(JSON.stringify(sampleData), { status: 200 }));
     const { result } = renderHook(() => useBillingInvoice(true), { wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(fetchSpy).toHaveBeenCalledWith('/api/billing/invoice');
+    expect(fetchSpy).toHaveBeenCalledWith('/api/billing/invoice', { headers: { 'x-openpay-wallet': '0xA' } });
     expect(result.current.data?.due.feeWei).toBe('50');
     expect(result.current.data?.feeCurrent).toBe(false);
   });
@@ -66,6 +67,21 @@ describe('useBillingInvoice (実コード)', () => {
     expect(result.current.data).toBeUndefined();
     answer(new Response(JSON.stringify({ ...sampleData, due: { ...sampleData.due, feeWei: '7' } }), { status: 200 }));
     await waitFor(() => expect(result.current.data?.due.feeWei).toBe('7'));
+  });
+
+  it('取り直しが 401 なら、前に取れた請求も出さず、サインインの状態を 1 回だけ取り直す', async () => {
+    const qc = new QueryClient();
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify(sampleData), { status: 200 }))
+      .mockImplementation(async () => new Response(JSON.stringify({ ok: false, error: 'session_mismatch' }), { status: 401 }));
+    const { result } = renderHook(() => useBillingInvoice(true), {
+      wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
+    });
+    await waitFor(() => expect(result.current.data?.due.feeWei).toBe('50'));
+    await act(() => qc.invalidateQueries({ queryKey: ['billing-invoice'] }));
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.data).toBeUndefined();
+    expect(siwe.refreshSession).toHaveBeenCalledTimes(1);
   });
 
   it('エラー応答 (ok:false) → isError・error 伝播', async () => {

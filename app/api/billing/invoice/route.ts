@@ -4,7 +4,6 @@
 // billing OFF では 404。設計: docs/plans/merchant-gasless-fee-a1.md (S6)。
 import { NextResponse } from 'next/server';
 import type { Address } from 'viem';
-import { requireSession } from '../../auth/siwe/_session';
 import { env } from '@/lib/env';
 import { loadUsageInvoice, meterPeriod } from '@/lib/billingMeter';
 import { getFeeStatus, getUnpaidPeriods } from '@/lib/feeCurrent';
@@ -14,6 +13,7 @@ import {
   graceEndsAt,
   owedCandidatePeriods,
 } from '@/lib/feeGate';
+import { requireScreenSession } from '@/lib/net/screenWallet';
 import { usageFeeConfig } from '@/lib/usageFee';
 
 export const runtime = 'nodejs';
@@ -44,14 +44,14 @@ async function invoiceFor(
   };
 }
 
-export async function GET(): Promise<NextResponse> {
+export async function GET(req: Request): Promise<NextResponse> {
   if (!env.enableUsageFee) {
     return NextResponse.json(
       { ok: false, error: 'billing_disabled' },
       { status: 404 },
     );
   }
-  const session = await requireSession();
+  const session = await requireScreenSession(req);
   if (!session.ok) return session.response;
 
   const nowMs = Date.now();

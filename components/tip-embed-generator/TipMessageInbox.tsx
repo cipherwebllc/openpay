@@ -9,9 +9,10 @@ import { formatUnits } from 'viem';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Inbox } from 'lucide-react';
 import { useSiweSession } from '@/hooks/useSiweSession';
-import { tipMessagesKey, useTipMessages } from '@/hooks/useTipMessages';
+import { tipMessagesKey, useTipMessages, type TipMessageItem } from '@/hooks/useTipMessages';
 import { SignInGate } from '@/components/SignInGate';
 import { shortAddress } from '@/lib/format';
+import { HttpStatusError, isSignedOutError } from '@/lib/net/httpStatusError';
 import { screenWalletHeaders } from '@/lib/net/screenWalletHeader';
 
 async function deleteTipMessages(wallet: string | null): Promise<void> {
@@ -20,7 +21,7 @@ async function deleteTipMessages(wallet: string | null): Promise<void> {
     headers: screenWalletHeaders(wallet),
     cache: 'no-store',
   });
-  if (!res.ok) throw Object.assign(new Error(`tip_messages_delete_http_${res.status}`), { status: res.status });
+  if (!res.ok) throw new HttpStatusError(`tip_messages_delete_http_${res.status}`, res.status);
 }
 
 export function TipMessageInbox() {
@@ -29,13 +30,19 @@ export function TipMessageInbox() {
   const locale = useLocale();
   const { isSignedIn, sessionAddress, refreshSession } = useSiweSession();
   const queryClient = useQueryClient();
-  const inbox = useTipMessages();
+  const inbox = useTipMessages({ latest: true });
   const clearInbox = useMutation({
     mutationFn: deleteTipMessages,
-    onSuccess: (_data, wallet) => queryClient.invalidateQueries({ queryKey: tipMessagesKey(wallet) }),
+    onSuccess: async (_data, wallet) => {
+      const queryKey = tipMessagesKey(wallet);
+      // 消したことは確かなので、先に手元の一覧を空にする (取り直しに失敗しても、消した本文を出さない)。
+      await queryClient.cancelQueries({ queryKey });
+      queryClient.setQueryData<TipMessageItem[]>(queryKey, []);
+      await queryClient.invalidateQueries({ queryKey });
+    },
     // サインイン中の本人が替わった・切れた: 画面の表示を実際の本人に合わせる。
     onError: (error) => {
-      if ((error as { status?: number }).status === 401) void refreshSession();
+      if (isSignedOutError(error)) void refreshSession();
     },
   });
   const dateFormatter = useMemo(
@@ -46,7 +53,7 @@ export function TipMessageInbox() {
       }),
     [locale],
   );
-  const items = inbox.data ?? [];
+  const { items } = inbox;
 
   return (
     // 見た目は上のカード (SectionCard) に揃える。data-testid を付けるため section は自前で書く。
@@ -68,10 +75,11 @@ export function TipMessageInbox() {
             {t('tipInboxDescription')}
           </p>
         </div>
-        {isSignedIn && items.length > 0 ? (
+        {/* 消せるのは、いま見えている最新の一覧だけ (取り直している間と、読めなかったときは消させない)。 */}
+        {isSignedIn && items.length > 0 && !inbox.isError ? (
           <button
             type="button"
-            disabled={clearInbox.isPending}
+            disabled={clearInbox.isPending || inbox.isFetching}
             onClick={() => {
               if (window.confirm(t('tipInboxDeleteConfirm'))) clearInbox.mutate(sessionAddress);
             }}
