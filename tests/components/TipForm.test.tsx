@@ -970,6 +970,11 @@ describe('TipForm — 別の intent の確定 (gasless)', () => {
       recoveredIntent: intentA,
       variables: intentA,
     });
+    // 払った口座が今の接続先と違う (確認を待つ間に口座を替えた)。
+    const payer = '0x7777777777777777777777777777777777777777' as const;
+    const batch = vi.mocked(useBatchPayment).getMockImplementation()!;
+    const settled = batch({} as never);
+    mockHook(useBatchPayment, { ...settled, data: { ...settled.data!, payer } });
     render(
       <TipForm params={{ ...USDC_PARAMS, thanks, name: 'Creator B', message: 'message B' }} />,
     );
@@ -981,6 +986,7 @@ describe('TipForm — 別の intent の確定 (gasless)', () => {
     await waitFor(() => expect(loadPayerReceipts()).toHaveLength(1));
     const [receipt] = loadPayerReceipts();
     expect(receipt.merchantAddress).toBe(intentA.merchant);
+    expect(receipt.payerAddress).toBe(payer);
     expect(receipt.amount).toBe('3');
     expect(receipt.merchantName).toBeUndefined();
     expect((receipt.lineItems ?? []).map((item) => item.memo)).not.toContain('message B');
@@ -3199,6 +3205,9 @@ describe('TipForm — 控えの支払者は送信した時点のアドレス (�
     draw();
     setAccount({ connected: true, chainId: baseSepolia.id });
     setBatchPayment('unknown', undefined, { stoppedAttempt: new Error('wallet_changed') });
+    draw();
+    // 確定が届く前に B へ替える (今の接続先が支払者になっていないことを見る)。
+    switchToOther(baseSepolia.id);
     draw();
     setBatchPayment('success');
     draw();

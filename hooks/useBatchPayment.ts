@@ -112,6 +112,8 @@ type BatchPaymentResult = {
   actualGasCost: bigint;
   // --- 監査次元 (provider/Circle) ---
   provider: PaymentProvider;
+  // 払った口座 (この確定に至った試みを始めた口座)。画面の今の接続先は、確認を待つ間に替わりうる。
+  payer: Address | undefined;
   // 以下は circle 経路のみ。usePaymentHistory / paymentLog が監査に使う。
   circlePaymasterAddress?: Address;
   // client が receipt から再計算した net USDC (raw・client-reported)。verify 失敗時は undefined。
@@ -258,11 +260,12 @@ function fingerprintTransferCalls(
   );
 }
 
-// 支払いの内容 (calls) の fingerprint。成功の表示の帰属だけに使う。calls を組めない params (送金額 0) は
-// mutationFn 自身が error にするので、ここでは帰属できないもの (null) として扱う。
-function attemptFingerprint(params: BatchPaymentParams): Hex | null {
+// 支払いの口座と内容 (calls) の fingerprint。成功の表示の帰属だけに使う。口座を含めるのは、別の口座の同じ内容の支払いを
+// 同じ支払いとみなさないため。calls を組めない params (送金額 0) は mutationFn 自身が error にするので、ここでは帰属できない
+// もの (null) として扱う。
+function attemptFingerprint(params: BatchPaymentParams, payer: Address | undefined): string | null {
   try {
-    return fingerprintTransferCalls(buildTransferCalls(params));
+    return `${payer?.toLowerCase()}:${fingerprintTransferCalls(buildTransferCalls(params))}`;
   } catch {
     return null;
   }
@@ -590,7 +593,7 @@ export function useBatchPayment(
   const attemptInFlightRef = useRef(false);
   // 今の試みを押したときの口座 (印を立てる所が一緒に書く・lib/walletErrors.ts)。
   // recheck = 結果の分からない支払いの確認 (retryReceipt)。previous = 押す前の submittedFingerprint (止めたら戻す)。
-  const attemptRef = useRef<{ account: Address | undefined; recheck: boolean; previous: Hex | null }>({
+  const attemptRef = useRef<{ account: Address | undefined; recheck: boolean; previous: string | null }>({
     account: undefined,
     recheck: false,
     previous: null,
@@ -600,9 +603,9 @@ export function useBatchPayment(
   // 履歴・控えに書いてよいかを確かめるのに使う (recoveredIntent・第 10 回レビュー A-1 の Codex 第 2 回 MUST 2)。
   const [settledChainId, setSettledChainId] = useState<number | null>(null);
 
-  // 画面 (フォーム) から最後に送った支払いの内容 (calls の fingerprint)。retryReceipt は保存した intent の params で
+  // 画面 (フォーム) から最後に送った支払いの口座と内容 (attemptFingerprint)。retryReceipt は保存した intent の params で
   // 送るので、ここには入れない (第 10 回レビュー A-1 の MUST 2: 成功の表示を確定した intent に結び付ける)。
-  const [submittedFingerprint, setSubmittedFingerprint] = useState<Hex | null>(
+  const [submittedFingerprint, setSubmittedFingerprint] = useState<string | null>(
     null,
   );
 
@@ -656,6 +659,7 @@ export function useBatchPayment(
           success: receipt.success,
           actualGasCost: receipt.actualGasCost,
           provider: 'pimlico' as const,
+          payer: customer,
         };
       };
 
@@ -984,7 +988,7 @@ export function useBatchPayment(
       // 試み中の 2 回目は何もしない。fingerprint を書く前に見る (無視した 2 回目が別の内容でも、1 回目の成功を
       // 「別の intent の確定」(settledOtherIntent) にしない)。印を立ててから rawMutate までは同期で隣り合わせ。
       if (attemptInFlightRef.current) return;
-      setSubmittedFingerprint(attemptFingerprint(params));
+      setSubmittedFingerprint(attemptFingerprint(params, customer));
       attemptInFlightRef.current = true;
       attemptRef.current = { account: customer, recheck: false, previous: submittedFingerprint };
       rawMutate(params, options);
@@ -998,7 +1002,7 @@ export function useBatchPayment(
       if (attemptInFlightRef.current) {
         return Promise.reject(new Error('payment_in_progress'));
       }
-      setSubmittedFingerprint(attemptFingerprint(params));
+      setSubmittedFingerprint(attemptFingerprint(params, customer));
       attemptInFlightRef.current = true;
       attemptRef.current = { account: customer, recheck: false, previous: submittedFingerprint };
       return rawMutateAsync(params, options);
@@ -1011,7 +1015,7 @@ export function useBatchPayment(
   const settledFingerprint = useMemo(
     () =>
       mutation.data && mutation.variables
-        ? attemptFingerprint(mutation.variables)
+        ? attemptFingerprint(mutation.variables, mutation.data.payer)
         : null,
     [mutation.data, mutation.variables],
   );
@@ -1281,6 +1285,7 @@ async function runCirclePayment(args: {
   return {
     ...result,
     provider: 'circle',
+    payer: customer,
     circlePaymasterAddress: bundle.paymasterAddress,
     ...audit,
   };

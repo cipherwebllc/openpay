@@ -6271,6 +6271,9 @@ describe('CheckoutForm — 履歴と控えの支払者は送信した時点の�
     setBatchPayment('unknown', undefined, { stoppedAttempt: new Error('wallet_changed') });
     rerender(makeUi());
 
+    // 確定が届く前に B へ替える (今の接続先が支払者になっていないことを見る)。
+    switchToOther(baseSepolia.id);
+    rerender(makeUi());
     setBatchPayment('success');
     rerender(makeUi());
     const key = checkoutIntentContextFingerprint({
@@ -6280,7 +6283,7 @@ describe('CheckoutForm — 履歴と控えの支払者は送信した時点の�
       totalAtomic: total.toString(),
     });
     await waitFor(() => expect(rememberedOrderPayment(key, Date.now())).toMatchObject({ payer: CUSTOMER }));
-    expect(loadPayerReceipts()[0]?.payerAddress).toBe(CUSTOMER);
+    expect(loadPayerReceipts()[0]).toMatchObject({ payerAddress: CUSTOMER, amount: '55' });
     // 送った額の控え (submitSnapshotRef) も消えていないので、お店のページへ戻る案内が始まる。
     expect(await screen.findByText(/秒後/)).toBeInTheDocument();
     // 読み込み直しても、同じ注文はもう払えない。

@@ -600,7 +600,8 @@ export function TipForm({
             amount: formatUnits(recovered.merchantAmount, deployment.decimals),
             merchantAddress: recovered.merchant,
             merchantName: null,
-            payerAddress: address,
+            // 確認を待つ間に接続先が替わっても、払った口座を残す。
+            payerAddress: gasless.data?.payer ?? address,
             paymentMode: 'gasless',
             gasMode: 'customer',
             memo: null,
@@ -655,6 +656,7 @@ export function TipForm({
     crossChainResult,
     restoredPayment,
     gasless.recoveredIntent,
+    gasless.data?.payer,
     params.to,
     params.token,
     params.name,

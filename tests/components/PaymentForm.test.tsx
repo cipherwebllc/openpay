@@ -1589,6 +1589,9 @@ describe('PaymentForm — 分配 (split) つきの QR を払えない組み合�
     setAccount({ connected: true, chainId: baseSepolia.id });
     setPayment('unknown', undefined, { stoppedAttempt: new Error('wallet_changed') });
     draw();
+    // 確定が届く前に B へ替える (今の接続先が支払者になっていないことを見る)。
+    mockHook(useAccount, { address: B, isConnected: true, chainId: baseSepolia.id });
+    draw();
     setPayment('success');
     draw();
     expect(payer).not.toBe(B);

@@ -124,6 +124,8 @@ export type GaslessSnapshot = {
     pending?: boolean;
     // 監査次元 (useBatchPayment の BatchPaymentResult 由来)。circle 経路のみ非 null。
     provider?: HistoryProvider;
+    // 払った口座 (useBatchPayment)。別の intent の確定で、ctx の接続先の代わりに使う。
+    payer?: Address;
     circlePaymasterAddress?: string;
     circlePaymasterNetUsdc?: string;
     circleVerification?: CircleVerification;
@@ -152,10 +154,11 @@ type RecoveredGaslessIntent = {
 // その intent 自体のもので、今の画面にしか無い文脈 (店名・メモ・商品名・税・管理番号・明細・注文・インボイス・控えの店名・
 // FX の anchor・手数料の負担の形) は付けない (第 10 回レビュー A-1 の Codex 第 2 回 MUST 2: 店 A への支払いを店 B・注文 B と
 // して残さない)。chain・token は今の画面のもの (useBatchPayment が記録の chain・token と同じと確かめたときだけ intent を渡す)、
-// 顧客 (今の接続 = 記録の key の customer)・発生元の route・表示の locale も今の画面のもの。
+// 発生元の route・表示の locale も今の画面のもの。顧客は払った口座 (確認を待つ間に接続先が替わっても、替わった先にしない)。
 function recoveredHistoryCtx(
   ctx: AppendPaymentHistoryCtx,
   intent: RecoveredGaslessIntent,
+  payer: Address | undefined,
 ): AppendPaymentHistoryCtx {
   return {
     chainId: ctx.chainId,
@@ -166,7 +169,7 @@ function recoveredHistoryCtx(
     gasMode: null,
     merchant: intent.merchant,
     merchantAmount: intent.merchantAmount,
-    customer: ctx.customer,
+    customer: payer ?? ctx.customer,
     feeReceiver: intent.feeReceiver,
     feeAmount: intent.feeAmount,
     saleAmount: intent.saleAmount ?? null,
@@ -225,14 +228,15 @@ export function usePaymentHistory(
   // 画面には hash が出る)。
   const gaslessSettledOtherIntent = gasless.settledOtherIntent === true;
   const recoveredIntent = gasless.recoveredIntent ?? null;
+  const gaslessPayer = gaslessData?.payer;
   const gaslessCtx = useMemo(
     () =>
       !gaslessSettledOtherIntent
         ? ctx
         : recoveredIntent
-          ? recoveredHistoryCtx(ctx, recoveredIntent)
+          ? recoveredHistoryCtx(ctx, recoveredIntent, gaslessPayer)
           : null,
-    [ctx, gaslessSettledOtherIntent, recoveredIntent],
+    [ctx, gaslessPayer, gaslessSettledOtherIntent, recoveredIntent],
   );
 
   // R: gas quote 30s refetch / variable-amount /pay の編集で receipt 到達時に

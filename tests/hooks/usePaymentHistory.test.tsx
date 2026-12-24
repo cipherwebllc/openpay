@@ -789,6 +789,23 @@ describe('usePaymentHistory: 別の intent の確定 (settledOtherIntent)', () =
     expect(receipt.sourceRoute).toBe('/checkout');
   });
 
+  it('別の intent を払った口座が今の接続先と違えば、払った口座を支払者として残す', () => {
+    renderHook(() =>
+      usePaymentHistory(
+        SCREEN_B,
+        {
+          data: { ...SETTLED, payer: '0xPayerA' as `0x${string}` },
+          error: null,
+          variables: INTENT_A,
+          settledOtherIntent: true,
+          recoveredIntent: INTENT_A,
+        },
+        NO_STANDARD,
+      ),
+    );
+    expect(loadPayerReceipts()[0].payerAddress).toBe('0xPayerA');
+  });
+
   it('他店宛ての画面で、自分宛ての別の intent が確定 → intent 自体の受取先・金額で履歴と控えを書き、今の画面の店名・注文・明細・メモ・税・インボイス・anchor は付けない', () => {
     renderHook(() =>
       usePaymentHistory(
