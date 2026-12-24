@@ -6,27 +6,23 @@ import { renderWithIntl } from '../_helpers/i18n';
 const chunk = vi.hoisted(() => ({ load: (): Promise<void> => Promise.resolve(), attempts: 0 }));
 
 // 本番の app router の next/dynamic (React.lazy の実装) を使う。理由は CreatorStoreSellerPanel.listingAssistantLoad.test.tsx と同じ。
-vi.mock('next/dynamic', async () => {
-  const { default: dynamic } = (await import('next/dist/shared/lib/app-dynamic')) as unknown as typeof import('next/dynamic');
-  const wrapped: typeof dynamic = (loader, options) => {
-    if (typeof loader !== 'function') throw new Error('Expected a dynamic loader');
-    return dynamic(async () => {
+vi.mock('next/dynamic', async () => ({ default: (await import('next/dist/shared/lib/app-dynamic')).default }));
+// 読み込みの結果 (成功・失敗・遅れ) を chunk.load で決める。
+vi.mock('@/components/PayerReceiptCompletion', () => {
+  const Receipt = ({ candidateIds }: { candidateIds: unknown[] }) => <p>receipt:{String(candidateIds[0])}</p>;
+  return {
+    get PayerReceiptCompletion() {
       chunk.attempts += 1;
-      await chunk.load();
-      return loader();
-    }, options);
+      return chunk.load().then(() => Receipt);
+    },
   };
-  return { default: wrapped };
 });
-vi.mock('@/components/PayerReceiptCompletion', () => ({
-  PayerReceiptCompletion: ({ candidateIds }: { candidateIds: unknown[] }) => <p>receipt:{String(candidateIds[0])}</p>,
-}));
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('@/components/NotifyShopButton', () => ({ NotifyShopButton: () => null }));
 
 async function renderCompletion() {
   const { CheckoutCompletion } = await import('@/components/checkout/CheckoutCompletion');
-  return renderWithIntl(
+  const frame = (seconds: number) => (
     <CheckoutCompletion
       foreign={false}
       gasless={null}
@@ -37,16 +33,18 @@ async function renderCompletion() {
       orderStatusHref={null}
       onOrderStatusClick={() => {}}
       receiptCandidateIds={['0xabc']}
-      redirectNotice="3 秒後に移動します"
+      redirectNotice={`${seconds} 秒後に移動します`}
       onRedirectNow={() => {}}
       showReturnHome={false}
       onReturnHome={() => {}}
-    />,
+    />
   );
+  const view = renderWithIntl(frame(3));
+  return { unmount: view.unmount, tick: (seconds: number) => view.rerender(frame(seconds)) };
 }
-function expectFrame() {
+function expectFrame(seconds = 3) {
   expect(screen.getByText('ord-42')).toBeInTheDocument();
-  expect(screen.getByText('3 秒後に移動します')).toBeInTheDocument();
+  expect(screen.getByText(`${seconds} 秒後に移動します`)).toBeInTheDocument();
 }
 
 describe('受領控えの遅延の読み込み', () => {
@@ -62,16 +60,33 @@ describe('受領控えの遅延の読み込み', () => {
     const { logger } = await import('@/lib/logger');
     // React は境界で受け止めた例外も console.error に出す (想定どおりの出力)。
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    chunk.load = () => Promise.reject(new Error('Loading chunk 1 failed.'));
+    chunk.load = () => Promise.reject(Object.assign(new Error('Loading chunk 1 failed.'), { name: 'ChunkLoadError' }));
     const first = await renderCompletion();
     // 境界が受け止めた後で見る (届く前は、境界が無くても枠が残っている)。
-    await waitFor(() => expect(logger.warn).toHaveBeenCalledWith('checkout.receipt.display_failed', {
-      error: expect.objectContaining({ message: 'Loading chunk 1 failed.' }),
-    }));
-    expectFrame();
+    await waitFor(() => expect(logger.warn).toHaveBeenCalledWith('checkout.receipt.display_failed', { reason: 'ChunkLoadError' }));
+    // 移動の秒読みで描き直しても、枠は残り、記録は 1 回のまま。
+    first.tick(2);
+    expectFrame(2);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('receipt:0xabc')).toBeNull();
 
     first.unmount();
+    vi.mocked(console.error).mockRestore();
+    chunk.load = () => Promise.resolve();
+    await renderCompletion();
+    expect(await screen.findByText('receipt:0xabc')).toBeInTheDocument();
+    expect(chunk.attempts).toBe(2);
+  });
+
+  it('届く前に画面を離れ、その後で失敗しても、次の会計では読み直す', async () => {
+    let fail = () => {};
+    chunk.load = () => new Promise((_resolve, reject) => { fail = () => reject(new Error('Loading chunk 1 failed.')); });
+    const first = await renderCompletion();
+    await waitFor(() => expect(chunk.attempts).toBe(1));
+    first.unmount();
+    fail();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
     chunk.load = () => Promise.resolve();
     await renderCompletion();
     expect(await screen.findByText('receipt:0xabc')).toBeInTheDocument();
