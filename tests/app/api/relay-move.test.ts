@@ -1,6 +1,6 @@
 // 売上の移動の route (app/api/relay/jpyc/move) の入口と配線 (plans/store-sales-move.md §2.1・P1)。
 //   - flag OFF は 404 で、admission にも settle にも触れない (完全 inert)
-//   - チェーンは 137 / 80002 だけ・mainnet の gas_ceiling_required / kv_required・forwarder 未設定は 503
+//   - チェーンは 137 / 80002 だけ (mainnet の配備では 137 だけ)・mainnet の gas_ceiling_required / kv_required・forwarder 未設定は 503
 //   - 送り先の拒否 (送り元と同じ・relayer・JPYC の token) と最低額 (1 JPYC) は、hosted gate・settle より前の 400
 //   - hosted intent の gate (denied 409 / storage 503) は broadcast (settleViaForwarder) より前
 //   - settleViaForwarder へ渡す値: 利用料 = relayGasFeeValue(chainId) (gasMode・feeKind を読まない)・冪等は relay:idem:・
@@ -33,6 +33,7 @@ const JPYC = 10n ** 18n;
 const TX_HASH = `0x${'ab'.repeat(32)}` as Hex;
 
 const h = vi.hoisted(() => ({
+  isMainnet: false,
   enableSalesMove: true,
   enableJpycEip3009: true,
   provider: 'self-host' as 'self-host' | 'gelato' | null,
@@ -58,6 +59,9 @@ vi.mock('@/lib/env', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/env')>();
   return {
     ...actual,
+    get isMainnet() {
+      return h.isMainnet;
+    },
     env: {
       ...actual.env,
       get enableSalesMove() {
@@ -177,6 +181,7 @@ function expectNothingDownstream(): void {
 }
 
 beforeEach(() => {
+  h.isMainnet = false;
   h.enableSalesMove = true;
   h.enableJpycEip3009 = true;
   h.provider = 'self-host';
@@ -310,6 +315,22 @@ describe('チェーン', () => {
     expect(settleInput().chainId).toBe(chainId);
     expect(settleInput().expectedFeeValue).toBe(fee);
     expect(settleInput().callerFeeFloorValue).toBe(fee);
+  });
+
+  it.each([['未設定', false], ['設定済み', true]] as const)('mainnet の配備では、Amoy (80002) は forwarder が%sでも 400 unsupported_chain で、警告も出さない', async (_name, configured) => {
+    h.isMainnet = true;
+    if (!configured) h.forwarder = null;
+    const res = await post({ chainId: AMOY });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ ok: false, error: 'unsupported_chain' });
+    expect(vi.mocked(logger.warn)).not.toHaveBeenCalled();
+    expectNothingDownstream();
+  });
+
+  it('mainnet の配備でも Polygon (137) は通る', async () => {
+    h.isMainnet = true;
+    expect((await post({ chainId: POLYGON, feeValue: h.relayFee(POLYGON).toString() })).status).toBe(200);
+    expect(h.settle).toHaveBeenCalledTimes(1);
   });
 
   it('mainnet (137) は gas の上限が無ければ 503 gas_ceiling_required (logger.error)', async () => {

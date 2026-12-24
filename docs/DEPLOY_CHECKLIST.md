@@ -3915,7 +3915,7 @@ OpenPay は署名を最長 10 分受け渡すだけで、ガスを払わず送�
 内部名「売上の移動」(計画 plans/store-sales-move.md・開示の SOT は lib/disclosedSalesMove.ts)。お店が自分のウォレットで
 `receiveWithAuthorization` (to = forwarder・nonce = 分割のコミットメント) に 1 回署名し、OpenPay の relayer が `forwarder.settle` を
 送る (ガスは OpenPay)。送り先へ移す額・OpenPay へ利用料 2 JPYC (`relayGasFeeValue(137)` = Polygon の gas floor・移す額に上乗せ)。
-route は `POST /api/relay/jpyc/move` (Polygon と Amoy だけ)。画面は /create の「受け取った通貨を換金」の中。
+route は `POST /api/relay/jpyc/move` (Polygon だけ。Amoy は `NEXT_PUBLIC_NETWORK_ENV=testnet` の配備でだけ受け付け、mainnet では 400 `unsupported_chain`)。画面は /create の「受け取った通貨を換金」の中。
 
 ### 18.1 flag と前提
 - `NEXT_PUBLIC_ENABLE_SALES_MOVE` (コードの既定 OFF)。build 時に埋め込まれるので、変えたら再デプロイ。OFF の間は route が 404・
