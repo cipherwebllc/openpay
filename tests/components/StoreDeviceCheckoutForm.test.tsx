@@ -43,6 +43,7 @@ vi.mock('@/hooks/usePaymentHistory', () => ({
 }));
 
 import { StoreDeviceCheckoutForm } from '@/components/StoreDeviceCheckoutForm';
+import { PayerReceiptCompletion } from '@/components/checkout/payerReceiptCompletionLazy';
 import { addressExplorerUrl, txExplorerUrl } from '@/lib/chains';
 import { shortAddress } from '@/lib/format';
 import { resolveDeployment } from '@/lib/tokens';
@@ -99,8 +100,10 @@ describe('StoreDeviceCheckoutForm', () => {
       expect(screen.getByRole('alert')).toHaveTextContent(TEXT);
       const button = screen.getByRole('button', { name: /を支払う/ });
       expect(button).toBeEnabled();
+      const preload = vi.spyOn(PayerReceiptCompletion, 'preload');
       fireEvent.click(button);
       expect(hold.pay).toHaveBeenCalledOnce();
+      expect(preload).toHaveBeenCalledOnce();
     });
 
     it('署名の後の誤り (unsupported_wallet) と重ねず、文は 1 つ', () => {

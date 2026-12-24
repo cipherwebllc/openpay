@@ -418,7 +418,7 @@ describe('lib/successChime', () => {
     expect(source).toMatch(/import\('@\/lib\/successVoice'\)/);
   });
 
-  it('完了画面 (声の module を静的に読む) は next/dynamic でだけ読む (支払いの 4 ページの First Load JS に入れない)', async () => {
+  it('完了画面 (声の module を静的に読む) は safeDynamic でだけ読む (支払いの 4 ページの First Load JS に入れない)', async () => {
     const { readdirSync, readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     const offenders: string[] = [];
@@ -433,7 +433,7 @@ describe('lib/successChime', () => {
     }
     expect(offenders).toEqual([]);
     const wrapper = readFileSync(join(process.cwd(), 'components/PaymentSuccessOverlay.tsx'), 'utf8');
-    expect(wrapper).toMatch(/dynamic\(\s*\(\) => import\('\.\/SuccessOverlay'\)/);
+    expect(wrapper).toMatch(/safeDynamic\(\s*'SuccessOverlay',\s*\(\) => import\('\.\/SuccessOverlay'\)/);
   });
 
   it('playSuccessChime は鳴らそうとした AudioContext を返す (時計で鳴ったかを確かめる)・非対応では null', async () => {

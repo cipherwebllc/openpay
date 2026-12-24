@@ -6,7 +6,8 @@ import { entryLineItems, entryTotals, type HistoryEntry, type HistoryLineItem } 
 import { toCsv } from '@/lib/historyCsv';
 import { invoiceReceiptView } from '@/lib/invoice';
 import { toLineItemsCsv } from '@/lib/lineItemsCsv';
-import { payerReceiptCsv, payerReceiptFromHistoryEntry } from '@/lib/payerReceipt';
+import { payerReceiptFromHistoryEntry } from '@/lib/payerReceipt';
+import { payerReceiptCsv } from '@/lib/payerReceiptOutput';
 import type { CheckoutItem } from '@/lib/url';
 
 // 第 7 回レビュー A8: 消費税額は「税率ごとに 1 回の端数処理」(インボイス・国税庁 Q&A 問57) が正本。

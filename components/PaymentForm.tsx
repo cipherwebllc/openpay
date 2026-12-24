@@ -17,8 +17,7 @@ import { RelayFallbackBanner } from './RelayFallbackBanner';
 import { AlertCircle } from 'lucide-react';
 import { PayerReceiptCompletion } from './checkout/payerReceiptCompletionLazy';
 import { PaymentStatusPanel } from './checkout/paymentStatusPanelLazy';
-import { PlainPanel } from './PlainPanel';
-import { safeDynamic } from './safeDynamic';
+import { PaymentResultPanel } from './checkout/paymentResultPanelLazy';
 import type { SignReassuranceProps } from './SignReassurance';
 import {
   PaymentSuccessOverlay,
@@ -32,18 +31,6 @@ import {
 const CrossChainHint = dynamic(
   () => import('./CrossChainHint').then((m) => m.CrossChainHint),
   { ssr: false },
-);
-const PaymentResultPanel = safeDynamic(
-  'PaymentResultPanel',
-  () => import('./PaymentResultPanel').then((m) => m.PaymentResultPanel),
-  ({ title, reload, rows }) => (
-    <PlainPanel
-      title={title}
-      lines={[reload?.body, ...rows.map((row) => `${row.label}: ${row.value}`)]}
-      actionLabel={reload?.label}
-      onAction={() => window.location.reload()}
-    />
-  ),
 );
 const SignReassurance = dynamic(
   () => import('./SignReassurance').then((m) => m.SignReassurance),
@@ -1599,7 +1586,10 @@ function PaymentDetails({ params }: { params: PayParams }) {
           <p className="text-xs">{t('standardFeeRetryBody')}</p>
           <button
             type="button"
-            onClick={() => standard.retryFee()}
+            onClick={() => {
+              preloadPaymentParts(PaymentResultPanel);
+              standard.retryFee();
+            }}
             className="w-full rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-600"
           >
             {t('standardFeeRetryButton')}

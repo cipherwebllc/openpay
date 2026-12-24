@@ -130,6 +130,8 @@ import { resolveJpycGaslessProvider } from '@/lib/jpycGaslessProvider';
 import { jpycForwarderFor } from '@/lib/relay/forwarderConfig';
 import { env } from '@/lib/env';
 import { TipForm } from '@/components/TipForm';
+import { PaymentStatusPanel } from '@/components/checkout/paymentStatusPanelLazy';
+import { TipSuccessPanel } from '@/components/checkout/tipSuccessPanelLazy';
 import { ReceiveMethodPicker } from '@/components/ReceiveMethodPicker';
 import type { HandleTipConfig } from '@/lib/handle';
 import { loadPayerReceipts } from '@/lib/payerReceipt';
@@ -731,9 +733,12 @@ describe('TipForm — 送信', () => {
     render(<TipForm params={USDC_PARAMS} />);
 
     await user.click(screen.getByRole('button', { name: '5 USDC' }));
+    // 通信が切れてからでは読めないので、完了・確認待ちの部品は押したときに読む (待たずに送信する)。
+    const preloads = [PaymentStatusPanel, TipSuccessPanel].map((part) => vi.spyOn(part, 'preload'));
     await user.click(screen.getByRole('button', { name: /5 USDC を送る/ }));
 
     expect(mutate).toHaveBeenCalledOnce();
+    for (const preload of preloads) expect(preload).toHaveBeenCalledOnce();
     const call = mutate.mock.calls[0][0];
     expect(call.merchant.toLowerCase()).toBe(CREATOR.toLowerCase());
     // creator = preset = 5 (fee=0)、gas 0

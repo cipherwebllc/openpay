@@ -14,10 +14,12 @@ import { safeDynamic } from '../safeDynamic';
 export const PaymentStatusPanel = safeDynamic(
   'PaymentStatusPanel',
   () => import('../PaymentStatusPanel').then((m) => m.PaymentStatusPanel),
-  ({ title, body, hint, identifier, actionLabel, actionDisabled, onAction }) => (
+  ({ title, body, hint, identifier, explorerHref, explorerLabel, actionLabel, actionDisabled, onAction }) => (
     <PlainPanel
       title={title}
       lines={[body, hint, identifier]}
+      href={explorerHref}
+      hrefLabel={explorerLabel}
       actionLabel={actionLabel}
       actionDisabled={actionDisabled}
       onAction={onAction}

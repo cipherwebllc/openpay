@@ -146,6 +146,8 @@ import { resolvePaymasterMode } from '@/lib/pimlico';
 import { resolveJpycGaslessProvider } from '@/lib/jpycGaslessProvider';
 import { jpycForwarderFor } from '@/lib/relay/forwarderConfig';
 import { PaymentForm } from '@/components/PaymentForm';
+import { PaymentStatusPanel } from '@/components/checkout/paymentStatusPanelLazy';
+import { PaymentResultPanel } from '@/components/checkout/paymentResultPanelLazy';
 import { env } from '@/lib/env';
 import { logger } from '@/lib/logger';
 import { loadHistory } from '@/lib/history';
@@ -772,9 +774,12 @@ describe('PaymentForm — 送信フロー', () => {
     setGasQuote('ready', 0n);
     render(<PaymentForm />);
 
-    await user.click(screen.getByRole('button', { name: /100 USDC を支払う/ }));
+    // 通信が切れてからでは読めないので、完了・確認待ちの部品は押したときに読む。送信は待たない (同期の click の直後に見る)。
+    const preloads = [PaymentStatusPanel, PaymentResultPanel].map((part) => vi.spyOn(part, 'preload'));
+    fireEvent.click(screen.getByRole('button', { name: /100 USDC を支払う/ }));
 
     expect(mutate).toHaveBeenCalledOnce();
+    for (const preload of preloads) expect(preload).toHaveBeenCalledOnce();
     const call = mutate.mock.calls[0][0];
     expect(call.merchant.toLowerCase()).toBe(MERCHANT.toLowerCase());
     // 手数料 0% (gas=customer): merchant = 100 満額、fee = 0
@@ -1766,8 +1771,10 @@ describe('PaymentForm — 通常決済（ガス代は自分で負担） / mode=s
     ).toBeInTheDocument();
     const retryBtn = screen.getByRole('button', { name: /手数料の送信を再試行/ });
     expect(retryBtn).not.toBeDisabled();
+    const preload = vi.spyOn(PaymentResultPanel, 'preload');
     await user.click(retryBtn);
     expect(standardRetryFee).toHaveBeenCalledOnce();
+    expect(preload).toHaveBeenCalledOnce();
   });
 
   it('standard 送信成功後: main Pay ボタンが disabled・再クリックで mutate が再呼出されない (二重支払い防止)', async () => {
@@ -1803,8 +1810,10 @@ describe('PaymentForm — 通常決済（ガス代は自分で負担） / mode=s
     // fee の再送は専用 retryFee ボタンのみで実行可 (merchant は再送しない)。
     const retryBtn = screen.getByRole('button', { name: /手数料の送信を再試行/ });
     expect(retryBtn).not.toBeDisabled();
+    const preload = vi.spyOn(PaymentResultPanel, 'preload');
     await user.click(retryBtn);
     expect(standardRetryFee).toHaveBeenCalledOnce();
+    expect(preload).toHaveBeenCalledOnce();
   });
 
   it.each(['merchant-unknown', 'fee-unknown'] as const)(

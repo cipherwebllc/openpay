@@ -166,6 +166,7 @@ import { useRelayHealth } from '@/hooks/useRelayHealth';
 import { useGaslessUnsupportedWallet } from '@/hooks/useGaslessUnsupportedWallet';
 import { useRouter } from 'next/navigation';
 import { CheckoutForm } from '@/components/CheckoutForm';
+import { PaymentStatusPanel } from '@/components/checkout/paymentStatusPanelLazy';
 import { MobileOrderCallButton } from '@/components/MobileOrderCallButton';
 import type { CheckoutParams } from '@/lib/url';
 import { deploymentForSlug } from '@/lib/tokens';
@@ -509,8 +510,11 @@ async function submitGaslessThenSucceed(
   rerender: (ui: ReactElement) => void,
   makeUi: MakeUi,
 ) {
+  // 通信が切れてからでは読めないので、完了・確認待ちの部品は押したときに読む (待たずに送信する)。
+  const preload = vi.spyOn(PaymentStatusPanel, 'preload');
   await user.click(screen.getByRole('button', { name: /を支払う/ }));
   expect(mutate).toHaveBeenCalledOnce();
+  expect(preload).toHaveBeenCalledOnce();
   setBatchPayment('success');
   rerender(makeUi());
 }
@@ -2326,10 +2330,12 @@ describe('CheckoutForm — mode=standard 統合', () => {
     expect(
       screen.getByText(/OpenPay 利用手数料の送信に失敗/),
     ).toBeInTheDocument();
+    const preload = vi.spyOn(PaymentStatusPanel, 'preload');
     await user.click(
       screen.getByRole('button', { name: /手数料の送信を再試行/ }),
     );
     expect(standardRetryFee).toHaveBeenCalledOnce();
+    expect(preload).toHaveBeenCalledOnce();
   });
 
   it.each(['merchant-unknown', 'fee-unknown'] as const)(

@@ -1,6 +1,6 @@
 'use client';
 
-// 支払いを始めた後に初めて読み込む表示だけの部品 (完了・確認待ち・控え) のための next/dynamic。App Router の next/dynamic は、
+// 支払いを始めた後に初めて読み込む表示だけの部品 (完了・確認待ち・控え) と、押すまで出ないモーダルのための next/dynamic。App Router の next/dynamic は、
 // 読み込みの失敗 (通信断や、デプロイ直後の ChunkLoadError) を描画の例外にする。受け止めないとページ全体がエラー画面に
 // 置き換わり、送金の完了や「もう一度支払わないで」の案内が消える。その波及を断つため、失敗をこの部品の所だけで受け止めて
 // renderFallback (追加の読み込みが要らない最小の表示・省くと何も出さない) を出し、warn (Sentry) に残す。
@@ -21,9 +21,12 @@ class PartBoundary extends Component<
     return { failed: true };
   }
 
-  componentDidCatch(error: Error) {
+  componentDidCatch(error: unknown) {
     // 例外の文には支払いの中身が入りうるので、記録するのは部品と例外の種類の名前だけ。
-    logger.warn('payment.part.display_failed', { part: this.props.part, reason: error.name });
+    logger.warn('payment.part.display_failed', {
+      part: this.props.part,
+      reason: error instanceof Error ? error.name : 'Unknown',
+    });
   }
 
   render() {
@@ -57,9 +60,9 @@ export function safeDynamic<P extends object>(
       </PartBoundary>
     );
   }
-  // 支払いのボタンを押した時の先読み。失敗は支払いに波及させず、出すときにもう一度読む。
+  // 支払いのボタンを押した時の先読み。失敗 (同期の例外も) は支払いに波及させず、出すときにもう一度読む。
   SafePart.preload = () => {
-    load().catch(() => undefined);
+    void Promise.resolve().then(load).catch(() => undefined);
   };
   return SafePart;
 }

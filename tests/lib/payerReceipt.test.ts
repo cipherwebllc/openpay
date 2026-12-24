@@ -4,13 +4,6 @@ import { buildHistoryEntry, type BuildHistoryBase } from '@/lib/history';
 import {
   buildPayerReceipt,
   payerReceiptFromHistoryEntry,
-  payerReceiptCopyText,
-  payerReceiptToJson,
-  payerReceiptCsv,
-  payerReceiptCsvFilename,
-  payerReceiptJsonFilename,
-  formatReceiptDateTime,
-  payerReceiptHasTax,
   appendPayerReceipt,
   promotePayerReceiptStatus,
   loadPayerReceipts,
@@ -22,6 +15,15 @@ import {
   PAYER_RECEIPT_SCHEMA_VERSION,
   type PayerReceipt,
 } from '@/lib/payerReceipt';
+import {
+  payerReceiptCopyText,
+  payerReceiptToJson,
+  payerReceiptCsv,
+  payerReceiptCsvFilename,
+  payerReceiptJsonFilename,
+  formatReceiptDateTime,
+  payerReceiptHasTax,
+} from '@/lib/payerReceiptOutput';
 
 const NOW = new Date('2026-06-04T01:42:00.000Z');
 const TX = `0x${'a'.repeat(64)}`;

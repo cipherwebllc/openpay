@@ -271,7 +271,8 @@ export function StoreDeviceCheckoutForm({ params }: { params: CheckoutParams }) 
           <button
             type="button"
             disabled={!canPay}
-            onClick={() =>
+            onClick={() => {
+              PayerReceiptCompletion.preload();
               void pay({
                 merchant: params.to,
                 bill,
@@ -285,8 +286,8 @@ export function StoreDeviceCheckoutForm({ params }: { params: CheckoutParams }) 
                   receiptNo: params.receiptNo,
                   ...(params.discount ? { discount: params.discount } : {}),
                 },
-              })
-            }
+              });
+            }}
             className="w-full rounded-xl bg-brand px-5 py-3 text-base font-bold text-white shadow-card hover:bg-brand-dark disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none"
           >
             {status.phase === 'signing'

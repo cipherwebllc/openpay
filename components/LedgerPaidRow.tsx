@@ -11,12 +11,8 @@ import { useLocale, useTranslations } from 'next-intl';
 import { ArrowUp, ChevronDown } from 'lucide-react';
 import { PayerReceiptDetail } from './PayerReceiptDetail';
 import { TokenLogo } from './AssetLogo';
-import {
-  formatReceiptDateTime,
-  removePayerReceipt,
-  type PayerReceipt,
-  type PayerReceiptStatus,
-} from '@/lib/payerReceipt';
+import { removePayerReceipt, type PayerReceipt, type PayerReceiptStatus } from '@/lib/payerReceipt';
+import { formatReceiptDateTime } from '@/lib/payerReceiptOutput';
 
 const STATUS_DOT_CLASS = {
   confirmed: 'bg-emerald-500',

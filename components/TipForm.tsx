@@ -14,8 +14,7 @@ import { SmartAccountFallbackBanner } from './SmartAccountFallbackBanner';
 import { breakdownRow } from './PaymentBreakdownRows';
 import { OnrampCta } from './OnrampCta';
 import { PaymentStatusPanel } from './checkout/paymentStatusPanelLazy';
-import { PlainPanel } from './PlainPanel';
-import { safeDynamic } from './safeDynamic';
+import { TipSuccessPanel } from './checkout/tipSuccessPanelLazy';
 import type { SignReassuranceProps } from './SignReassurance';
 import {
   PaymentSuccessOverlay,
@@ -29,18 +28,6 @@ import {
 const CrossChainHint = dynamic(
   () => import('./CrossChainHint').then((m) => m.CrossChainHint),
   { ssr: false },
-);
-const TipSuccessPanel = safeDynamic(
-  'TipSuccessPanel',
-  () => import('./TipSuccessPanel').then((m) => m.TipSuccessPanel),
-  ({ title, reload, thanks, txLabel, txHash }) => (
-    <PlainPanel
-      title={title}
-      lines={[reload?.body, thanks, txHash && `${txLabel}: ${txHash}`]}
-      actionLabel={reload?.label}
-      onAction={() => window.location.reload()}
-    />
-  ),
 );
 // Arc standard 分岐のヘッドレス engine。Arc 選択時だけ読み込む (bundle 予算・副作用ゼロの preview)。
 const TipStandardEngine = dynamic(

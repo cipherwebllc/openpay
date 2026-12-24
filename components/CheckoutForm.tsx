@@ -1651,7 +1651,10 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
           <p className="text-xs">{t('standardFeeRetryBody')}</p>
           <button
             type="button"
-            onClick={() => standard.retryFee()}
+            onClick={() => {
+              preloadPaymentParts();
+              standard.retryFee();
+            }}
             className="w-full rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-600"
           >
             {t('standardFeeRetryButton')}
