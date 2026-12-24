@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
     signIn: vi.fn(async () => undefined),
     signInError: null as Error | null,
     refreshSession: vi.fn(async () => undefined),
+    sessionAddress: '0x2222222222222222222222222222222222222222',
   },
 }));
 
@@ -52,6 +53,7 @@ beforeEach(() => {
     signIn: vi.fn(async () => undefined),
     signInError: null,
     refreshSession: vi.fn(async () => undefined),
+    sessionAddress: '0x2222222222222222222222222222222222222222',
   };
   calls = [];
   listingResponses = [];
@@ -146,6 +148,9 @@ describe('AdminStoreTakedownView', () => {
       `/api/admin/store/products/${ID_A}/takedown`,
       `/api/admin/store/products/${ID_B}/takedown`,
     ]);
+    for (const [url, init] of vi.mocked(fetch).mock.calls) {
+      if (init?.method === 'POST') expect(new Headers(init.headers).get('x-openpay-wallet'), String(url)).toBe(h.siwe.sessionAddress);
+    }
     expect(screen.getByText('止めました')).toBeInTheDocument();
     expect(screen.getByText('止め済みでした')).toBeInTheDocument();
     expect(calls.at(-1)).toEqual({ url: '/api/store/listings?handle=pssrf30ed2f66&limit=100&locale=ja', method: 'GET' });

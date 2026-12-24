@@ -1,12 +1,12 @@
 import { NextResponse } from 'next/server';
 import { rejectCrossOriginWrite } from '@/lib/net/crossOriginWrite';
-import { requireSession } from '@/app/api/auth/siwe/_session';
 import { storePrivateJson } from '@/app/api/store/_shared';
 import { isAdminSession } from '@/lib/adminAuth';
 import { delistAgentShops } from '@/lib/handleStore';
 import { readJsonBodyCapped } from '@/lib/httpBodyCap';
 import { logger } from '@/lib/logger';
 import { clientIp, hashIpBucket } from '@/lib/net/ipHash';
+import { requireScreenSession } from '@/lib/net/screenWallet';
 import { checkIpRateLimit } from '@/lib/relay/relayGuards';
 import { ADMIN_SHOPS_BODY_MAX_BYTES, parseDelistInput } from '@/lib/shops/adminShopsInput';
 
@@ -32,7 +32,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   if (!(await checkIpRateLimit('admin-shops-delist', hashIpBucket(clientIp(req)), 30, 60))) {
     return storePrivateJson({ ok: false, error: 'rate_limited' }, 429, { 'Retry-After': '60' });
   }
-  const session = await requireSession();
+  const session = await requireScreenSession(req);
   if (!session.ok) {
     session.response.headers.set('Cache-Control', 'private, no-store');
     session.response.headers.set('Vary', 'Cookie');

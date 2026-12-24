@@ -24,6 +24,9 @@ class PurchaseError extends Error {
   constructor(readonly reason: string) { super('agent_purchases_failed'); }
 }
 
+/** サインインが切れた・本人が替わった (どちらもサインインし直してもらう)。 */
+const isSignedOut = (reason: string | undefined) => reason === 'not_signed_in' || reason === 'session_mismatch';
+
 async function failure(response: Response, unbinding = false): Promise<PurchaseError> {
   if (response.status === 404 && !unbinding) return new PurchaseError('feature_disabled');
   try {
@@ -36,7 +39,7 @@ async function failure(response: Response, unbinding = false): Promise<PurchaseE
   }
 }
 
-async function post(path: string, body: object, wallet?: string) {
+async function post(path: string, body: object, wallet: string | undefined) {
   const response = await fetch(`/api/agent/proof/${path}`, {
     method: 'POST', credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', ...screenWalletHeaders(wallet) }, body: JSON.stringify(body),
@@ -123,7 +126,7 @@ function PurchasesForOwner({ address, locale, c, isConnected, session, proof, pr
       void qc.invalidateQueries({ queryKey: ['agent-bindings', owner] });
     }, (error: Error) => {
       setVerification({ status: 'error', error });
-      if (error instanceof PurchaseError && ['not_signed_in', 'session_mismatch'].includes(error.reason)) setAuthRequired(true);
+      if (error instanceof PurchaseError && isSignedOut(error.reason)) setAuthRequired(true);
     });
   }, [proof, parsedProof, owner, consumeProof, locale, qc]);
   useEffect(() => {
@@ -141,10 +144,11 @@ function PurchasesForOwner({ address, locale, c, isConnected, session, proof, pr
   const query = useQuery({
     queryKey,
     queryFn: async ({ signal }): Promise<Result> => {
-      const response = await fetch(`/api/agent/purchases?address=${encodeURIComponent(address)}`, { credentials: 'same-origin', cache: 'no-store', signal });
+      const response = await fetch(`/api/agent/purchases?address=${encodeURIComponent(address)}`, { credentials: 'same-origin', cache: 'no-store', headers: screenWalletHeaders(owner), signal });
       if (!response.ok) {
         const error = await failure(response);
-        if (response.status === 401 && (error.reason === 'not_bound' || error.reason === 'not_signed_in')) return { ok: false, reason: error.reason };
+        if (response.status === 401 && error.reason === 'not_bound') return { ok: false, reason: 'not_bound' };
+        if (response.status === 401 && isSignedOut(error.reason)) return { ok: false, reason: 'not_signed_in' };
         if (response.status === 404) return { ok: false, reason: 'feature_disabled' };
         throw error;
       }
@@ -159,7 +163,7 @@ function PurchasesForOwner({ address, locale, c, isConnected, session, proof, pr
     gcTime: 0, refetchOnMount: 'always',
   });
   const unbind = useMutation({
-    mutationFn: () => post('unbind', { address }),
+    mutationFn: () => post('unbind', { address }, owner),
     retry: false,
     onSuccess: async () => {
       await qc.cancelQueries({ queryKey });
@@ -170,7 +174,7 @@ function PurchasesForOwner({ address, locale, c, isConnected, session, proof, pr
     },
     onError: async (error) => {
       if (!(error instanceof PurchaseError)) return;
-      if (error.reason === 'not_signed_in') setAuthRequired(true);
+      if (isSignedOut(error.reason)) setAuthRequired(true);
       if (error.reason === 'not_bound' || error.reason === 'feature_disabled') {
         await qc.cancelQueries({ queryKey });
         qc.setQueryData<Result>(queryKey, { ok: false, reason: error.reason });
@@ -297,7 +301,7 @@ function BindingsList({ owner, locale, c, button, onAuthRequired, onUnbound }: {
   const query = useQuery({
     queryKey,
     queryFn: async ({ signal }): Promise<Bindings> => {
-      const response = await fetch('/api/agent/purchases/bindings', { credentials: 'same-origin', cache: 'no-store', signal });
+      const response = await fetch('/api/agent/purchases/bindings', { credentials: 'same-origin', cache: 'no-store', headers: screenWalletHeaders(owner), signal });
       if (!response.ok) throw await failure(response);
       const body = await response.json() as Bindings;
       if (!Array.isArray(body.addresses)) throw new PurchaseError('storage_error');
@@ -312,7 +316,7 @@ function BindingsList({ owner, locale, c, button, onAuthRequired, onUnbound }: {
     await onUnbound(address);
   }
   const unbind = useMutation({
-    mutationFn: (address: string) => post('unbind', { address }),
+    mutationFn: (address: string) => post('unbind', { address }, owner),
     retry: false,
     onSuccess: (_data, address) => removeRow(address),
     onError: async (error, address) => {
@@ -323,7 +327,7 @@ function BindingsList({ owner, locale, c, button, onAuthRequired, onUnbound }: {
   const reason = error instanceof PurchaseError ? error.reason : undefined;
   useEffect(() => {
     // 期限切れ session の一覧を保持せず、購入履歴と同じ再ログイン導線に戻す。
-    if (reason === 'not_signed_in') onAuthRequired();
+    if (isSignedOut(reason)) onAuthRequired();
   }, [reason, onAuthRequired]);
   const formatter = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
   return <div className="mt-3 min-w-0 text-sm text-slate-600">

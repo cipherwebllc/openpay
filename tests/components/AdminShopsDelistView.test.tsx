@@ -57,7 +57,7 @@ const snap = (listed: Listed[], delisted: Delisted[] = [], count = listed.length
   delisted,
 });
 
-type Call = { url: string; method: string; body: { handles: string[]; reason?: string; note?: string } | null };
+type Call = { url: string; method: string; wallet: string | null; body: { handles: string[]; reason?: string; note?: string } | null };
 let calls: Call[];
 // GET の応答を順に返す (尽きたら最後のものを繰り返す)。
 let snapshots: Array<{ status: number; body: unknown }>;
@@ -96,7 +96,7 @@ beforeEach(() => {
       const url = String(input);
       const method = init?.method ?? 'GET';
       const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Call['body']) : null;
-      calls.push({ url, method, body });
+      calls.push({ url, method, wallet: new Headers(init?.headers).get('x-openpay-wallet'), body });
       if (method === 'GET') {
         const next = snapshots.length > 1 ? snapshots.shift()! : snapshots[0] ?? { status: 200, body: snap([]) };
         return json(next.status, next.body);
@@ -218,6 +218,7 @@ describe('AdminShopsDelistView', () => {
       {
         url: '/api/admin/shops/delist',
         method: 'POST',
+        wallet: ADMIN,
         body: { handles: ['spam1', 'spam2'], reason: 'content', note: '11/30 の一斉の作成' },
       },
     ]);
@@ -291,6 +292,10 @@ describe('AdminShopsDelistView', () => {
       screen.getByText('応答を確かめられなかったので止めました。同じ内容を送り直さず、読み直した一覧で選び直してください。'),
     ).toBeInTheDocument();
     expect(posted()).toHaveLength(1);
+    expect(posted()[0].wallet?.toLowerCase()).toBe(ADMIN);
+    // 読み直した一覧に同じお店が残っていても、選択は残さない (見て選び直してもらう)。
+    expect(await screen.findByRole('button', { name: '選んだ 0 件の掲載を外す' })).toBeDisabled();
+    expect(screen.getAllByRole('checkbox').filter((box) => (box as HTMLInputElement).checked)).toHaveLength(0);
   });
 
   it('26 件で 1 回目の応答の handle が合わない → 1 回目の 25 件は確かめられず・2 回目は送らず「処理していません」', async () => {
@@ -630,7 +635,7 @@ describe('AdminShopsDelistView', () => {
     expect(screen.getByText('枠が満杯のため戻せませんでした（印はそのまま）: 1 件')).toBeInTheDocument();
     expect(screen.getByText('印だけを外しました（掲載中の欄に無いお店は、店主が次に掲載を選んで保存したとき、枠に空きがあれば戻ります）: 1 件')).toBeInTheDocument();
     expect(screen.getByText('印がありませんでした: 1 件')).toBeInTheDocument();
-    expect(posted()).toEqual([{ url: '/api/admin/shops/relist', method: 'POST', body: { handles: ['a', 'b', 'c', 'd'] } }]);
+    expect(posted()).toEqual([{ url: '/api/admin/shops/relist', method: 'POST', wallet: ADMIN, body: { handles: ['a', 'b', 'c', 'd'] } }]);
     // 戻らなかったお店だけ handle を並べる。
     expect(screen.getByText('満杯で戻せず')).toBeInTheDocument();
     expect(screen.getByText('印だけ外した')).toBeInTheDocument();

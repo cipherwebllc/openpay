@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: Request) {
   const gated = await purchasesGate(req, 'purchases');
   if (gated) return gated;
-  const session = await purchasesSession();
+  const session = await purchasesSession(req);
   if (!session.ok) return session.response;
   const address = queryAgentAddress(req);
   if (!address) return purchasesJson({ reason: 'malformed' }, 400);

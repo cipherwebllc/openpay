@@ -209,6 +209,15 @@ describe('operator-only hosted takedown route', () => {
     expect(h.audit).not.toHaveBeenCalled();
   });
 
+  it('画面のウォレットがサインイン中の運営と違えば 401 で何も止めない', async () => {
+    const res = await request(ID, { 'content-type': 'application/json', 'x-openpay-wallet': OWNER });
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ ok: false, error: 'session_mismatch' });
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+    expect(kvEval).not.toHaveBeenCalled();
+    expect(h.audit).not.toHaveBeenCalled();
+  });
+
   it.each([ADMIN, ''])('rejects a seller or empty admin allowlist (%s)', async (adminWallets) => {
     vi.stubEnv('ADMIN_WALLETS', adminWallets);
     h.session.mockResolvedValue({ ok: true, address: OWNER, signer: 'eoa' });

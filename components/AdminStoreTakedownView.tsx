@@ -10,6 +10,7 @@ import { useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { useAccount } from 'wagmi';
 import { useSiweSession } from '@/hooks/useSiweSession';
+import { screenWalletHeaders } from '@/lib/net/screenWalletHeader';
 
 type Listing = {
   id: string;
@@ -84,7 +85,7 @@ function resultForStatus(status: number, body: unknown): ItemResult {
 export function AdminStoreTakedownView() {
   const t = useTranslations('AdminStore');
   const { isConnected } = useAccount();
-  const { isSignedIn, isSigningIn, mismatch, signIn, signInError, refreshSession } = useSiweSession();
+  const { isSignedIn, isSigningIn, mismatch, signIn, signInError, refreshSession, sessionAddress } = useSiweSession();
 
   const [shopInput, setShopInput] = useState('');
   const [listings, setListings] = useState<Listing[] | null>(null);
@@ -223,7 +224,7 @@ export function AdminStoreTakedownView() {
         const res = await fetch(`/api/admin/store/products/${encodeURIComponent(id)}/takedown`, {
           method: 'POST',
           credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...screenWalletHeaders(sessionAddress) },
         });
         result = resultForStatus(res.status, await res.json().catch(() => null));
       } catch {

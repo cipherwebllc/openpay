@@ -373,7 +373,7 @@ describe('AgentPurchases', () => {
     fireEvent.click(button);
     await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2));
     expect(button).toBeDisabled();
-    expect(mockFetch).toHaveBeenLastCalledWith('/api/agent/proof/unbind', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ address }) });
+    expect(mockFetch).toHaveBeenLastCalledWith('/api/agent/proof/unbind', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'x-openpay-wallet': owner }, body: JSON.stringify({ address }) });
     expect(confirm).not.toHaveBeenCalled();
     await act(async () => { unlink.resolve(new Response(null, { status: 204 })); });
     await screen.findByText(c.notBoundLead);
@@ -381,14 +381,14 @@ describe('AgentPurchases', () => {
     expect(screen.queryByRole('button', { name: c.unbind })).toBeNull();
   });
 
-  it.each([[401, 'not_bound'], [404, 'not_bound'], [401, 'not_signed_in'], [404, 'not_found']] as const)('clears stale rows when unlink returns %s %s', async (status, reason) => {
+  it.each([[401, 'not_bound'], [404, 'not_bound'], [401, 'not_signed_in'], [401, 'session_mismatch'], [404, 'not_found']] as const)('clears stale rows when unlink returns %s %s', async (status, reason) => {
     h.sessionAddress = owner;
     mockFetch.mockImplementation(async (url) => String(url).endsWith('/unbind') ? response({ reason }, status) : response(success()));
     mount();
     await screen.findByRole('table');
     fireEvent.click(screen.getByRole('button', { name: c.unbind }));
     fireEvent.click(screen.getByRole('button', { name: c.unbind }));
-    if (reason === 'not_signed_in') await screen.findByRole('button', { name: c.signIn });
+    if (reason === 'not_signed_in' || reason === 'session_mismatch') await screen.findByRole('button', { name: c.signIn });
     else await screen.findByText(reason === 'not_bound' ? c.notBoundLead : c.failures.feature_disabled);
     expect(screen.queryByRole('table')).toBeNull();
   });
@@ -401,6 +401,15 @@ describe('AgentPurchases', () => {
     fireEvent.click(screen.getByRole('button', { name: c.signIn }));
     await screen.findByRole('table');
     expect(mockFetch.mock.calls.filter(([url]) => String(url).endsWith('/verify'))).toHaveLength(1);
+  });
+
+  it('sends the on-screen owner when reading history, and asks for sign-in on session_mismatch', async () => {
+    h.sessionAddress = owner;
+    mockFetch.mockImplementation(async () => response({ reason: 'session_mismatch' }, 401));
+    mount();
+    await screen.findByRole('button', { name: c.signIn });
+    expect(new Headers(mockFetch.mock.calls[0][1]?.headers).get('x-openpay-wallet')).toBe(owner);
+    expect(screen.queryByRole('table')).toBeNull();
   });
 
   it('does not pretend unlink succeeded after a storage failure', async () => {
@@ -660,7 +669,7 @@ describe('G4: linked agents', () => {
     fireEvent.click(unlink);
     await waitFor(() => expect(screen.queryByText(other)).toBeNull());
     await waitFor(() => expect(screen.queryByText(copy.failures.binding_limit)).toBeNull());
-    expect(mockFetch).toHaveBeenCalledWith('/api/agent/purchases/bindings', expect.objectContaining({ credentials: 'same-origin', cache: 'no-store' }));
+    expect(mockFetch).toHaveBeenCalledWith('/api/agent/purchases/bindings', expect.objectContaining({ credentials: 'same-origin', cache: 'no-store', headers: { 'x-openpay-wallet': owner } }));
     expect(mockFetch.mock.calls.filter(([url]) => String(url).endsWith('/unbind'))).toHaveLength(1);
     expect(mockFetch.mock.calls.filter(([url]) => String(url).endsWith('/verify'))).toHaveLength(1);
   });

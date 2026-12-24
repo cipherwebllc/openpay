@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server';
 import { rejectCrossOriginWrite } from '@/lib/net/crossOriginWrite';
-import { requireSession } from '@/app/api/auth/siwe/_session';
 import { storePrivateJson } from '@/app/api/store/_shared';
 import { isAdminSession } from '@/lib/adminAuth';
 import { logger } from '@/lib/logger';
 import { clientIp, hashIpBucket } from '@/lib/net/ipHash';
+import { requireScreenSession } from '@/lib/net/screenWallet';
 import { checkIpRateLimit } from '@/lib/relay/relayGuards';
 import { isHostedId, purgeHostedContent } from '@/lib/x402/hostedStore';
 
@@ -33,7 +33,7 @@ export async function POST(
   if (!(await checkIpRateLimit('admin-store-takedown', hashIpBucket(clientIp(req)), 30, 60))) {
     return storePrivateJson({ ok: false, error: 'rate_limited' }, 429, { 'Retry-After': '60' });
   }
-  const session = await requireSession();
+  const session = await requireScreenSession(req);
   if (!session.ok) {
     session.response.headers.set('Cache-Control', 'private, no-store');
     session.response.headers.set('Vary', 'Cookie');

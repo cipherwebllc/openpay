@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useAccount } from 'wagmi';
 import { useSiweSession } from '@/hooks/useSiweSession';
+import { screenWalletHeaders } from '@/lib/net/screenWalletHeader';
 
 // 1 回の要求の件数。API の上限 (lib/handleStore.ts の AGENT_SHOP_ADMIN_BATCH_MAX) と同じ数
 // (tests/components/AdminShopsDelistView.test.tsx が一致を確かめる)。
@@ -266,7 +267,7 @@ export function AdminShopsDelistView() {
         const res = await fetch(`/api/admin/shops/${kind}`, {
           method: 'POST',
           credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...screenWalletHeaders(who) },
           body: JSON.stringify(
             kind === 'delist'
               ? { handles: chunk, reason, ...(trimmedNote ? { note: trimmedNote } : {}) }
@@ -308,6 +309,12 @@ export function AdminShopsDelistView() {
       setSelectedDelisted(new Set());
       if (stop === 'signIn') void refreshSession();
     } else {
+      // 結果の分からない回があったら、選択をすべて外す (読み直した一覧を見て選び直してもらう: その間に handle が別の人に
+      // 渡っていると、残った選択のまま別の人のお店を外しうる)。
+      if (stop === 'unknown') {
+        setSelectedListed(new Set());
+        setSelectedDelisted(new Set());
+      }
       // 読み直す (load が選択を一覧に残っている行だけに絞る = 外れた・戻ったお店を選んだまま残さない)。
       await load();
     }

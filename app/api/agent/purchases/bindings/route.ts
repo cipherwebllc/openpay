@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: Request) {
   const gated = await purchasesGate(req, 'bindings');
   if (gated) return gated;
-  const session = await purchasesSession();
+  const session = await purchasesSession(req);
   if (!session.ok) return session.response;
   const result = await listAgentBindings(session.address);
   if (!result.ok) return purchasesJson({ reason: result.reason }, 503);
