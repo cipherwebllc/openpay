@@ -228,8 +228,9 @@ describe('PushNotifyPanel', () => {
     expect(init.headers).toMatchObject({ 'x-openpay-wallet': h.sessionAddress });
   });
 
-  it('購読済みの金額の変更が 401: 元の設定に戻し、画面の本人を取り直す', async () => {
+  it.each([false, true])('購読済みの金額の変更が 401 (元の設定 %s): 表示を元に戻し、画面の本人を取り直す', async (before) => {
     installBrowserPush({ existingSub: true });
+    fetchFn.mockResolvedValue({ ok: true, json: async () => ({ subscribed: true, includeAmount: before }) });
     renderWithIntl(<PushNotifyPanel />);
     expect(await screen.findByText('通知は有効です')).toBeInTheDocument();
     expect(fetchFn.mock.calls[0][1]).toMatchObject({ headers: { 'x-openpay-wallet': h.sessionAddress } });
@@ -238,8 +239,32 @@ describe('PushNotifyPanel', () => {
     fetchFn.mockResolvedValue({ ok: false, status: 401, json: async () => ({ ok: false, error: 'session_mismatch' }) });
     fireEvent.click(screen.getByRole('checkbox'));
     await waitFor(() => expect(h.refreshSession).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.getByRole('checkbox')).not.toBeChecked());
+    await waitFor(() => expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(before));
+  });
+
+  it('ウォレットを替えた後に届いた失敗は、替えた後に選んだ金額の好みを変えない', async () => {
+    installBrowserPush({ existingSub: true });
+    fetchFn.mockResolvedValue({ ok: true, json: async () => ({ subscribed: true, includeAmount: true }) });
+    const view = renderWithIntl(<PushNotifyPanel />);
+    expect(await screen.findByText('通知は有効です')).toBeInTheDocument();
+    let respond!: (value: unknown) => void;
+    fetchFn.mockImplementationOnce(() => new Promise((resolve) => { respond = resolve; }));
+    fireEvent.click(screen.getByRole('checkbox'));
+    await waitFor(() => expect(respond).toBeDefined());
+    h.sessionAddress = '0x2222222222222222222222222222222222222222';
+    await act(async () => view.rerender(<PushNotifyPanel />));
+    await act(async () => respond({ ok: false, status: 503, json: async () => ({}) }));
     expect(localStorage.getItem('openpay:pushIncludeAmount:v1')).toBe('0');
+  });
+
+  it('ブラウザの購読が消えていたら、金額の変更を送れたことにしない', async () => {
+    installBrowserPush({ existingSub: true });
+    renderWithIntl(<PushNotifyPanel />);
+    expect(await screen.findByText('通知は有効です')).toBeInTheDocument();
+    getSubscriptionFn.mockResolvedValue(null);
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(await screen.findByText('通知の設定に失敗しました。しばらくしてからもう一度お試しください。')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
   });
 
   it('購読済み → 「テスト通知を送る」で /api/push/test に POST・成功文言を出す', async () => {

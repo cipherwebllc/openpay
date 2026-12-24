@@ -6,7 +6,6 @@
 import { NextResponse } from 'next/server';
 import { rejectCrossOriginWrite } from '@/lib/net/crossOriginWrite';
 import { env } from '@/lib/env';
-import { requireSession } from '@/app/api/auth/siwe/_session';
 import { requireScreenSession } from '@/lib/net/screenWallet';
 import { readJsonBodyCapped } from '@/lib/httpBodyCap';
 import { logger } from '@/lib/logger';
@@ -34,11 +33,11 @@ import {
 export const runtime = 'nodejs';
 export const maxDuration = 15;
 
-export async function GET(): Promise<NextResponse> {
+export async function GET(req: Request): Promise<NextResponse> {
   if (!env.enableX402Facilitator) {
     return NextResponse.json({ error: 'not_found' }, { status: 404 });
   }
-  const session = await requireSession();
+  const session = await requireScreenSession(req);
   if (!session.ok) return session.response;
   const resources = await listResourcesForMerchant(session.address);
   if (resources === null) {

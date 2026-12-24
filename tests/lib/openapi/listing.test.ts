@@ -74,7 +74,7 @@ const verify = LISTING_OPENAPI_PATHS['/api/auth/siwe/verify'].post.responses as 
 // operation ごとの handler と、その handler が呼ぶ検査の file (逆向きの照合 = 記述のコードが今もあるか、に使う)。
 const OPERATIONS = [
   { name: 'POST resources', responses: post, body: () => handler(RESOURCES, 'POST'), helpers: ['lib/x402/arcPayToReachability.ts', 'lib/siweSession.ts', 'lib/net/screenWallet.ts', 'lib/net/crossOriginWrite.ts'], input: true },
-  { name: 'GET resources', responses: get, body: () => handler(RESOURCES, 'GET'), helpers: ['lib/siweSession.ts'], input: false },
+  { name: 'GET resources', responses: get, body: () => handler(RESOURCES, 'GET'), helpers: ['lib/siweSession.ts', 'lib/net/screenWallet.ts'], input: false },
   { name: 'POST nonce', responses: nonce, body: () => handler(NONCE, 'POST'), helpers: ['lib/net/crossOriginWrite.ts'], input: false },
   { name: 'POST verify', responses: verify, body: () => handler(VERIFY, 'POST'), helpers: ['lib/siwe.ts', 'lib/net/crossOriginWrite.ts'], input: false },
 ] as const;

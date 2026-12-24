@@ -211,40 +211,37 @@ function PushNotifySettings({ session }: { session: ReturnType<typeof useSiweSes
     }
   }
 
-  function saveIncludeAmount(next: boolean) {
+  // 金額 opt-in の変更。購読中なら同 endpoint へ再 POST (upsert で上書き)。
+  async function changeIncludeAmount(next: boolean) {
     setIncludeAmount(next);
     try {
       localStorage.setItem(INCLUDE_AMOUNT_KEY, next ? '1' : '0');
     } catch {
       /* noop */
     }
-  }
-
-  // 金額 opt-in の変更。購読中なら同 endpoint へ再 POST (upsert で上書き)。
-  async function changeIncludeAmount(next: boolean) {
-    saveIncludeAmount(next);
     if (!subscribed) return;
     setBusy(true);
     setError(false);
     try {
       const reg = await navigator.serviceWorker.getRegistration();
       const sub = await reg?.pushManager.getSubscription();
-      if (sub) {
-        const res = await fetch('/api/push/subscribe', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', ...walletHeaders },
-          body: JSON.stringify({
-            subscription: sub.toJSON(),
-            locale: pushLocale,
-            includeAmount: next,
-          }),
-        });
-        noteSession(res);
-        if (!res.ok) throw new Error('subscribe_failed');
-      }
+      // ブラウザの購読が消えている: 送れないので、変えたことにしない。
+      if (!sub) throw new Error('subscription_missing');
+      const res = await fetch('/api/push/subscribe', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...walletHeaders },
+        body: JSON.stringify({
+          subscription: sub.toJSON(),
+          locale: pushLocale,
+          includeAmount: next,
+        }),
+      });
+      noteSession(res);
+      if (!res.ok) throw new Error('subscribe_failed');
     } catch {
-      // server に残っている設定と違う表示にしない。
-      saveIncludeAmount(!next);
+      // server に残っている設定と違う表示にしない。保存した好みは戻さない (全ウォレット共通の値なので、遅れて届いた失敗が、
+      // 切り替えた後のウォレットで選んだ好みを上書きする)。
+      setIncludeAmount(!next);
       // Keep notification failures inside this panel and leave failed changes retryable.
       setError(true);
     } finally {

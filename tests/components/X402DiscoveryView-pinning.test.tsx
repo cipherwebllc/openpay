@@ -793,12 +793,16 @@ describe('B-R10c owner mutation regressions', () => {
   it('登録した後の次の登録が 401 なら、前の「登録しました」を残さない', async () => {
     owner();
     let posts = 0;
+    const first = deferred<Response>();
+    const second = deferred<Response>();
+    // details の toggle は後から届くので、開閉が落ち着くのを待つ。
+    const settleToggle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
     const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method) {
         posts += 1;
         return posts === 1
-          ? reply({ resource: OWNED, paywallSnippet: 'first snippet' })
-          : reply({ ok: false, error: 'session_mismatch' }, false);
+          ? first.promise
+          : second.promise;
       }
       return reply(url === '/api/discovery' ? { items: [ITEM] } : { resources: [OWNED] });
     });
@@ -806,10 +810,38 @@ describe('B-R10c owner mutation regressions', () => {
     mount();
     await ownerReady();
     startMutation('POST');
+    await settleToggle();
+    await act(async () => first.resolve(reply({ resource: OWNED, paywallSnippet: 'first snippet' })));
     await screen.findByText(/first snippet/);
-    startMutation('POST');
-    await screen.findByText(/session_mismatch/);
+    // フォームは開いたまま (見出しは押さない)。
+    fireEvent.change(screen.getByPlaceholderText(URL_PLACEHOLDER), { target: { value: 'https://example.com/second' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: '正当な権利と支払い制限を確認しました' }));
+    fireEvent.click(screen.getByRole('button', { name: '登録する' }));
+    await settleToggle();
+    await act(async () => second.resolve(reply({ ok: false, error: 'session_mismatch' }, false)));
+    // 掲載が既にあってもフォームは開いたままで、失敗の理由が見える。
+    await waitFor(() => expect(screen.getByText(/session_mismatch/)).toBeVisible());
     expect(screen.queryByText(/first snippet/)).toBeNull();
+  });
+
+  it('新規登録の応答を待つ間に始めた別の掲載の編集は、登録の成功で消さない', async () => {
+    owner();
+    const pending = deferred<Response>();
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method) return pending.promise;
+      return reply(url === '/api/discovery' ? { items: [ITEM] } : { resources: [OWNED] });
+    });
+    vi.stubGlobal('fetch', fetchFn);
+    const view = mount();
+    await ownerReady();
+    startMutation('POST');
+    await waitFor(() => expect(view.qc.isMutating()).toBe(1));
+    fireEvent.click(screen.getByRole('button', { name: '編集' }));
+    fireEvent.change(screen.getByPlaceholderText(URL_PLACEHOLDER), { target: { value: 'https://example.com/editing' } });
+    await act(async () => pending.resolve(reply({ resource: OWNED, paywallSnippet: 'created snippet' })));
+    await screen.findByText(/created snippet/);
+    expect(screen.getByPlaceholderText(URL_PLACEHOLDER)).toHaveValue('https://example.com/editing');
+    expect(screen.getByRole('button', { name: '更新する' })).toBeInTheDocument();
   });
 
   describe.each(['POST', 'PATCH', 'DELETE'] as const)('%s', (method) => {

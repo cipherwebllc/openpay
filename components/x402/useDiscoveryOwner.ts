@@ -73,7 +73,7 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
     queryKey: ['x402', 'owned', address],
     enabled: isSignedIn,
     queryFn: async () => {
-      const res = await fetch('/api/facilitator/resources', { cache: 'no-store' });
+      const res = await fetch('/api/facilitator/resources', { cache: 'no-store', headers: screenWalletHeaders(address) });
       if (!res.ok) throw new Error(`http_${res.status}`);
       const body = (await res.json()) as { resources?: OwnedResource[] };
       return body.resources ?? [];
@@ -215,10 +215,12 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
       setNotice(null);
       // 前の登録の完了表示を、次の送信の失敗と並べて残さない (スニペットは一覧から出し直せる)。
       setCreated(null);
+      // 完了表示が消えて「自動で開く」条件が外れても、送信中のフォームを閉じない (次の失敗の理由が見えなくなる)。
+      setFormOpen(true);
       setUsdcReminder(false);
       return { wallet: walletScope.current };
     },
-    onSuccess: (result, _variables, onMutateResult) => {
+    onSuccess: (result, sent, onMutateResult) => {
       // サーバーで成功した変更は切替後も反映する。別 wallet の owned を余分に取得しない。
       if (result.ok) {
         void queryClient.invalidateQueries({ queryKey: ['x402', 'discovery'] });
@@ -245,6 +247,8 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
           paywallSnippet: result.paywallSnippet,
         });
       }
+      // 送信を待つ間に始めた別の編集・書き足しは消さない (ここの form・editId は、最後の描画の値)。
+      if (form !== sent.form || editId !== sent.editId) return;
       setForm(EMPTY_FORM);
       setEditId(null);
       setAttested(false);

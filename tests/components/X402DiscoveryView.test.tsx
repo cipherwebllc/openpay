@@ -274,7 +274,7 @@ describe('X402DiscoveryView', () => {
     renderAsOwner(Array.from({ length: count }, (_, index) => ({
       ...OWNED, id: `res-${index}`, url: `${OWNED.url}/${index}`,
     })));
-    await waitFor(() => expect(global.fetch).toHaveBeenCalledWith('/api/facilitator/resources', { cache: 'no-store' }));
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledWith('/api/facilitator/resources', { cache: 'no-store', headers: { 'x-openpay-wallet': expect.stringMatching(/^0x/) } }));
     if (count === 0) {
       expect(screen.queryByText(/^登録済み \d/)).not.toBeInTheDocument();
       expect((await screen.findByPlaceholderText('https://api.example.jp/paid/weather')).closest('details')).toBeNull();

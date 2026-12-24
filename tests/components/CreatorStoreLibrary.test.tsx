@@ -198,7 +198,7 @@ describe('CreatorStoreLibrary', () => {
 
   it('安定 cursor をそのまま次ページへ渡し、提供終了 state を明示する', async () => {
     const cursor = '1750000000000:h_product-a';
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = String(input);
       if (url === '/api/store/library') {
         return Promise.resolve(
@@ -287,6 +287,7 @@ describe('CreatorStoreLibrary', () => {
     expect(
       screen.getByText(/購入記録は残っていますが/),
     ).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(`/api/store/library?cursor=${encodeURIComponent(cursor)}`, { cache: 'no-store', headers: { 'x-openpay-wallet': ADDRESS } });
   });
 });
 
@@ -330,6 +331,7 @@ describe('license library', () => {
     const section = (await screen.findByRole('heading', { name: '受け取ったライセンス' })).closest('section')!;
     fireEvent.click(await within(section).findByRole('button', { name: 'さらに読み込む' }));
     await screen.findByText('Incoming license');
+    expect(fetchMock).toHaveBeenCalledWith('/api/store/library?source=holders&cursor=h_cursor', { cache: 'no-store', headers: { 'x-openpay-wallet': ADDRESS } });
     expect(within(section).queryByText(/購入日時/)).not.toBeInTheDocument();
     expect(within(section).getByRole('link', { name: '発行トランザクションを見る' })).toHaveAttribute('href', `https://amoy.polygonscan.com/tx/${tx}`);
     expect(queryClient.getQueryData(['store', 'library-holders', ADDRESS])).toBeDefined();
@@ -343,7 +345,9 @@ describe('license library', () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({ ok: false, error: 'session_mismatch' }, 401));
     renderLibrary();
     await screen.findByText('受け取ったライセンスを確認できませんでした。', { exact: false });
-    await waitFor(() => expect(state.refreshSession).toHaveBeenCalledTimes(2));
+    // やり直すなら 1 秒後。一覧が失敗の表示になる = やり直しが終わった後に数える。
+    await screen.findByText('ライブラリを読み込めませんでした。', undefined, { timeout: 3_000 });
+    expect(state.refreshSession).toHaveBeenCalledTimes(2);
     const init = { cache: 'no-store', headers: { 'x-openpay-wallet': ADDRESS } };
     expect(fetchMock.mock.calls).toHaveLength(2);
     expect(fetchMock.mock.calls).toEqual(expect.arrayContaining([
