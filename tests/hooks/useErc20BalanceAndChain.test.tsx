@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react';
 import { act, renderHook } from '@testing-library/react';
-import { QueryClient, QueryClientProvider, onlineManager, useQuery } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, focusManager, onlineManager, useQuery } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { polygon } from 'viem/chains';
+import type { UseQueryOptions } from '@tanstack/react-query';
 import type { TokenDeployment } from '@/lib/tokens';
 
 const A = '0x1111111111111111111111111111111111111111';
@@ -12,7 +13,7 @@ const readBalance = vi.hoisted(() => vi.fn<(address: string) => Promise<bigint>>
 // 残高の読み取りの状態 (読み込み中・再試行・一時停止) は、本物の TanStack Query に作らせる。
 vi.mock('wagmi', () => ({
   useAccount: () => ({ address: wallet.address, isConnected: !!wallet.address, chainId: 137 }),
-  useReadContract: ({ address, chainId, args, query }: { address: string; chainId: number; args?: [string]; query: { enabled: boolean } }) =>
+  useReadContract: ({ address, chainId, args, query }: { address: string; chainId: number; args?: [string]; query: Omit<UseQueryOptions<bigint>, 'queryKey' | 'queryFn'> }) =>
     useQuery({ queryKey: ['balance', chainId, address, args?.[0]], queryFn: () => readBalance(args![0]), ...query }),
 }));
 vi.mock('@/hooks/useAutoSwitchChain', () => ({ useAutoSwitchChain: vi.fn() }));
@@ -154,5 +155,113 @@ describe('useErc20BalanceAndChain の balanceLoading', () => {
       rerender({ token: deployment });
       expect(result.current.balanceLoading).toBe(true);
     }
+  });
+});
+
+describe('useErc20BalanceAndChain の読み直し', () => {
+  // app/providers.tsx と同じ既定 (10 秒は新しいとみなす・タブに戻っても読み直さない)。再試行だけは、指定が無ければ止める。
+  function setupLikeApp(outflow = 100n, retry: number | false = false) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry, staleTime: 10_000, refetchOnWindowFocus: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    return renderHook(({ total }) => useErc20BalanceAndChain(deployment, polygon, total), {
+      wrapper,
+      initialProps: { total: outflow },
+    });
+  }
+  const leaveAndReturn = () => {
+    act(() => focusManager.setFocused(false));
+    act(() => focusManager.setFocused(true));
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    readBalance.mockReset();
+    wallet.address = A;
+  });
+  afterEach(() => {
+    focusManager.setFocused(undefined);
+    vi.useRealTimers();
+  });
+
+  it('足りない間にタブを離れて戻ると、すぐ読み直して払えるようになる', async () => {
+    readBalance.mockResolvedValue(40n);
+    const { result } = setupLikeApp();
+    await pass(10);
+    expect(result.current.insufficientBalance).toBe(true);
+    readBalance.mockResolvedValue(500n);
+    leaveAndReturn();
+    await pass(10);
+    expect(result.current).toMatchObject({ balance: 500n, insufficientBalance: false, balanceLoading: false });
+  });
+
+  it('タブを離れなくても、足りない間は 10 秒ごとに読み直し、足りたら止める', async () => {
+    readBalance.mockResolvedValue(40n);
+    const { result } = setupLikeApp();
+    await pass(10);
+    await pass(10_000);
+    expect(readBalance).toHaveBeenCalledTimes(2);
+    expect(result.current).toMatchObject({ insufficientBalance: true, balanceLoading: false });
+    readBalance.mockResolvedValue(500n);
+    await pass(10_000);
+    expect(readBalance).toHaveBeenCalledTimes(3);
+    expect(result.current.insufficientBalance).toBe(false);
+    await pass(60_000);
+    expect(readBalance).toHaveBeenCalledTimes(3);
+  });
+
+  it('足りている間は、タブに戻っても時間が経っても読み直さない', async () => {
+    readBalance.mockResolvedValue(100n);
+    const { result } = setupLikeApp();
+    await pass(10);
+    readBalance.mockResolvedValue(0n);
+    await pass(60_000);
+    leaveAndReturn();
+    await pass(10);
+    expect(readBalance).toHaveBeenCalledTimes(1);
+    expect(result.current.insufficientBalance).toBe(false);
+  });
+
+  it('隠れたタブでは読み直さない', async () => {
+    readBalance.mockResolvedValue(40n);
+    setupLikeApp();
+    await pass(10);
+    act(() => focusManager.setFocused(false));
+    await pass(60_000);
+    expect(readBalance).toHaveBeenCalledTimes(1);
+  });
+
+  it('途中で金額が残高を超えたら読み直しを始め、読み直しに失敗しても残高不足のまま続ける', async () => {
+    readBalance.mockResolvedValue(40n);
+    const { result, rerender } = setupLikeApp(40n);
+    await pass(30_000);
+    expect(readBalance).toHaveBeenCalledTimes(1);
+    rerender({ total: 41n });
+    readBalance.mockRejectedValueOnce(new Error('rpc'));
+    await pass(9_999);
+    expect(readBalance).toHaveBeenCalledTimes(1);
+    await pass(100);
+    expect(readBalance).toHaveBeenCalledTimes(2);
+    expect(result.current).toMatchObject({ balance: 40n, insufficientBalance: true, balanceLoading: false });
+    readBalance.mockResolvedValue(500n);
+    await pass(10_000);
+    expect(readBalance).toHaveBeenCalledTimes(3);
+    expect(result.current.insufficientBalance).toBe(false);
+  });
+
+  it('残高 0 で、読み直しが失敗して再試行している間に戻っても、二重に読まず、届いたら払えるようになる', async () => {
+    readBalance.mockResolvedValue(0n);
+    const { result } = setupLikeApp(100n, 3);
+    await pass(10);
+    expect(result.current.insufficientBalance).toBe(true);
+    readBalance.mockRejectedValueOnce(new Error('rpc')).mockResolvedValue(500n);
+    leaveAndReturn();
+    await pass(500);
+    leaveAndReturn();
+    expect(readBalance).toHaveBeenCalledTimes(2);
+    await pass(1_000);
+    expect(readBalance).toHaveBeenCalledTimes(3);
+    expect(result.current).toMatchObject({ balance: 500n, insufficientBalance: false });
   });
 });
