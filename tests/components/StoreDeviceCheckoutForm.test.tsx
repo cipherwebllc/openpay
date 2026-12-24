@@ -178,6 +178,12 @@ describe('StoreDeviceCheckoutForm', () => {
     );
   });
 
+  it('残高の読み込み中は押せない', () => {
+    hold.balance = { balance: undefined, balanceLoading: true, insufficientBalance: false, wrongChain: false };
+    render(<StoreDeviceCheckoutForm params={params} />);
+    expect(screen.getByRole('button', { name: /を支払う/ })).toBeDisabled();
+  });
+
   it('残高が請求額 + 1 wei に足りなければ押せず、通常の決済を案内する', () => {
     hold.balance = { balance: 1100n * 10n ** 18n, insufficientBalance: true, wrongChain: false };
     render(<StoreDeviceCheckoutForm params={params} />);
