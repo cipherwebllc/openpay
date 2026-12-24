@@ -89,6 +89,7 @@ import {
   type BuildPayerReceiptInput,
 } from '@/lib/payerReceipt';
 import { env } from '@/lib/env';
+import { assertSameWallet, visiblePaymentError } from '@/lib/paymentWalletChanged';
 import { logger } from '@/lib/logger';
 import { isUserRejection } from '@/lib/walletErrors';
 import type { TokenDeployment } from '@/lib/tokens';
@@ -558,7 +559,7 @@ export function useSalesMove(
   );
 
   const runMove = useCallback(
-    async ({ destination, amount }: SalesMoveParams, ticket: number): Promise<SalesMoveResult> => {
+    async ({ destination, amount }: SalesMoveParams, ticket: number, account: string | undefined): Promise<SalesMoveResult> => {
       // この試みがまだ有効か (unmount・新しい試みで無効になる)。入口と await の後ごとに確かめ、無効なら枠も POST も触らずに止める。
       const stillCurrent = () => mountedRef.current && attemptRef.current === ticket;
       // react-query が mutationFn を始めた時点で、もう画面を離れていた (待ち行列・offline で止まっていた) 試みは何もしない。
@@ -590,6 +591,7 @@ export function useSalesMove(
       if (!walletClient || !address || chainId === undefined) {
         throw new Error('wallet_not_connected');
       }
+      assertSameWallet(account, address);
       if (chainId !== deployment.chainId || !isSalesMoveChain(chainId)) {
         throw new Error('unsupported_chain');
       }
@@ -688,13 +690,13 @@ export function useSalesMove(
     [address, chainId, deployment.address, deployment.chainId, publicClient, resolveAmbiguous, send, setRetained, walletClient],
   );
 
-  // mutation の変数 = 押された内容と、入口で取った試みの番号。mutation は入口 (claimEntry を通ったもの) だけが作る
+  // mutation の変数 = 押された内容と、入口で取った試みの番号、押したときの口座 (lib/paymentWalletChanged.ts)。mutation は入口 (claimEntry を通ったもの) だけが作る
   // (mutate / mutateAsync をそのまま外へ出さない)。
-  const mutation = useMutation<SalesMoveResult, Error, { params: SalesMoveParams; ticket: number }>({
-    mutationFn: async ({ params, ticket }) => {
+  const mutation = useMutation<SalesMoveResult, Error, { params: SalesMoveParams; ticket: number; account: string | undefined }>({
+    mutationFn: async ({ params, ticket, account }) => {
       entryRef.current = 'running';
       try {
-        return await runMove(params, ticket);
+        return await runMove(params, ticket, account);
       } finally {
         entryRef.current = 'idle';
       }
@@ -746,9 +748,9 @@ export function useSalesMove(
       setRestoredResult(null);
       setRestoredError(null);
       setFollowedResult(null);
-      mutationMutate({ params: variables, ticket });
+      mutationMutate({ params: variables, ticket, account: address });
     },
-    [claimEntry, followedResult, mutationData, mutationMutate, restoredResult, storageReady],
+    [address, claimEntry, followedResult, mutationData, mutationMutate, restoredResult, storageReady],
   );
 
   // 結果を待てる入口 (テストと、結果を await したい呼出側)。move と同じ同期の直列化を通す: 試み中なら mutation を作らずに
@@ -763,9 +765,9 @@ export function useSalesMove(
       setRestoredResult(null);
       setRestoredError(null);
       setFollowedResult(null);
-      return mutationMutateAsync({ params: variables, ticket });
+      return mutationMutateAsync({ params: variables, ticket, account: address });
     },
-    [claimEntry, mutationMutateAsync],
+    [address, claimEntry, mutationMutateAsync],
   );
 
   // 前の結果 (revert・拒否) を消して入力からやり直す。保持がある間 (送信済みかもしれない・IP 制限の再送待ち) は消さない。
@@ -815,7 +817,7 @@ export function useSalesMove(
     recheck,
     result,
     // 同じ画面での照会が終端に着いたら、その前の応答不明の error は出さない (結果が分かった)。
-    error: followedResult ? null : mutation.error ?? restoredError,
+    error: followedResult ? null : visiblePaymentError(mutation.error) ?? restoredError,
     isPending: !storageReady || mutation.isPending || recoveryState === 'auto',
     isRestoring: !storageReady,
     /** 照会中 (送信済みかもしれない移動の status を読んでいる)。 */

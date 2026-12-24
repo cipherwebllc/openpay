@@ -14,7 +14,7 @@
 // 最後に作った client の bundlerSend へ届く (URL が同じ) ので、古い試みの送信も新しい client の bundlerSend に数えられる。
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render as renderView, renderHook, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import { getAddress, type Address, type Hex } from 'viem';
 import { UserOperationReceiptNotFoundError } from 'viem/account-abstraction';
 import { baseSepolia } from 'viem/chains';
@@ -668,5 +668,50 @@ describe('試み中の印は、試みが終わると外れる (A-3)', () => {
     expect(fake.bundlerSend).toHaveBeenCalledTimes(2);
     expect(world.mined).toHaveLength(2);
     expect(hook.result.current.settledOtherIntent).toBe(false);
+  });
+});
+
+describe('押した後で口座が替わったら、替わった後の口座に署名を求めない (lib/paymentWalletChanged.ts)', () => {
+  const A = getAddress('0x9999999999999999999999999999999999999999');
+  const B = getAddress('0x8888888888888888888888888888888888888888');
+  const connect = (address: Address) => {
+    const fake = mountClients();
+    mockHook(useAccount, { address, chainId: baseSepolia.id });
+    return fake;
+  };
+  afterEach(() => onlineManager.setOnline(true));
+
+  it('offline で押して口座を替え、online に戻っても、署名も保存もせず、エラーも出さない。もう一度押せば今の口座で払える', async () => {
+    const a = connect(A);
+    const hook = render();
+    onlineManager.setOnline(false);
+    hook.result.current.mutate(PARAMS);
+    await waitFor(() => expect(hook.result.current.isPaused).toBe(true));
+    const b = connect(B);
+    hook.rerender();
+    onlineManager.setOnline(true);
+    await waitFor(() => expect(hook.result.current.isPending).toBe(false));
+    expect(a.signUserOperation).not.toHaveBeenCalled();
+    expect(b.signUserOperation).not.toHaveBeenCalled();
+    expect(pendingKeys()).toHaveLength(0);
+    expect(hook.result.current.error).toBeNull();
+
+    acceptAndMine(b);
+    hook.result.current.mutate(PARAMS);
+    await waitFor(() => expect(hook.result.current.data?.success).toBe(true));
+    expect(b.signUserOperation).toHaveBeenCalledTimes(1);
+  });
+
+  it('結果が分からない支払いの再確認は、同じ口座なら今までどおり進む', async () => {
+    connect(A);
+    const fake = connect(A);
+    loseRequest(fake);
+    const hook = render();
+    hook.result.current.mutate(PARAMS);
+    await waitFor(() => expect(hook.result.current.isUnknown).toBe(true));
+    await waitFor(() => expect(hook.result.current.isPending).toBe(false));
+    acceptAndMine(fake);
+    hook.result.current.retryReceipt();
+    await waitFor(() => expect(hook.result.current.data?.success).toBe(true));
   });
 });
