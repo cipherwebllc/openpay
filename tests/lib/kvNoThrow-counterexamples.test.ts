@@ -191,7 +191,7 @@ describe('Codex 4: KV の送信が文字列化できない値で reject する (
   it('Agent 購入履歴のセッションは private な 503 (storage_error)', async () => {
     kvReplies(() => Promise.reject(Object.create(null)));
     const { purchasesSession } = await import('@/lib/agent/purchasesHttp');
-    const result = await purchasesSession();
+    const result = await purchasesSession(new Request('https://test.local/api'));
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error('expected failure');
     expect(result.response.status).toBe(503);

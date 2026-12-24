@@ -355,7 +355,7 @@ describe('AdminShopsDelistView', () => {
     let release!: () => void;
     let gets = 0;
     vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
-      calls.push({ url: String(input), method: init?.method ?? 'GET', body: null });
+      calls.push({ url: String(input), method: init?.method ?? 'GET', wallet: null, body: null });
       gets += 1;
       if (gets === 2) {
         await new Promise<void>((resolve) => {
@@ -490,7 +490,7 @@ describe('AdminShopsDelistView', () => {
     let release!: () => void;
     vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const method = init?.method ?? 'GET';
-      calls.push({ url: String(input), method, body: null });
+      calls.push({ url: String(input), method, wallet: null, body: null });
       if (method === 'GET') return json(200, snap([shop('a')]));
       await new Promise<void>((resolve) => {
         release = resolve;
@@ -653,7 +653,7 @@ describe('AdminShopsDelistView', () => {
     ];
     vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const method = init?.method ?? 'GET';
-      calls.push({ url: String(input), method, body: null });
+      calls.push({ url: String(input), method, wallet: null, body: null });
       if (method === 'GET') return json(200, snap([shop('a')]));
       await new Promise<void>((resolve) => {
         release = resolve;
