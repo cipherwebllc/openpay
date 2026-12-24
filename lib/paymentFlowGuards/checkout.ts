@@ -51,6 +51,7 @@ export function deriveCheckoutGuards({
   saData,
   breakdown,
   insufficientBalance,
+  balanceLoading,
   merchantUnderflow,
   sendsOrderNotify,
 }: CheckoutGuardInput) {
@@ -126,6 +127,7 @@ export function deriveCheckoutGuards({
     !orderBelowDustFloor &&
     breakdown.customerPays > 0n &&
     !insufficientBalance &&
+    !balanceLoading &&
     !paymentFlowPending &&
     !relay.orderPaymentHold &&
     gasQuoteReady &&

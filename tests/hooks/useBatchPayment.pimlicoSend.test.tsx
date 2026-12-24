@@ -256,6 +256,7 @@ function standardPaymentOpen(gasless: {
     saData: undefined,
     breakdown: { merchantReceives: 1n, customerPays: 1n },
     insufficientBalance: false,
+    balanceLoading: false,
     merchantUnderflow: false,
     expired: false,
     timeMeasured: true,

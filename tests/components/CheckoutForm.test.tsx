@@ -810,6 +810,20 @@ describe('CheckoutForm — 接続フロー', () => {
     ).toBeEnabled();
   });
 
+  it.each([
+    ['残高の読み込み中は押せない', true],
+    ['残高を読めなかったら押せる', false],
+  ])('%s', (_name, isLoading) => {
+    setAccount({ connected: true, chainId: baseSepolia.id });
+    mockHook(useReadContract, { data: undefined, isLoading, error: null });
+    setSmartAccount(true);
+    setGasQuote('ready', 0n);
+    render(<CheckoutForm params={USDC_PARAMS} />);
+    const button = screen.getByRole('button', { name: /55(\.1)? USDC を支払う/ });
+    if (isLoading) expect(button).toBeDisabled();
+    else expect(button).toBeEnabled();
+  });
+
   it('残高不足: ボタン disabled + 警告', () => {
     setAccount({ connected: true, chainId: baseSepolia.id });
     setBalance(10_000_000n); // 10 USDC < 55 USDC

@@ -64,6 +64,7 @@ export function deriveTipGuards({
   standardReady,
   breakdown,
   insufficientBalance,
+  balanceLoading,
 }: TipGuardInput) {
   const relayResponseUnknown = isRelayResponseUnknownError(relay.error);
   const relayAmbiguous = relay.recoveryState != null || relayResponseUnknown;
@@ -125,6 +126,7 @@ export function deriveTipGuards({
     breakdown.merchantReceives > 0n &&
     breakdown.customerPays > 0n &&
     !insufficientBalance &&
+    !balanceLoading &&
     !flowPending &&
     gasQuoteReady &&
     !settledNoRetry &&

@@ -364,7 +364,7 @@ describe('CheckoutForm — チェーンの切り替えのボタンと切り替�
     it('未接続 (isConnected=false) の印だけで止まる: wrongChain が立っていてもボタンも知らせも出さない', () => {
       // 実際の wrongChain は「接続中で」チェーンが違う、なので未接続なら wrongChain も false になる。ここでは CheckoutForm の
       // isConnected の印だけを単独で効かせるため、useErc20BalanceAndChain の戻り値を wrongChain=true に差し替える。
-      vi.mocked(useErc20BalanceAndChain).mockReturnValue({ balance: BALANCE, insufficientBalance: false, wrongChain: true });
+      vi.mocked(useErc20BalanceAndChain).mockReturnValue({ balance: BALANCE, balanceLoading: false, insufficientBalance: false, wrongChain: true });
       setAccount({ isConnected: false });
       setSwitch({ error: SWITCH_ERROR, variablesChainId: REQUIRED.id });
       render(<CheckoutForm params={PARAMS} />);

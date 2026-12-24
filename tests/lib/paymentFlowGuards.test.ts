@@ -32,6 +32,7 @@ type Readiness = {
   merchantReceives: bigint;
   customerPays: bigint;
   insufficientBalance: boolean;
+  balanceLoading: boolean;
   merchantUnderflow: boolean;
   quoteReady: boolean;
   expired: boolean;
@@ -83,6 +84,7 @@ const READY: Readiness = {
   merchantReceives: 1n,
   customerPays: 1n,
   insufficientBalance: false,
+  balanceLoading: false,
   merchantUnderflow: false,
   quoteReady: true,
   expired: false,
@@ -178,6 +180,7 @@ function buildInput(route: Route, state: State = {}) {
     saData: ready.saData,
     breakdown: { merchantReceives: ready.merchantReceives, customerPays: ready.customerPays },
     insufficientBalance: ready.insufficientBalance,
+    balanceLoading: ready.balanceLoading,
     merchantUnderflow: ready.merchantUnderflow,
     sendsOrderNotify: state.sendsOrderNotify ?? false,
     activeQuote: { data: ready.quoteReady ? {} : undefined },
@@ -333,6 +336,7 @@ const submitRows: SubmitRow[] = [
   { name: 'merchant receives zero', state: { ready: { merchantReceives: 0n } }, pay: '000' },
   { name: 'customer pays zero', state: { ready: { customerPays: 0n } }, pay: '000' },
   { name: 'insufficient balance', state: { ready: { insufficientBalance: true } }, pay: '000' },
+  { name: 'balance still loading', state: { ready: { balanceLoading: true } }, pay: '000' },
   { name: 'gas quote pending', state: { ready: { quoteReady: false } }, pay: '110' },
   { name: 'merchant underflow', state: { ready: { merchantUnderflow: true } }, pay: '000', tip: '111' },
   { name: 'FX QR expired', state: { ready: { expired: true } }, pay: '000', tip: '111', checkout: '111' },
