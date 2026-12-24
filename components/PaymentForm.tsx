@@ -926,7 +926,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
     if (isStandard) undoAttemptRef.current = null;
     else undoAttemptRef.current ??= () => {
       // 通常決済への切り替えで外れた固定は戻さない。前の relay の固定も戻さない (戻すと、エラーの消えた画面で通常決済へ切り替え
-      // られない。結果が分からない・確認待ちの relay を保持している間は、押しても同じ payload の再送になり、ここへは来ない)。
+      // られない。結果が分からない・確認待ちの relay を保持している間は、押しても同じ payload の再送か照会になり、ここへは来ない)。
       if (attemptRouteRef.current) attemptRouteRef.current = previousRoute?.kind === 'relay' ? null : previousRoute;
       directAttemptSnapshotRef.current = previousSnapshot;
     };

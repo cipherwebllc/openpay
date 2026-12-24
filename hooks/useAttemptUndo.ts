@@ -24,7 +24,8 @@ export function useAttemptUndo(relay: PaymentHookState, gasless: PaymentHookStat
     undoRef.current?.();
     undoRef.current = null;
   }, [gaslessStopped]);
-  // 止まらずに終わった試みの値は戻さない。
+  // 止まらずに終わった試みの戻し方は捨てる。pending を描かずに終わった試み (未接続などですぐ失敗した) の分だけは残るが、何も
+  // 送っていないので、次の試みが止まったときに戻る先がその前の値になるだけ。
   useEffect(() => {
     if (!pending) undoRef.current = null;
   }, [pending]);

@@ -6281,7 +6281,7 @@ describe('CheckoutForm — 履歴と控えの支払者は送信した時点の�
     });
     await waitFor(() => expect(rememberedOrderPayment(key, Date.now())).toMatchObject({ payer: CUSTOMER }));
     expect(loadPayerReceipts()[0]?.payerAddress).toBe(CUSTOMER);
-    // 送った額の控え (submitSnapshotRef) も戻っているので、お店のページへ戻る案内が始まる。
+    // 送った額の控え (submitSnapshotRef) も消えていないので、お店のページへ戻る案内が始まる。
     expect(await screen.findByText(/秒後/)).toBeInTheDocument();
     // 読み込み直しても、同じ注文はもう払えない。
     unmount();

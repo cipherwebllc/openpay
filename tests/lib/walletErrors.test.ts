@@ -2,7 +2,14 @@
 // isConnectRejection は ConnectButton と WalletBadge が別々に持っていた同じ実装を 1 つにしたもの。
 // isUserRejection とは判定が違い、寄せると接続エラーの表示が変わるので別の関数にしている。
 import { describe, it, expect } from 'vitest';
-import { isConnectRejection, isUserRejection } from '@/lib/walletErrors';
+import {
+  PaymentWalletChangedError,
+  assertSameWallet,
+  isConnectRejection,
+  isUserRejection,
+  stoppedAttemptOf,
+  visiblePaymentError,
+} from '@/lib/walletErrors';
 
 describe('isConnectRejection (接続エラーを画面に出さない判定)', () => {
   it("'user rejected' と 'connection request reset' を含めば true (大文字小文字は問わない)", () => {
@@ -54,5 +61,31 @@ describe('2 つの判定の違い', () => {
     const err = new Error('User denied account authorization');
     expect(isUserRejection(err)).toBe(true);
     expect(isConnectRejection(err)).toBe(false);
+  });
+});
+
+describe('口座が替わって止める判定', () => {
+  const A = '0xAbCdEf0123456789aBcDeF0123456789AbCdEf01';
+  const B = '0x8888888888888888888888888888888888888888';
+
+  it('同じ口座 (表記だけの違いを含む) と、今つながっていないときは止めない', () => {
+    expect(() => assertSameWallet(A, A)).not.toThrow();
+    expect(() => assertSameWallet(A, A.toLowerCase())).not.toThrow();
+    // 未接続は、呼ぶ側の未接続の扱い (wallet_not_connected) に任せる。
+    expect(() => assertSameWallet(A, undefined)).not.toThrow();
+    expect(() => assertSameWallet(undefined, undefined)).not.toThrow();
+  });
+
+  it('違う口座・押したときに口座が無かったときは止める', () => {
+    expect(() => assertSameWallet(A, B)).toThrow(PaymentWalletChangedError);
+    expect(() => assertSameWallet(undefined, B)).toThrow(PaymentWalletChangedError);
+  });
+
+  it('止めた error は画面に出さない。何も送っていない試みとして返すのは、確認 (recheck) でないものだけ', () => {
+    const stopped = new PaymentWalletChangedError();
+    const recheck = new PaymentWalletChangedError(true);
+    const other = new Error('rate_limited');
+    expect([stopped, recheck, other, null].map(visiblePaymentError)).toEqual([null, null, other, null]);
+    expect([stopped, recheck, other, null].map(stoppedAttemptOf)).toEqual([stopped, null, null, null]);
   });
 });

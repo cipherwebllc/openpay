@@ -155,8 +155,12 @@ describe('useJpycEip3009Payment: 押した後で口座が替わったとき', ()
     await ready(view);
     act(() => view.result.current.mutate(PARAMS));
     await waitFor(() => expect(view.result.current.isError).toBe(true));
-    switchTo(view, B);
+    // 押したときと動くときで口座が違っても、保持した payload は止めない。
+    act(() => onlineManager.setOnline(false));
     act(() => view.result.current.retryRelay());
+    await waitFor(() => expect(view.result.current.isPaused).toBe(true));
+    switchTo(view, B);
+    act(() => onlineManager.setOnline(true));
     await waitFor(() => expect(view.result.current.data?.success).toBe(true));
     expect(signedBy()).toEqual([A]);
     const bodies = (fetchMock.mock.calls as unknown as [string, RequestInit][]).map(([, init]) => init.body);

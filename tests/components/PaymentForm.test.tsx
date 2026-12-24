@@ -1561,6 +1561,61 @@ describe('PaymentForm — 分配 (split) つきの QR を払えない組み合�
     },
   );
 
+  describe('ガスレスの試みが保留中に通常決済へ切り替えた後で、その試みが止まった (口座が替わった) とき', () => {
+    const incompatible = () =>
+      new IncompatibleSmartAccountError({ delegateAddress: null, i18nKey: 'errorPristineNoBootstrap' });
+    const stopped = () => setPayment('idle', undefined, { stoppedAttempt: new Error('wallet_changed') });
+    const payButton = () => screen.getByRole('button', { name: /100 USDC を支払う/ });
+    // 1 回目は署名を拒否、2 回目が保留のまま通常決済へ切り替える。
+    async function switchWhilePending() {
+      const user = userEvent.setup();
+      setURL(`to=${MERCHANT}&token=usdc&amount=100`);
+      setAccount({ connected: true, chainId: baseSepolia.id });
+      setBalance(200_000_000n);
+      setSmartAccount(true);
+      setGasQuote('ready', 100_000n);
+      const view = render(<PaymentForm />);
+      const draw = () => view.rerender(<PaymentForm />);
+      await user.click(screen.getByRole('button', { name: /を支払う/ }));
+      expect(mutate).toHaveBeenCalledOnce();
+      setPayment('pending');
+      draw();
+      setPayment('error', new Error('User rejected the request.'));
+      draw();
+      await user.click(screen.getByRole('button', { name: /を支払う|再試行|もう一度/ }));
+      expect(mutate).toHaveBeenCalledOnce();
+      setPayment('pending');
+      setSmartAccount(false, incompatible());
+      draw();
+      await user.click(screen.getByRole('button', { name: /通常決済に切替/ }));
+      return { user, draw };
+    }
+
+    it('通常決済のまま変わらず、通常決済で払える', async () => {
+      const { user, draw } = await switchWhilePending();
+      stopped();
+      draw();
+      draw();
+      await user.click(payButton());
+      expect(standardMutate).toHaveBeenCalledOnce();
+      expect(mutate).not.toHaveBeenCalled();
+    });
+
+    it('先に押した通常決済の金額を戻さない (完了の表示に出る)', async () => {
+      const { user, draw } = await switchWhilePending();
+      await user.click(payButton());
+      expect(standardMutate).toHaveBeenCalledOnce();
+      setStandardPayment('merchant-sending');
+      draw();
+      stopped();
+      draw();
+      setStandardPayment('success-no-fee');
+      draw();
+      expect((await screen.findAllByText(/100 USDC/)).length).toBeGreaterThan(0);
+      expect(await screen.findByRole('dialog')).toHaveTextContent('100 USDC');
+    });
+  });
+
   it('回帰: split の無い QR は従来どおり SA fallback から通常決済へ切り替えて主受取人へ送れる', async () => {
     const user = userEvent.setup();
     setURL(`to=${MERCHANT}&token=usdc&amount=100`);

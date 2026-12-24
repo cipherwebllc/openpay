@@ -1633,6 +1633,25 @@ describe('useBatchPayment', () => {
       expect((d.args as readonly [string, bigint])[1]).toBe(99_000_000n);
     });
 
+    it('押した後に口座が替わったら、Circle の経路を始めない (lib/walletErrors.ts)', async () => {
+      mountCircle();
+      const { result, rerender } = renderHook(() => useBatchPayment(usdcDep), { wrapper: makeWrapper() });
+      const pressed = result.current.mutate;
+      mockHook(useAccount, { chainId: baseSepolia.id, address: getAddress('0x8888888888888888888888888888888888888888') });
+      rerender();
+      pressed({
+        tokenAddress: TOKEN,
+        merchant: MERCHANT,
+        merchantAmount: 99_000_000n,
+        feeReceiver: FEE_RECV,
+        feeAmount: 0n,
+        circlePermitAmount: 5_000_000n,
+      });
+      await waitFor(() => expect(result.current.stoppedAttempt).toBeInstanceOf(Error));
+      expect(executeCirclePayment).not.toHaveBeenCalled();
+      expect(result.current.error).toBeNull();
+    });
+
     // 第 10 回レビュー A-2: mutationFn の先頭の確認は provider によらない。Circle の経路の中 (runCirclePayment) は変えていない。
     it('mutate と同じ tick に unmount → Circle の経路を始めない (gas の見積もりも executeCirclePayment も呼ばない)', async () => {
       mountCircle();
