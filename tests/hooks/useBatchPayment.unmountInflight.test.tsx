@@ -813,7 +813,11 @@ describe('押した後で口座が替わったら、替わった後の口座に�
     hook.result.current.retryReceipt();
     await waitFor(() => expect(hook.result.current.data?.success).toBe(true));
     expect(b.signUserOperation).not.toHaveBeenCalled();
-    expect(hook.result.current).toMatchObject({ settledOtherIntent: true, data: { payer: B } });
+    expect(hook.result.current).toMatchObject({
+      settledOtherIntent: true,
+      settledSameContent: true,
+      data: { payer: B },
+    });
     expect(hook.result.current.recoveredIntent).toEqual(PARAMS);
     // A の支払いは、まだ結果が分からないまま残る。
     expect(pendingKeys()).toHaveLength(1);
@@ -872,5 +876,29 @@ describe('押した後で口座が替わったら、替わった後の口座に�
     hook.result.current.retryReceipt();
     await waitFor(() => expect(hook.result.current.data?.payer).toBe(A));
     expect(hook.result.current.settledOtherIntent).toBe(false);
+  });
+
+  it('この画面で別の内容を試みた口座でも、その内容を試みていなければ、別の画面で送った支払いとして扱う', async () => {
+    const hook = render();
+    const reject = async (account: typeof A, params: typeof PARAMS) => {
+      const fake = connect(account);
+      hook.rerender();
+      fake.signUserOperation.mockRejectedValueOnce(new Error('User rejected the request.'));
+      hook.result.current.mutate(params);
+      await waitFor(() => expect(hook.result.current.error?.message).toBe('User rejected the request.'));
+    };
+    await reject(B, OTHER_PARAMS);
+    // 別の画面で、B が PARAMS を送って結果が分からなくなる。
+    const other = render();
+    await leaveUnknown(other, connect(B));
+    other.unmount();
+
+    await reject(A, PARAMS);
+    connect(B);
+    hook.rerender();
+    await waitFor(() => expect(hook.result.current.isUnknown).toBe(true));
+    hook.result.current.retryReceipt();
+    await waitFor(() => expect(hook.result.current.data?.payer).toBe(B));
+    expect(hook.result.current).toMatchObject({ settledOtherIntent: true, settledSameContent: true });
   });
 });

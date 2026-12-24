@@ -6326,28 +6326,33 @@ describe('CheckoutForm — 履歴と控えの支払者は送信した時点の�
     expect(loadPayerReceipts()[0]?.payerAddress).toBe(CUSTOMER);
   });
 
-  it('ガスレス: 別の支払いを確定した後でも、元の口座の結果の分からない支払いを確かめるボタンを出す。この画面の支払いの確定の後は出さない', async () => {
-    const user = userEvent.setup();
+  it.each([
+    { settledSameContent: true, label: '同じ内容なら、払った口座で払った記録を残し、読み直しても払えない' },
+    { settledSameContent: false, label: '別の内容なら、払った記録を残さない' },
+  ])('ガスレス: この画面で試みていない口座の支払いの確定 → 完了画面は出さない。$label', async ({ settledSameContent }) => {
+    const params: CheckoutParams = { ...USDC_PARAMS, orderId: 'ord-other-payer' };
+    const payer: Address = '0x7777777777777777777777777777777777777777';
     setAccount({ connected: true, chainId: baseSepolia.id });
     setBalance(200_000_000n);
     setSmartAccount(true);
     setGasQuote('ready', 100_000n);
-    const makeUi = () => <CheckoutForm params={USDC_PARAMS} />;
-    const recheck = () => screen.queryByRole('button', { name: '同じ送信内容を再確認' });
-    const settledWith = (settledOtherIntent: boolean) =>
-      setBatchPayment('success', undefined, { settledOtherIntent });
-    settledWith(true);
-    mockHook(useBatchPayment, { ...vi.mocked(useBatchPayment)(deploymentForSlug('usdc', 'base')), isUnknown: true } as never);
-    const { rerender } = render(makeUi());
-    await user.click(recheck()!);
-    expect(gaslessRetryReceipt).toHaveBeenCalledOnce();
-    // 新しい支払いは始められない。
-    expect(screen.queryByRole('button', { name: /USDC を支払う/ })).toBeNull();
+    setBatchPayment('success', undefined, { settledOtherIntent: true, settledSameContent }, payer);
+    const view = render(<CheckoutForm params={params} />);
+    const key = checkoutIntentContextFingerprint({
+      params,
+      chainId: baseSepolia.id,
+      tokenAddress: deploymentForSlug('usdc', 'base').address,
+      totalAtomic: '55000000',
+    });
+    expect((await screen.findAllByText(`0x${'b'.repeat(64)}`)).length).toBeGreaterThan(0);
+    await expect(screen.findByRole('dialog', {}, { timeout: 300 })).rejects.toThrow();
+    expect(rememberedOrderPayment(key, Date.now())?.payer).toBe(settledSameContent ? payer : undefined);
+    view.unmount();
 
-    settledWith(false);
-    mockHook(useBatchPayment, { ...vi.mocked(useBatchPayment)(deploymentForSlug('usdc', 'base')), isUnknown: true } as never);
-    rerender(makeUi());
-    expect(recheck()).toBeNull();
+    setBatchPayment('idle');
+    render(<CheckoutForm params={params} />);
+    const pay = await screen.findByRole('button', { name: /USDC を支払う|支払い済み/ }).catch(() => null);
+    expect(pay === null || pay.hasAttribute('disabled')).toBe(settledSameContent);
   });
 
   // ここから下は、クリックしたときの接続先 (submittedPayerRef = CUSTOMER) と hook が実際に使った送り主 (SIGNER) を

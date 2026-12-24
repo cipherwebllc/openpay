@@ -1216,7 +1216,11 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
         ? notifyFor(standard.data.merchantTxHash, restoredStandardOrderLinkAttempt.from)
         : relay.data?.success && relay.data.txHash && restoredRelayOrderIntent
           ? notifyFor(relay.data.txHash, restoredRelayOrderIntent.from)
-          : undefined;
+          : // ガスレス: この画面で試みていない口座の、同じ内容の支払い。この注文を開き直す前に払ったものかもしれないので、完了画面と
+            // 自動の通知は出さないが、払った記録は残す (残さないと、読み直したときに同じ注文をもう一度払えてしまう)。
+            !isStandard && !useRelay && gasless.data?.success && gasless.settledSameContent
+            ? notifyFor(gasless.data.txHash, gasless.data.payer)
+            : undefined;
   // 復元した支払いの確定が、この会計の支払いでないと証明できたか (第 10 回レビュー H-S)。完了の欄の題と本文だけを
   // 差し替える (お礼を出さず「この画面の支払いではありません」と「読み込み直す」を出す)。completed・再送の止め・受注通知・
   // 大きな完了画面・success_url・払った記録・履歴の条件は restoredCheckoutCompletion のままで、ここでは変えない。
@@ -1635,9 +1639,8 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
       )}
 
       {/* Pimlico receipt RPC が不確定な間は新しい UserOperation を作らず、保持した
-          userOpHash の receipt 再照会だけを許可する。文言は relay unknown と共通。
-          別の支払いの確定が残っていても出す (口座を戻して、この注文の支払いを確かめられるように)。 */}
-      {(!completed || restoredCheckoutCompletion) && gaslessAmbiguous && (
+          userOpHash の receipt 再照会だけを許可する。文言は relay unknown と共通。 */}
+      {!completed && gaslessAmbiguous && (
         <PaymentStatusPanel
           title={t('responseUnknownTitle')}
           body={t('responseUnknownBody')}

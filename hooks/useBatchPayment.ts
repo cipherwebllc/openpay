@@ -1039,6 +1039,8 @@ export function useBatchPayment(
     settledFingerprint !== null &&
     (settledFingerprint !== submitted?.last ||
       !submitted.tried.includes(attemptKey(settledFingerprint, mutation.data?.payer)));
+  // 別の支払いとみなした理由が口座だけ (内容は、この画面の最後の試みと同じ)。同じ注文を開き直す前に払ったものかもしれない。
+  const settledSameContent = settledOtherIntent && settledFingerprint === submitted?.last;
   // 別の intent の確定のときに、その intent 自体の受取先・金額 (保存した params = retryReceipt が渡した variables) を返す。
   // 履歴・支払い者の控えは、これだけで書き、今の画面の店・注文・明細と組み合わせない (第 10 回レビュー A-1 の Codex 第 2 回
   // MUST 2・判断はここ 1 か所)。記録の chain・token が今の画面の deployment と違うときは null (今の画面の chain・token の
@@ -1075,6 +1077,7 @@ export function useBatchPayment(
     stoppedAttempt: stoppedAttemptOf(mutation.error),
     isUnknown: activeUnknown !== null,
     settledOtherIntent,
+    settledSameContent,
     recoveredIntent,
     // gasless だけを止めるための専用 flag (呼出元は standard 経路を塞がない)。
     pendingStoreUnavailable,
