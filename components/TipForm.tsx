@@ -13,9 +13,12 @@ import { ExternalImage } from './ExternalImage';
 import { SmartAccountFallbackBanner } from './SmartAccountFallbackBanner';
 import { breakdownRow } from './PaymentBreakdownRows';
 import { OnrampCta } from './OnrampCta';
+import { PaymentStatusPanel } from './checkout/paymentStatusPanelLazy';
+import { TipSuccessPanel } from './checkout/tipSuccessPanelLazy';
 import type { SignReassuranceProps } from './SignReassurance';
 import {
   PaymentSuccessOverlay,
+  preloadPaymentParts,
   type PaymentSuccessOverlayPayload,
 } from './PaymentSuccessOverlay';
 
@@ -24,16 +27,6 @@ import {
 // payment status = 送信後の pending・unknown 時) のため SSR 不要。挙動は静的 import と同一。
 const CrossChainHint = dynamic(
   () => import('./CrossChainHint').then((m) => m.CrossChainHint),
-  { ssr: false },
-);
-const TipSuccessPanel = dynamic(
-  () =>
-    import('./TipSuccessPanel').then((m) => m.TipSuccessPanel),
-  { ssr: false },
-);
-const PaymentStatusPanel = dynamic(
-  () =>
-    import('./PaymentStatusPanel').then((m) => m.PaymentStatusPanel),
   { ssr: false },
 );
 // Arc standard 分岐のヘッドレス engine。Arc 選択時だけ読み込む (bundle 予算・副作用ゼロの preview)。
@@ -553,6 +546,7 @@ export function TipForm({
 
   const onCrossChainAttemptStart = useCallback(
     (attemptAmount: bigint) => {
+      preloadPaymentParts(TipSuccessPanel);
       // cross-chain の network gas は native token の別払い。控えには execute 開始時点の
       // USDC 額を固定し、後続の preset 変更から切り離す。
       submittedRef.current = {
@@ -678,6 +672,7 @@ export function TipForm({
     if (isStandard && standardPressedOnRef.current === standard) return;
     // 完了画面のチャイムを iOS でも鳴らせるよう、この gesture 内で AudioContext を解錠。
     primeChimeAudio();
+    preloadPaymentParts(TipSuccessPanel);
     // 送信時点の値を固定 (控えはこのスナップショットを使い、後続の編集による drift を排除する)。
     submittedRef.current = { amount: amountStr, payer: address };
     submittedAmountDisplayRef.current = fmt(totalCustomerOutflow);

@@ -1,6 +1,6 @@
 'use client';
 
-import { PayerReceiptCompletion } from './PayerReceiptCompletion';
+import { PayerReceiptCompletion } from './checkout/payerReceiptCompletionLazy';
 import { ResultRow } from './ResultRow';
 
 export function TipSuccessPanel({

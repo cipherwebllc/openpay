@@ -14,13 +14,12 @@ vi.mock('@/lib/download', () => ({
 }));
 
 import { downloadBlob } from '@/lib/download';
+import { buildPayerReceipt, type PayerReceipt } from '@/lib/payerReceipt';
 import {
-  buildPayerReceipt,
   payerReceiptCopyText,
   payerReceiptCsv,
   payerReceiptToJson,
-  type PayerReceipt,
-} from '@/lib/payerReceipt';
+} from '@/lib/payerReceiptOutput';
 import { SUMMARY_CASES } from '../_helpers/payerReceiptSummaryCases';
 
 const NOW = new Date('2026-06-04T01:42:00.000Z');

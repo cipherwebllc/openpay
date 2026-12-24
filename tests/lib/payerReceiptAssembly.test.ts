@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { polygonAmoy } from 'viem/chains';
 import { buildHistoryEntry, type BuildHistoryBase } from '@/lib/history';
-import { payerReceiptCopyText, payerReceiptFromHistoryEntry, type PayerReceipt } from '@/lib/payerReceipt';
+import { payerReceiptFromHistoryEntry, type PayerReceipt } from '@/lib/payerReceipt';
+import { payerReceiptCopyText } from '@/lib/payerReceiptOutput';
 import { SUMMARY_CASES } from '../_helpers/payerReceiptSummaryCases';
 
 // 第 7 回レビュー F1 / F20 の characterization。控えの組み立て (明細と合計欄) と合計欄の出し分けを

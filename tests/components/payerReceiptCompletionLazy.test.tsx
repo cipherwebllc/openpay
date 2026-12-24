@@ -63,7 +63,7 @@ describe('受領控えの遅延の読み込み', () => {
     chunk.load = () => Promise.reject(Object.assign(new Error('Loading chunk 1 failed.'), { name: 'ChunkLoadError' }));
     const first = await renderCompletion();
     // 境界が受け止めた後で見る (届く前は、境界が無くても枠が残っている)。
-    await waitFor(() => expect(logger.warn).toHaveBeenCalledWith('checkout.receipt.display_failed', { reason: 'ChunkLoadError' }));
+    await waitFor(() => expect(logger.warn).toHaveBeenCalledWith('payment.part.display_failed', { part: 'PayerReceiptCompletion', reason: 'ChunkLoadError' }));
     // 移動の秒読みで描き直しても、枠は残り、記録は 1 回のまま。
     first.tick(2);
     expectFrame(2);

@@ -13,6 +13,7 @@ import { downloadBlob } from '@/lib/download';
 import { shortAddress } from '@/lib/format';
 import { invoiceLookupUrl, invoiceReceiptView } from '@/lib/invoice';
 import { useCopyToClipboard, useHydrationSafeAvailable } from '@/hooks/useCopyToClipboard';
+import { type PayerReceipt, type PayerReceiptStatus } from '@/lib/payerReceipt';
 import {
   formatReceiptDateTime,
   payerReceiptCopyText,
@@ -21,9 +22,7 @@ import {
   payerReceiptJsonFilename,
   payerReceiptSummaryRows,
   payerReceiptToJson,
-  type PayerReceipt,
-  type PayerReceiptStatus,
-} from '@/lib/payerReceipt';
+} from '@/lib/payerReceiptOutput';
 
 // 一覧 (PayerReceiptList) のステータスチップと共有 (色/ラベルの単一情報源)。
 export const STATUS_BADGE_CLASS = {

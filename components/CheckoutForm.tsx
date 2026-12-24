@@ -32,6 +32,7 @@ import { rememberOrderPayment, type RememberedOrderPayment } from '@/lib/orderCo
 import { checkoutSettlementScreen, findRememberedOrderPayment } from '@/lib/orderPaidLookup';
 import {
   PaymentSuccessOverlay,
+  preloadPaymentParts,
   type PaymentSuccessOverlayPayload,
 } from './PaymentSuccessOverlay';
 import type { SignReassuranceProps } from './SignReassurance';
@@ -1027,6 +1028,7 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
     submittedPayerRef.current = address;
     // 完了画面のチャイムを iOS でも鳴らせるよう、この gesture 内で AudioContext を解錠。
     if (!orderAdmissionMode) primeChimeAudio();
+    preloadPaymentParts();
     if (isStandard) {
       const standardParams = {
         tokenAddress: deployment.address,
@@ -1649,7 +1651,10 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
           <p className="text-xs">{t('standardFeeRetryBody')}</p>
           <button
             type="button"
-            onClick={() => standard.retryFee()}
+            onClick={() => {
+              preloadPaymentParts();
+              standard.retryFee();
+            }}
             className="w-full rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-600"
           >
             {t('standardFeeRetryButton')}

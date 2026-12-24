@@ -130,6 +130,8 @@ import { resolveJpycGaslessProvider } from '@/lib/jpycGaslessProvider';
 import { jpycForwarderFor } from '@/lib/relay/forwarderConfig';
 import { env } from '@/lib/env';
 import { TipForm } from '@/components/TipForm';
+import { PaymentStatusPanel } from '@/components/checkout/paymentStatusPanelLazy';
+import { TipSuccessPanel } from '@/components/checkout/tipSuccessPanelLazy';
 import { ReceiveMethodPicker } from '@/components/ReceiveMethodPicker';
 import type { HandleTipConfig } from '@/lib/handle';
 import { loadPayerReceipts } from '@/lib/payerReceipt';
@@ -731,9 +733,12 @@ describe('TipForm — 送信', () => {
     render(<TipForm params={USDC_PARAMS} />);
 
     await user.click(screen.getByRole('button', { name: '5 USDC' }));
+    // 通信が切れてからでは読めないので、完了・確認待ちの部品は押したときに読む (待たずに送信する)。
+    const preloads = [PaymentStatusPanel, TipSuccessPanel].map((part) => vi.spyOn(part, 'preload'));
     await user.click(screen.getByRole('button', { name: /5 USDC を送る/ }));
 
     expect(mutate).toHaveBeenCalledOnce();
+    for (const preload of preloads) expect(preload).toHaveBeenCalledOnce();
     const call = mutate.mock.calls[0][0];
     expect(call.merchant.toLowerCase()).toBe(CREATOR.toLowerCase());
     // creator = preset = 5 (fee=0)、gas 0
@@ -1332,6 +1337,7 @@ describe('TipForm — CrossChainHint props 統合 (USDC cross-chain wiring)', ()
       requiredAtomic: bigint;
       displayDecimals: number;
       tokenAddress: Address;
+      onAttemptStart: (amount: bigint) => void;
     };
     expect(props.token).toBe('usdc');
     // crossChain 未指定 → default true (parseTipParams で true 解釈)
@@ -1342,6 +1348,10 @@ describe('TipForm — CrossChainHint props 統合 (USDC cross-chain wiring)', ()
     // cross-chain は決済額を bridge する想定で、gas/fee は requiredAtomic に含めない。
     expect(props.requiredAtomic).toBe(1_000_000n);
     expect(props.displayDecimals).toBe(6);
+    // 別チェーンからの送金も、始めたときに結果の部品を読む。
+    const preloads = [PaymentStatusPanel, TipSuccessPanel].map((part) => vi.spyOn(part, 'preload'));
+    act(() => props.onAttemptStart(1_000_000n));
+    for (const preload of preloads) expect(preload).toHaveBeenCalledOnce();
   });
 
   it('JPYC + 接続済 → CrossChainHint module は呼出されない (USDC 専用機能 = token guard)', async () => {

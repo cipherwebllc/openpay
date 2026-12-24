@@ -15,11 +15,8 @@ import {
   STATUS_BADGE_CLASS,
   STATUS_I18N_KEY,
 } from './PayerReceiptDetail';
-import {
-  clearPayerReceipts,
-  formatReceiptDateTime,
-  removePayerReceipt,
-} from '@/lib/payerReceipt';
+import { clearPayerReceipts, removePayerReceipt } from '@/lib/payerReceipt';
+import { formatReceiptDateTime } from '@/lib/payerReceiptOutput';
 
 const RECENT_LIMIT = 3;
 
