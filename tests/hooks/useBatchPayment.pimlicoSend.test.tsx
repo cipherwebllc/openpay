@@ -1303,6 +1303,7 @@ describe('開いている intent の間は別の内容を受け付けず、成�
     expect(result.current.variables?.merchantAmount).toBe(PARAMS.merchantAmount);
     // 画面から最後に送ったのは 20 USDC。この成功を画面の金額・明細で出さない (components/PaymentForm.tsx)。
     expect(result.current.settledOtherIntent).toBe(true);
+    expect(result.current.settledSameContent).toBe(false);
     expect(world.mined).toHaveLength(1);
   });
 
@@ -1321,6 +1322,7 @@ describe('開いている intent の間は別の内容を受け付けず、成�
     restored.result.current.retryReceipt();
     await waitFor(() => expect(restored.result.current.isSuccess).toBe(true));
     expect(restored.result.current.settledOtherIntent).toBe(true);
+    expect(restored.result.current.settledSameContent).toBe(false);
   });
 });
 

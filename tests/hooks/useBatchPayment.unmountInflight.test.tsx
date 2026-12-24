@@ -879,13 +879,15 @@ describe('押した後で口座が替わったら、替わった後の口座に�
   });
 
   it('この画面で別の内容を試みた口座でも、その内容を試みていなければ、別の画面で送った支払いとして扱う', async () => {
+    connect(B);
     const hook = render();
     const reject = async (account: typeof A, params: typeof PARAMS) => {
       const fake = connect(account);
       hook.rerender();
-      fake.signUserOperation.mockRejectedValueOnce(new Error('User rejected the request.'));
+      const rejected = new Error('User rejected the request.');
+      fake.signUserOperation.mockRejectedValueOnce(rejected);
       hook.result.current.mutate(params);
-      await waitFor(() => expect(hook.result.current.error?.message).toBe('User rejected the request.'));
+      await waitFor(() => expect(hook.result.current.error).toBe(rejected));
     };
     await reject(B, OTHER_PARAMS);
     // 別の画面で、B が PARAMS を送って結果が分からなくなる。

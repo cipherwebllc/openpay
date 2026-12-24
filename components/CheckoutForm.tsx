@@ -1227,7 +1227,7 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
   // この mount で送った支払いは判定しない。比べられない欄は一致 (lib/paymentFlowGuards/restoredSettlement)。
   const foreignSettlement =
     restoredCheckoutCompletion &&
-    // G-1 の欄を出す確定 (restoredCompletionNotify = 成功した確定が、この注文リンクの会計の鍵・chain・お店・額と一致) は、
+    // G-1 の欄を出す確定 (restoredCompletionNotify = 成功した確定が、この注文リンクの会計の鍵・chain・お店・額と一致。ガスレスは鍵が無く、送金の内容の一致) は、
     // 判定を呼ばずに一致とする。G-1 の欄と同じ値を見るので、欄を出さない確定 (一致した記録の結果がまだ無い・別の経路の
     // 記録) はこの守りに入らない。何の波及を断つか: 判定の入力 (token の表など) が env でずれても、この会計と一致した確定に
     // 「この画面の支払いではありません」を出すこと。

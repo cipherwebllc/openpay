@@ -273,7 +273,7 @@ function attemptFingerprint(params: BatchPaymentParams): Hex | null {
 // この画面 (フォーム) からの試み。last = 最後の内容、tried = この画面で試みた内容と口座の組の全部。確定した支払いは、内容が last と
 // 同じで、その内容と払った口座の組が tried にあれば、この画面の支払い。口座も見るのは、別の画面で送った、別の口座の同じ内容の
 // 支払いを取り違えないため。組を捨てないのは、A の結果が分からない間に B で試みて (失敗して) も、A の支払いをこの画面の支払いの
-// まま扱うため (捨てると、払った注文の記録が残らず、同じ注文をもう一度払えてしまう)。
+// まま扱うため (捨てると、完了の表示・通知・履歴が別の支払いの扱いになる)。
 type Submitted = { last: Hex | null; tried: string[] };
 
 const attemptKey = (fingerprint: Hex | null, payer: Address | undefined) =>

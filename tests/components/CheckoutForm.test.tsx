@@ -6351,8 +6351,9 @@ describe('CheckoutForm — 履歴と控えの支払者は送信した時点の�
 
     setBatchPayment('idle');
     render(<CheckoutForm params={params} />);
-    const pay = await screen.findByRole('button', { name: /USDC を支払う|支払い済み/ }).catch(() => null);
-    expect(pay === null || pay.hasAttribute('disabled')).toBe(settledSameContent);
+    const pay = await screen.findByRole('button', { name: /USDC を支払う/ });
+    if (settledSameContent) expect(pay).toBeDisabled();
+    else expect(pay).toBeEnabled();
   });
 
   // ここから下は、クリックしたときの接続先 (submittedPayerRef = CUSTOMER) と hook が実際に使った送り主 (SIGNER) を
