@@ -213,6 +213,21 @@ describe('sendPushToWallet', () => {
     expect(logger.warn).not.toHaveBeenCalledWith('push.send_failed', expect.anything());
   });
 
+  it.each([404, 410])('届かない購読 (%i) を消せなかったときは pruned と数えず failed にする', async (statusCode) => {
+    hold.subscriptions = [hold.subscriptions[0]];
+    webPush.sendNotification.mockRejectedValueOnce(Object.assign(new Error('gone'), { statusCode }));
+    store.remove.mockReturnValueOnce({ ok: false, reason: 'kv_error' });
+    vi.mocked(logger.warn).mockClear();
+
+    await expect(sendPushToWallet(WALLET, { title: '着金がありました' })).resolves.toEqual({
+      attempted: 1, sent: 0, pruned: 0, failed: 1,
+    });
+
+    expect(logger.warn).toHaveBeenCalledWith('push.gone_prune_failed', {
+      endpointHash: hold.subscriptions[0].endpointHash, reason: 'kv_error',
+    });
+  });
+
   it('鍵の長さが違う購読を消せなかったときは pruned と数えず failed にする', async () => {
     hold.subscriptions = [{ ...hold.subscriptions[0], keys: { p256dh: 'A'.repeat(86), auth: 'B'.repeat(22) } }];
     store.remove.mockReturnValueOnce({ ok: false, reason: 'kv_error' });

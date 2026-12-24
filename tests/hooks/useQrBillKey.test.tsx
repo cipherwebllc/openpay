@@ -100,7 +100,7 @@ describe('useQrBillKey — 画面の QR の URL', () => {
     random.mockRestore();
   });
 
-  it('表示する URL が変わったら (金額・明細の変更・為替の再計算) 新しい bill key。前の bill key は hide (見張りが 60 秒持つ)', async () => {
+  it('表示する URL が変わったら (金額・明細の変更・為替の再計算) 新しい bill key。前の bill key は hide (見張りがしばらく持つ)', async () => {
     const { result, rerender } = renderHook((p: QrBillKeyArgs) => useQrBillKey(p).screenUrl, { initialProps: args() });
     const first = keyOf(result.current);
     rerender(args({ url: URL_B }));
@@ -229,7 +229,7 @@ describe('useQrBillKey — 入金の確認 (見張りが行を書いた知らせ
     expect(result.current.confirmed).toEqual({ count: 2, amount: amount(1_000n) });
   });
 
-  it('閉じたら返さない。閉じた後に届いた知らせ (見張りは 60 秒読む) も、出し直した QR にも出ない', async () => {
+  it('閉じたら返さない。閉じた後に届いた知らせ (見張りはしばらく読む) も、出し直した QR にも出ない', async () => {
     const { result, rerender } = renderHook((p: QrBillKeyArgs) => useQrBillKey(p), { initialProps: args() });
     const first = keyOf(result.current.screenUrl);
     await flush();

@@ -1,6 +1,6 @@
 'use client';
 
-// お店の画面 (/create の決済QR・レジ) が QR を出している間と、閉じた後 60 秒、forwarder の `Settled` を RPC で読み、
+// お店の画面 (/create の決済QR・レジ) が QR を出している間と、閉じてからしばらく、forwarder の `Settled` を RPC で読み、
 // 会計ごとの印 (bill key) から計算し直した nonce とちょうど一致した入金だけを、この端末の取引履歴 (localStorage) に
 // 1 行書く。通常決済の QR (mode=standard) の会計は、JPYC の `Transfer` とその tx の input の印で確かめる (下の
 // 「通常決済の会計」)。ガスレスの QR を、払う側で通常決済に切り替えて払った入金も、`Transfer` と印で確かめる (下の
@@ -9,8 +9,9 @@
 //
 // 見張りは、この module に 1 つ (画面の部品ではなく module が持つ): QR を閉じた後の 60 秒も、決済QR / レジのタブの
 // 切り替えで部品が外れても続き、StrictMode の二重の effect でも 2 つにならない。/create を離れたら止める
-// (stopQrSaleWatch)。出した bill key は、出し直しの分も含めて全部、表示をやめてから 60 秒まで memory に持つ
-// (会計の写しと一緒・localStorage / sessionStorage には保存しない)。生きている bill key が無くなったら、読むのをやめる。
+// (stopQrSaleWatch)。出した bill key は、出し直しの分も含めて全部、memory に持ち (会計の写しと一緒・localStorage /
+// sessionStorage には保存しない)、表示をやめて 60 秒を過ぎたら、あと 5 回 (30 秒) 読んでから捨てる。タブが裏のあいだは
+// 読まず、回数にも数えない (戻ってから残りの回数を読む)。照合や読み取りの上限で 5 回に収まらない入金は、行にならない。bill key が無くなったら、読むのをやめる。
 // 表示を始めた時刻・やめた時刻は、画面の側 (hooks/useQrBillKey.ts) がその瞬間に決めて渡す (この module の読み込みを
 // 待った後の時刻にしない)。60 秒はその時刻から数え、届いた時点でもう 60 秒を過ぎていた会計は持たない。
 //
@@ -90,7 +91,7 @@
 //   - 確かめ方は「通常決済の会計」と同じ (受取先・額・送り手が forwarder でない → block の時刻に会計が生きていた → tx の
 //     input の印・stdCallsExceedTransfers)。額だけの一致では書かない。行は通常決済の行 (buildQrStdSaleEntry)。件数 (何件目か)・
 //     明細 (1 件目だけ)・知らせは、Settled の入金と合わせて 1 つの数。
-//   - 増える RPC: ガスレスの会計のあるチェーンで、表示中 (と閉じた後 60 秒) は 6 秒ごとに getLogs が 1 回 (10 block ずつの
+//   - 増える RPC: ガスレスの会計のあるチェーンで、表示中 (と閉じた後、会計を捨てるまで) は 6 秒ごとに getLogs が 1 回 (10 block ずつの
 //     チェーンは普段 2 回)。block の時刻・tx を読むのは、受取先・額の合う Transfer が届いたときだけ。
 //   - 受け入れている限界 (行が出ないだけ = 今までと同じ): 枠が足りない回 (10 block ずつのチェーンで、Settled が先頭 − 90 から
 //     読み直す回は、新しい 10 block だけ)・RPC の失敗・block の時刻や tx を読めないまま Settled の重ねの範囲を過ぎた入金・
@@ -174,8 +175,13 @@ import {
 
 /** 読む間隔。 */
 export const QR_SALE_POLL_MS = 6_000;
-/** QR の表示をやめてから、その bill key を持っておく時間。 */
+/** QR の表示をやめてから、入金を受け付ける時間 (この間に取り込まれた入金を、その会計の支払いにする)。 */
 export const QR_SALE_KEEP_AFTER_HIDE_MS = 60_000;
+/**
+ * 受け付ける時間が終わってから、会計を捨てるまでに読む回数。終わり際に取り込まれた入金は、先頭から headMargin block 遅れて
+ * 読めるようになる。1 回では、読み取りの失敗や、照合の上限で次の回に回した log を取りこぼす。
+ */
+export const QR_SALE_LATE_READS = 5;
 /** 前回読んだ最後の block から、重ねて読み直す block の数。 */
 export const QR_SALE_OVERLAP_BLOCKS = 10n;
 /** 先頭から、これより前の block は読まない (間が空いたとき)。 */
@@ -264,6 +270,8 @@ type WatchedBase = {
   shownAt: number;
   /** 表示をやめた時刻 (ms・画面の側が決めた値・表示中は null)。 */
   hiddenAt: number | null;
+  /** 受け付ける時間が終わった後に読んだ回数 (QR_SALE_LATE_READS で捨てる)。 */
+  lateReads: number;
   /** この会計に一致した入金 (Settled・印の付いた Transfer) の数。 */
   matched: number;
   /** 行を書いたときに知らせる受け手 (この会計を出した画面・無ければ知らせない)。 */
@@ -993,23 +1001,26 @@ async function pollChain(chainId: number, startedGeneration: number): Promise<Sw
   return { chainId, bills: switchedBills, fromBlock: settledStream.fromBlock, toBlock: settledTo, budget, txReads };
 }
 
+// 回の始まりと終わりで変わりうるので、そのつど読む。
+const tabHidden = () => document.visibilityState === 'hidden';
+
 async function tick(): Promise<void> {
   // 前の回がまだ RPC を待っている間は重ねない (同じ log を 2 回処理しない)。
   if (running) return;
-  const now = Date.now();
-  for (const [key, w] of bills) {
-    if (w.hiddenAt !== null && now - w.hiddenAt > QR_SALE_KEEP_AFTER_HIDE_MS) bills.delete(key);
-  }
   if (bills.size === 0) {
     clearState();
     return;
   }
+  // タブが裏のあいだは読まず、会計も捨てない (戻ったら、前回の続き・先頭 − 90 のうち新しい方から読む)。
+  if (tabHidden()) return;
+  const now = Date.now();
+  // 受け付ける時間が、この回の始まりまでに終わっていた会計 (この回を、捨てるまでの回数に数える)。
+  const expired = (w: WatchedBill) => w.hiddenAt !== null && now - w.hiddenAt > QR_SALE_KEEP_AFTER_HIDE_MS;
+  const late = [...bills].filter(([, w]) => expired(w));
   const chainIds = [...new Set([...bills.values()].map((w) => w.bill.chainId))];
   // この回 (tick) の始まりにあった会計。切り替えた入金の候補は、この中の会計だけ (頭の注記の約束 (2)): 先のチェーンの RPC を
   // 待つ間に、後ろのチェーンに加わった会計は、次の回から。
   const billsAtStart = new Set<WatchedBill>(bills.values());
-  // タブが裏のあいだは読まない (戻ったら、前回の続き・先頭 − 90 のうち新しい方から読む)。
-  if (document.visibilityState === 'hidden') return;
   running = true;
   const startedGeneration = generation;
   try {
@@ -1036,6 +1047,15 @@ async function tick(): Promise<void> {
       if (startedGeneration !== generation) return;
     }
   } finally {
+    // 読んでいる間に出し直した会計は数えない。終わった時に裏だった回も数えない (裏の通信は止まりうる)。読めなかった回は数える
+    // (RPC の障害の間、会計を持ち続けない)。
+    if (!tabHidden()) {
+      for (const [key, w] of late) {
+        if (bills.get(key) !== w || !expired(w)) continue;
+        w.lateReads += 1;
+        if (w.lateReads >= QR_SALE_LATE_READS) bills.delete(key);
+      }
+    }
     running = false;
   }
 }
@@ -1055,7 +1075,7 @@ export function showQrBill(input: QrBillInput, shownAt: number, onRecorded?: QrB
       // ガスレスの会計 (readQrBill) か、通常決済の会計 (readQrStdBill・URL の mode=standard)。2 つは mode で分かれる。
       const settledBill = readQrBill(input);
       const stdBill = settledBill ? null : readQrStdBill(input);
-      const base = { shownAt, hiddenAt: null, matched: 0, onRecorded: onRecorded ?? null };
+      const base = { shownAt, hiddenAt: null, lateReads: 0, matched: 0, onRecorded: onRecorded ?? null };
       const watched: WatchedBill | null = settledBill
         ? {
             ...base,
@@ -1090,12 +1110,13 @@ export function showQrBill(input: QrBillInput, shownAt: number, onRecorded?: QrB
 
 /**
  * QR の表示をやめた (閉じた・出し直した・タブを切り替えた)。hiddenAt = やめた時刻 (画面の側が、やめた瞬間に決めた値)。
- * この bill key は、その時刻から 60 秒だけ持つ。
+ * その時刻から 60 秒の間に取り込まれた入金を受け付け、過ぎたらあと 5 回読んで捨てる (tick)。
  */
 export function hideQrBill(billKey: string, hiddenAt: number): void {
   const known = bills.get(billKey);
   if (!known || known.hiddenAt !== null) return;
   known.hiddenAt = hiddenAt;
+  known.lateReads = 0;
   // この module の読み込みが遅く、やめてから 60 秒を過ぎて届いた (show と続けて届く): その会計は持たない。
   if (Date.now() - hiddenAt > QR_SALE_KEEP_AFTER_HIDE_MS) bills.delete(billKey);
 }
