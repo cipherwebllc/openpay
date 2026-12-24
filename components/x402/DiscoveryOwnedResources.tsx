@@ -235,7 +235,7 @@ export function DiscoveryOwnedResources({
                       type="button"
                       onClick={() => onEdit(r)}
                       disabled={formLocked}
-                      className={`${resourceActionCls} disabled:cursor-not-allowed disabled:opacity-50`}
+                      className={`${resourceActionCls} disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent`}
                     >
                       <Pencil className="h-3.5 w-3.5" aria-hidden />
                       {t('editCta')}

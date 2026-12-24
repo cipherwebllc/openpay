@@ -175,7 +175,7 @@ export function DiscoveryRegistrationForm({
             見えない状態で面を消させない。 */}
         {(env.enableX402DualRailUi || form.usdcEnabled) && (
           <div className="rounded-xl border border-sky-200/80 bg-sky-50/50 px-3 py-2.5">
-            <label className="flex cursor-pointer items-center gap-2.5">
+            <label className="flex cursor-pointer items-center gap-2.5 has-[:disabled]:cursor-not-allowed">
               <input
                 type="checkbox"
                 checked={form.usdcEnabled}
@@ -234,7 +234,7 @@ export function DiscoveryRegistrationForm({
                 {/* Arc (Circle Gateway) オプトイン。flag OFF でも既存の同意 (prefill) は見せる。 */}
                 {(env.enableX402DualRailArcUi || form.usdcArc) && (
                   <div>
-                    <label className="flex cursor-pointer items-center gap-2.5">
+                    <label className="flex cursor-pointer items-center gap-2.5 has-[:disabled]:cursor-not-allowed">
                       <input
                         type="checkbox"
                         checked={form.usdcArc}
@@ -333,7 +333,7 @@ export function DiscoveryRegistrationForm({
         {/* 出品の正当性表明 (新規登録のみ・必須)。サーバ側でも attested を強制する。 */}
         {!editId && (
           <div className="rounded-xl border border-slate-200/70 bg-slate-50/60 px-3 py-2.5">
-            <label className="flex cursor-pointer items-center gap-2.5">
+            <label className="flex cursor-pointer items-center gap-2.5 has-[:disabled]:cursor-not-allowed">
               <input
                 type="checkbox"
                 checked={attested}

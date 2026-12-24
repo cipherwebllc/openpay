@@ -274,7 +274,7 @@ describe('X402DiscoveryView', () => {
     renderAsOwner(Array.from({ length: count }, (_, index) => ({
       ...OWNED, id: `res-${index}`, url: `${OWNED.url}/${index}`,
     })));
-    await waitFor(() => expect(global.fetch).toHaveBeenCalledWith('/api/facilitator/resources', { cache: 'no-store', headers: { 'x-openpay-wallet': expect.stringMatching(/^0x/) } }));
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledWith('/api/facilitator/resources', { cache: 'no-store', headers: { 'x-openpay-wallet': state.address } }));
     if (count === 0) {
       expect(screen.queryByText(/^登録済み \d/)).not.toBeInTheDocument();
       expect((await screen.findByPlaceholderText('https://api.example.jp/paid/weather')).closest('details')).toBeNull();
@@ -1208,6 +1208,10 @@ describe('X402DiscoveryView', () => {
     answerPost({ ok: false, status: 422, json: async () => ({ error: 'gate_accept_mismatch', mismatch: 'payTo' }) });
     expect(await screen.findByText(REGISTER_MISMATCH_JA)).toBeInTheDocument();
     expect(screen.queryByText(EDIT_MISMATCH_JA)).not.toBeInTheDocument();
+    // 断られたら、直して送り直せる。
+    await waitFor(() => expect(screen.getByRole('button', { name: '登録する' })).toBeEnabled());
+    expect(screen.getByPlaceholderText('https://api.example.jp/paid/weather')).toBeEnabled();
+    expect(screen.getByRole('button', { name: '編集' })).toBeEnabled();
   });
 
   it.each(['missing', 'rejected', 'pending'] as const)('D2: clipboard %s never reports copied', async (mode) => {

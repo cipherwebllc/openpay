@@ -242,7 +242,7 @@ describe('PushNotifyPanel', () => {
     await waitFor(() => expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(before));
   });
 
-  it('ウォレットを替えた後に届いた失敗は、替えた後に選んだ金額の好みを変えない', async () => {
+  it.each(['0', '1'])('ウォレットを替えた後に届いた失敗は、替えた後に選んだ金額の好み (%s) を変えない', async (chosen) => {
     installBrowserPush({ existingSub: true });
     fetchFn.mockResolvedValue({ ok: true, json: async () => ({ subscribed: true, includeAmount: true }) });
     const view = renderWithIntl(<PushNotifyPanel />);
@@ -253,10 +253,10 @@ describe('PushNotifyPanel', () => {
     await waitFor(() => expect(respond).toBeDefined());
     h.sessionAddress = '0x2222222222222222222222222222222222222222';
     await act(async () => view.rerender(<PushNotifyPanel />));
-    // 切り替えた後の本人が、金額ありを選び直した状態。
-    localStorage.setItem('openpay:pushIncludeAmount:v1', '1');
+    // 切り替えた後の本人が選び直した状態。
+    localStorage.setItem('openpay:pushIncludeAmount:v1', chosen);
     await act(async () => respond({ ok: false, status: 503, json: async () => ({}) }));
-    expect(localStorage.getItem('openpay:pushIncludeAmount:v1')).toBe('1');
+    expect(localStorage.getItem('openpay:pushIncludeAmount:v1')).toBe(chosen);
   });
 
   it('購読の読み取りが 401 なら、画面の本人を取り直す', async () => {

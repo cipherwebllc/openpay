@@ -256,10 +256,14 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
   });
 
   // この画面の本人が送信中 (切り替える前の本人の送信では、今の本人の入力を止めない)。
-  const formLocked = submitMutation.isPending && submitMutation.context?.wallet === scope;
+  // 押したときに state へ入れる: mutation の context は遅れて届くので、押した直後の操作を通してしまう。
+  const [sentScope, setSentScope] = useState<typeof scope | null>(null);
+  const formLocked = submitMutation.isPending && sentScope === scope;
 
   const submit = () => {
-    if (address) submitMutation.mutate({ wallet: address, form, editId, attested });
+    if (!address) return;
+    setSentScope(scope);
+    submitMutation.mutate({ wallet: address, form, editId, attested });
   };
 
   // 無効化 (DELETE)。通信例外も登録/編集と同じエラー表示に流し、確認 UI から再試行できるようにする。
