@@ -346,6 +346,31 @@ describe('AdminStoreTakedownView', () => {
     else expect(screen.queryByText('止めました')).toBeNull();
   });
 
+  it.each([['同じ本人なら前の結果に足す', false, 2], ['別の本人なら前の本人の結果を混ぜない', true, 1]] as const)('続けて止めたとき、%s', async (_name, switched, count) => {
+    const both = { ok: true, items: [item(ID_A, 'SSRFProd A'), item(ID_B, 'SSRFProd B')] };
+    listingResponses = [both, both, both];
+    const user = await showShop('@pssrf30ed2f66');
+    const stop = async (index: number) => {
+      await waitFor(() => expect(screen.getAllByRole('checkbox')[index]).toBeEnabled());
+      await user.click(screen.getAllByRole('checkbox')[index]);
+      await user.click(screen.getByRole('button', { name: '選んだ 1 件の販売を止める' }));
+      await user.click(screen.getByRole('button', { name: '止める' }));
+      await waitFor(() => expect(calls.at(-1)?.method).toBe('GET'));
+    };
+    await screen.findAllByRole('checkbox');
+    await stop(0);
+    await waitFor(() => expect(screen.getAllByText('止めました')).toHaveLength(1));
+    if (switched) {
+      h.siwe = { ...h.siwe, sessionAddress: '0x4444444444444444444444444444444444444444' };
+      view.rerender(<AdminStoreTakedownView />);
+      expect(screen.queryByText('止めました')).toBeNull();
+    }
+    await waitFor(() => expect(screen.getAllByRole('checkbox').some((box) => !(box as HTMLInputElement).disabled)).toBe(true));
+    await stop(screen.getAllByRole('checkbox').findIndex((box) => !(box as HTMLInputElement).disabled));
+    await waitFor(() => expect(calls.filter((c) => c.method === 'POST')).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByText('止めました')).toHaveLength(count));
+  });
+
   it('401 ではサインインの状態を読み直し、サインインのボタンと案内を出す', async () => {
     listingResponses = [{ ok: true, items: [item(ID_A, 'SSRFProd A')] }];
     takedownStatus[ID_A] = { status: 401, body: { error: 'unauthorized' } };
