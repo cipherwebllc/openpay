@@ -95,7 +95,7 @@ vi.mock('@/lib/chains', () => ({
   transportForChain: () => ({}),
 }));
 vi.mock('@/lib/logger', () => ({
-  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), record: vi.fn() },
 }));
 vi.mock('viem', async (importOriginal) => {
   const actual = await importOriginal<typeof import('viem')>();
@@ -455,6 +455,37 @@ describe('resolveFacilitatorPaymentStatus', () => {
       rangeLimitedFinder();
       expect(await resolveFacilitatorPaymentStatus({})).toMatchObject({ ok: true, state: 'indeterminate' });
       expect(vi.mocked(claimNonceLookupNarrowSearch).mock.calls).toEqual([[80002, PAYER, expectedNonce(), 'signed']]);
+      // 断られただけなので、警告 (Sentry の event) にはせず log に残す。
+      expect(logger.warn).not.toHaveBeenCalled();
+      expect(vi.mocked(logger.record).mock.calls).toEqual([
+        ['x402.facilitator.status.search_refused', { chainId: 80002, error: expect.any(Error) }],
+      ]);
+    });
+
+    it('関門が許した探索が失敗したら、今までどおり警告にする', async () => {
+      let allowed: boolean | undefined;
+      h.used = true;
+      vi.mocked(claimNonceLookupNarrowSearch).mockResolvedValueOnce(true);
+      vi.mocked(findAuthorizationUsedTransactionHash).mockImplementationOnce(async (_c, _t, _f, _n, window) => {
+        allowed = await window?.allowNarrowSearch?.();
+        throw new Error('rpc down');
+      });
+      expect(await resolveFacilitatorPaymentStatus({})).toMatchObject({ ok: true, state: 'indeterminate' });
+      expect(allowed).toBe(true);
+      expect(vi.mocked(logger.warn).mock.calls).toEqual([
+        ['x402.facilitator.status.indeterminate', { chainId: 80002, error: expect.any(Error) }],
+      ]);
+      expect(logger.record).not.toHaveBeenCalled();
+    });
+
+    it('関門を通らない失敗 (authorizationState の読み取り) は、今までどおり警告にする', async () => {
+      vi.mocked(readAuthorizationUsed).mockRejectedValueOnce(new Error('rpc down'));
+      expect(await resolveFacilitatorPaymentStatus({})).toMatchObject({ ok: true, state: 'indeterminate' });
+      expect(claimNonceLookupNarrowSearch).not.toHaveBeenCalled();
+      expect(vi.mocked(logger.warn).mock.calls).toEqual([
+        ['x402.facilitator.status.indeterminate', { chainId: 80002, error: expect.any(Error) }],
+      ]);
+      expect(logger.record).not.toHaveBeenCalled();
     });
 
     it('関門が許せば探して settled', async () => {

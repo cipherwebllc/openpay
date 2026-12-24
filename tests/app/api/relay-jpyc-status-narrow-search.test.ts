@@ -98,7 +98,7 @@ vi.mock('@/lib/env', async (importOriginal) => {
   return { ...actual, env: { ...actual.env, enableJpycEip3009: true } };
 });
 vi.mock('@/lib/logger', () => ({
-  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), record: vi.fn() },
 }));
 // 本物の finder (relayProvider) を使う。provider だけ有効にする (env の秘密鍵に頼らない)。
 vi.mock('@/lib/relay/relayProvider', async (importOriginal) => ({
@@ -163,6 +163,7 @@ vi.mock('@/lib/kv', async (importOriginal) => {
 });
 
 import { POST } from '@/app/api/relay/jpyc/status/route';
+import { logger } from '@/lib/logger';
 import { RELEASE_PAYMENT_CLAIM_IF_OWNED } from '@/lib/paymentClaim';
 import { jpycAddressFor } from '@/lib/relay/relayProvider';
 import {
@@ -404,6 +405,44 @@ describe('relay status: 署名なしの照会の小分けの探索 (本物の he
       expect(await (await POST(signedLookup())).json()).toEqual({ ok: true, state: 'settled', txHash: TX });
     }
     expect(kv.store.size).toBe(0);
+  });
+
+  // warn は Sentry の event になる。関門が断っただけの照会は record (log だけ) に、探しきれなかった照会は今までどおり warn に出す。
+  describe('結論を出せなかったときの記録', () => {
+    const detail = { chainId: 80002, ipPrefix: '203.0.113.0/24', error: expect.any(Error) };
+
+    it.each([['署名なし', nonceLookup], ['署名付き', signedLookup]] as const)('%s: 直近に探した照会の繰り返しは、警告にしない', async (_name, lookup) => {
+      await POST(lookup());
+      expect(await (await POST(lookup())).json()).toEqual({ ok: true, state: 'indeterminate' });
+      expect(logger.warn).not.toHaveBeenCalled();
+      expect(vi.mocked(logger.record).mock.calls).toEqual([['relay.jpyc.status.search_refused', detail]]);
+    });
+
+    it.each([['署名なし', nonceLookup, 'unsigned'], ['署名付き', signedLookup, 'signed']] as const)('%s: 1 分の予算を超えて断られた照会は、警告にしない', async (_name, lookup, scope) => {
+      kv.store.set(narrowSearchBudgetKey(80002, Date.now(), scope), {
+        value: String(NONCE_LOOKUP_NARROW_SEARCH_PER_MINUTE),
+        expiresAt: Date.now() + 120_000,
+      });
+      expect(await (await POST(lookup())).json()).toEqual({ ok: true, state: 'indeterminate' });
+      expect(logger.warn).not.toHaveBeenCalled();
+      expect(vi.mocked(logger.record).mock.calls).toEqual([['relay.jpyc.status.search_refused', detail]]);
+    });
+
+    it('関門が許した探索が失敗したら警告にし、続く断られた照会だけを記録にする', async () => {
+      chainState.maxRange = 0n; // どの範囲の検索も拒まれる (RPC の障害)
+      await POST(nonceLookup());
+      expect(vi.mocked(logger.warn).mock.calls).toEqual([['relay.jpyc.status.indeterminate', detail]]);
+      expect(logger.record).not.toHaveBeenCalled();
+      await POST(nonceLookup());
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.record).toHaveBeenCalledTimes(1);
+    });
+
+    it('期限の無い照会 (関門を通らない) の失敗は警告にする', async () => {
+      await POST(req({ lookup: 'nonce', chainId: 80002, from: FROM, nonce: NONCE }));
+      expect(vi.mocked(logger.warn).mock.calls).toEqual([['relay.jpyc.status.indeterminate', detail]]);
+      expect(logger.record).not.toHaveBeenCalled();
+    });
   });
 
   it('KV が無いときは予算を見ずに探す (fail-open: 決済済みの復旧を止めない)', async () => {
