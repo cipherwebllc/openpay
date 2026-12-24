@@ -10,7 +10,6 @@
 import { useCallback } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAccount, useSignMessage } from 'wagmi';
-import { createSiweMessage } from 'viem/siwe';
 import type { Address } from 'viem';
 
 const ME_KEY = ['siwe', 'me'] as const;
@@ -20,7 +19,7 @@ const MESSAGE_TTL_MS = 10 * 60_000;
 // これらは wallet 固有なので別 wallet へのログイン/ログアウト後に旧 wallet の
 // status/mapping/inbox を再利用させない。
 const AUTH_DEPENDENT_KEYS = [
-  ['siwe', 'me'],
+  ME_KEY,
   ['freee'],
   ['entitlement'],
   ['pro'],
@@ -72,10 +71,9 @@ export function useSiweSession() {
     retry: 1,
   });
 
-  const invalidateAuthScoped = (signedOut: boolean) => {
+  const invalidateAuthScoped = () => {
     for (const key of AUTH_DEPENDENT_KEYS) {
-      // 応援メッセージは、サインアウトの直後に取り直しても 401 になるだけなので、失効の印だけを付け、次にサインインしたときに取り直す。
-      void qc.invalidateQueries({ queryKey: key, ...(signedOut && key[0] === 'tip-messages' ? { refetchType: 'none' as const } : {}) });
+      void qc.invalidateQueries({ queryKey: key });
     }
   };
 
@@ -86,6 +84,8 @@ export function useSiweSession() {
       const nonceRes = await postJson('/api/auth/siwe/nonce');
       if (!nonceRes.ok) throw new Error('nonce_failed');
       const { nonce } = (await nonceRes.json()) as { nonce: string };
+      // サインインを押すまで要らないので、全ページの最初の読み込みに入れない (読めなければ、サインインの失敗として出る)。
+      const { createSiweMessage } = await import('viem/siwe');
       const issuedAt = new Date();
       const message = createSiweMessage({
         domain: window.location.host,
@@ -105,7 +105,7 @@ export function useSiweSession() {
         throw new Error(err.error ?? 'verify_failed');
       }
     },
-    onSuccess: () => invalidateAuthScoped(false),
+    onSuccess: invalidateAuthScoped,
   });
 
   const signOut = useMutation({
@@ -114,12 +114,12 @@ export function useSiweSession() {
       // 失効の失敗を成功扱いにして、セッションが残った端末を安全だと誤認させない。
       if (!res.ok) throw new Error(`siwe_logout_http_${res.status}`);
     },
-    onSuccess: async () => {
+    onSuccess: () => {
       // 失効したことは確かなので、先に未サインインにする (続く /me の取り直しに失敗しても、本人だけの内容を出し続けない)。
-      // 送ってある応援メッセージの取得も取り消す (同じ本人でサインインし直した後に、その 401 が届いて失敗と出さない)。
-      await Promise.all([qc.cancelQueries({ queryKey: ME_KEY }), qc.cancelQueries({ queryKey: ['tip-messages'] })]);
-      qc.setQueryData<MeData>(ME_KEY, (old) => old && { ...old, address: null, imageUpload: false });
-      invalidateAuthScoped(true);
+      qc.setQueryData<MeData>(ME_KEY, (old) => old && { ...old, address: null });
+      // 応援メッセージは捨てる (取り直しも、送ってある取得の続きもしない。その 401 が、進行中の /me を取り消してしまう)。
+      qc.removeQueries({ queryKey: ['tip-messages'] });
+      invalidateAuthScoped();
     },
   });
 

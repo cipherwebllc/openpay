@@ -232,11 +232,10 @@ describe('useSiweSession', () => {
     });
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ['tip-messages'],
-      refetchType: 'none',
     });
   });
 
-  it('サインアウトの直後に、本人だけの内容を取り直さない (その 401 で、進行中の /me を取り消さない)', async () => {
+  it('サインアウトの直後に、応援メッセージを取り直さない (その 401 で、進行中の /me を取り消さない)', async () => {
     let meCalls = 0;
     const reads: string[] = [];
     fetchSpy.mockImplementation(async (input) => {
@@ -273,6 +272,29 @@ describe('useSiweSession', () => {
     expect(aborted).toBe(false);
     await act(async () => { await result.current.signOut(); });
     expect(aborted).toBe(true);
+  });
+
+  it('サインアウトの前から取り直していた /me が後で届いても、サインイン中に戻さない', async () => {
+    let answerOld: (response: Response) => void = () => {};
+    let meCalls = 0;
+    fetchSpy.mockImplementation(async (input) => {
+      if (String(input) !== '/api/auth/siwe/me') return jsonResponse(true, { ok: true }, 200);
+      meCalls += 1;
+      if (meCalls === 2) return new Promise<Response>((resolve) => { answerOld = resolve; });
+      return meCalls === 1 ? jsonResponse(true, { ok: true, address: wallet.address }, 200) : jsonResponse(false, {}, 503);
+    });
+    const client = makeClient();
+    const { result } = renderHook(() => useSiweSession(), { wrapper: wrapper(client) });
+    await waitFor(() => expect(result.current.isSignedIn).toBe(true));
+    void result.current.refreshSession();
+    await waitFor(() => expect(meCalls).toBe(2));
+    await act(async () => { await result.current.signOut(); });
+    await act(async () => {
+      answerOld(jsonResponse(true, { ok: true, address: wallet.address }, 200));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(client.getQueryState(['siwe', 'me'])?.status).toBe('error'));
+    expect(result.current.isSignedIn).toBe(false);
   });
 
   it('サインアウトできたら、続く /me の取り直しに失敗しても、未サインインのままにする', async () => {

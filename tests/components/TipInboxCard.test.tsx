@@ -94,6 +94,17 @@ describe('TipInboxCard', () => {
     expect(deleteButton()).toBeNull();
   });
 
+  it('一覧を出した後の取り直しに失敗したら、見えていない一覧の「すべて削除」を出さない', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => reply({ items: [item] }));
+    const { client } = renderBoth(<TipMessageInbox />);
+    await waitFor(() => expect(deleteButton()).toBeEnabled());
+    fetchSpy.mockImplementation(async () => reply({ ok: false }, 503));
+    await act(() => client.invalidateQueries({ queryKey: ['tip-messages'] }));
+    await screen.findByText(ja.TipEmbedGenerator.tipInboxError);
+    expect(client.getQueryData(['tip-messages', OWNER])).toEqual([item]);
+    expect(deleteButton()).toBeNull();
+  });
+
   it('「すべて削除」が 401 になった後に、先に送った取得が届いても、本文を戻さない', async () => {
     let answerDelete: (response: Response) => void = () => {};
     let answerRead: (response: Response) => void = () => {};
