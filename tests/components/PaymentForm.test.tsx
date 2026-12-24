@@ -1561,6 +1561,40 @@ describe('PaymentForm — 分配 (split) つきの QR を払えない組み合�
     },
   );
 
+  it('ガスレス: A の結果が分からない間に B の口座で押した試みが止まっても、控えの支払者は A のまま', async () => {
+    const user = userEvent.setup();
+    const B = '0x8888888888888888888888888888888888888888';
+    window.localStorage.clear();
+    setURL(`to=${MERCHANT}&token=usdc&amount=100`);
+    setAccount({ connected: true, chainId: baseSepolia.id });
+    const payer = vi.mocked(useAccount)().address;
+    setBalance(200_000_000n);
+    setSmartAccount(true);
+    setGasQuote('ready', 100_000n);
+    const view = render(<PaymentForm />);
+    const draw = () => view.rerender(<PaymentForm />);
+    const pay = () => user.click(screen.getByRole('button', { name: /を支払う/ }));
+    await pay();
+    setPayment('pending');
+    draw();
+    setPayment('unknown');
+    draw();
+    mockHook(useAccount, { address: B, isConnected: true, chainId: baseSepolia.id });
+    setPayment('idle');
+    draw();
+    await pay();
+    expect(mutate).toHaveBeenCalledOnce();
+    setPayment('pending');
+    draw();
+    setAccount({ connected: true, chainId: baseSepolia.id });
+    setPayment('unknown', undefined, { stoppedAttempt: new Error('wallet_changed') });
+    draw();
+    setPayment('success');
+    draw();
+    expect(payer).not.toBe(B);
+    expect(loadPayerReceipts()[0]).toMatchObject({ payerAddress: payer });
+  });
+
   describe('ガスレスの試みが保留中に通常決済へ切り替えた後で、その試みが止まった (口座が替わった) とき', () => {
     const incompatible = () =>
       new IncompatibleSmartAccountError({ delegateAddress: null, i18nKey: 'errorPristineNoBootstrap' });
