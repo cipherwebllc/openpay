@@ -251,17 +251,28 @@ describe('useSiweSession', () => {
     });
     const { result } = renderHook(() => {
       const session = useSiweSession();
-      for (const key of ['tip-messages', 'billing-invoice']) {
-        // eslint-disable-next-line react-hooks/rules-of-hooks -- 個数は固定。
-        useQuery({ queryKey: [key, wallet.address], queryFn: async () => (await fetch(`/${key}`)).status, enabled: session.isSignedIn });
-      }
+      useQuery({ queryKey: ['tip-messages', wallet.address], queryFn: async () => (await fetch('/tip-messages')).status, enabled: session.isSignedIn });
       return session;
     }, { wrapper: wrapper(makeClient()) });
-    await waitFor(() => expect(reads).toHaveLength(2));
+    await waitFor(() => expect(reads).toHaveLength(1));
     await act(async () => { await result.current.signOut(); });
     await waitFor(() => expect(result.current.isSignedIn).toBe(false));
-    expect(reads).toHaveLength(2);
+    expect(reads).toHaveLength(1);
     expect(meCalls).toBe(2);
+  });
+
+  it('サインアウトしたら、送ってある応援メッセージの取得を取り消す', async () => {
+    fetchSpy.mockImplementation(async (input) => jsonResponse(true, { ok: true, address: String(input).endsWith('/me') ? wallet.address : null }, 200));
+    let aborted = false;
+    const { result } = renderHook(() => {
+      const session = useSiweSession();
+      useQuery({ queryKey: ['tip-messages', wallet.address], queryFn: ({ signal }) => new Promise<never>(() => { signal.addEventListener('abort', () => { aborted = true; }); }), enabled: session.isSignedIn });
+      return session;
+    }, { wrapper: wrapper(makeClient()) });
+    await waitFor(() => expect(result.current.isSignedIn).toBe(true));
+    expect(aborted).toBe(false);
+    await act(async () => { await result.current.signOut(); });
+    expect(aborted).toBe(true);
   });
 
   it('サインアウトできたら、続く /me の取り直しに失敗しても、未サインインのままにする', async () => {

@@ -30,7 +30,7 @@ export function TipMessageInbox() {
   const locale = useLocale();
   const { isSignedIn, sessionAddress, refreshSession } = useSiweSession();
   const queryClient = useQueryClient();
-  const inbox = useTipMessages({ latest: true });
+  const inbox = useTipMessages();
   const clearInbox = useMutation({
     mutationFn: deleteTipMessages,
     // 通信が切れている間は、つながったときに送らず、すぐ失敗にする (その間の新着まで、見せる前に消さない)。

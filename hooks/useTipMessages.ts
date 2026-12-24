@@ -22,8 +22,8 @@ const NO_ITEMS: TipMessageItem[] = [];
 /** 本人ごとの cache の鍵。先頭の 'tip-messages' は、サインインの状態が変わったときに useSiweSession が破棄する。 */
 export const tipMessagesKey = (wallet: string | null) => ['tip-messages', wallet] as const;
 
-async function fetchTipMessages(wallet: string | null): Promise<TipMessageItem[]> {
-  const res = await fetch('/api/tip-messages', { cache: 'no-store', headers: screenWalletHeaders(wallet) });
+async function fetchTipMessages(wallet: string | null, signal: AbortSignal): Promise<TipMessageItem[]> {
+  const res = await fetch('/api/tip-messages', { cache: 'no-store', headers: screenWalletHeaders(wallet), signal });
   if (!res.ok) throw new HttpStatusError(`tip_messages_http_${res.status}`, res.status);
   const json = (await res.json()) as { items?: unknown };
   if (!Array.isArray(json.items)) throw new Error('tip_messages_invalid_response');
@@ -33,14 +33,13 @@ async function fetchTipMessages(wallet: string | null): Promise<TipMessageItem[]
 /** cache の値。null = サインインが切れた・本人が違った (失敗にすると前の一覧が残り、後の別の失敗でまた出てしまう)。 */
 export type TipMessagesData = TipMessageItem[] | null;
 
-/** latest: 開いたときに必ず取り直す (全件を消せる受信箱で、もう一方の画面が取った少し前の一覧だけを見せない)。 */
-export function useTipMessages({ latest = false }: { latest?: boolean } = {}) {
+export function useTipMessages() {
   const { isSignedIn, sessionAddress, refreshSession } = useSiweSession();
   const query = useQuery<TipMessagesData>({
     queryKey: tipMessagesKey(sessionAddress),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       try {
-        return await fetchTipMessages(sessionAddress);
+        return await fetchTipMessages(sessionAddress, signal);
       } catch (error) {
         // サインイン中の本人が替わった・切れた: 画面の表示を実際の本人に合わせる。
         if (!isSignedOutError(error)) throw error;
@@ -50,9 +49,8 @@ export function useTipMessages({ latest = false }: { latest?: boolean } = {}) {
     },
     enabled: isSignedIn && !!sessionAddress,
     retry: retryUnlessRefused(1),
-    // サインインが切れたという結果 (null) は使い回さない。
-    staleTime: (q) => (latest || q.state.data === null ? 0 : 10_000),
-    ...(latest ? { refetchOnMount: 'always' as const } : {}),
+    // 開いたときに必ず取り直す (もう一方の画面が取った少し前の一覧や、サインインが切れたという結果だけを見せない)。
+    staleTime: 0,
   });
   return {
     items: query.data ?? NO_ITEMS,

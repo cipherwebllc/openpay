@@ -265,6 +265,7 @@ describe('TipEmbedGenerator — 受け取った応援メッセージ inbox', () 
     expect(fetchSpy).toHaveBeenCalledWith('/api/tip-messages', {
       cache: 'no-store',
       headers: { 'x-openpay-wallet': VALID },
+      signal: expect.any(AbortSignal),
     });
     expect(within(inbox).getByText(/300 JPYC/)).toBeInTheDocument();
     expect(within(inbox).getByText(/0x9999…9999/)).toBeInTheDocument();

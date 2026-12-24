@@ -124,6 +124,17 @@ describe('TipInboxCard', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 
+  it('受信箱の直後にカードを開いても取り直し、サインインが切れていたら本文を出さない', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(reply({ items: [item] })).mockImplementation(async () => reply({ ok: false }, 401));
+    const { show } = renderBoth(<TipMessageInbox />);
+    await screen.findByText(item.message);
+    show(<TipInboxCard />);
+    await waitFor(() => expect(siwe.refreshSession).toHaveBeenCalledTimes(1));
+    await userEvent.click(await cardButton());
+    expect(screen.queryByText(item.message)).toBeNull();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
   it('「すべて削除」が 401 なら、本文も「すべて削除」も出さない', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) =>
       init?.method === 'DELETE' ? reply({ ok: false }, 401) : reply({ items: [item] }));

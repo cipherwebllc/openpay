@@ -97,29 +97,21 @@ afterEach(() => {
   delete process.env.OPENPAY_USAGE_FEE_START_PERIOD;
 });
 
-const req = (wallet?: string) => new Request('https://open-pay.jp/api/billing/invoice', { headers: wallet ? { 'x-openpay-wallet': wallet } : {} });
-
 describe('GET /api/billing/invoice', () => {
-  it('画面のウォレットがサインイン中の本人と違えば 401 session_mismatch (請求を返さない)', async () => {
-    const res = await GET(req(`0x${'9'.repeat(40)}`));
-    expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ ok: false, error: 'session_mismatch' });
-  });
-
   it('billing OFF → 404', async () => {
     hold.enableBilling = false;
-    const res = await GET(req());
+    const res = await GET();
     expect(res.status).toBe(404);
   });
 
   it('未ログイン → 401', async () => {
     hold.session = { ok: false, response: null };
-    const res = await GET(req());
+    const res = await GET();
     expect(res.status).toBe(401);
   });
 
   it('due/current の請求額 (出来高×1%) と fee 状況を返す', async () => {
-    const res = await GET(req());
+    const res = await GET();
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.ok).toBe(true);
@@ -137,7 +129,7 @@ describe('GET /api/billing/invoice', () => {
   it('出来高 0 → due.free true・feeWei 0', async () => {
     hold.meterVolume = 0n;
     hold.meterCount = 0;
-    const res = await GET(req());
+    const res = await GET();
     const json = await res.json();
     expect(json.due.free).toBe(true);
     expect(json.due.feeWei).toBe('0');
@@ -145,14 +137,14 @@ describe('GET /api/billing/invoice', () => {
 
   it('bypass (アルファ) を素通しで返す', async () => {
     hold.fee = { current: true, expiresAt: null, lastPaidPeriod: null, bypass: true };
-    const res = await GET(req());
+    const res = await GET();
     const json = await res.json();
     expect(json.bypass).toBe(true);
   });
 
   describe('owed 一覧 (未払いの請求期間・新しい順)', () => {
     it('課金未点灯 (startPeriod なし) → owed 空', async () => {
-      const res = await GET(req());
+      const res = await GET();
       const json = await res.json();
       expect(json.owed).toEqual([]);
     });
@@ -168,7 +160,7 @@ describe('GET /api/billing/invoice', () => {
         '2026-03': 5_000n * JPYC, // 請求あり・未払い → owed
       };
       hold.unpaidPeriods = ['2026-06', '2026-04', '2026-03']; // 05 は 0円なので問われない
-      const res = await GET(req());
+      const res = await GET();
       const json = await res.json();
       const periods = (json.owed as { period: string }[]).map((o) => o.period);
       expect(periods).toEqual(['2026-06', '2026-03']); // 新しい順・05/04 除外
@@ -181,7 +173,7 @@ describe('GET /api/billing/invoice', () => {
       hold.fee = { current: false, expiresAt: null, lastPaidPeriod: null, bypass: false };
       hold.volumeByPeriod = { '2026-06': 10_000n * JPYC, '2026-05': 10_000n * JPYC };
       hold.unpaidPeriods = ['2026-05']; // 06 はマーカーあり (支払い済み) → 除外
-      const res = await GET(req());
+      const res = await GET();
       const json = await res.json();
       expect((json.owed as { period: string }[]).map((o) => o.period)).toEqual(['2026-05']);
     });

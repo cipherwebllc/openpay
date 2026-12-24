@@ -16,7 +16,7 @@ import type { Address } from 'viem';
 const ME_KEY = ['siwe', 'me'] as const;
 // nonce TTL (server: 10分) に合わせ message の有効期限も 10 分にする。
 const MESSAGE_TTL_MS = 10 * 60_000;
-// 認証状態が変わったら freee/entitlement/pro/csvpass/tip-messages/billing-invoice のキャッシュも破棄する。
+// 認証状態が変わったら freee/entitlement/pro/csvpass/tip-messages のキャッシュも破棄する。
 // これらは wallet 固有なので別 wallet へのログイン/ログアウト後に旧 wallet の
 // status/mapping/inbox を再利用させない。
 const AUTH_DEPENDENT_KEYS = [
@@ -26,7 +26,6 @@ const AUTH_DEPENDENT_KEYS = [
   ['pro'],
   ['csvpass'],
   ['tip-messages'],
-  ['billing-invoice'],
 ] as const;
 
 type MeResponse = {
@@ -75,9 +74,8 @@ export function useSiweSession() {
 
   const invalidateAuthScoped = (signedOut: boolean) => {
     for (const key of AUTH_DEPENDENT_KEYS) {
-      // サインアウトの直後に取り直しても 401 になるだけなので、失効の印だけを付け、次にサインインしたときに取り直す。
-      const wait = signedOut && (key[0] === 'tip-messages' || key[0] === 'billing-invoice');
-      void qc.invalidateQueries({ queryKey: key, ...(wait ? { refetchType: 'none' as const } : {}) });
+      // 応援メッセージは、サインアウトの直後に取り直しても 401 になるだけなので、失効の印だけを付け、次にサインインしたときに取り直す。
+      void qc.invalidateQueries({ queryKey: key, ...(signedOut && key[0] === 'tip-messages' ? { refetchType: 'none' as const } : {}) });
     }
   };
 
@@ -118,7 +116,8 @@ export function useSiweSession() {
     },
     onSuccess: async () => {
       // 失効したことは確かなので、先に未サインインにする (続く /me の取り直しに失敗しても、本人だけの内容を出し続けない)。
-      await qc.cancelQueries({ queryKey: ME_KEY });
+      // 送ってある応援メッセージの取得も取り消す (同じ本人でサインインし直した後に、その 401 が届いて失敗と出さない)。
+      await Promise.all([qc.cancelQueries({ queryKey: ME_KEY }), qc.cancelQueries({ queryKey: ['tip-messages'] })]);
       qc.setQueryData<MeData>(ME_KEY, (old) => old && { ...old, address: null, imageUpload: false });
       invalidateAuthScoped(true);
     },
