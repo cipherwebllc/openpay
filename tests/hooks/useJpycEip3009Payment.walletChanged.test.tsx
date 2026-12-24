@@ -121,6 +121,15 @@ describe('useJpycEip3009Payment: 押した後で口座が替わったとき', ()
     expect(view.result.current.error).toBeNull();
   });
 
+  it('保留中の mutateAsync は断り、先に押した試みの口座を上書きしない', async () => {
+    const view = await pressOffline();
+    switchTo(view, B);
+    await expect(view.result.current.mutateAsync(PARAMS)).rejects.toThrow('payment_in_progress');
+    act(() => onlineManager.setOnline(true));
+    await stopped(view);
+    expect(wallet.sign).not.toHaveBeenCalled();
+  });
+
   it('口座の表記 (大文字・小文字) が違うだけなら止めない', async () => {
     const mixed = '0xAbCdEf0123456789aBcDeF0123456789AbCdEf01';
     wallet.address = mixed;

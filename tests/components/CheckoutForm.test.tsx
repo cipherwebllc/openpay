@@ -6243,7 +6243,7 @@ describe('CheckoutForm — 履歴と控えの支払者は送信した時点の�
 
   it('ガスレス: A の支払いの結果が分からない間に B で押した試みが止まっても、A の確定は A の支払いとして記録する', async () => {
     const user = userEvent.setup();
-    const params: CheckoutParams = { ...USDC_PARAMS, orderId: 'ord-stopped' };
+    const params: CheckoutParams = { ...USDC_PARAMS, orderId: 'ord-stopped', successUrl: 'https://shop.example/thanks' };
     const total = 55_000_000n;
     const makeUi = () => <CheckoutForm params={params} />;
     const pay = () => screen.getByRole('button', { name: /を支払う/ });
@@ -6252,7 +6252,7 @@ describe('CheckoutForm — 履歴と控えの支払者は送信した時点の�
     setSmartAccount(true);
     setGasQuote('ready', 100_000n);
     setBatchPayment('idle');
-    const { rerender } = render(makeUi());
+    const { rerender, unmount } = render(makeUi());
     await user.click(pay());
     expect(mutate).toHaveBeenCalledOnce();
     setBatchPayment('pending');
@@ -6281,6 +6281,13 @@ describe('CheckoutForm — 履歴と控えの支払者は送信した時点の�
     });
     await waitFor(() => expect(rememberedOrderPayment(key, Date.now())).toMatchObject({ payer: CUSTOMER }));
     expect(loadPayerReceipts()[0]?.payerAddress).toBe(CUSTOMER);
+    // 送った額の控え (submitSnapshotRef) も戻っているので、お店のページへ戻る案内が始まる。
+    expect(await screen.findByText(/秒後/)).toBeInTheDocument();
+    // 読み込み直しても、同じ注文はもう払えない。
+    unmount();
+    setBatchPayment('idle');
+    render(makeUi());
+    await waitFor(() => expect(screen.queryByRole('button', { name: /USDC を支払う/ })?.hasAttribute('disabled') ?? true).toBe(true));
   });
 
   // ここから下は、クリックしたときの接続先 (submittedPayerRef = CUSTOMER) と hook が実際に使った送り主 (SIGNER) を

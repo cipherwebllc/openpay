@@ -2180,8 +2180,8 @@ describe('A2c background signed-order recovery', () => {
 });
 
 // 第 9 回レビュー A-4: lastSignedFrom は記録用 (履歴・控え・確認の署名のウォレット) に、この mount の最後の試みで
-// 署名を求めた authorization の from を返す。呼び出し側が await を挟んで mutate する間にウォレットを切り替えても、
-// 実際の送金元 (payload の from) と一致する。署名・POST の中身は変えない。
+// 署名を求めた authorization の from を返す。押した後に切り替えた口座では署名を求めずに止まるが、保持した payload の再送では
+// 今の接続先と違うことがある。どちらでも実際の送金元 (payload の from) と一致する。署名・POST の中身は変えない。
 describe('useJpycEip3009Payment — 記録用の送金元 lastSignedFrom (第 9 回レビュー A-4)', () => {
   const OTHER: Address = getAddress('0x8888888888888888888888888888888888888888');
   const VALUE = 300n * 10n ** 18n;

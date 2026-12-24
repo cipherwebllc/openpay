@@ -750,7 +750,10 @@ describe('押した後で口座が替わったら、替わった後の口座に�
     expect(hook.result.current.settledOtherIntent).toBe(true);
   });
 
-  it('同じ画面で前に送った、結果の分からない支払いは、別の口座の試みを止めた後に確定しても、この画面の支払いのまま', async () => {
+  it.each([
+    ['同じ', PARAMS],
+    ['別の', OTHER_PARAMS],
+  ])('同じ画面で前に送った、結果の分からない支払いは、別の口座の%s内容の試みを止めた後に確定しても、この画面の支払いのまま', async (_label, pressed) => {
     const a = connect(A);
     const hook = render();
     await leaveUnknown(hook, a);
@@ -758,7 +761,7 @@ describe('押した後で口座が替わったら、替わった後の口座に�
     hook.rerender();
     await waitFor(() => expect(hook.result.current.isUnknown).toBe(false));
     onlineManager.setOnline(false);
-    hook.result.current.mutate(PARAMS);
+    hook.result.current.mutate(pressed);
     await paused(hook);
     const again = connect(A);
     hook.rerender();
@@ -783,6 +786,8 @@ describe('押した後で口座が替わったら、替わった後の口座に�
     hook.rerender();
     onlineManager.setOnline(true);
     await stopped(hook);
+    expect(hook.lastMutation().error).toMatchObject({ recheck: true });
+    await waitFor(() => expect(hook.result.current.isPending).toBe(false));
     expect(hook.result.current.stoppedAttempt).toBeNull();
     const again = connect(A);
     hook.rerender();

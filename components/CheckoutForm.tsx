@@ -1020,8 +1020,8 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
     const previousPayer = submittedPayerRef.current;
     if (isStandard) undoAttemptRef.current = null;
     else undoAttemptRef.current ??= () => {
-      // 前の relay の固定を戻さない理由は PaymentForm の onSubmit と同じ。
-      attemptRouteRef.current = previousRoute?.kind === 'relay' ? null : previousRoute;
+      // 経路の固定の戻し方の理由は PaymentForm の onSubmit と同じ。
+      if (attemptRouteRef.current) attemptRouteRef.current = previousRoute?.kind === 'relay' ? null : previousRoute;
       submitSnapshotRef.current = previousSnapshot;
       submittedPayerRef.current = previousPayer;
       boundOrderRef.current = null;
