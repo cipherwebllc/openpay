@@ -209,18 +209,18 @@ describe('R10a pre-extraction pinning', () => {
           ],
         },
         "editing": {
-          "all": "a03f093e6407eb29d732de89eafc239784345021140d3e2e81af55f276a63191",
+          "all": "67a5b5a53ac42ccfec5c706d12716859d1d9a022b92c0c7535eac470a9c127eb",
           "parts": [
-            "section f7a62f14186e あなたの登録公開中 0非表示 1",
+            "section a20522adf6e7 あなたの登録公開中 0非表示 1",
             "section 1aa36b0c313f 掲載を編集402 ゲートを置くだ",
             "section 8969272b516b カタログ2カタログ検索すべて2J",
             "section b95b8297850d エージェントから使う発見: /a",
           ],
         },
         "signedIn": {
-          "all": "9232b24f8c6051f5f5e02c18022b0a485cf7bb2bb94f13183ffab40505e6d4ba",
+          "all": "2751eb55672cacfff507496646286c927155eca22dacae1fcc370b1a6020df17",
           "parts": [
-            "section f7a62f14186e あなたの登録公開中 0非表示 1",
+            "section a20522adf6e7 あなたの登録公開中 0非表示 1",
             "section d09b3fb6dadc 新しい API を出品する402",
             "section 8969272b516b カタログ2カタログ検索すべて2J",
             "section b95b8297850d エージェントから使う発見: /a",
@@ -261,18 +261,18 @@ describe('R10a pre-extraction pinning', () => {
           ],
         },
         "editing": {
-          "all": "dfdca266995f44331606a77366c5c8e69a06b4882def0b21343734f4ce8918bc",
+          "all": "db85e7b72a523d3abbdce41de8badad5e048857df4be23ba2b0b0e277daa7a8f",
           "parts": [
-            "section 40db4e556c65 Your registratio",
+            "section a01ebd03f79a Your registratio",
             "section 0a10646578fa Edit listingPut ",
             "section 3dbddc53c707 Catalog2Catalog ",
             "section 573668e8f979 Use from your ag",
           ],
         },
         "signedIn": {
-          "all": "96576c88a12ac5119cb7b7c428b3a27ac6ee2f87eb2ac2e55f0a6c70cd474217",
+          "all": "001768facf5eb2fa005435f616a67653a130882f73efbed809617cb2c7588cec",
           "parts": [
-            "section 40db4e556c65 Your registratio",
+            "section a01ebd03f79a Your registratio",
             "section f8143a6fed07 List a new APIPu",
             "section 3dbddc53c707 Catalog2Catalog ",
             "section 573668e8f979 Use from your ag",
@@ -529,9 +529,9 @@ describe('R10a pre-extraction pinning', () => {
           ],
         },
         "created": {
-          "all": "8ffd54ed9fe5446a33e673276d71993784ddb0f25a701acdbfc52e7a2ece643d",
+          "all": "568d92670753eabc05cbf15d456cae3e9ed1e24d2c0a23c2e15effa6d578358a",
           "parts": [
-            "section eaf292ee7f73 あなたの登録公開中 1Regis",
+            "section 58b2c4f95c80 あなたの登録公開中 1Regis",
             "section 55ae88181aba 新しい API を出品する402",
             "section 6721adf76859 カタログ11カタログ検索すべて1",
             "section b95b8297850d エージェントから使う発見: /a",
@@ -589,9 +589,9 @@ describe('R10a pre-extraction pinning', () => {
           ],
         },
         "snippetOpen": {
-          "all": "1cfa90cc27d22e19310994c760a106ba68f0145840b78444a2ffb463b17090af",
+          "all": "84f049da49bf5cb8921660d279e3fcc65634dfc0271d76115113953a5be7ea89",
           "parts": [
-            "section 458640bf116f あなたの登録公開中 1Regis",
+            "section f1e217ce6a84 あなたの登録公開中 1Regis",
             "section 55ae88181aba 新しい API を出品する402",
             "section 6721adf76859 カタログ11カタログ検索すべて1",
             "section b95b8297850d エージェントから使う発見: /a",
@@ -847,6 +847,12 @@ describe('B-R10c owner mutation regressions', () => {
     expect(screen.getByPlaceholderText(URL_PLACEHOLDER)).toBeEnabled();
     // 次の出品に、前の出品の表明を持ち越さない。
     expect(screen.getByRole('checkbox', { name: '正当な権利と支払い制限を確認しました' })).not.toBeChecked();
+
+    // 同じ画面での 2 回目の送信も、押した直後から止まる。
+    startMutation(method);
+    expect(screen.getByRole('button', { name: '編集' })).toBeDisabled();
+    await waitFor(() => expect(view.qc.isMutating()).toBe(0));
+    await waitFor(() => expect(screen.getByRole('button', { name: '編集' })).toBeEnabled());
   });
 
   describe.each(['POST', 'PATCH', 'DELETE'] as const)('%s', (method) => {
@@ -876,6 +882,9 @@ describe('B-R10c owner mutation regressions', () => {
       }
       await ownerReady(transition === 'wallet switch' ? 'Other account fixture' : 'Owned fixture');
       await waitFor(() => expect(view.qc.isFetching()).toBe(0));
+      // 一覧は、今の画面の本人の名前で読む。
+      expect(fetchFn.mock.calls.filter(([url, init]) => url === '/api/facilitator/resources' && !init?.method).at(-1)![1]!.headers)
+        .toEqual({ 'x-openpay-wallet': auth.address });
       fireEvent.click(screen.getByRole('button', { name: '編集' }));
       // 前の本人の送信中でも、今の本人は入力できる (fireEvent.change は無効な欄も変えるので、先に確かめる)。
       expect(screen.getByPlaceholderText(URL_PLACEHOLDER)).toBeEnabled();

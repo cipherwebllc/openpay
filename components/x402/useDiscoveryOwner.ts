@@ -257,12 +257,13 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
 
   // この画面の本人が送信中 (切り替える前の本人の送信では、今の本人の入力を止めない)。
   // 押したときに state へ入れる: mutation の context は遅れて届くので、押した直後の操作を通してしまう。
-  const [sentScope, setSentScope] = useState<typeof scope | null>(null);
-  const formLocked = submitMutation.isPending && sentScope === scope;
+  // 送信ごとに新しい object にする (同じ値だと、2 回目の送信で再描画が起きない)。
+  const [sent, setSent] = useState<{ scope: typeof scope } | null>(null);
+  const formLocked = submitMutation.isPending && sent?.scope === scope;
 
   const submit = () => {
     if (!address) return;
-    setSentScope(scope);
+    setSent({ scope });
     submitMutation.mutate({ wallet: address, form, editId, attested });
   };
 

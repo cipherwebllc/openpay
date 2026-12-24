@@ -255,8 +255,12 @@ describe('PushNotifyPanel', () => {
     await act(async () => view.rerender(<PushNotifyPanel />));
     // 切り替えた後の本人が選び直した状態。
     localStorage.setItem('openpay:pushIncludeAmount:v1', chosen);
+    const shown = (screen.getByRole('checkbox') as HTMLInputElement).checked;
     await act(async () => respond({ ok: false, status: 503, json: async () => ({}) }));
     expect(localStorage.getItem('openpay:pushIncludeAmount:v1')).toBe(chosen);
+    // 前の本人の失敗は、今の本人の画面にも出ない。
+    expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(shown);
+    expect(screen.queryByText('通知の設定に失敗しました。しばらくしてからもう一度お試しください。')).not.toBeInTheDocument();
   });
 
   it('購読の読み取りが 401 なら、画面の本人を取り直す', async () => {
