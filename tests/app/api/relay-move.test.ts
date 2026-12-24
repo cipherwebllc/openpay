@@ -317,17 +317,18 @@ describe('チェーン', () => {
     expect(settleInput().callerFeeFloorValue).toBe(fee);
   });
 
-  it('mainnet の配備では Amoy (80002) は 400 unsupported_chain で、警告も出さない・Polygon (137) は通る', async () => {
+  it.each([['未設定', false], ['設定済み', true]] as const)('mainnet の配備では、Amoy (80002) は forwarder が%sでも 400 unsupported_chain で、警告も出さない', async (_name, configured) => {
     h.isMainnet = true;
-    // 本番と同じく Amoy の forwarder は未設定。それでも 503 と警告ではなく、入口の 400 になる。
-    h.forwarder = null;
+    if (!configured) h.forwarder = null;
     const res = await post({ chainId: AMOY });
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ ok: false, error: 'unsupported_chain' });
     expect(vi.mocked(logger.warn)).not.toHaveBeenCalled();
     expectNothingDownstream();
+  });
 
-    h.forwarder = getAddress('0x00000000000000000000000000000000000f0fa0');
+  it('mainnet の配備でも Polygon (137) は通る', async () => {
+    h.isMainnet = true;
     expect((await post({ chainId: POLYGON, feeValue: h.relayFee(POLYGON).toString() })).status).toBe(200);
     expect(h.settle).toHaveBeenCalledTimes(1);
   });

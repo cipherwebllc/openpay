@@ -16,7 +16,7 @@
 //
 // この route だけの決まり:
 //   - flag (NEXT_PUBLIC_ENABLE_SALES_MOVE) OFF は 404 (完全 inert)。
-//   - Polygon (137) と Amoy (80002) だけ。recover (forwarder) の経路だけで、free モードへは倒さない。
+//   - Polygon (137) と、testnet の配備での Amoy (80002) だけ。recover (forwarder) の経路だけで、free モードへは倒さない。
 //   - 利用料 = relayGasFeeValue(chainId) (floor) に固定。gasMode・feeKind・tipMessage は受け取らない (送られても読まない)。
 //   - 送り先 (merchant) の拒否: 送り元と同じ・relayer・JPYC の token contract。forwarder・feeReceiver・0 アドレスは
 //     verifyForwarderSettle が既存のコード (merchant_is_forwarder・merchant_is_fee_receiver・zero_merchant) で拒む。
@@ -112,7 +112,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     return json({ ok: false, error: 'invalid_payload' }, 400);
   }
   const chainId = raw.chainId;
-  // mainnet の配備では testnet (Amoy) を受け付けない (画面は送らない)。
+  // mainnet の配備では testnet (Amoy) を受け付けない。画面は送らないので、構成の不備 (下の 503 と警告) として扱わない。
   if (!isSalesMoveChain(chainId) || (isMainnet && !MAINNET_CHAINS.has(chainId))) {
     return json({ ok: false, error: 'unsupported_chain' }, 400);
   }
