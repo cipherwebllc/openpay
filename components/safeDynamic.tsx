@@ -60,7 +60,7 @@ export function safeDynamic<P extends object>(
       </PartBoundary>
     );
   }
-  // 支払いのボタンを押した時の先読み。失敗 (同期の例外も) は支払いに波及させず、出すときにもう一度読む。
+  // 先読み。失敗 (同期の例外も) は呼び出し元 (支払いのボタンなど) に波及させず、出すときにもう一度読む。
   SafePart.preload = () => {
     void Promise.resolve().then(load).catch(() => undefined);
   };

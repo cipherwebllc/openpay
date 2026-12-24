@@ -2388,9 +2388,9 @@ describe('PaymentForm → CrossChainHint props 統合 (LARP audit C1)', () => {
       '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
     );
     // 別チェーンからの支払いも、始めたときに結果の部品を読む。
-    const preload = vi.spyOn(PaymentResultPanel, 'preload');
+    const preloads = [PaymentStatusPanel, PaymentResultPanel].map((part) => vi.spyOn(part, 'preload'));
     act(() => (props.onAttemptStart as (amount: bigint) => void)(100_000_000n));
-    expect(preload).toHaveBeenCalledOnce();
+    for (const preload of preloads) expect(preload).toHaveBeenCalledOnce();
   });
 
   it('JPYC では Hint render されない (token guard)', async () => {

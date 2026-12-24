@@ -6,10 +6,18 @@ import { renderWithIntl as render } from '../_helpers/i18n';
 import { CsvPassModal } from '@/components/CsvPassModal';
 import ja from '@/messages/ja.json';
 
-// 購入処理は境界で置換し、本物の modal の focus / close を検証する。
-vi.mock('@/components/CsvPassPaywall', () => ({
-  CsvPassPaywall: () => <p>CSV pass content</p>,
-}));
+// 購入処理は境界で置換し、本物の modal の focus / close を検証する。中身は content.arrive() を呼ぶまで届かない。
+const content = vi.hoisted(() => {
+  let arrive = () => {};
+  const arrived = new Promise<void>((resolve) => { arrive = resolve; });
+  return { arrive, arrived };
+});
+vi.mock('@/components/CsvPassPaywall', async () => {
+  await content.arrived;
+  return { CsvPassPaywall: () => <><p>CSV pass content</p><a href="#terms">Terms</a></> };
+});
+// 本番の app router の next/dynamic (React.lazy の実装) を使う。
+vi.mock('next/dynamic', async () => ({ default: (await import('next/dist/shared/lib/app-dynamic')).default }));
 
 function Parent({ onClose }: { onClose: (value: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -29,7 +37,8 @@ function Parent({ onClose }: { onClose: (value: string) => void }) {
   );
 }
 
-describe('CsvPassModal focus (B-R11e)', () => {
+// 中身が届くと次からは枠と同時に出るので、ほかの test より前に置く。
+describe('CsvPassModal の中身が届くまで', () => {
   it('B-R11f: 操作対象が閉じるボタンだけでも Tab / Shift+Tab は外へ出ない', async () => {
     const user = userEvent.setup();
     render(<><CsvPassModal open onClose={vi.fn()} /><button>Outside</button></>);
@@ -42,6 +51,31 @@ describe('CsvPassModal focus (B-R11e)', () => {
     expect(close).toHaveFocus();
   });
 
+  it('届く前も focus・Tab・Escape が効き、届いたら中の操作へ移れる', async () => {
+    const user = userEvent.setup();
+    render(<Parent onClose={vi.fn()} />);
+    const opener = screen.getByRole('button', { name: 'Open CSV pass' });
+    await user.click(opener);
+    expect(screen.getByRole('dialog')).toHaveFocus();
+    await user.tab();
+    await user.tab();
+    expect(screen.getByRole('button', { name: ja.CsvPass.close })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(opener).toHaveFocus();
+
+    await user.click(opener);
+    await user.tab();
+    expect(screen.queryByText('CSV pass content')).toBeNull();
+    content.arrive();
+    const link = await screen.findByRole('link', { name: 'Terms' });
+    expect(screen.getByRole('button', { name: ja.CsvPass.close })).toHaveFocus();
+    await user.tab();
+    expect(link).toHaveFocus();
+  });
+});
+
+describe('CsvPassModal focus (B-R11e)', () => {
   it('親の再描画で外側の入力から focus を奪わず、Escape は最新の onClose を使う', async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();

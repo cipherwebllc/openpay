@@ -28,7 +28,7 @@ vi.mock('@/components/FreeeSyncPanel', () => ({ FreeeSyncPanel: () => null }));
 // jsdom に URL.createObjectURL が無いため、ロック保留時に CSV ボタンが実 export を発火しても
 // 落ちないよう download を境界モック (本テストの関心は「モーダルを開かない」点のみ)。
 vi.mock('@/lib/download', () => ({ downloadBlob: vi.fn() }));
-// CsvPassPaywall は wagmi/React Query を引くので boundary mock (描画有無のみ assert する)。
+// CsvPassPaywall は wagmi/React Query を引くので boundary mock (描画の有無と、読み込みの回数・失敗だけを見る)。
 const paywallChunk = vi.hoisted(() => ({ failures: 0, reads: 0 }));
 vi.mock('@/components/CsvPassPaywall', () => ({
   get CsvPassPaywall() {

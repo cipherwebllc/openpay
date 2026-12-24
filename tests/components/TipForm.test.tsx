@@ -1349,9 +1349,9 @@ describe('TipForm — CrossChainHint props 統合 (USDC cross-chain wiring)', ()
     expect(props.requiredAtomic).toBe(1_000_000n);
     expect(props.displayDecimals).toBe(6);
     // 別チェーンからの送金も、始めたときに結果の部品を読む。
-    const preload = vi.spyOn(TipSuccessPanel, 'preload');
+    const preloads = [PaymentStatusPanel, TipSuccessPanel].map((part) => vi.spyOn(part, 'preload'));
     act(() => props.onAttemptStart(1_000_000n));
-    expect(preload).toHaveBeenCalledOnce();
+    for (const preload of preloads) expect(preload).toHaveBeenCalledOnce();
   });
 
   it('JPYC + 接続済 → CrossChainHint module は呼出されない (USDC 専用機能 = token guard)', async () => {
