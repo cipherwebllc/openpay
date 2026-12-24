@@ -657,6 +657,20 @@ describe('TipForm — 接続状態', () => {
     expect(relayMutate).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['残高の読み込み中は押せない', true],
+    ['残高を読めなかったら押せる', false],
+  ])('%s', (_name, isPending) => {
+    setAccount({ connected: true, chainId: baseSepolia.id });
+    mockHook(useReadContract, { data: undefined, isPending, error: null });
+    setSmartAccount(true);
+    setGasQuote('ready', 0n);
+    render(<TipForm params={USDC_PARAMS} />);
+    const button = screen.getByRole('button', { name: /1 USDC を送る/ });
+    if (isPending) expect(button).toBeDisabled();
+    else expect(button).toBeEnabled();
+  });
+
   it('残高不足 → 警告 + 送信 disabled', () => {
     setAccount({ connected: true, chainId: baseSepolia.id });
     setBalance(500_000n); // 0.5 USDC < 1 needed

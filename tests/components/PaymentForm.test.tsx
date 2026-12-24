@@ -680,6 +680,21 @@ describe('PaymentForm — 接続状態によるボタン', () => {
     }
   });
 
+  it.each([
+    ['残高の読み込み中は押せない', true],
+    ['残高を読めなかったら押せる', false],
+  ])('%s', (_name, isPending) => {
+    setURL(`to=${MERCHANT}&token=usdc&amount=10`);
+    setAccount({ connected: true, chainId: baseSepolia.id });
+    mockHook(useReadContract, { data: undefined, isPending, error: null });
+    setSmartAccount(true);
+    setGasQuote('ready', 0n);
+    render(<PaymentForm />);
+    const button = screen.getByRole('button', { name: /10 USDC を支払う/ });
+    if (isPending) expect(button).toBeDisabled();
+    else expect(button).toBeEnabled();
+  });
+
   it('残高不足 → 警告表示 + 送信ボタン disabled', () => {
     setURL(`to=${MERCHANT}&token=usdc&amount=10`);
     setAccount({ connected: true, chainId: baseSepolia.id });

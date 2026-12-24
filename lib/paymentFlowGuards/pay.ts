@@ -63,6 +63,7 @@ export function derivePayGuards({
   saData,
   breakdown,
   insufficientBalance,
+  balanceLoading,
   merchantUnderflow,
   expired,
   timeMeasured,
@@ -136,6 +137,7 @@ export function derivePayGuards({
     breakdown.merchantReceives > 0n &&
     breakdown.customerPays > 0n &&
     !insufficientBalance &&
+    !balanceLoading &&
     !flowPending &&
     gasQuoteReady &&
     !merchantUnderflow &&

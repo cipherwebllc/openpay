@@ -51,6 +51,7 @@ import { useSmartAccount } from '@/hooks/useSmartAccount';
 import { useGasQuote } from '@/hooks/useGasQuote';
 import { useGasQuoteCircle } from '@/hooks/useGasQuoteCircle';
 import { useErc20BalanceAndChain } from '@/hooks/useErc20BalanceAndChain';
+import { logRelayFailure } from '@/lib/relay/logRelayFailure';
 import { useTipAmount } from '@/hooks/useTipAmount';
 import {
   effectiveGasAmount as deriveEffectiveGasAmount,
@@ -365,7 +366,7 @@ export function TipForm({
 
   const fmt = (wei: bigint) => formatTokenAmount(wei, deployment);
 
-  const { balance, insufficientBalance, wrongChain } = useErc20BalanceAndChain(
+  const { balance, balanceLoading, insufficientBalance, wrongChain } = useErc20BalanceAndChain(
     deployment,
     requiredChain,
     totalCustomerOutflow,
@@ -407,6 +408,7 @@ export function TipForm({
     standardReady,
     breakdown,
     insufficientBalance,
+    balanceLoading,
   });
 
   // 額の欄 (preset のボタン・カスタム額の欄) とメッセージの欄を閉じる条件。送信の途中 (flowPending) に加えて、混雑 (429) で
@@ -524,7 +526,7 @@ export function TipForm({
   }, [gasless.error]);
 
   useEffect(() => {
-    if (relayError) logger.error('tip.relay.failed', { error: relayError });
+    if (relayError) logRelayFailure('tip.relay.failed', relayError);
   }, [relayError]);
 
   useEffect(() => {

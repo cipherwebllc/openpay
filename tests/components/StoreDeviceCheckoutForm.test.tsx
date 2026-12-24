@@ -178,6 +178,17 @@ describe('StoreDeviceCheckoutForm', () => {
     );
   });
 
+  it.each([
+    ['残高の読み込み中は押せない', true],
+    ['残高を読めなかったら押せる', false],
+  ])('%s', (_name, balanceLoading) => {
+    hold.balance = { balance: undefined, balanceLoading, insufficientBalance: false, wrongChain: false };
+    render(<StoreDeviceCheckoutForm params={params} />);
+    const button = screen.getByRole('button', { name: /を支払う/ });
+    if (balanceLoading) expect(button).toBeDisabled();
+    else expect(button).toBeEnabled();
+  });
+
   it('残高が請求額 + 1 wei に足りなければ押せず、通常の決済を案内する', () => {
     hold.balance = { balance: 1100n * 10n ** 18n, insufficientBalance: true, wrongChain: false };
     render(<StoreDeviceCheckoutForm params={params} />);
@@ -208,12 +219,12 @@ describe('StoreDeviceCheckoutForm', () => {
     expect(screen.getByRole('button', { name: /を支払う/ })).toBeDisabled();
   });
 
-  it('完了: 支払いボタンを消し、控えを出す', () => {
+  it('完了: 支払いボタンを消し、控えを出す', async () => {
     hold.status = { phase: 'success', txHash: `0x${'ab'.repeat(32)}`, intent: INTENT };
     render(<StoreDeviceCheckoutForm params={params} />);
     expect(screen.getByText('お支払いが完了しました')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /を支払う/ })).toBeNull();
-    expect(screen.getByText(`receipt:0x${'ab'.repeat(32)}`)).toBeTruthy();
+    expect(await screen.findByText(`receipt:0x${'ab'.repeat(32)}`)).toBeTruthy();
   });
 
   it('期限切れ (未使用を確認済み) は「お支払いは行われていません」・理由つきのエラーも出す', () => {
@@ -258,6 +269,8 @@ describe('StoreDeviceCheckoutForm', () => {
 
   it('確認中は「いま確認する」と取引/ウォレットを見るリンクを出し、確定待ちの文言も出せる', () => {
     hold.status = { phase: 'waiting', intent: INTENT, otherCheckout: false, txHint: `0x${'ab'.repeat(32)}`, confirming: true, autoStopped: true };
+    // 残高の読み込み中でも、元の支払いの確認は止めない。
+    hold.balance = { balance: undefined, balanceLoading: true, insufficientBalance: false, wrongChain: false };
     render(<StoreDeviceCheckoutForm params={params} />);
     expect(screen.getByRole('status')).toHaveTextContent(/確定を待っています/);
     expect(screen.getByText(/自動の確認を止めました/)).toBeTruthy();
@@ -273,8 +286,12 @@ describe('StoreDeviceCheckoutForm', () => {
     expect(screen.queryByText(/通常の決済を頼んでください/)).toBeNull();
   });
 
-  it('結果を確かめられない (used_unresolved) はウォレットでの確認を案内し、支払い済み・未払いを言わない', () => {
+  it.each([
+    ['残高を読めている', { balance: 10n ** 22n, balanceLoading: false }],
+    ['残高の読み込み中', { balance: undefined, balanceLoading: true }],
+  ])('結果を確かめられない (used_unresolved) はウォレットでの確認を案内し、支払い済み・未払いを言わない (%s)', (_name, balance) => {
     hold.status = { phase: 'used_unresolved', intent: INTENT, otherCheckout: false };
+    hold.balance = { ...balance, insufficientBalance: false, wrongChain: false };
     render(<StoreDeviceCheckoutForm params={params} />);
     expect(screen.getByRole('alert')).toHaveTextContent(/こちらでは確かめられませんでした/);
     expect(screen.queryByText('お支払いが完了しました')).toBeNull();

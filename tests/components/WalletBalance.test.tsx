@@ -455,7 +455,7 @@ describe('CheckoutForm — 残高の表示と残高不足の案内 (WalletBalanc
     it('未接続 (isConnected=false) の印だけで残高の行が止まる: 残高を読めていて正しいチェーンでも出さない', () => {
       // 実際の hook は未接続なら残高を読まない (data=undefined) ので、ここでは CheckoutForm の isConnected の印だけを単独で
       // 効かせるため、useErc20BalanceAndChain の戻り値を差し替える (残高あり・不足なし・wrongChain=false)。
-      vi.mocked(useErc20BalanceAndChain).mockReturnValue({ balance: JPYC(10_000n), insufficientBalance: false, wrongChain: false });
+      vi.mocked(useErc20BalanceAndChain).mockReturnValue({ balance: JPYC(10_000n), balanceLoading: false, insufficientBalance: false, wrongChain: false });
       setAccount({ isConnected: false });
       render(<CheckoutForm params={JPYC_PARAMS} />);
       expect(walletArea()).toEqual([]);
@@ -463,14 +463,14 @@ describe('CheckoutForm — 残高の表示と残高不足の案内 (WalletBalanc
 
     it('残高不足の枠は insufficientBalance だけで決まる: 未接続の印でも残高を読めていない印でも止まらない', () => {
       // 本物では一緒に動く印を離す: 未接続で残高は undefined だが insufficientBalance=true。残高の行は止まり、枠だけが出る。
-      vi.mocked(useErc20BalanceAndChain).mockReturnValue({ balance: undefined, insufficientBalance: true, wrongChain: false });
+      vi.mocked(useErc20BalanceAndChain).mockReturnValue({ balance: undefined, balanceLoading: false, insufficientBalance: true, wrongChain: false });
       setAccount({ isConnected: false });
       render(<CheckoutForm params={JPYC_PARAMS} />);
       expect(walletArea()).toEqual([shortfallBox('3000 JPYC', ONRAMP.jpycJa)]);
     });
 
     it('残高を読めていない印 (balance=undefined) だけで残高の行が止まる: 接続中・正しいチェーンでも', () => {
-      vi.mocked(useErc20BalanceAndChain).mockReturnValue({ balance: undefined, insufficientBalance: false, wrongChain: false });
+      vi.mocked(useErc20BalanceAndChain).mockReturnValue({ balance: undefined, balanceLoading: false, insufficientBalance: false, wrongChain: false });
       render(<CheckoutForm params={JPYC_PARAMS} />);
       expect(walletArea()).toEqual([]);
     });

@@ -42,7 +42,7 @@
 // mock の作法は tests/components/CheckoutHeader.test.tsx に合わせる (hook は mockHook で ReturnType に型づけ)。
 
 import type { ReactElement, ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
 import { polygonAmoy } from 'viem/chains';
@@ -153,6 +153,7 @@ import { isOrderTokenLike } from '@/lib/orderToken';
 import { notifyShopData } from '@/components/checkout/notifyShopData';
 import { NotifyShopButton, type NotifyShopData } from '@/components/NotifyShopButton';
 import { PayerReceiptCompletion } from '@/components/PayerReceiptCompletion';
+import { PayerReceiptCompletion as LazyPayerReceiptCompletion } from '@/components/checkout/payerReceiptCompletionLazy';
 import { CheckoutForm } from '@/components/CheckoutForm';
 import type { CheckoutItem, CheckoutParams } from '@/lib/url';
 
@@ -417,6 +418,15 @@ function setDefaults() {
 }
 
 const realLocation = window.location;
+// 電子レシートは遅延の読み込み (components/checkout/payerReceiptCompletionLazy.tsx)。枠の DOM を同じ描画で比べられるよう、先に
+// 1 度読み込んでおく (読み込む前の 1 描画だけ、電子レシートの所が空になる)。
+beforeAll(async () => {
+  vi.mocked(PayerReceiptCompletion).mockImplementationOnce(() => null);
+  const { unmount } = render(<LazyPayerReceiptCompletion candidateIds={[]} />);
+  await waitFor(() => expect(PayerReceiptCompletion).toHaveBeenCalled());
+  unmount();
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   setDefaults();

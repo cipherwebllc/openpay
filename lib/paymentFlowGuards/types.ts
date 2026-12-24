@@ -27,5 +27,7 @@ export type SubmitReadinessInput = {
   saData: unknown;
   breakdown: { merchantReceives: bigint; customerPays: bigint };
   insufficientBalance: boolean;
+  // 残高の最初の読み取りを待っている (useErc20BalanceAndChain・待つ時間には上限がある)。
+  balanceLoading: boolean;
   activeQuote: { data?: unknown };
 };

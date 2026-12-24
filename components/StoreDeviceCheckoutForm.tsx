@@ -10,7 +10,7 @@ import { useAccount } from 'wagmi';
 import { useSwitchChainWithFeedback } from '@/hooks/useSwitchChainWithFeedback';
 import { formatUnits } from 'viem';
 import { ConnectButton } from './ConnectButton';
-import { PayerReceiptCompletion } from './PayerReceiptCompletion';
+import { PayerReceiptCompletion } from './checkout/payerReceiptCompletionLazy';
 import { useErc20BalanceAndChain } from '@/hooks/useErc20BalanceAndChain';
 import { useGaslessUnsupportedWallet } from '@/hooks/useGaslessUnsupportedWallet';
 import { usePaymentHistory, type GaslessSnapshot } from '@/hooks/usePaymentHistory';
@@ -75,7 +75,7 @@ export function StoreDeviceCheckoutForm({ params }: { params: CheckoutParams }) 
   );
   // お客様の送金 = 請求額 + 1 wei (手数料欄・user 裁定)。残高の判定もこの額で行う。
   const customerPays = bill + STORE_DEVICE_FEE_WEI;
-  const { balance, insufficientBalance, wrongChain } = useErc20BalanceAndChain(
+  const { balance, balanceLoading, insufficientBalance, wrongChain } = useErc20BalanceAndChain(
     deployment,
     requiredChain,
     customerPays,
@@ -176,7 +176,14 @@ export function StoreDeviceCheckoutForm({ params }: { params: CheckoutParams }) 
     status.phase === 'success' || status.phase === 'expired' || status.phase === 'used_unresolved';
   const blocked = status.phase === 'error' && status.blocking;
   const canPay =
-    isConnected && !wrongChain && !insufficientBalance && !busy && !done && !blocked && bill > 0n;
+    isConnected &&
+    !wrongChain &&
+    !insufficientBalance &&
+    !balanceLoading &&
+    !busy &&
+    !done &&
+    !blocked &&
+    bill > 0n;
   // つないだウォレットが 7702 でない contract の口座なら、この払い方 (JPYC の receiveWithAuthorization) の署名は通らない。
   // 押す前から、署名の後の誤り (unsupported_wallet) と同じ文を同じ欄に出す (ほかの誤りが出ている間は、その誤りを出す)。
   // 案内だけで、押せるかどうか (canPay) と pay は変えない。読み込み中・読めないときは false (hooks/useGaslessUnsupportedWallet.ts)。

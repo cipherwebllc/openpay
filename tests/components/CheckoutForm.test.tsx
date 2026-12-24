@@ -810,6 +810,20 @@ describe('CheckoutForm — 接続フロー', () => {
     ).toBeEnabled();
   });
 
+  it.each([
+    ['残高の読み込み中は押せない', true],
+    ['残高を読めなかったら押せる', false],
+  ])('%s', (_name, isPending) => {
+    setAccount({ connected: true, chainId: baseSepolia.id });
+    mockHook(useReadContract, { data: undefined, isPending, error: null });
+    setSmartAccount(true);
+    setGasQuote('ready', 0n);
+    render(<CheckoutForm params={USDC_PARAMS} />);
+    const button = screen.getByRole('button', { name: /55(\.1)? USDC を支払う/ });
+    if (isPending) expect(button).toBeDisabled();
+    else expect(button).toBeEnabled();
+  });
+
   it('残高不足: ボタン disabled + 警告', () => {
     setAccount({ connected: true, chainId: baseSepolia.id });
     setBalance(10_000_000n); // 10 USDC < 55 USDC
@@ -1175,7 +1189,7 @@ describe('CheckoutForm — 成功時の挙動', () => {
     expect(screen.getByText('ord-42')).toBeInTheDocument();
   });
 
-  it('orderId あり・receiptNo なしの checkout 成功 → 控えからスタッフ呼び出しボタンまで到達', () => {
+  it('orderId あり・receiptNo なしの checkout 成功 → 控えからスタッフ呼び出しボタンまで到達', async () => {
     window.localStorage.clear();
     setAccount({ connected: true, chainId: baseSepolia.id });
     setBalance(200_000_000n);
@@ -1191,8 +1205,8 @@ describe('CheckoutForm — 成功時の挙動', () => {
     expect(receipts[0].orderId).toBe('ord-42');
     expect(receipts[0].receiptNo).toBeUndefined();
     expect(receipts[0].lineItems?.map((li) => li.name)).toEqual(['Tシャツ', 'マグ']);
-    // (b) 完了画面に控え詳細 (PayerReceiptDetail) + 明細 + /scan 導線が描画される。
-    expect(screen.getByText('OpenPay 電子レシート')).toBeInTheDocument();
+    // (b) 完了画面に控え詳細 (PayerReceiptDetail) + 明細 + /scan 導線が描画される (控えの部品は遅延の読み込み)。
+    expect(await screen.findByText('OpenPay 電子レシート')).toBeInTheDocument();
     expect(screen.getByText(/\/scan で支払い履歴/).closest('a')).toHaveAttribute(
       'href',
       '/scan',
@@ -2515,7 +2529,7 @@ describe('CheckoutForm — JPYC EIP-3009 relay 経路', () => {
     expect(receipt).toMatchObject({ subtotalAmount: '3000', discountAmount: '300', totalAmount: '2700' });
   });
 
-  it('relay 成功: txHash パネル + 顧客向け控え埋込 (/checkout) + 履歴保存', () => {
+  it('relay 成功: txHash パネル + 顧客向け控え埋込 (/checkout) + 履歴保存', async () => {
     window.localStorage.clear();
     setupRelayReady(MERCHANT); // 受取先 = 自分 (履歴の行も書く)
     setRelayPayment('success', {
@@ -2534,7 +2548,7 @@ describe('CheckoutForm — JPYC EIP-3009 relay 経路', () => {
     expect(receipts[0].sourceRoute).toBe('/checkout');
     expect(receipts[0].receiptId).toBe(`0x${'e'.repeat(64)}`);
     // 完了画面に控え詳細が埋め込まれる。
-    expect(screen.getByText('OpenPay 電子レシート')).toBeInTheDocument();
+    expect(await screen.findByText('OpenPay 電子レシート')).toBeInTheDocument();
 
     // 履歴: relay は gasless variant・gross=saleAmount=3000・merchant=3000 (free/customer)。
     const e = loadHistory().find((x) => x.txHash === `0x${'e'.repeat(64)}`);
@@ -4976,6 +4990,22 @@ describe('CheckoutForm — R14 admission の二重送信と await 後の再確�
     admit();
     await settle();
     expect(mutate).toHaveBeenCalledTimes(disconnected ? 0 : 1);
+  });
+
+  it.each([false, true])('admission の await 中に残高の読み込みが始まったら署名へ進まない (読み込み=%s)', async (loading) => {
+    usdcReady();
+    const { admissionCalls, admit } = deferredAdmission();
+    const view = render(<CheckoutForm params={USDC_HANDLE} />);
+    fireEvent.click(screen.getByRole('button', { name: /を支払う/ }));
+    expect(admissionCalls()).toBe(1);
+    if (loading) {
+      setAccount({ connected: true, chainId: baseSepolia.id, address: MERCHANT });
+      mockHook(useReadContract, { data: undefined, isPending: true, error: null });
+    }
+    view.rerender(<CheckoutForm params={USDC_HANDLE} />);
+    admit();
+    await settle();
+    expect(mutate).toHaveBeenCalledTimes(loading ? 0 : 1);
   });
 
   it.each([false, true])('admission の await 中に同一店舗の支払い hold が立ったら relay 署名へ進まない (hold=%s)', async (held) => {

@@ -68,6 +68,7 @@ import { deriveCheckoutGuards } from '@/lib/paymentFlowGuards/checkout';
 import { isForeignSettlement } from '@/lib/paymentFlowGuards/restoredSettlement';
 import { generateStatusToken } from '@/lib/orderStatusToken';
 import { useErc20BalanceAndChain } from '@/hooks/useErc20BalanceAndChain';
+import { logRelayFailure } from '@/lib/relay/logRelayFailure';
 import { type GasMode } from '@/lib/fee';
 import {
   effectiveGasMode,
@@ -353,7 +354,7 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
   // 顧客向け wallet hint + gasInfoJpyc / gasInfoUsdc tooltip で使用。
   const nativeToken = requiredChain.nativeCurrency.symbol;
 
-  const { balance, insufficientBalance, wrongChain } = useErc20BalanceAndChain(
+  const { balance, balanceLoading, insufficientBalance, wrongChain } = useErc20BalanceAndChain(
     deployment,
     requiredChain,
     totalCustomerOutflow,
@@ -407,6 +408,7 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
     saData,
     breakdown,
     insufficientBalance,
+    balanceLoading,
     merchantUnderflow,
     sendsOrderNotify,
   });
@@ -686,7 +688,7 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
   }, [activeQuote.error]);
 
   useEffect(() => {
-    if (relayError) logger.error('checkout.relay.failed', { error: relayError });
+    if (relayError) logRelayFailure('checkout.relay.failed', relayError);
   }, [relayError]);
 
   useEffect(() => {

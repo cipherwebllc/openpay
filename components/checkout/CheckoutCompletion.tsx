@@ -14,7 +14,7 @@ import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { ResultRow } from '../ResultRow';
 import { NotifyShopButton, type NotifyShopData } from '../NotifyShopButton';
-import { PayerReceiptCompletion } from '../PayerReceiptCompletion';
+import { PayerReceiptCompletion } from './payerReceiptCompletionLazy';
 
 type Props = {
   /**

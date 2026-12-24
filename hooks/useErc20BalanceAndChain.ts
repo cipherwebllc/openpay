@@ -5,13 +5,19 @@
 // を集約。各 form の wallet 接続状態 (useAccount) と要求 chain (deployment.chainId)
 // を渡せば、insufficientBalance / wrongChain を導出し、必要なら自動 switch を試みる。
 
+import { useEffect, useState } from 'react';
 import { useAccount, useReadContract } from 'wagmi';
 import { erc20Abi, type Chain } from 'viem';
 import type { TokenDeployment } from '@/lib/tokens';
 import { useAutoSwitchChain } from './useAutoSwitchChain';
 
+/** 残高の最初の読み取りを待つ上限。過ぎたら、残高が分からないまま支払えるようにする。 */
+export const BALANCE_WAIT_MS = 5_000;
+
 export type Erc20BalanceAndChain = {
   balance: bigint | undefined;
+  /** 残高の最初の読み取りを待っている (この間は支払いを始めさせない)。 */
+  balanceLoading: boolean;
   insufficientBalance: boolean;
   wrongChain: boolean;
 };
@@ -23,14 +29,30 @@ export function useErc20BalanceAndChain(
 ): Erc20BalanceAndChain {
   const { address, isConnected, chainId } = useAccount();
 
+  const enabled = !!address && isConnected;
   const balanceQuery = useReadContract({
     address: deployment.address,
     abi: erc20Abi,
     functionName: 'balanceOf',
     args: address ? [address] : undefined,
     chainId: deployment.chainId,
-    query: { enabled: !!address && isConnected },
+    query: { enabled },
   });
+
+  // 残高が分かる前に押すと、署名した後で残高不足と断られる。RPC の遅れや障害が支払いを止め続けないよう、待つ時間は区切る。
+  // isLoading は通信の一時停止で false になり、待つ時間がやり直しになるので、結果がまだ無いこと (isPending) で見る。
+  // 一度終わった待ち (届いた・読めなかった・時間切れ) は、同じ口座・トークンの読み直しでは繰り返さない。口座・トークンが
+  // 変わったら、描画の中で前の結果を捨てる (A → B → A と戻っても残らない)。
+  const readKey = `${address}:${deployment.chainId}:${deployment.address}`;
+  const [wait, setWait] = useState({ key: readKey, over: false });
+  const over = enabled && ((wait.key === readKey && wait.over) || !balanceQuery.isPending);
+  if (wait.key !== readKey || wait.over !== over) setWait({ key: readKey, over });
+  const balanceLoading = enabled && !over;
+  useEffect(() => {
+    if (!balanceLoading) return;
+    const id = setTimeout(() => setWait({ key: readKey, over: true }), BALANCE_WAIT_MS);
+    return () => clearTimeout(id);
+  }, [balanceLoading, readKey]);
 
   const insufficientBalance =
     balanceQuery.data !== undefined &&
@@ -42,6 +64,7 @@ export function useErc20BalanceAndChain(
 
   return {
     balance: balanceQuery.data,
+    balanceLoading,
     insufficientBalance,
     wrongChain,
   };

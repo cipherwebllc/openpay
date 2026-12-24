@@ -67,6 +67,7 @@ import { derivePayGuards } from '@/lib/paymentFlowGuards/pay';
 import { isForeignSettlement } from '@/lib/paymentFlowGuards/restoredSettlement';
 import { unkeyedSettlementScreen } from '@/lib/paymentFlowGuards/settlementScreen';
 import { useErc20BalanceAndChain } from '@/hooks/useErc20BalanceAndChain';
+import { logRelayFailure } from '@/lib/relay/logRelayFailure';
 import { type GasMode } from '@/lib/fee';
 import {
   effectiveGasMode,
@@ -464,7 +465,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
     effectiveGasAmount,
   });
 
-  const { balance, insufficientBalance, wrongChain } = useErc20BalanceAndChain(
+  const { balance, balanceLoading, insufficientBalance, wrongChain } = useErc20BalanceAndChain(
     deployment,
     requiredChain,
     totalCustomerOutflow,
@@ -502,6 +503,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
     saData,
     breakdown,
     insufficientBalance,
+    balanceLoading,
     merchantUnderflow,
     expired,
     timeMeasured,
@@ -650,7 +652,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
   }, [standard.data]);
 
   useEffect(() => {
-    if (relayError) logger.error('payment.relay.failed', { error: relayError });
+    if (relayError) logRelayFailure('payment.relay.failed', relayError);
   }, [relayError]);
 
   useEffect(() => {
