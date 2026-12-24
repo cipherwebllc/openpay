@@ -21,12 +21,12 @@ vi.mock('next/dynamic', async () => {
 vi.mock('@/components/PayerReceiptCompletion', () => ({
   PayerReceiptCompletion: ({ candidateIds }: { candidateIds: unknown[] }) => <p>receipt:{String(candidateIds[0])}</p>,
 }));
+vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('@/components/NotifyShopButton', () => ({ NotifyShopButton: () => null }));
 
 async function renderCompletion() {
-  // React.lazy は結果を覚えるので、test ごとに wrapper から読み直す。
   const { CheckoutCompletion } = await import('@/components/checkout/CheckoutCompletion');
-  renderWithIntl(
+  return renderWithIntl(
     <CheckoutCompletion
       foreign={false}
       gasless={null}
@@ -51,20 +51,31 @@ function expectFrame() {
 
 describe('受領控えの遅延の読み込み', () => {
   beforeEach(() => {
+    // 読めた部品は使い回されるので、test ごとに wrapper から読み直す。
     vi.resetModules();
+    vi.clearAllMocks();
     chunk.attempts = 0;
-    // React は境界で受け止めた例外も console.error に出す (この test では想定どおりの出力)。
-    vi.spyOn(console, 'error').mockImplementation(() => {});
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it('読み込みに失敗しても、完了の枠は残る', async () => {
+  it('読み込みに失敗しても完了の枠は残り、記録を残して、次の会計では読み直す', async () => {
+    const { logger } = await import('@/lib/logger');
+    // React は境界で受け止めた例外も console.error に出す (想定どおりの出力)。
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     chunk.load = () => Promise.reject(new Error('Loading chunk 1 failed.'));
-    await renderCompletion();
-    // 失敗が React に届いて描き直した後で見る (届く前は、境界が無くても枠が残っている)。
-    await waitFor(() => expect(console.error).toHaveBeenCalled());
+    const first = await renderCompletion();
+    // 境界が受け止めた後で見る (届く前は、境界が無くても枠が残っている)。
+    await waitFor(() => expect(logger.warn).toHaveBeenCalledWith('checkout.receipt.display_failed', {
+      error: expect.objectContaining({ message: 'Loading chunk 1 failed.' }),
+    }));
     expectFrame();
     expect(screen.queryByText('receipt:0xabc')).toBeNull();
+
+    first.unmount();
+    chunk.load = () => Promise.resolve();
+    await renderCompletion();
+    expect(await screen.findByText('receipt:0xabc')).toBeInTheDocument();
+    expect(chunk.attempts).toBe(2);
   });
 
   it('届くまでも完了の枠は出ていて、届いたら控えを出す', async () => {
