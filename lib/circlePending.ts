@@ -190,7 +190,8 @@ export function computeCallHash(
 /** 「同じ支払いか」を見分ける hash (記録の callHash・attemptId の対応・scan が使う)。hook (対応) と executeCirclePayment
  * (key・scan・予約) は、必ずこの 1 つの値を使う (hook が計算して渡す)。
  *
- * - ガス代がお客様の負担のとき: 送金の中身 (computeCallHash)。金額は見積もりに依存しない。
+ * - ガス代がお客様の負担のとき: 送金の中身 (computeCallHash) と請求の見出し。金額は見積もりに依存しない。見出しが無ければ (チップ・
+ *   番号も商品名も無い QR) 送金の中身だけ。
  * - **ガス代がお店の負担のとき: 請求の中身** (token・受取人・請求額・利用料・分け方の割合・請求の見出し)。何の波及を断つか: お店の
  *   着金は請求額からガスの見積もりを引いた額で、見積もりは取り直すたびに変わりうる。送金の中身の hash では、確認待ちの後の押し直しが別の支払いに
  *   見え、同じ請求に 2 本目の署名を求める。分け方は割合で入れる (分けた後の額は見積もりで動く)。並び順は問わない。
@@ -210,9 +211,18 @@ export function computePaymentHash(
     billRef?: string;
   },
 ): Hex {
-  if (payment.gasMode !== 'merchant' || payment.saleAmount === undefined) {
-    return computeCallHash(calls);
+  if (payment.gasMode !== 'merchant') {
+    const callHash = computeCallHash(calls);
+    // Pay の見出しは、番号も商品名も無いと改行だけになる。
+    if (!payment.billRef?.trim()) return callHash;
+    return keccak256(
+      encodeAbiParameters(
+        [{ type: 'string' }, { type: 'bytes32' }, { type: 'string' }],
+        ['openpay.circle.customer-gas.v1', callHash, payment.billRef],
+      ),
+    );
   }
+  if (payment.saleAmount === undefined) return computeCallHash(calls);
   return keccak256(
     encodeAbiParameters(
       [

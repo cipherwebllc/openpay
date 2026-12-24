@@ -1429,7 +1429,14 @@ describe('computePaymentHash (同じ支払いかを見分ける hash)', () => {
     ['お客様の負担', { gasMode: 'customer' as const }],
     ['負担の指定なし', { gasMode: undefined }],
     ['請求額なし', { saleAmount: undefined }],
-  ])('%sなら、今までどおり送金の中身で見分ける', (_name, patch) => {
+    ['お客様の負担で、見出しが改行だけ (番号も商品名も無い QR)', { gasMode: 'customer' as const, billRef: '\n' }],
+  ])('%sなら、送金の中身で見分ける', (_name, patch) => {
     expect(computePaymentHash(callsOf('0x01'), { ...bill, ...patch })).toBe(computeCallHash(callsOf('0x01')));
+  });
+
+  it('お客様の負担で見出しがあれば、送金の中身と見出しの両方で見分ける', () => {
+    const hash = (data: Hex, billRef: string) => computePaymentHash(callsOf(data), { ...bill, gasMode: 'customer', billRef });
+    expect(hash('0x01', 'A-1')).toBe(hash('0x01', 'A-1'));
+    expect(new Set([hash('0x01', 'A-1'), hash('0x01', 'B-500'), hash('0x02', 'A-1'), computeCallHash(callsOf('0x01'))]).size).toBe(4);
   });
 });

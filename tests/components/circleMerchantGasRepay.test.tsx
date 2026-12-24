@@ -1,5 +1,5 @@
-// ガス代がお店の負担の USDC (Circle Paymaster) で、確認待ちの後の押し直しが 2 本目の支払いにならないこと (money-path)。
-// お店の着金 = 請求額 - ガスの見積もりで、見積もりは取り直すたびに変わりうる。同じ支払いかを送金の中身で見分けると、押し直しが
+// USDC (Circle Paymaster) で、確認待ちの後の押し直しが 2 本目の支払いにならず、別の請求に前の支払いの結果が付かないこと (money-path)。
+// ガス代がお店の負担のとき、お店の着金 = 請求額 - ガスの見積もりで、見積もりは取り直すたびに変わりうる。同じ支払いかを送金の中身で見分けると、押し直しが
 // 別の支払いに見える。見分けるのは請求の中身 (lib/circlePending の computePaymentHash)。
 //
 // 本物で通すもの: フォーム (Pay・Checkout)・見積もりの更新・useBatchPayment・executeCirclePayment・記録 (localStorage /
@@ -421,5 +421,51 @@ describe('ガス代がお店の負担の USDC: 見積もりが動いた後の押
     await payUnconfirmed({ form: 'pay', gas: 'customer' });
     expect(await payAgain()).toBe(1);
     expect(signedAmounts()).toEqual([[99_000_000n]]);
+  });
+});
+
+describe('ガス代がお客様の負担の USDC: 請求の見分け方', () => {
+  const customer = (bill: Bill): Bill => ({ ...bill, gas: 'customer' });
+  const PAIRS: Array<[string, Bill, Bill]> = [
+    ['注文番号が違う会計', { form: 'checkout', orderId: 'A-1' }, { form: 'checkout', orderId: 'B-500' }],
+    ['レシート番号が違う QR', { form: 'pay', receiptNo: 'R-1' }, { form: 'pay', receiptNo: 'R-2' }],
+    ['商品名だけが違う QR', { form: 'pay', product: 'Coffee' }, { form: 'pay', product: 'Tea' }],
+  ];
+
+  it.each(PAIRS)('%s: 結果の分からない支払いの後、同じ店・同じ額でも前の結果を付けない', async (_name, before, next) => {
+    (await payUnconfirmed(customer(before))).unmount();
+    open(customer(next));
+    expect(await payAgain()).toBe(2);
+  });
+
+  it.each(PAIRS)('%s: 支払いが成功した直後でも、前の結果を付けない', async (_name, before, next) => {
+    const view = open(customer(before));
+    await until(() => payButton()?.disabled === false);
+    land(OP_FIRST, 100n);
+    fireEvent.click(payButton());
+    await until(() => permitRequests.length === 1);
+    permitRequests[0].approve(PERMIT);
+    await until(() => userOpRequests.length === 1);
+    userOpRequests[0].approve(OP_FIRST);
+    await settle();
+    expect(records()).toMatchObject([{ status: 'confirmed', userOpHash: OP_FIRST.userOpHash }]);
+    view.unmount();
+
+    open(customer(next));
+    expect(await payAgain()).toBe(2);
+  });
+
+  it.each<[string, Bill, Partial<Bill>]>([
+    ['Checkout', { form: 'checkout' }, {}],
+    ['同じ注文番号で、単価の書き方が変わった Checkout', { form: 'checkout', orderId: 'A-1' }, { price: '99.00' }],
+    ['Pay', { form: 'pay', receiptNo: 'R-1', product: 'Coffee' }, {}],
+    ['番号の無い Pay', { form: 'pay' }, {}],
+  ])('%s: 同じ請求なら、読み込み直しても別のタブでも、新しい署名を求めず 1 本目の結果を受け取る', async (_name, bill, reopened) => {
+    (await payUnconfirmed(customer(bill))).unmount();
+    window.sessionStorage.clear();
+    open(customer({ ...bill, ...reopened }));
+    expect(await payAgain()).toBe(1);
+    expect(permitRequests).toHaveLength(1);
+    expect(records()).toMatchObject([{ status: 'confirmed', userOpHash: OP_FIRST.userOpHash }]);
   });
 });
