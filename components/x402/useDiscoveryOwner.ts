@@ -50,7 +50,7 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
   // url_not_canonical のときにサーバーが返す、入れ直せば通る URL の形 (直しようがない書き方では空)。
   const [errorCanonical, setErrorCanonical] = useState('');
   // error を返した送信が編集 (PATCH) だったか。文言を送信の種類で選ぶ (編集の 422 は「掲載は変わっていない・もう一度保存」、
-  // 新規登録の 422 は「もう一度登録」)。送信中も一覧の「編集」は押せるので、今の editId ではなく送信したときの値で持つ。
+  // 新規登録の 422 は「もう一度登録」)。今の editId ではなく、送信したときの値で持つ。
   const [errorWasEdit, setErrorWasEdit] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   // 登録時 1 回きりだったスニペット表示を owner 一覧から再表示するためのトグル。
@@ -220,7 +220,7 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
       setUsdcReminder(false);
       return { wallet: walletScope.current };
     },
-    onSuccess: (result, sent, onMutateResult) => {
+    onSuccess: (result, _variables, onMutateResult) => {
       // サーバーで成功した変更は切替後も反映する。別 wallet の owned を余分に取得しない。
       if (result.ok) {
         void queryClient.invalidateQueries({ queryKey: ['x402', 'discovery'] });
@@ -247,14 +247,16 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
           paywallSnippet: result.paywallSnippet,
         });
       }
-      // 送信を待つ間に始めた別の編集・書き足しは消さない (ここの form・editId は、最後の描画の値)。
-      if (form !== sent.form || editId !== sent.editId) return;
+      // 送信中は入力も別の編集も始められないので、ここで消えるのは送った内容だけ。
       setForm(EMPTY_FORM);
       setEditId(null);
       setAttested(false);
       setFormOpen(null);
     },
   });
+
+  // この画面の本人が送信中 (切り替える前の本人の送信では、今の本人の入力を止めない)。
+  const formLocked = submitMutation.isPending && submitMutation.context?.wallet === scope;
 
   const submit = () => {
     if (address) submitMutation.mutate({ wallet: address, form, editId, attested });
@@ -302,7 +304,7 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
     form, setForm, formOpen, setFormOpen, registrationRef, editId, created, notice, setNotice,
     usdcReminder, error, errorSnippet, errorMismatch, errorCanonical, errorWasEdit, confirmDeleteId, setConfirmDeleteId, snippetOpenId,
     setSnippetOpenId, attested, setAttested, ownedQuery, owned, onEdit, onCancelEdit,
-    submitMutation, submit, deleteMutation,
+    submitMutation, submit, formLocked, deleteMutation,
   };
 }
 

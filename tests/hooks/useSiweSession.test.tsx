@@ -62,6 +62,15 @@ describe('useSiweSession', () => {
     vi.unstubAllGlobals();
   });
 
+  it('refreshSession は再描画しても同じ参照 (effect の依存に入れても取り直しが続かない)', async () => {
+    fetchSpy.mockResolvedValue(jsonResponse(true, { ok: true, address: wallet.address }, 200));
+    const { result, rerender } = renderHook(() => useSiweSession(), { wrapper: wrapper(makeClient()) });
+    const first = result.current.refreshSession;
+    await act(async () => { await first(); });
+    rerender();
+    expect(result.current.refreshSession).toBe(first);
+  });
+
   it('/me の 503 を null の成功値として cache せず query error にする', async () => {
     fetchSpy.mockResolvedValue(
       jsonResponse(

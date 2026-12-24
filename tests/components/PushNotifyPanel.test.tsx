@@ -253,8 +253,17 @@ describe('PushNotifyPanel', () => {
     await waitFor(() => expect(respond).toBeDefined());
     h.sessionAddress = '0x2222222222222222222222222222222222222222';
     await act(async () => view.rerender(<PushNotifyPanel />));
+    // 切り替えた後の本人が、金額ありを選び直した状態。
+    localStorage.setItem('openpay:pushIncludeAmount:v1', '1');
     await act(async () => respond({ ok: false, status: 503, json: async () => ({}) }));
-    expect(localStorage.getItem('openpay:pushIncludeAmount:v1')).toBe('0');
+    expect(localStorage.getItem('openpay:pushIncludeAmount:v1')).toBe('1');
+  });
+
+  it('購読の読み取りが 401 なら、画面の本人を取り直す', async () => {
+    installBrowserPush({ existingSub: true });
+    fetchFn.mockResolvedValue({ ok: false, status: 401, json: async () => ({ ok: false, error: 'session_mismatch' }) });
+    renderWithIntl(<PushNotifyPanel />);
+    await waitFor(() => expect(h.refreshSession).toHaveBeenCalledTimes(1));
   });
 
   it('ブラウザの購読が消えていたら、金額の変更を送れたことにしない', async () => {

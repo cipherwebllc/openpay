@@ -1190,9 +1190,8 @@ describe('X402DiscoveryView', () => {
     expect(screen.queryByText(/register again/)).not.toBeInTheDocument();
   });
 
-  // 文言は送信の種類で選ぶ (今の editId では選ばない): 新規登録の送信中に一覧の「編集」を押しても、その登録の 422 には
-  // 登録の文言を出す。
-  it('新規登録の送信中に「編集」を押しても、登録の 422 gate_accept_mismatch には登録の文言を出す', async () => {
+  // 送信中は一覧の「編集」を押せず、登録の 422 には登録の文言を出す。
+  it('新規登録の送信中は「編集」を押せず、登録の 422 gate_accept_mismatch には登録の文言を出す', async () => {
     const fetchFn = renderAsOwner();
     const routed = fetchFn.getMockImplementation() as (url: string, init?: RequestInit) => Promise<unknown>;
     let answerPost: (value: unknown) => void = () => {};
@@ -1205,7 +1204,7 @@ describe('X402DiscoveryView', () => {
     fireEvent.click(await screen.findByRole('checkbox'));
     fireEvent.click(screen.getByRole('button', { name: '登録する' }));
     await waitFor(() => expect(fetchFn).toHaveBeenCalledWith('/api/facilitator/resources', expect.objectContaining({ method: 'POST' })));
-    fireEvent.click(screen.getByRole('button', { name: '編集' }));
+    expect(screen.getByRole('button', { name: '編集' })).toBeDisabled();
     answerPost({ ok: false, status: 422, json: async () => ({ error: 'gate_accept_mismatch', mismatch: 'payTo' }) });
     expect(await screen.findByText(REGISTER_MISMATCH_JA)).toBeInTheDocument();
     expect(screen.queryByText(EDIT_MISMATCH_JA)).not.toBeInTheDocument();

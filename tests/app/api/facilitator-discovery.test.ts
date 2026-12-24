@@ -221,7 +221,7 @@ function openpayProbe(merchant: string = OWNER): ProbeDetail {
 }
 
 type ResourcesMod = {
-  GET: () => Promise<Response>;
+  GET: (req: Request) => Promise<Response>;
   POST: (req: Request) => Promise<Response>;
 };
 
@@ -393,6 +393,9 @@ describe('x402 facilitator /resources', () => {
     expect((await resources.GET(getReq({ 'x-openpay-wallet': `0x${'9'.repeat(40)}` }))).status).toBe(401);
     expect(await (await resources.GET(getReq())).json()).toEqual({ resources: [] });
     expect((await from(owner.toLowerCase())).status).toBe(201);
+    const own = await resources.GET(getReq({ 'x-openpay-wallet': owner.toLowerCase() }));
+    expect(own.status).toBe(200);
+    expect((await own.json()).resources).toHaveLength(1);
   });
 
   it('認証 + 正常 → 201 + resource + paywallSnippet (owner=session)', async () => {

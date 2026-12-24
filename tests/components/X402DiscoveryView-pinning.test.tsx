@@ -209,19 +209,19 @@ describe('R10a pre-extraction pinning', () => {
           ],
         },
         "editing": {
-          "all": "cfb825f5079a010783f452a4ca74cdee541b6a097e873bc1ad9e44a51e86a8fd",
+          "all": "02859cc06a795fa1896f7e458fa0453cd5f9a8e1e6b30f4d652791f5c8eeac1f",
           "parts": [
-            "section 493dd455d9cc あなたの登録公開中 0非表示 1",
-            "section 88bcb7185c9a 掲載を編集402 ゲートを置くだ",
+            "section d32b41a236f8 あなたの登録公開中 0非表示 1",
+            "section 252095184358 掲載を編集402 ゲートを置くだ",
             "section 8969272b516b カタログ2カタログ検索すべて2J",
             "section b95b8297850d エージェントから使う発見: /a",
           ],
         },
         "signedIn": {
-          "all": "088a11780e5fc2474c3351ed99629e7036f20798c201cd39fb1c0bc474453b07",
+          "all": "3f2d56c1b7ecf2015566bfe8c90507f5a374f0e0b9b44efb3b8b77ea1aa0d57f",
           "parts": [
-            "section 493dd455d9cc あなたの登録公開中 0非表示 1",
-            "section c93d64f955e1 新しい API を出品する402",
+            "section d32b41a236f8 あなたの登録公開中 0非表示 1",
+            "section ddd2b56db512 新しい API を出品する402",
             "section 8969272b516b カタログ2カタログ検索すべて2J",
             "section b95b8297850d エージェントから使う発見: /a",
           ],
@@ -261,19 +261,19 @@ describe('R10a pre-extraction pinning', () => {
           ],
         },
         "editing": {
-          "all": "db102938296fd290980aee283ec86bb7c85ed372a0bba67015caf678e689c8fe",
+          "all": "5adaea53b75978de068cea79e5232d08b018ca54c26b05418f3b15d19aedff6a",
           "parts": [
-            "section afebba364463 Your registratio",
-            "section 277734881da0 Edit listingPut ",
+            "section 7670c3282aa5 Your registratio",
+            "section ac1cfd08d1d2 Edit listingPut ",
             "section 3dbddc53c707 Catalog2Catalog ",
             "section 573668e8f979 Use from your ag",
           ],
         },
         "signedIn": {
-          "all": "c09c15ae148446611c7b2af794effd0e665795c653f4f0f3ce5a36cfddc12ccb",
+          "all": "51768c7ceed46d45fc6aa968d21758a3b7028c7bc71f70666ab1f6980481b903",
           "parts": [
-            "section afebba364463 Your registratio",
-            "section 62560c867b1c List a new APIPu",
+            "section 7670c3282aa5 Your registratio",
+            "section d4a0a26a33ed List a new APIPu",
             "section 3dbddc53c707 Catalog2Catalog ",
             "section 573668e8f979 Use from your ag",
           ],
@@ -520,35 +520,35 @@ describe('R10a pre-extraction pinning', () => {
           ],
         },
         "confirmDelete": {
-          "all": "6c51bc0dee684e75b90cfc11f8c3cc89067387203336aa04b9969e0a274e3334",
+          "all": "78a354dd6f873a14979efd4148674d4d84807b5e8c8527bad649288dd3635568",
           "parts": [
             "section 830bfebf3f3b あなたの登録公開中 1Regis",
-            "section dbb9cd29d0fb 新しい API を出品する402",
+            "section a6ffbccfe955 新しい API を出品する402",
             "section 6721adf76859 カタログ11カタログ検索すべて1",
             "section b95b8297850d エージェントから使う発見: /a",
           ],
         },
         "created": {
-          "all": "0bcad46737a0be0cd61b725c5b7651f2a7e069eda779c51aca53b6f0a325a260",
+          "all": "f6b6b4f10b559e345d0efe6e1eab9bdea1eeb244757075d7933d761e8b4ba03f",
           "parts": [
-            "section 16a9d57db594 あなたの登録公開中 1Regis",
-            "section dbb9cd29d0fb 新しい API を出品する402",
+            "section 987f87da54d3 あなたの登録公開中 1Regis",
+            "section a6ffbccfe955 新しい API を出品する402",
             "section 6721adf76859 カタログ11カタログ検索すべて1",
             "section b95b8297850d エージェントから使う発見: /a",
           ],
         },
         "gateError": {
-          "all": "698be6029e22624bfe85aa0c68e80e2e2a273f0325c027b66b5cd872bacffd85",
+          "all": "66d523fd9a4cfd1c55a6ca88256a47688e7217593c50ebbf2b67feb0572d61c1",
           "parts": [
-            "section fac41f08985a API を出品する402 ゲート",
+            "section 35b54f02c5a7 API を出品する402 ゲート",
             "section 6721adf76859 カタログ11カタログ検索すべて1",
             "section b95b8297850d エージェントから使う発見: /a",
           ],
         },
         "gateErrorCopied": {
-          "all": "9729e5bce7808196ce86f193934e30e371e85184d93b9bcb6130ce92cb0e8ecb",
+          "all": "9235183b3a11b67a28f99f2efb868892ddfc13a055a99c28f7c51ebf63ca9cf6",
           "parts": [
-            "section 966969628f9c API を出品する402 ゲート",
+            "section 84727e0222f6 API を出品する402 ゲート",
             "section 6721adf76859 カタログ11カタログ検索すべて1",
             "section b95b8297850d エージェントから使う発見: /a",
           ],
@@ -563,9 +563,9 @@ describe('R10a pre-extraction pinning', () => {
           ],
         },
         "ownerEmpty": {
-          "all": "7a6692cd36f9ea15adeefc06728477f9637f4bbdf697ffb88a6b4abe2b43067a",
+          "all": "c18f9851712648e4d3dd6e8ffeab8eb960644dac086b8c1e8c6950cb58b1978c",
           "parts": [
-            "section c4c613cb9582 API を出品する402 ゲート",
+            "section 38765d72dbb1 API を出品する402 ゲート",
             "section 6721adf76859 カタログ11カタログ検索すべて1",
             "section b95b8297850d エージェントから使う発見: /a",
           ],
@@ -589,10 +589,10 @@ describe('R10a pre-extraction pinning', () => {
           ],
         },
         "snippetOpen": {
-          "all": "13b7b9ede20767eadde7a7df1cb9aca64b4410597ffd4ae342b4a96b95831a68",
+          "all": "fc6784d378906e3ae2b491135dea34199d792323f1047793930d193dee968f8a",
           "parts": [
-            "section b5e37fa7a587 あなたの登録公開中 1Regis",
-            "section dbb9cd29d0fb 新しい API を出品する402",
+            "section 535b111a505b あなたの登録公開中 1Regis",
+            "section a6ffbccfe955 新しい API を出品する402",
             "section 6721adf76859 カタログ11カタログ検索すべて1",
             "section b95b8297850d エージェントから使う発見: /a",
           ],
@@ -824,7 +824,7 @@ describe('B-R10c owner mutation regressions', () => {
     expect(screen.queryByText(/first snippet/)).toBeNull();
   });
 
-  it('新規登録の応答を待つ間に始めた別の掲載の編集は、登録の成功で消さない', async () => {
+  it.each(['POST', 'PATCH'] as const)('%s の送信中は入力も別の編集も始められず、終わったら空のフォームに戻る', async (method) => {
     owner();
     const pending = deferred<Response>();
     const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
@@ -834,14 +834,18 @@ describe('B-R10c owner mutation regressions', () => {
     vi.stubGlobal('fetch', fetchFn);
     const view = mount();
     await ownerReady();
-    startMutation('POST');
+    expect(screen.getByRole('button', { name: '編集' })).toBeEnabled();
+    startMutation(method);
     await waitFor(() => expect(view.qc.isMutating()).toBe(1));
-    fireEvent.click(screen.getByRole('button', { name: '編集' }));
-    fireEvent.change(screen.getByPlaceholderText(URL_PLACEHOLDER), { target: { value: 'https://example.com/editing' } });
-    await act(async () => pending.resolve(reply({ resource: OWNED, paywallSnippet: 'created snippet' })));
-    await screen.findByText(/created snippet/);
-    expect(screen.getByPlaceholderText(URL_PLACEHOLDER)).toHaveValue('https://example.com/editing');
-    expect(screen.getByRole('button', { name: '更新する' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: '編集' })).toBeDisabled());
+    expect(screen.getByPlaceholderText(URL_PLACEHOLDER)).toBeDisabled();
+    if (method === 'POST') expect(screen.getByRole('checkbox', { name: '正当な権利と支払い制限を確認しました' })).toBeDisabled();
+    await act(async () => pending.resolve(reply({ resource: OWNED, paywallSnippet: 'snippet' })));
+    await waitFor(() => expect(screen.getByRole('button', { name: '編集' })).toBeEnabled());
+    expect(screen.getByPlaceholderText(URL_PLACEHOLDER)).toHaveValue('');
+    expect(screen.getByPlaceholderText(URL_PLACEHOLDER)).toBeEnabled();
+    // 次の出品に、前の出品の表明を持ち越さない。
+    expect(screen.getByRole('checkbox', { name: '正当な権利と支払い制限を確認しました' })).not.toBeChecked();
   });
 
   describe.each(['POST', 'PATCH', 'DELETE'] as const)('%s', (method) => {
