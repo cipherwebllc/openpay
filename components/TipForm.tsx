@@ -538,7 +538,8 @@ export function TipForm({
   // 送信時点の確定スナップショット。控えが live state (amountStr) を読むと、送信後にユーザが
   // 額を変えたとき、実際に送ったチップと異なる額を記録してしまう。onSubmit でここに固定する。
   // payer も同じ (第 9 回レビュー A-4): 確定を待つ間に拡張機能で別のウォレットへ切り替えても、送った時点の接続先を
-  // 控えの支払者にする (控えは pending → confirmed の昇格しか受けないので、後から直らない)。通常決済は従来どおり
+  // 控えの支払者にする (控えは pending → confirmed の昇格しか受けないので、後から直らない)。ガスレスは結果にある、払った口座を
+  // 先に使う。通常決済は従来どおり
   // submittedByThisFormRef の customer を使う。
   const submittedRef = useRef<{ amount: string; payer: Address | undefined } | null>(null);
   // 成功 overlay の表示額は送信時点を固定 (送信後に金額編集しても overlay が live 値で
@@ -600,7 +601,8 @@ export function TipForm({
             amount: formatUnits(recovered.merchantAmount, deployment.decimals),
             merchantAddress: recovered.merchant,
             merchantName: null,
-            payerAddress: address,
+            // 確認を待つ間に接続先が替わっても、払った口座を残す。
+            payerAddress: gasless.data?.payer ?? address,
             paymentMode: 'gasless',
             gasMode: 'customer',
             memo: null,
@@ -638,7 +640,11 @@ export function TipForm({
         amount: sent.amount,
         merchantAddress: params.to,
         merchantName: params.name ?? null,
-        payerAddress: isStandard && !crossChainResult ? submittedByThisFormRef.current?.customer : sent.payer,
+        payerAddress: crossChainResult
+          ? sent.payer
+          : isStandard
+            ? submittedByThisFormRef.current?.customer
+            : ((useRelay ? undefined : gasless.data?.payer) ?? sent.payer),
         paymentMode: crossChainResult ? 'cross-chain' : isStandard ? 'standard' : 'gasless',
         gasMode: 'customer',
         memo: params.message ?? null,
@@ -655,6 +661,7 @@ export function TipForm({
     crossChainResult,
     restoredPayment,
     gasless.recoveredIntent,
+    gasless.data?.payer,
     params.to,
     params.token,
     params.name,

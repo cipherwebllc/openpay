@@ -1633,6 +1633,9 @@ describe('useBatchPayment', () => {
       const d = decodeFunctionData({ abi: erc20Abi, data: arg.calls[0].data });
       expect(d.functionName).toBe('transfer');
       expect((d.args as readonly [string, bigint])[1]).toBe(99_000_000n);
+      // 払った口座が結果に付き、この画面の支払いとして扱う。
+      await waitFor(() => expect(result.current.data?.payer).toBe(CUSTOMER));
+      expect(result.current.settledOtherIntent).toBe(false);
     });
 
     it('押した後に口座が替わったら、Circle の経路を始めない (lib/walletErrors.ts)', async () => {

@@ -788,9 +788,13 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
   // の両方に使う。確定を待つ間に拡張機能で別のウォレットへ切り替えても、切り替えた先にしない (控えは pending →
   // confirmed の昇格しか受けないので、後から直らない)。通常決済は hook が記録した送り主、relay は hook が署名に使った
   // from (admission・注文の束縛の読み込みの await の間に切り替えた口座では署名を求めずに止まるが、再送では今の接続先と
-  // 実際の送金元がずれることがあるため、実際の送金元を優先する)、それ以外は onSubmit で固定した submittedPayerRef。
+  // 実際の送金元がずれることがあるため、実際の送金元を優先する)、ガスレスは確定した支払いの払った口座、それ以外は onSubmit で固定した submittedPayerRef。
   const paidFrom =
-    (isStandard ? standard.lastSubmittedFrom : useRelay ? relay.lastSignedFrom : undefined) ??
+    (isStandard
+      ? standard.lastSubmittedFrom
+      : useRelay
+        ? relay.lastSignedFrom
+        : gasless.data?.payer) ??
     submittedPayerRef.current;
   // この画面でまだ送っていない間は、今の接続先のまま (従来どおり)。
   const historyCustomer = paidFrom ?? address;
@@ -1212,14 +1216,18 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
         ? notifyFor(standard.data.merchantTxHash, restoredStandardOrderLinkAttempt.from)
         : relay.data?.success && relay.data.txHash && restoredRelayOrderIntent
           ? notifyFor(relay.data.txHash, restoredRelayOrderIntent.from)
-          : undefined;
+          : // ガスレス: この画面でその内容を試みていない口座の、同じ内容の支払い。この注文を開き直す前に払ったものかもしれないので、完了画面と
+            // 自動の通知は出さないが、払った記録は残す (残さないと、読み直したときに同じ注文をもう一度払えてしまう)。
+            !isStandard && !useRelay && gasless.data?.success && gasless.settledSameContent
+            ? notifyFor(gasless.data.txHash, gasless.data.payer)
+            : undefined;
   // 復元した支払いの確定が、この会計の支払いでないと証明できたか (第 10 回レビュー H-S)。完了の欄の題と本文だけを
   // 差し替える (お礼を出さず「この画面の支払いではありません」と「読み込み直す」を出す)。completed・再送の止め・受注通知・
   // 大きな完了画面・success_url・払った記録・履歴の条件は restoredCheckoutCompletion のままで、ここでは変えない。
   // この mount で送った支払いは判定しない。比べられない欄は一致 (lib/paymentFlowGuards/restoredSettlement)。
   const foreignSettlement =
     restoredCheckoutCompletion &&
-    // G-1 の欄を出す確定 (restoredCompletionNotify = 成功した確定が、この注文リンクの会計の鍵・chain・お店・額と一致) は、
+    // G-1 の欄を出す確定 (restoredCompletionNotify = 成功した確定が、この注文リンクの会計の鍵・chain・お店・額と一致。ガスレスは鍵が無く、送金の内容の一致) は、
     // 判定を呼ばずに一致とする。G-1 の欄と同じ値を見るので、欄を出さない確定 (一致した記録の結果がまだ無い・別の経路の
     // 記録) はこの守りに入らない。何の波及を断つか: 判定の入力 (token の表など) が env でずれても、この会計と一致した確定に
     // 「この画面の支払いではありません」を出すこと。

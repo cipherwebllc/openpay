@@ -180,6 +180,7 @@ function setBatchPayment(
   state: 'idle' | 'pending' | 'success' | 'error' | 'unknown',
   errorOverride?: Error,
   extra?: Partial<ReturnType<typeof useBatchPayment>>,
+  payer?: `0x${string}`,
 ) {
   mutate = vi.fn();
   batchRetryReceipt = vi.fn();
@@ -200,6 +201,7 @@ function setBatchPayment(
             txHash: `0x${'b'.repeat(64)}`,
             blockNumber: 99n,
             success: true,
+            payer,
           }
         : undefined,
     error:
@@ -965,11 +967,14 @@ describe('TipForm — 別の intent の確定 (gasless)', () => {
     setAccount({ connected: true, chainId: baseSepolia.id });
     setBalance(20_000_000n);
     setSmartAccount(true);
-    setBatchPayment('success', undefined, {
-      settledOtherIntent: true,
-      recoveredIntent: intentA,
-      variables: intentA,
-    });
+    // 払った口座が今の接続先と違う (確認を待つ間に口座を替えた)。
+    const payer = '0x7777777777777777777777777777777777777777' as const;
+    setBatchPayment(
+      'success',
+      undefined,
+      { settledOtherIntent: true, recoveredIntent: intentA, variables: intentA },
+      payer,
+    );
     render(
       <TipForm params={{ ...USDC_PARAMS, thanks, name: 'Creator B', message: 'message B' }} />,
     );
@@ -981,6 +986,7 @@ describe('TipForm — 別の intent の確定 (gasless)', () => {
     await waitFor(() => expect(loadPayerReceipts()).toHaveLength(1));
     const [receipt] = loadPayerReceipts();
     expect(receipt.merchantAddress).toBe(intentA.merchant);
+    expect(receipt.payerAddress).toBe(payer);
     expect(receipt.amount).toBe('3');
     expect(receipt.merchantName).toBeUndefined();
     expect((receipt.lineItems ?? []).map((item) => item.memo)).not.toContain('message B');
@@ -3176,6 +3182,19 @@ describe('TipForm — 控えの支払者は送信した時点のアドレス (�
     expect(receipts[0]).toMatchObject({ receiptId: `0x${'b'.repeat(64)}`, payerAddress: FAN });
   });
 
+  it('gasless: 最後に押した口座と、確定したチップを払った口座が違うときは、払った口座を残す', () => {
+    setAccount({ connected: true, chainId: baseSepolia.id });
+    setBalance(20_000_000n);
+    setSmartAccount(true);
+    setGasQuote('ready', 0n);
+    const view = render(<TipForm params={USDC_PARAMS} />);
+    fireEvent.click(screen.getByRole('button', { name: /1 USDC を送る/ }));
+    const payer = '0x7777777777777777777777777777777777777777';
+    setBatchPayment('success', undefined, {}, payer);
+    view.rerender(<TipForm params={USDC_PARAMS} />);
+    expect(loadPayerReceipts()[0]).toMatchObject({ payerAddress: payer });
+  });
+
   it('gasless: A の結果が分からない間に B で押した試みが止まっても、控えの支払者は A のまま', async () => {
     const pay = () => fireEvent.click(screen.getByRole('button', { name: /USDC を送る/ }));
     setAccount({ connected: true, chainId: baseSepolia.id });
@@ -3199,6 +3218,9 @@ describe('TipForm — 控えの支払者は送信した時点のアドレス (�
     draw();
     setAccount({ connected: true, chainId: baseSepolia.id });
     setBatchPayment('unknown', undefined, { stoppedAttempt: new Error('wallet_changed') });
+    draw();
+    // 確定が届く前に B へ替える (今の接続先が支払者になっていないことを見る)。
+    switchToOther(baseSepolia.id);
     draw();
     setBatchPayment('success');
     draw();

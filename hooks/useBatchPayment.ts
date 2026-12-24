@@ -112,6 +112,8 @@ type BatchPaymentResult = {
   actualGasCost: bigint;
   // --- 監査次元 (provider/Circle) ---
   provider: PaymentProvider;
+  // 払った口座 (この確定に至った試みを始めた口座)。画面の今の接続先は、確認を待つ間に替わりうる。
+  payer?: Address;
   // 以下は circle 経路のみ。usePaymentHistory / paymentLog が監査に使う。
   circlePaymasterAddress?: Address;
   // client が receipt から再計算した net USDC (raw・client-reported)。verify 失敗時は undefined。
@@ -258,8 +260,8 @@ function fingerprintTransferCalls(
   );
 }
 
-// 支払いの内容 (calls) の fingerprint。成功の表示の帰属だけに使う。calls を組めない params (送金額 0) は
-// mutationFn 自身が error にするので、ここでは帰属できないもの (null) として扱う。
+// 支払いの内容 (calls) の fingerprint。確定がこの画面の支払いかの判定 (表示・通知・控え・履歴) だけに使う。calls を
+// 組めない params (送金額 0) は mutationFn 自身が error にするので、ここでは帰属できないもの (null) として扱う。
 function attemptFingerprint(params: BatchPaymentParams): Hex | null {
   try {
     return fingerprintTransferCalls(buildTransferCalls(params));
@@ -267,6 +269,15 @@ function attemptFingerprint(params: BatchPaymentParams): Hex | null {
     return null;
   }
 }
+
+// この画面 (フォーム) からの試み。last = 最後の内容、tried = この画面で試みた内容と口座の組の全部。確定した支払いは、内容が last と
+// 同じで、その内容と払った口座の組が tried にあれば、この画面の支払い。口座も見るのは、別の画面で送った、別の口座の同じ内容の
+// 支払いを取り違えないため。組を捨てないのは、A の結果が分からない間に B で試みて (失敗して) も、A の支払いをこの画面の支払いの
+// まま扱うため (捨てると、完了の表示・通知・履歴が別の支払いの扱いになる)。
+type Submitted = { last: Hex | null; tried: string[] };
+
+const attemptKey = (fingerprint: Hex | null, payer: Address | undefined) =>
+  `${fingerprint}:${payer?.toLowerCase()}`;
 
 function serializeBatchPaymentParams(
   params: BatchPaymentParams,
@@ -590,8 +601,8 @@ export function useBatchPayment(
   // (hooks/useJpycEip3009Payment.ts・hooks/useUsageFeePayment.ts と同じ形)。
   const attemptInFlightRef = useRef(false);
   // 今の試みを押したときの口座 (印を立てる所が一緒に書く・lib/walletErrors.ts)。
-  // recheck = 結果の分からない支払いの確認 (retryReceipt)。previous = 押す前の submittedFingerprint (止めたら戻す)。
-  const attemptRef = useRef<{ account: Address | undefined; recheck: boolean; previous: Hex | null }>({
+  // recheck = 結果の分からない支払いの確認 (retryReceipt)。previous = 押す前の submitted (止めたら戻す)。
+  const attemptRef = useRef<{ account: Address | undefined; recheck: boolean; previous: Submitted | null }>({
     account: undefined,
     recheck: false,
     previous: null,
@@ -601,11 +612,9 @@ export function useBatchPayment(
   // 履歴・控えに書いてよいかを確かめるのに使う (recoveredIntent・第 10 回レビュー A-1 の Codex 第 2 回 MUST 2)。
   const [settledChainId, setSettledChainId] = useState<number | null>(null);
 
-  // 画面 (フォーム) から最後に送った支払いの内容 (calls の fingerprint)。retryReceipt は保存した intent の params で
+  // この画面からの試み (Submitted)。retryReceipt は保存した intent の params で
   // 送るので、ここには入れない (第 10 回レビュー A-1 の MUST 2: 成功の表示を確定した intent に結び付ける)。
-  const [submittedFingerprint, setSubmittedFingerprint] = useState<Hex | null>(
-    null,
-  );
+  const [submitted, setSubmitted] = useState<Submitted | null>(null);
 
   const mutation = useMutation<BatchPaymentResult, Error, BatchPaymentParams>({
     mutationFn: async (params) => {
@@ -657,6 +666,7 @@ export function useBatchPayment(
           success: receipt.success,
           actualGasCost: receipt.actualGasCost,
           provider: 'pimlico' as const,
+          payer: customer,
         };
       };
 
@@ -908,7 +918,7 @@ export function useBatchPayment(
     onSuccess: (data, params) => {
       void logPaymentEvent(
         buildPaymentLogEvent(
-          toCtx(params, customer, chainId, deployment, data),
+          toCtx(params, data.payer ?? customer, chainId, deployment, data),
           {
             result: data.success ? 'success' : 'reverted',
             userOpHash: data.userOpHash,
@@ -934,9 +944,10 @@ export function useBatchPayment(
     },
     onError: (error, params) => {
       // 口座が替わって止めた試みは何も送っていないので、失敗として記録しない。「最後に送った支払い」も押す前に戻す
-      // (残すと、後で確定した別の口座の同じ金額の支払いを、この試みの確定とみなす。確認を止めたときは同じ値なので変わらない)。
+      // (残すと、この画面で前に送った、結果の分からない支払いを後で確かめたときに、別の支払い扱いになる。止めた口座の組が残ると、
+      // その口座が別の画面で送った同じ内容の支払いを、この画面の支払いと取り違える。確認を止めたときは同じ値なので変わらない)。
       if (error instanceof PaymentWalletChangedError) {
-        setSubmittedFingerprint(attemptRef.current.previous);
+        setSubmitted(attemptRef.current.previous);
         return;
       }
       // CirclePendingError は broadcast 済 op を持つ「確認待ち」(失敗ではない)。
@@ -975,22 +986,32 @@ export function useBatchPayment(
     const params = deserializeBatchPaymentParams(retained.params);
     if (attemptInFlightRef.current) return;
     attemptInFlightRef.current = true;
-    attemptRef.current = { account: customer, recheck: true, previous: submittedFingerprint };
+    attemptRef.current = { account: customer, recheck: true, previous: submitted };
     mutation.mutate(params);
-  }, [customer, mutation, pimlicoStorageKey, submittedFingerprint]);
+  }, [customer, mutation, pimlicoStorageKey, submitted]);
 
   const { mutate: rawMutate, mutateAsync: rawMutateAsync } = mutation;
+  const recordAttempt = useCallback(
+    (params: BatchPaymentParams) => {
+      const last = attemptFingerprint(params);
+      setSubmitted((current) => ({
+        last,
+        tried: [...(current?.tried ?? []), attemptKey(last, customer)],
+      }));
+    },
+    [customer],
+  );
   const mutate = useCallback<typeof rawMutate>(
     (params, options) => {
       // 試み中の 2 回目は何もしない。fingerprint を書く前に見る (無視した 2 回目が別の内容でも、1 回目の成功を
       // 「別の intent の確定」(settledOtherIntent) にしない)。印を立ててから rawMutate までは同期で隣り合わせ。
       if (attemptInFlightRef.current) return;
-      setSubmittedFingerprint(attemptFingerprint(params));
+      recordAttempt(params);
       attemptInFlightRef.current = true;
-      attemptRef.current = { account: customer, recheck: false, previous: submittedFingerprint };
+      attemptRef.current = { account: customer, recheck: false, previous: submitted };
       rawMutate(params, options);
     },
-    [customer, rawMutate, submittedFingerprint],
+    [customer, rawMutate, recordAttempt, submitted],
   );
   const mutateAsync = useCallback<typeof rawMutateAsync>(
     (params, options) => {
@@ -999,12 +1020,12 @@ export function useBatchPayment(
       if (attemptInFlightRef.current) {
         return Promise.reject(new Error('payment_in_progress'));
       }
-      setSubmittedFingerprint(attemptFingerprint(params));
+      recordAttempt(params);
       attemptInFlightRef.current = true;
-      attemptRef.current = { account: customer, recheck: false, previous: submittedFingerprint };
+      attemptRef.current = { account: customer, recheck: false, previous: submitted };
       return rawMutateAsync(params, options);
     },
-    [customer, rawMutateAsync, submittedFingerprint],
+    [customer, rawMutateAsync, recordAttempt, submitted],
   );
   // 確定した支払い (data) が、画面から最後に送った支払いとは別の intent のものか (前に結果が分からなかった支払いを
   // 「同じ送信内容を再確認」で確定した・reload の後に確定した・別の account で送った後に戻った等)。true のとき、画面は
@@ -1017,7 +1038,11 @@ export function useBatchPayment(
     [mutation.data, mutation.variables],
   );
   const settledOtherIntent =
-    settledFingerprint !== null && settledFingerprint !== submittedFingerprint;
+    settledFingerprint !== null &&
+    (settledFingerprint !== submitted?.last ||
+      !submitted.tried.includes(attemptKey(settledFingerprint, mutation.data?.payer)));
+  // 別の支払いとみなした理由が口座だけ (内容は、この画面の最後の試みと同じ)。同じ注文を開き直す前に払ったものかもしれない。
+  const settledSameContent = settledOtherIntent && settledFingerprint === submitted?.last;
   // 別の intent の確定のときに、その intent 自体の受取先・金額 (保存した params = retryReceipt が渡した variables) を返す。
   // 履歴・支払い者の控えは、これだけで書き、今の画面の店・注文・明細と組み合わせない (第 10 回レビュー A-1 の Codex 第 2 回
   // MUST 2・判断はここ 1 か所)。記録の chain・token が今の画面の deployment と違うときは null (今の画面の chain・token の
@@ -1054,6 +1079,7 @@ export function useBatchPayment(
     stoppedAttempt: stoppedAttemptOf(mutation.error),
     isUnknown: activeUnknown !== null,
     settledOtherIntent,
+    settledSameContent,
     recoveredIntent,
     // gasless だけを止めるための専用 flag (呼出元は standard 経路を塞がない)。
     pendingStoreUnavailable,
@@ -1282,6 +1308,7 @@ async function runCirclePayment(args: {
   return {
     ...result,
     provider: 'circle',
+    payer: customer,
     circlePaymasterAddress: bundle.paymasterAddress,
     ...audit,
   };
