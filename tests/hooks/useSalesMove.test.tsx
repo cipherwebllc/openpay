@@ -1467,7 +1467,7 @@ describe('useSalesMove: 成立の後の resetAfterSuccess (第 10 回レビュ�
   });
 });
 
-describe('useSalesMove: 押した後で口座が替わったとき (lib/paymentWalletChanged.ts)', () => {
+describe('useSalesMove: 押した後で口座が替わったとき (lib/walletErrors.ts)', () => {
   const B = '0x8888888888888888888888888888888888888888';
   afterEach(() => {
     h.account.address = FROM;
@@ -1487,8 +1487,8 @@ describe('useSalesMove: 押した後で口座が替わったとき (lib/paymentW
     expect(fetchMock).not.toHaveBeenCalled();
     expect(view.result.current.error).toBeNull();
 
-    const { result } = await press(view);
-    expect(result?.txHash).toBe(TX);
+    act(() => view.result.current.move({ destination: DEST, amount: AMOUNT }));
+    await waitFor(() => expect(view.result.current.result?.txHash).toBe(TX));
     expect(h.signTypedData).toHaveBeenCalledTimes(1);
     expect(h.signTypedData.mock.calls[0][0].account).toBe(B);
   });

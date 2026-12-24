@@ -6241,6 +6241,48 @@ describe('CheckoutForm — 履歴と控えの支払者は送信した時点の�
     expect(loadHistory()).toHaveLength(payer === MERCHANT ? 2 : 0);
   });
 
+  it('ガスレス: A の支払いの結果が分からない間に B で押した試みが止まっても、A の確定は A の支払いとして記録する', async () => {
+    const user = userEvent.setup();
+    const params: CheckoutParams = { ...USDC_PARAMS, orderId: 'ord-stopped' };
+    const total = 55_000_000n;
+    const makeUi = () => <CheckoutForm params={params} />;
+    const pay = () => screen.getByRole('button', { name: /を支払う/ });
+    setAccount({ connected: true, chainId: baseSepolia.id });
+    setBalance(200_000_000n);
+    setSmartAccount(true);
+    setGasQuote('ready', 100_000n);
+    setBatchPayment('idle');
+    const { rerender } = render(makeUi());
+    await user.click(pay());
+    expect(mutate).toHaveBeenCalledOnce();
+    setBatchPayment('pending');
+    rerender(makeUi());
+    setBatchPayment('unknown');
+    rerender(makeUi());
+
+    switchToOther(baseSepolia.id);
+    setBatchPayment('idle');
+    rerender(makeUi());
+    await user.click(pay());
+    expect(mutate).toHaveBeenCalledOnce();
+    setBatchPayment('pending');
+    rerender(makeUi());
+    setAccount({ connected: true, chainId: baseSepolia.id });
+    setBatchPayment('unknown', undefined, { stoppedAttempt: new Error('wallet_changed') });
+    rerender(makeUi());
+
+    setBatchPayment('success');
+    rerender(makeUi());
+    const key = checkoutIntentContextFingerprint({
+      params,
+      chainId: baseSepolia.id,
+      tokenAddress: deploymentForSlug('usdc', 'base').address,
+      totalAtomic: total.toString(),
+    });
+    await waitFor(() => expect(rememberedOrderPayment(key, Date.now())).toMatchObject({ payer: CUSTOMER }));
+    expect(loadPayerReceipts()[0]?.payerAddress).toBe(CUSTOMER);
+  });
+
   // ここから下は、クリックしたときの接続先 (submittedPayerRef = CUSTOMER) と hook が実際に使った送り主 (SIGNER) を
   // 別の値にし、履歴・控え・注文の確認の署名をするウォレット (払った記録の payer) が hook の値を優先することを固定する。
   const SIGNER: Address = '0x7777777777777777777777777777777777777777';

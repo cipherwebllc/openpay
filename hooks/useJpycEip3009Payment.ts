@@ -37,8 +37,7 @@ import {
 } from '@/lib/mobileOrderFee';
 import { env } from '@/lib/env';
 import { logger } from '@/lib/logger';
-import { isUserRejection } from '@/lib/walletErrors';
-import { assertSameWallet, stoppedAttemptOf, visiblePaymentError } from '@/lib/paymentWalletChanged';
+import { assertSameWallet, isUserRejection, stoppedAttemptOf, visiblePaymentError } from '@/lib/walletErrors';
 import type { GasMode } from '@/lib/fee';
 import type { TokenDeployment } from '@/lib/tokens';
 import {
@@ -234,7 +233,8 @@ export function useJpycEip3009Payment(
   // (第 9 回レビュー A-4)。記録のために読ませるだけで、署名・POST・保存・エラー処理には使わない。呼び出し側は
   // await を挟んで mutate することがあり (CheckoutForm の admission と注文の束縛の読み込み)、その間に切り替えた口座は
   // 署名の前に止まる (attemptAccountRef)。再送では、今の接続先と実際の送金元がずれることがある。履歴・控え・確認の署名の
-  // ウォレットを実際の送金元にそろえるために出す。署名の前に止まった試み (未接続・保留中の注文) では undefined。
+  // ウォレットを実際の送金元にそろえるために出す。署名を求める準備の前に止まった試み (口座の違い・未接続・
+  // 保留中の注文) では undefined。
   const lastSignedFromRef = useRef<Address | undefined>(undefined);
   // この mount で、bill key の署名に使った有効期限 (lib/relay/billKeySalt の billKeyIntent が書き足す)。bill key の
   // intentSalt は毎回同じなので、同じ有効期限の署名し直しは同じ nonce になる。それを避けるために持つ (memory だけ)。
@@ -297,7 +297,7 @@ export function useJpycEip3009Payment(
   // mutation を作り、別の署名 (別の nonce) を求めて両方 POST すること (両方成立する = 二重払い)。呼出側のボタンを止める isPending は
   // react-query が知らせた後の再描画まで変わらないので、ref で同期に見る。
   const attemptInFlightRef = useRef(false);
-  // 今の試みを押したときの口座 (claimAttempt が書く)。新しい署名はこの口座にだけ求める (lib/paymentWalletChanged.ts)。
+  // 今の試みを押したときの口座 (claimAttempt が書く)。新しい署名はこの口座にだけ求める (lib/walletErrors.ts)。
   const attemptAccountRef = useRef<Address | undefined>(undefined);
   const [recoveryState, setRecoveryState] =
     useState<JpycRelayRecoveryState>(null);
@@ -1093,15 +1093,15 @@ export function useJpycEip3009Payment(
     mutationMutate(queued.variables);
   }, [claimAttempt, mutationIsPending, mutationMutate, restoredResult, storageReady, isOrderPaymentHeld]);
 
-  // どの画面も使っていない入口。試み中の印 (claimAttempt) を通らないので、支払いの入口には使わない (二度押しを止めるのは包みの
-  // mutate だけ)。押したときの口座だけは、ほかの入口と同じく覚える。
+  // どの画面も使っていない入口。storageReady と注文の保留は見ないので、支払いの入口には使わない。試み中の 2 回目は断る
+  // (useBatchPayment の mutateAsync と同じ)。
   const mutationMutateAsync = mutation.mutateAsync;
   const mutateAsync = useCallback<typeof mutationMutateAsync>(
     (variables, options) => {
-      attemptAccountRef.current = address;
+      if (!claimAttempt(address)) return Promise.reject(new Error('payment_in_progress'));
       return mutationMutateAsync(variables, options);
     },
-    [address, mutationMutateAsync],
+    [address, claimAttempt, mutationMutateAsync],
   );
 
   const retryRelay = useCallback(() => {

@@ -36,7 +36,7 @@ import {
   type PaymentSuccessOverlayPayload,
 } from './PaymentSuccessOverlay';
 import type { SignReassuranceProps } from './SignReassurance';
-import { useOnStoppedAttempt } from '@/hooks/useOnStoppedAttempt';
+import { useAttemptUndo } from '@/hooks/useAttemptUndo';
 import { useBatchPayment } from '@/hooks/useBatchPayment';
 import { useStandardPayment } from '@/hooks/useStandardPayment';
 import { useStdBillMark } from '@/hooks/useStdBillMark';
@@ -543,14 +543,7 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
   } | null>(null);
   // 遠隔の注文の確認の署名をしてもらうウォレット (支払いを送った時点の接続先)。
   const submittedPayerRef = useRef<Address | undefined>(undefined);
-  const forgetStoppedAttempt = () => {
-    attemptRouteRef.current = null;
-    submitSnapshotRef.current = null;
-    submittedPayerRef.current = undefined;
-    boundOrderRef.current = null;
-  };
-  useOnStoppedAttempt(relay.stoppedAttempt, forgetStoppedAttempt);
-  useOnStoppedAttempt(gasless.stoppedAttempt, forgetStoppedAttempt);
+  const undoAttemptRef = useAttemptUndo(relay, gasless);
   // このタブで払った記録は、リンクが受け付ける全部のチェーンで探す (別のチェーンを選んで二重に払わせない)。
   // 記録があれば払うボタンを止める。何度でも使えるリンクは「新しい注文として払う」で別の注文として払える
   // (番号つきの注文は同じ注文なので払わせない・Codex P1)。
@@ -1022,6 +1015,17 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
       }
     }
     setBindingStorageError(false);
+    const previousRoute = attemptRouteRef.current;
+    const previousSnapshot = submitSnapshotRef.current;
+    const previousPayer = submittedPayerRef.current;
+    if (isStandard) undoAttemptRef.current = null;
+    else undoAttemptRef.current ??= () => {
+      // 前の relay の固定を戻さない理由は PaymentForm の onSubmit と同じ。
+      attemptRouteRef.current = previousRoute?.kind === 'relay' ? null : previousRoute;
+      submitSnapshotRef.current = previousSnapshot;
+      submittedPayerRef.current = previousPayer;
+      boundOrderRef.current = null;
+    };
     attemptRouteRef.current = route;
     // webhook/記録は「送金した瞬間の額」を報告する (成功描画時の live breakdown は
     // gas quote 再取得等で動きうるため、submit 時点の snapshot を真実とする)。

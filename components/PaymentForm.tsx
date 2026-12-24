@@ -35,7 +35,7 @@ const CrossChainHint = dynamic(
 const SignReassurance = dynamic(
   () => import('./SignReassurance').then((m) => m.SignReassurance),
 );
-import { useOnStoppedAttempt } from '@/hooks/useOnStoppedAttempt';
+import { useAttemptUndo } from '@/hooks/useAttemptUndo';
 import { useBatchPayment } from '@/hooks/useBatchPayment';
 import { useStandardPayment } from '@/hooks/useStandardPayment';
 import { useStdBillMark } from '@/hooks/useStdBillMark';
@@ -262,12 +262,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
   );
   const [crossChainResult, setCrossChainResult] = useState<ExecuteResult>();
   const directAttemptSnapshotRef = useRef<PaymentAttemptSnapshot | null>(null);
-  const forgetStoppedAttempt = () => {
-    attemptRouteRef.current = null;
-    directAttemptSnapshotRef.current = null;
-  };
-  useOnStoppedAttempt(relay.stoppedAttempt, forgetStoppedAttempt);
-  useOnStoppedAttempt(gasless.stoppedAttempt, forgetStoppedAttempt);
+  const undoAttemptRef = useAttemptUndo(relay, gasless);
   const crossChainAttemptSnapshotRef =
     useRef<PaymentAttemptSnapshot | null>(null);
 
@@ -926,6 +921,15 @@ function PaymentDetails({ params }: { params: PayParams }) {
 
   function onSubmit() {
     if (!canSubmit) return;
+    const previousRoute = attemptRouteRef.current;
+    const previousSnapshot = directAttemptSnapshotRef.current;
+    if (isStandard) undoAttemptRef.current = null;
+    else undoAttemptRef.current ??= () => {
+      // 前の relay の固定は戻さない (戻すと、エラーの消えた画面で通常決済へ切り替えられない。結果の分からない relay の間は、
+      // 固定が無くても relayAmbiguous が切り替えを止める)。
+      attemptRouteRef.current = previousRoute?.kind === 'relay' ? null : previousRoute;
+      directAttemptSnapshotRef.current = previousSnapshot;
+    };
     attemptRouteRef.current = route;
     directAttemptSnapshotRef.current = {
       amountDisplay: fmt(totalCustomerOutflow),

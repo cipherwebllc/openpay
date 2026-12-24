@@ -44,7 +44,7 @@ import { useSmartAccount } from '@/hooks/useSmartAccount';
 import { useAccount } from 'wagmi';
 import { logger } from '@/lib/logger';
 import { logPaymentEvent } from '@/lib/paymentLog';
-import { PaymentWalletChangedError } from '@/lib/paymentWalletChanged';
+import { PaymentWalletChangedError } from '@/lib/walletErrors';
 import { mockHook } from '../_helpers/wagmiMock';
 import {
   createFakeBundlerWorld,
@@ -677,7 +677,7 @@ describe('試み中の印は、試みが終わると外れる (A-3)', () => {
   });
 });
 
-describe('押した後で口座が替わったら、替わった後の口座に署名を求めない (lib/paymentWalletChanged.ts)', () => {
+describe('押した後で口座が替わったら、替わった後の口座に署名を求めない (lib/walletErrors.ts)', () => {
   const A = getAddress('0x9999999999999999999999999999999999999999');
   const B = getAddress('0x8888888888888888888888888888888888888888');
   // address の口座と、その口座の op を作る smart account をつなぐ。
@@ -713,7 +713,7 @@ describe('押した後で口座が替わったら、替わった後の口座に�
     hook.rerender();
     onlineManager.setOnline(true);
     await stopped(hook);
-    await waitFor(() => expect(hook.result.current.stoppedAttempt).not.toBeNull());
+    await waitFor(() => expect(hook.result.current.stoppedAttempt).toBe(hook.lastMutation().error));
     expect(a.signUserOperation).not.toHaveBeenCalled();
     expect(b.signUserOperation).not.toHaveBeenCalled();
     expect(pendingKeys()).toHaveLength(0);
@@ -748,6 +748,28 @@ describe('押した後で口座が替わったら、替わった後の口座に�
     await waitFor(() => expect(hook.result.current.data?.success).toBe(true));
     expect(b.signUserOperation).not.toHaveBeenCalled();
     expect(hook.result.current.settledOtherIntent).toBe(true);
+  });
+
+  it('同じ画面で前に送った、結果の分からない支払いは、別の口座の試みを止めた後に確定しても、この画面の支払いのまま', async () => {
+    const a = connect(A);
+    const hook = render();
+    await leaveUnknown(hook, a);
+    const b = connect(B);
+    hook.rerender();
+    await waitFor(() => expect(hook.result.current.isUnknown).toBe(false));
+    onlineManager.setOnline(false);
+    hook.result.current.mutate(PARAMS);
+    await paused(hook);
+    const again = connect(A);
+    hook.rerender();
+    onlineManager.setOnline(true);
+    await stopped(hook);
+    await waitFor(() => expect(hook.result.current.isUnknown).toBe(true));
+    hook.result.current.retryReceipt();
+    await waitFor(() => expect(hook.result.current.data?.success).toBe(true));
+    expect(b.signUserOperation).not.toHaveBeenCalled();
+    expect(again.signUserOperation).not.toHaveBeenCalled();
+    expect(hook.result.current.settledOtherIntent).toBe(false);
   });
 
   it('送信済みかもしれない支払いの確認を止めても、元の口座に戻して確認すれば、この画面の支払いとして確定する', async () => {

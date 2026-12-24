@@ -89,9 +89,8 @@ import {
   type BuildPayerReceiptInput,
 } from '@/lib/payerReceipt';
 import { env } from '@/lib/env';
-import { assertSameWallet, visiblePaymentError } from '@/lib/paymentWalletChanged';
 import { logger } from '@/lib/logger';
-import { isUserRejection } from '@/lib/walletErrors';
+import { assertSameWallet, isUserRejection, visiblePaymentError } from '@/lib/walletErrors';
 import type { TokenDeployment } from '@/lib/tokens';
 
 export const SALES_MOVE_RELAY_URL = '/api/relay/jpyc/move';
@@ -690,7 +689,7 @@ export function useSalesMove(
     [address, chainId, deployment.address, deployment.chainId, publicClient, resolveAmbiguous, send, setRetained, walletClient],
   );
 
-  // mutation の変数 = 押された内容と、入口で取った試みの番号、押したときの口座 (lib/paymentWalletChanged.ts)。mutation は入口 (claimEntry を通ったもの) だけが作る
+  // mutation の変数 = 押された内容と、入口で取った試みの番号、押したときの口座 (lib/walletErrors.ts)。mutation は入口 (claimEntry を通ったもの) だけが作る
   // (mutate / mutateAsync をそのまま外へ出さない)。
   const mutation = useMutation<SalesMoveResult, Error, { params: SalesMoveParams; ticket: number; account: string | undefined }>({
     mutationFn: async ({ params, ticket, account }) => {

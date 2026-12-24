@@ -1,4 +1,4 @@
-// 押したときと別の口座がつながったら、署名を求めずに止める (lib/paymentWalletChanged.ts)。
+// 押したときと別の口座がつながったら、署名を求めずに止める (lib/walletErrors.ts)。
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,7 +20,7 @@ vi.mock('wagmi', () => ({
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
 import { useJpycEip3009Payment } from '@/hooks/useJpycEip3009Payment';
-import { PaymentWalletChangedError } from '@/lib/paymentWalletChanged';
+import { PaymentWalletChangedError } from '@/lib/walletErrors';
 import { defaultDeploymentForSymbol } from '@/lib/tokens';
 
 const DEPLOYMENT = defaultDeploymentForSymbol('jpyc');
@@ -45,8 +45,8 @@ const stopped = async (view: View) => {
     const all = client.getMutationCache().getAll();
     expect(all).toHaveLength(1);
     expect(all[0].state.error).toBeInstanceOf(PaymentWalletChangedError);
+    expect(view.result.current.stoppedAttempt).toBe(all[0].state.error);
   });
-  await waitFor(() => expect(view.result.current.stoppedAttempt).not.toBeNull());
 };
 const switchTo = (view: View, address: string) => {
   wallet.address = address;
