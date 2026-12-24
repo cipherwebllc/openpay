@@ -847,4 +847,23 @@ describe('押した後で口座が替わったら、替わった後の口座に�
     await waitFor(() => expect(hook.result.current.data?.success).toBe(true));
     expect(hook.result.current).toMatchObject({ settledOtherIntent: false, data: { payer: A } });
   });
+
+  it('B が同じ内容を押して署名を拒否した後に A の支払いを確定すると、A の別の支払いとして扱う', async () => {
+    const a = connect(A);
+    const hook = render();
+    await leaveUnknown(hook, a);
+    const b = connect(B);
+    hook.rerender();
+    await waitFor(() => expect(hook.result.current.isUnknown).toBe(false));
+    b.signUserOperation.mockRejectedValueOnce(new Error('User rejected the request.'));
+    hook.result.current.mutate(PARAMS);
+    await waitFor(() => expect(hook.result.current.error?.message).toBe('User rejected the request.'));
+    connect(A);
+    hook.rerender();
+    await waitFor(() => expect(hook.result.current.isUnknown).toBe(true));
+    hook.result.current.retryReceipt();
+    await waitFor(() => expect(hook.result.current.data?.payer).toBe(A));
+    expect(hook.result.current.settledOtherIntent).toBe(true);
+    expect(hook.result.current.recoveredIntent).toEqual(PARAMS);
+  });
 });

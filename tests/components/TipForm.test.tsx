@@ -180,6 +180,7 @@ function setBatchPayment(
   state: 'idle' | 'pending' | 'success' | 'error' | 'unknown',
   errorOverride?: Error,
   extra?: Partial<ReturnType<typeof useBatchPayment>>,
+  payer?: `0x${string}`,
 ) {
   mutate = vi.fn();
   batchRetryReceipt = vi.fn();
@@ -200,6 +201,7 @@ function setBatchPayment(
             txHash: `0x${'b'.repeat(64)}`,
             blockNumber: 99n,
             success: true,
+            payer,
           }
         : undefined,
     error:
@@ -965,16 +967,14 @@ describe('TipForm — 別の intent の確定 (gasless)', () => {
     setAccount({ connected: true, chainId: baseSepolia.id });
     setBalance(20_000_000n);
     setSmartAccount(true);
-    setBatchPayment('success', undefined, {
-      settledOtherIntent: true,
-      recoveredIntent: intentA,
-      variables: intentA,
-    });
     // 払った口座が今の接続先と違う (確認を待つ間に口座を替えた)。
     const payer = '0x7777777777777777777777777777777777777777' as const;
-    const batch = vi.mocked(useBatchPayment).getMockImplementation()!;
-    const settled = batch({} as never);
-    mockHook(useBatchPayment, { ...settled, data: { ...settled.data!, payer } });
+    setBatchPayment(
+      'success',
+      undefined,
+      { settledOtherIntent: true, recoveredIntent: intentA, variables: intentA },
+      payer,
+    );
     render(
       <TipForm params={{ ...USDC_PARAMS, thanks, name: 'Creator B', message: 'message B' }} />,
     );

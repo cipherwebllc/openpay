@@ -806,6 +806,26 @@ describe('usePaymentHistory: 別の intent の確定 (settledOtherIntent)', () =
     expect(loadPayerReceipts()[0].payerAddress).toBe('0xPayerA');
   });
 
+  it.each([
+    { label: '払った口座が受取先 → 履歴に書く', payer: '0xMERCHANTA', screen: '0xCustomer', rows: ['0xMERCHANTA'] },
+    { label: '今の接続先だけが受取先 → 履歴に書かない', payer: '0xPayerA', screen: '0xMERCHANTA', rows: [] },
+  ])('別の intent の履歴の行も、払った口座で決める: $label', ({ payer, screen, rows }) => {
+    renderHook(() =>
+      usePaymentHistory(
+        { ...SCREEN_B, customer: screen as `0x${string}` },
+        {
+          data: { ...SETTLED, payer: payer as `0x${string}` },
+          error: null,
+          variables: INTENT_A,
+          settledOtherIntent: true,
+          recoveredIntent: INTENT_A,
+        },
+        NO_STANDARD,
+      ),
+    );
+    expect(loadHistory().map((entry) => entry.customer)).toEqual(rows);
+  });
+
   it('他店宛ての画面で、自分宛ての別の intent が確定 → intent 自体の受取先・金額で履歴と控えを書き、今の画面の店名・注文・明細・メモ・税・インボイス・anchor は付けない', () => {
     renderHook(() =>
       usePaymentHistory(

@@ -6243,7 +6243,9 @@ describe('CheckoutForm — 履歴と控えの支払者は送信した時点の�
 
   it('ガスレス: A の支払いの結果が分からない間に B で押した試みが止まっても、A の確定は A の支払いとして記録する', async () => {
     const user = userEvent.setup();
-    const params: CheckoutParams = { ...USDC_PARAMS, orderId: 'ord-stopped', successUrl: 'https://shop.example/thanks' };
+    const params: CheckoutParams = { ...USDC_PARAMS, orderId: 'ord-stopped', successUrl: 'https://shop.example/thanks', webhook: `${window.location.origin}/api/order/notify?h=alice` };
+    const fetchSpy = vi.fn().mockImplementation(notifyDelivered);
+    vi.stubGlobal('fetch', fetchSpy);
     const total = 55_000_000n;
     const makeUi = () => <CheckoutForm params={params} />;
     const pay = () => screen.getByRole('button', { name: /を支払う/ });
@@ -6261,6 +6263,8 @@ describe('CheckoutForm — 履歴と控えの支払者は送信した時点の�
     rerender(makeUi());
 
     switchToOther(baseSepolia.id);
+    // B の押下では見積もり (= お客様が払う額) が違う。
+    setGasQuote('ready', 300_000n);
     setBatchPayment('idle');
     rerender(makeUi());
     await user.click(pay());
@@ -6284,6 +6288,10 @@ describe('CheckoutForm — 履歴と控えの支払者は送信した時点の�
     });
     await waitFor(() => expect(rememberedOrderPayment(key, Date.now())).toMatchObject({ payer: CUSTOMER }));
     expect(loadPayerReceipts()[0]).toMatchObject({ payerAddress: CUSTOMER, amount: '55' });
+    // 受注通知の額は A が押したときの額 (55 + 0.1)。
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+    expect(JSON.parse(fetchSpy.mock.calls[0][1].body).customerPays).toBe('55100000');
+    vi.unstubAllGlobals();
     // 送った額の控え (submitSnapshotRef) も消えていないので、お店のページへ戻る案内が始まる。
     expect(await screen.findByText(/秒後/)).toBeInTheDocument();
     // 読み込み直しても、同じ注文はもう払えない。

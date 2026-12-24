@@ -260,7 +260,7 @@ function fingerprintTransferCalls(
   );
 }
 
-// 支払いの口座と内容 (calls) の fingerprint。成功の表示の帰属だけに使う。口座を含めるのは、別の口座の同じ内容の支払いを
+// 支払いの口座と内容 (calls) の fingerprint。確定がこの画面の支払いかの判定 (表示・通知・控え・履歴) だけに使う。口座を含めるのは、別の口座の同じ内容の支払いを
 // 同じ支払いとみなさないため。calls を組めない params (送金額 0) は mutationFn 自身が error にするので、ここでは帰属できない
 // もの (null) として扱う。
 function attemptFingerprint(params: BatchPaymentParams, payer: Address | undefined): string | null {
@@ -937,7 +937,7 @@ export function useBatchPayment(
     },
     onError: (error, params) => {
       // 口座が替わって止めた試みは何も送っていないので、失敗として記録しない。「最後に送った支払い」も押す前に戻す
-      // (残すと、後で確定した別の口座の同じ金額の支払いを、この試みの確定とみなす。確認を止めたときは同じ値なので変わらない)。
+      // (残すと、この画面で前に送った、結果の分からない支払いを後で確かめたときに、別の支払い扱いになる。確認を止めたときは同じ値なので変わらない)。
       if (error instanceof PaymentWalletChangedError) {
         setSubmittedFingerprint(attemptRef.current.previous);
         return;
