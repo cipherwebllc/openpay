@@ -376,9 +376,10 @@ describe('x402 facilitator /resources', () => {
 
   it('画面の本人とサインイン中の本人が違えば 401・登録しない (同じなら 201)', async () => {
     const { resources } = await load();
-    mockRequireSession.mockResolvedValue({ ok: true, address: OWNER });
+    const owner = getAddress(`0x${'ab'.repeat(20)}`);
+    mockRequireSession.mockResolvedValue({ ok: true, address: owner });
     const from = (wallet: string) => {
-      const req = postReq(validBody);
+      const req = postReq({ ...validBody, payTo: OWNER });
       req.headers.set('x-openpay-wallet', wallet);
       return resources.POST(req);
     };
@@ -386,7 +387,7 @@ describe('x402 facilitator /resources', () => {
     expect(mismatch.status).toBe(401);
     expect(await mismatch.json()).toEqual({ ok: false, error: 'session_mismatch' });
     expect(await (await resources.GET()).json()).toEqual({ resources: [] });
-    expect((await from(OWNER.toLowerCase())).status).toBe(201);
+    expect((await from(owner.toLowerCase())).status).toBe(201);
   });
 
   it('認証 + 正常 → 201 + resource + paywallSnippet (owner=session)', async () => {

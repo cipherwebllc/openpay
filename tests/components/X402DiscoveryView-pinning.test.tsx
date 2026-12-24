@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { X402DiscoveryView } from '@/components/X402DiscoveryView';
 import { renderWithIntl } from '../_helpers/i18n';
 
@@ -761,6 +761,56 @@ describe('B-R10c owner mutation regressions', () => {
       fireEvent.click(screen.getByRole('button', { name: '削除する' }));
     }
   }
+
+  it.each([
+    ['未接続', () => { auth.connected = false; auth.address = undefined; auth.signedIn = false; }],
+    ['別のウォレット', () => owner(ADDRESS_B)],
+  ] as const)('新規登録の送信を待つ間に%sになっても、押したときの本人と入力を送る', async (_name, change) => {
+    owner();
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method) return reply({ resource: OWNED, paywallSnippet: '' });
+      return reply(url === '/api/discovery' ? { items: [ITEM] } : { resources: [OWNED] });
+    });
+    vi.stubGlobal('fetch', fetchFn);
+    const view = mount();
+    await ownerReady();
+    try {
+      onlineManager.setOnline(false);
+      startMutation('POST');
+      await waitFor(() => expect(view.qc.isMutating()).toBe(1));
+      change();
+      view.refresh();
+      expect(fetchFn.mock.calls.some(([, init]) => init?.method)).toBe(false);
+    } finally {
+      await act(async () => onlineManager.setOnline(true));
+    }
+    await waitFor(() => expect(fetchFn.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(true));
+    const [, init] = fetchFn.mock.calls.find(([, i]) => i?.method === 'POST')!;
+    expect(init!.headers).toMatchObject({ 'x-openpay-wallet': ADDRESS_A });
+    expect(JSON.parse(String(init!.body))).toMatchObject({ url: 'https://example.com/new', attested: true });
+  });
+
+  it('登録した後の次の登録が 401 なら、前の「登録しました」を残さない', async () => {
+    owner();
+    let posts = 0;
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method) {
+        posts += 1;
+        return posts === 1
+          ? reply({ resource: OWNED, paywallSnippet: 'first snippet' })
+          : reply({ ok: false, error: 'session_mismatch' }, false);
+      }
+      return reply(url === '/api/discovery' ? { items: [ITEM] } : { resources: [OWNED] });
+    });
+    vi.stubGlobal('fetch', fetchFn);
+    mount();
+    await ownerReady();
+    startMutation('POST');
+    await screen.findByText(/first snippet/);
+    startMutation('POST');
+    await screen.findByText(/session_mismatch/);
+    expect(screen.queryByText(/first snippet/)).toBeNull();
+  });
 
   describe.each(['POST', 'PATCH', 'DELETE'] as const)('%s', (method) => {
     it.each([

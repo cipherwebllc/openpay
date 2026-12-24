@@ -6,6 +6,7 @@ import { CreatorStoreLibrary } from '@/components/CreatorStoreLibrary';
 
 const ADDRESS = '0x1234567890123456789012345678901234567890';
 const state = vi.hoisted(() => ({
+  refreshSession: vi.fn(),
   sessionAddress: '0x1234567890123456789012345678901234567890' as
     | string
     | null,
@@ -32,6 +33,7 @@ vi.mock('@/hooks/useSiweSession', () => ({
     signIn: vi.fn(),
     isSigningIn: false,
     signInError: null,
+    refreshSession: state.refreshSession,
   }),
 }));
 
@@ -335,6 +337,19 @@ describe('license library', () => {
     await screen.findByText('Received instructions');
     expect(screen.getByText('現在の NFT 保有に基づく提供です。このウォレットの購入記録ではありません。')).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith('/api/store/content/h_held?revision=1', { cache: 'no-store', headers: { 'x-openpay-wallet': ADDRESS } });
+  });
+  it('一覧・受取一覧に画面の本人を添える。401 はやり直さず、画面の本人を取り直す', async () => {
+    state.refreshSession.mockClear();
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({ ok: false, error: 'session_mismatch' }, 401));
+    renderLibrary();
+    await screen.findByText('受け取ったライセンスを確認できませんでした。', { exact: false });
+    await waitFor(() => expect(state.refreshSession).toHaveBeenCalledTimes(2));
+    const init = { cache: 'no-store', headers: { 'x-openpay-wallet': ADDRESS } };
+    expect(fetchMock.mock.calls).toHaveLength(2);
+    expect(fetchMock.mock.calls).toEqual(expect.arrayContaining([
+      ['/api/store/library', init],
+      ['/api/store/library?source=holders', init],
+    ]));
   });
   it('受取 API の不明/障害を空や購入履歴のエラーに変えない', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => String(url).includes('source=holders')

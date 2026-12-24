@@ -60,9 +60,13 @@ function PushNotifySettings({ session }: { session: ReturnType<typeof useSiweSes
   // signIn をパネル内蔵にする: ヘッダの SIWE ボタンは他 flag (freee/a1/Pro/CSV パス) 依存で
   // 出ない構成があり、「サインインしてください」だけ出して導線が無い不到達 (CsvPassPaywall の
   // 教訓と同型) になるため、ここで完結させる。文言は WalletBadge と同じ Nav.siweStatement。
-  const { isSignedIn, signIn, isSigningIn } = session;
+  const { isSignedIn, sessionAddress, signIn, isSigningIn, refreshSession } = session;
   // 画面の本人。この部品は本人が替わるたびに作り直される (上の key)。
-  const walletHeaders = screenWalletHeaders(session.sessionAddress);
+  const walletHeaders = screenWalletHeaders(sessionAddress);
+  // サインイン中の本人が替わった・切れた: 画面の表示を実際の本人に合わせる。
+  function noteSession(res: Response) {
+    if (res.status === 401) void refreshSession();
+  }
   const { isConnected } = useAccount();
   const tNav = useTranslations('Nav');
   const [signInFailed, setSignInFailed] = useState(false);
@@ -85,6 +89,7 @@ function PushNotifySettings({ session }: { session: ReturnType<typeof useSiweSes
     setTestState('sending');
     try {
       const res = await fetch('/api/push/test', { method: 'POST', headers: walletHeaders });
+      noteSession(res);
       const json = (await res.json().catch(() => null)) as {
         ok?: boolean;
         sent?: number;
@@ -124,7 +129,11 @@ function PushNotifySettings({ session }: { session: ReturnType<typeof useSiweSes
         // Query only this device by SHA-256, keeping raw endpoints out of URLs and
         // other devices' endpoints out of the response.
         const endpointHash = sha256(stringToHex(sub.endpoint)).slice(2);
-        const res = await fetch(`/api/push/subscribe?endpointHash=${endpointHash}`, { cache: 'no-store' });
+        const res = await fetch(`/api/push/subscribe?endpointHash=${endpointHash}`, {
+          cache: 'no-store',
+          headers: screenWalletHeaders(sessionAddress),
+        });
+        if (res.status === 401) void refreshSession();
         if (!res.ok) throw new Error('subscription_status_failed');
         const body = await res.json() as { subscribed: boolean; includeAmount: boolean };
         if (!cancelled) {
@@ -139,7 +148,7 @@ function PushNotifySettings({ session }: { session: ReturnType<typeof useSiweSes
       }
     })();
     return () => { cancelled = true; };
-  }, [isSignedIn, supported]);
+  }, [isSignedIn, supported, sessionAddress, refreshSession]);
 
   // flag OFF / 公開鍵なしは完全 inert (SSR/client 同一で null → hydration 安全)。
   if (!env.enablePushNotify || !env.pushVapidPublicKey) return null;
@@ -168,6 +177,7 @@ function PushNotifySettings({ session }: { session: ReturnType<typeof useSiweSes
           includeAmount,
         }),
       });
+      noteSession(res);
       if (!res.ok) throw new Error('subscribe_failed');
       setSubscribedEndpoint(sub.endpoint);
     } catch {
@@ -189,6 +199,7 @@ function PushNotifySettings({ session }: { session: ReturnType<typeof useSiweSes
         headers: { 'content-type': 'application/json', ...walletHeaders },
         body: JSON.stringify({ endpoint: subscribedEndpoint }),
       });
+      noteSession(res);
       if (!res.ok) throw new Error('unsubscribe_failed');
       setSubscribedEndpoint(null);
       await sub?.unsubscribe();
@@ -200,14 +211,18 @@ function PushNotifySettings({ session }: { session: ReturnType<typeof useSiweSes
     }
   }
 
-  // 金額 opt-in の変更。購読中なら同 endpoint へ再 POST (upsert で上書き)。
-  async function changeIncludeAmount(next: boolean) {
+  function saveIncludeAmount(next: boolean) {
     setIncludeAmount(next);
     try {
       localStorage.setItem(INCLUDE_AMOUNT_KEY, next ? '1' : '0');
     } catch {
       /* noop */
     }
+  }
+
+  // 金額 opt-in の変更。購読中なら同 endpoint へ再 POST (upsert で上書き)。
+  async function changeIncludeAmount(next: boolean) {
+    saveIncludeAmount(next);
     if (!subscribed) return;
     setBusy(true);
     setError(false);
@@ -224,9 +239,12 @@ function PushNotifySettings({ session }: { session: ReturnType<typeof useSiweSes
             includeAmount: next,
           }),
         });
+        noteSession(res);
         if (!res.ok) throw new Error('subscribe_failed');
       }
     } catch {
+      // server に残っている設定と違う表示にしない。
+      saveIncludeAmount(!next);
       // Keep notification failures inside this panel and leave failed changes retryable.
       setError(true);
     } finally {

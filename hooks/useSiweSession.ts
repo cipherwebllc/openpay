@@ -7,6 +7,7 @@
 // wallet 切替検知: セッションのアドレスと現在接続中アドレスが食い違う (mismatch) 場合、
 // 呼出側 (WalletBadge) は「再ログイン」を促す。
 
+import { useCallback } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAccount, useSignMessage } from 'wagmi';
 import { createSiweMessage } from 'viem/siwe';
@@ -62,6 +63,7 @@ export function useSiweSession() {
   const { address, chainId, status: accountStatus } = useAccount();
   const { signMessageAsync } = useSignMessage();
   const qc = useQueryClient();
+  const refreshSession = useCallback(() => qc.invalidateQueries({ queryKey: ME_KEY }), [qc]);
 
   const me = useQuery({
     queryKey: ME_KEY,
@@ -172,7 +174,7 @@ export function useSiweSession() {
      * /me を取り直す (画面の API が 401 session_mismatch・403 などで「本人が替わった・権限が無くなった」と分かったとき)。
      * 結果は sessionAddress・isSignedIn・imageUpload に反映される。
      */
-    refreshSession: () => qc.invalidateQueries({ queryKey: ME_KEY }),
+    refreshSession,
     /** セッションは在るが接続中 wallet と別アドレス (要再ログイン)。 */
     mismatch: !!sessionAddress && !!address && !sameAddress,
     isLoading: me.isLoading,

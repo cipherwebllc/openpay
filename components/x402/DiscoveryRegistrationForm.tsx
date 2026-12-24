@@ -36,7 +36,7 @@ export function DiscoveryRegistrationForm({
   const locale = useLocale();
   const {
     form, setForm, editId, created, notice, usdcReminder,
-    error, errorSnippet, errorMismatch, errorCanonical, errorWasEdit, attested, setAttested, ownedQuery, owned, onCancelEdit, submitMutation,
+    error, errorSnippet, errorMismatch, errorCanonical, errorWasEdit, attested, setAttested, ownedQuery, owned, onCancelEdit, submitMutation, submit,
   } = owner;
   const { copiedKey, copyText } = display;
   const atResourceLimit = owned.length >= maxResourcesPerMerchant;
@@ -363,7 +363,7 @@ export function DiscoveryRegistrationForm({
       <div className="flex items-center gap-3 pt-1">
         <button
           type="button"
-          onClick={() => submitMutation.mutate()}
+          onClick={submit}
           disabled={
             submitting ||
             (!editId && (ownedQuery.isPending || atResourceLimit || !attested))

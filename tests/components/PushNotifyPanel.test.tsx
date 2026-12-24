@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   isSignedIn: true,
   isConnected: true,
   signIn: undefined as ReturnType<typeof vi.fn> | undefined,
+  refreshSession: undefined as ReturnType<typeof vi.fn> | undefined,
   isStandalone: false,
   platform: 'other' as 'ios' | 'android' | 'other',
 }));
@@ -34,6 +35,7 @@ vi.mock('@/hooks/useSiweSession', () => ({
     sessionAddress: h.sessionAddress,
     signIn: h.signIn,
     isSigningIn: false,
+    refreshSession: h.refreshSession,
   }),
 }));
 
@@ -111,6 +113,8 @@ beforeEach(() => {
   h.sessionAddress = '0x1111111111111111111111111111111111111111';
   h.isConnected = true;
   h.signIn = vi.fn().mockResolvedValue(undefined);
+  h.refreshSession = vi.fn().mockResolvedValue(undefined);
+  localStorage.clear();
   h.isStandalone = false;
   h.platform = 'other';
   installBrowserPush();
@@ -221,6 +225,21 @@ describe('PushNotifyPanel', () => {
     const [, init] = fetchFn.mock.calls[0] as [string, RequestInit];
     const body = JSON.parse(init.body as string);
     expect(body.includeAmount).toBe(true);
+    expect(init.headers).toMatchObject({ 'x-openpay-wallet': h.sessionAddress });
+  });
+
+  it('購読済みの金額の変更が 401: 元の設定に戻し、画面の本人を取り直す', async () => {
+    installBrowserPush({ existingSub: true });
+    renderWithIntl(<PushNotifyPanel />);
+    expect(await screen.findByText('通知は有効です')).toBeInTheDocument();
+    expect(fetchFn.mock.calls[0][1]).toMatchObject({ headers: { 'x-openpay-wallet': h.sessionAddress } });
+    expect(h.refreshSession).not.toHaveBeenCalled();
+
+    fetchFn.mockResolvedValue({ ok: false, status: 401, json: async () => ({ ok: false, error: 'session_mismatch' }) });
+    fireEvent.click(screen.getByRole('checkbox'));
+    await waitFor(() => expect(h.refreshSession).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByRole('checkbox')).not.toBeChecked());
+    expect(localStorage.getItem('openpay:pushIncludeAmount:v1')).toBe('0');
   });
 
   it('購読済み → 「テスト通知を送る」で /api/push/test に POST・成功文言を出す', async () => {
@@ -331,5 +350,5 @@ it('D6 review: reads only this endpoint status without putting the endpoint URL 
   renderWithIntl(<PushNotifyPanel />);
   await waitFor(() => expect(fetchFn).toHaveBeenCalled());
   const hash = createHash('sha256').update('https://push.example/sub/xyz').digest('hex');
-  expect(fetchFn).toHaveBeenCalledWith(`/api/push/subscribe?endpointHash=${hash}`, { cache: 'no-store' });
+  expect(fetchFn).toHaveBeenCalledWith(`/api/push/subscribe?endpointHash=${hash}`, { cache: 'no-store', headers: { 'x-openpay-wallet': h.sessionAddress } });
 });

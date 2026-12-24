@@ -27,6 +27,8 @@ const EMPTY_FORM = {
   usdcArc: false,
 };
 
+type Submission = { wallet: string; form: typeof EMPTY_FORM; editId: string | null; attested: boolean };
+
 export function useDiscoveryOwner(address: string | undefined, isSignedIn: boolean) {
   const [form, setForm] = useState(EMPTY_FORM);
   const [formOpen, setFormOpen] = useState<boolean | null>(null);
@@ -129,8 +131,9 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
   // 登録 (editId 無し → POST) / 編集 (editId 有り → PATCH) を出し分ける。成功後は catalog / owned を
   // invalidate して再取得する (従来の void loadCatalog(); void loadOwned(); の置換)。fetch/parse の
   // 例外・!ok・resource 欠落はいずれも {ok:false} を返し、従来と同じエラー文言 (error コード) を出す。
+  // 送る値は、押したときのものを変数で受け取る (送信を待つ間の再描画で、別の本人や消した後の下書きに替わらない)。
   const submitMutation = useMutation({
-    mutationFn: async (): Promise<
+    mutationFn: async ({ wallet, form, editId, attested }: Submission): Promise<
       | { ok: true; wasEdit: boolean; usdcEnabled: boolean; resource: RegisteredResource; paywallSnippet: string }
       | { ok: false; wasEdit: boolean; error: string; paywallSnippet: string; mismatch: string; canonical: string }
     > => {
@@ -172,8 +175,8 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
             })
           : await fetch('/api/facilitator/resources', {
               method: 'POST',
-              // 画面の本人 (サインイン済みなら接続中のウォレットと同じ)。編集・削除は掲載の持ち主を server が確かめる。
-              headers: { 'content-type': 'application/json', ...screenWalletHeaders(address) },
+              // 押したときの画面の本人。編集・削除は掲載の持ち主を server が確かめる。
+              headers: { 'content-type': 'application/json', ...screenWalletHeaders(wallet) },
               body: JSON.stringify(payload),
             });
         const body = (await res.json().catch(() => ({}))) as {
@@ -210,6 +213,8 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
       setErrorMismatch('');
       setErrorCanonical('');
       setNotice(null);
+      // 前の登録の完了表示を、次の送信の失敗と並べて残さない (スニペットは一覧から出し直せる)。
+      setCreated(null);
       setUsdcReminder(false);
       return { wallet: walletScope.current };
     },
@@ -246,6 +251,10 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
       setFormOpen(null);
     },
   });
+
+  const submit = () => {
+    if (address) submitMutation.mutate({ wallet: address, form, editId, attested });
+  };
 
   // 無効化 (DELETE)。通信例外も登録/編集と同じエラー表示に流し、確認 UI から再試行できるようにする。
   // 成功後は catalog / owned を invalidate して再取得する。
@@ -289,7 +298,7 @@ export function useDiscoveryOwner(address: string | undefined, isSignedIn: boole
     form, setForm, formOpen, setFormOpen, registrationRef, editId, created, notice, setNotice,
     usdcReminder, error, errorSnippet, errorMismatch, errorCanonical, errorWasEdit, confirmDeleteId, setConfirmDeleteId, snippetOpenId,
     setSnippetOpenId, attested, setAttested, ownedQuery, owned, onEdit, onCancelEdit,
-    submitMutation, deleteMutation,
+    submitMutation, submit, deleteMutation,
   };
 }
 

@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
 import { rejectCrossOriginWrite } from '@/lib/net/crossOriginWrite';
-import { requireSession } from '@/app/api/auth/siwe/_session';
 import { requireScreenSession } from '@/lib/net/screenWallet';
 import { env } from '@/lib/env';
 import { isAllowedPushEndpoint } from '@/lib/push/endpoints';
@@ -35,7 +34,7 @@ export async function GET(req: Request): Promise<NextResponse> {
   if (!env.enablePushNotify) {
     return NextResponse.json({ error: 'not_found' }, { status: 404 });
   }
-  const session = await requireSession();
+  const session = await requireScreenSession(req);
   if (!session.ok) return session.response;
   const limited = await rateLimited(req, session.address);
   if (limited) return limited;
