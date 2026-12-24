@@ -6326,6 +6326,30 @@ describe('CheckoutForm — 履歴と控えの支払者は送信した時点の�
     expect(loadPayerReceipts()[0]?.payerAddress).toBe(CUSTOMER);
   });
 
+  it('ガスレス: 別の支払いを確定した後でも、元の口座の結果の分からない支払いを確かめるボタンを出す。この画面の支払いの確定の後は出さない', async () => {
+    const user = userEvent.setup();
+    setAccount({ connected: true, chainId: baseSepolia.id });
+    setBalance(200_000_000n);
+    setSmartAccount(true);
+    setGasQuote('ready', 100_000n);
+    const makeUi = () => <CheckoutForm params={USDC_PARAMS} />;
+    const recheck = () => screen.queryByRole('button', { name: '同じ送信内容を再確認' });
+    const settledWith = (settledOtherIntent: boolean) =>
+      setBatchPayment('success', undefined, { settledOtherIntent });
+    settledWith(true);
+    mockHook(useBatchPayment, { ...vi.mocked(useBatchPayment)(deploymentForSlug('usdc', 'base')), isUnknown: true } as never);
+    const { rerender } = render(makeUi());
+    await user.click(recheck()!);
+    expect(gaslessRetryReceipt).toHaveBeenCalledOnce();
+    // 新しい支払いは始められない。
+    expect(screen.queryByRole('button', { name: /USDC を支払う/ })).toBeNull();
+
+    settledWith(false);
+    mockHook(useBatchPayment, { ...vi.mocked(useBatchPayment)(deploymentForSlug('usdc', 'base')), isUnknown: true } as never);
+    rerender(makeUi());
+    expect(recheck()).toBeNull();
+  });
+
   // ここから下は、クリックしたときの接続先 (submittedPayerRef = CUSTOMER) と hook が実際に使った送り主 (SIGNER) を
   // 別の値にし、履歴・控え・注文の確認の署名をするウォレット (払った記録の payer) が hook の値を優先することを固定する。
   const SIGNER: Address = '0x7777777777777777777777777777777777777777';

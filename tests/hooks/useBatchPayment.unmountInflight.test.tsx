@@ -846,6 +846,9 @@ describe('押した後で口座が替わったら、替わった後の口座に�
     held.resolve();
     await waitFor(() => expect(hook.result.current.data?.success).toBe(true));
     expect(hook.result.current).toMatchObject({ settledOtherIntent: false, data: { payer: A } });
+    // 決済の記録も払った口座で残す。
+    const logged = vi.mocked(logPaymentEvent).mock.calls.map(([event]) => event).find((event) => event.result === 'success');
+    expect(logged?.customer?.toLowerCase()).toBe(A.toLowerCase());
   });
 
   it('B が同じ内容を押して署名を拒否した後に A の支払いを確定しても、A がこの画面で送った支払いのまま', async () => {
@@ -855,9 +858,14 @@ describe('押した後で口座が替わったら、替わった後の口座に�
     const b = connect(B);
     hook.rerender();
     await waitFor(() => expect(hook.result.current.isUnknown).toBe(false));
-    b.signUserOperation.mockRejectedValueOnce(new Error('User rejected the request.'));
-    hook.result.current.mutate(PARAMS);
-    await waitFor(() => expect(hook.result.current.error?.message).toBe('User rejected the request.'));
+    // 途中で別の内容を試みても、元の内容に戻せば同じ。
+    for (const params of [OTHER_PARAMS, PARAMS]) {
+      b.signUserOperation.mockRejectedValueOnce(new Error('User rejected the request.'));
+      hook.result.current.mutate(params);
+      await waitFor(() => expect(hook.lastMutation().status).toBe('error'));
+      await waitFor(() => expect(hook.result.current.isPending).toBe(false));
+    }
+    expect(hook.mutationCount()).toBe(3);
     connect(A);
     hook.rerender();
     await waitFor(() => expect(hook.result.current.isUnknown).toBe(true));

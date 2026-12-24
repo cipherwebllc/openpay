@@ -1635,8 +1635,9 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
       )}
 
       {/* Pimlico receipt RPC が不確定な間は新しい UserOperation を作らず、保持した
-          userOpHash の receipt 再照会だけを許可する。文言は relay unknown と共通。 */}
-      {!completed && gaslessAmbiguous && (
+          userOpHash の receipt 再照会だけを許可する。文言は relay unknown と共通。
+          別の支払いの確定が残っていても出す (口座を戻して、この注文の支払いを確かめられるように)。 */}
+      {(!completed || restoredCheckoutCompletion) && gaslessAmbiguous && (
         <PaymentStatusPanel
           title={t('responseUnknownTitle')}
           body={t('responseUnknownBody')}
