@@ -691,6 +691,26 @@ describe('G4: linked agents', () => {
     expect(screen.getByRole('table')).toBeVisible();
   });
 
+  it('shows the unlink confirmation after a late 401 from the previous unlink', async () => {
+    h.sessionAddress = owner;
+    const late = deferred<Response>();
+    let signedOut = false;
+    mockFetch.mockImplementation(async (url) => String(url).endsWith('/unbind') ? late.promise : signedOut ? response({ reason: 'not_signed_in' }, 401) : response(success()));
+    const view = mount();
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: c.unbind }));
+    fireEvent.click(screen.getByRole('button', { name: c.unbind }));
+    signedOut = true;
+    await act(async () => { await view.qc.invalidateQueries({ queryKey: ['agent-purchases'] }); });
+    await screen.findByRole('button', { name: c.signIn });
+    await act(async () => { late.resolve(response({ reason: 'not_signed_in' }, 401)); await new Promise((resolve) => setTimeout(resolve, 0)); });
+    signedOut = false; // 別のタブでサインインし直した
+    await act(async () => { await view.qc.invalidateQueries({ queryKey: ['agent-purchases'] }); });
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: c.unbind }));
+    expect(screen.getByRole('status')).toHaveTextContent(c.unbindConfirm);
+  });
+
   it('ignores a 401 that answers an unlink sent before signing in again', async () => {
     h.sessionAddress = owner;
     stubBindings();

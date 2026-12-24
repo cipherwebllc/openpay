@@ -244,7 +244,8 @@ function PurchasesForOwner({ address, locale, c, isConnected, session, proof, pr
     return Object.hasOwn(c.failures, error.reason) ? c.failures[error.reason as keyof typeof c.failures] : c.failures.storage_error;
   }
   const notBound = !signedOut && query.data?.ok === false && query.data.reason === 'not_bound';
-  const unbindError = unbind.error instanceof PurchaseError && ['not_bound', 'feature_disabled'].includes(unbind.error.reason) ? null : unbind.error;
+  // サインインが切れた失敗は signedOut で出す。一覧が戻った後に残して、解除の確かめの文を隠さない。
+  const unbindError = unbind.error instanceof PurchaseError && (isSignedOut(unbind.error.reason) || ['not_bound', 'feature_disabled'].includes(unbind.error.reason)) ? null : unbind.error;
   const confirming = reauthed && check !== 'failed';
   const status = session.isSigningIn ? c.signingIn : confirming ? c.loading
     : signedOut ? (check === 'failed' ? c.error : signInFailed || session.signInError ? c.signInError : proof !== null ? c.continueAfterSignIn : '')
