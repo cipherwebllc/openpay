@@ -6,7 +6,7 @@
 // (POST /api/admin/store/products/[id]/takedown を 1 件ずつ)。認可は API 側 (SIWE + ADMIN_WALLETS) が決め、
 // client は秘密を持たない。止めると元に戻せない (復元の API はない) ので、押す前に件数と「元に戻せません」を出す。
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { useAccount } from 'wagmi';
 import { useSiweSession } from '@/hooks/useSiweSession';
@@ -86,6 +86,10 @@ export function AdminStoreTakedownView() {
   const t = useTranslations('AdminStore');
   const { isConnected } = useAccount();
   const { isSignedIn, isSigningIn, mismatch, signIn, signInError, refreshSession, sessionAddress } = useSiweSession();
+  // 画面の本人 (サインインが切れている間は null)。送っている間に替わったかを見るため ref にも持つ。
+  const viewer = isSignedIn && sessionAddress ? sessionAddress.toLowerCase() : null;
+  const viewerRef = useRef(viewer);
+  viewerRef.current = viewer;
 
   const [shopInput, setShopInput] = useState('');
   const [listings, setListings] = useState<Listing[] | null>(null);
@@ -99,6 +103,16 @@ export function AdminStoreTakedownView() {
   // この画面で止めたと分かった商品 (表示し直しても消さない)。公開の一覧は CDN に少し残ることがあるので、
   // 読み直しても並ぶことがある。もう一度選べないようにする。
   const [doneIds, setDoneIds] = useState<Set<string>>(new Set());
+
+  // 別のウォレットでサインインし直したら、前の本人の選択・確かめ・結果を消す (次の運営がそのまま止めない)。サインインが
+  // 切れただけ (viewer が null) のときは消さない。描画中に state を合わせる React の型 (AdminShopsDelistView と同じ)。
+  const [inputsViewer, setInputsViewer] = useState(viewer);
+  if (viewer !== null && viewer !== inputsViewer) {
+    setInputsViewer(viewer);
+    setSelected(new Set());
+    setConfirming(false);
+    setResults({});
+  }
 
   const heading = (
     <div className="mb-4">
@@ -149,7 +163,8 @@ export function AdminStoreTakedownView() {
           type="button"
           // 署名の失敗 (断った場合を含む) は握りつぶし、エラーの文は signInError で出す (WalletBadge と同じ)。
           onClick={() => void signIn(t('signInStatement')).catch(() => undefined)}
-          disabled={isSigningIn}
+          // 送っている間は押せない (途中で別のウォレットのセッションに替えない)。
+          disabled={isSigningIn || running}
           className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
         >
           {isSigningIn ? t('signingIn') : t('signIn')}
@@ -217,14 +232,17 @@ export function AdminStoreTakedownView() {
     const ids = targets.map((item) => item.id);
     setConfirming(false);
     setRunning(true);
+    const who = viewer;
     const next: Record<string, ItemResult> = {};
     for (const id of ids) {
       let result: ItemResult;
-      try {
+      // 送っている間に画面の本人が替わった・切れたら、残りは送らない (cookie が前の本人のままだと、API の照合は通る)。
+      if (viewerRef.current !== who) result = 'signIn';
+      else try {
         const res = await fetch(`/api/admin/store/products/${encodeURIComponent(id)}/takedown`, {
           method: 'POST',
           credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json', ...screenWalletHeaders(sessionAddress) },
+          headers: { 'Content-Type': 'application/json', ...screenWalletHeaders(who) },
         });
         result = resultForStatus(res.status, await res.json().catch(() => null));
       } catch {
@@ -232,7 +250,8 @@ export function AdminStoreTakedownView() {
         result = 'unknown';
       }
       next[id] = result;
-      setResults((prev) => ({ ...prev, ...next }));
+      // 別の本人に替わった後は、前の本人の結果を出さない。
+      if (viewerRef.current === null || viewerRef.current === who) setResults((prev) => ({ ...prev, ...next }));
       if (result === 'stopped' || result === 'alreadyStopped') setDoneIds((prev) => new Set(prev).add(id));
       // サインインが切れたら、画面のサインインの状態を読み直して、サインインのボタンを出す。
       if (result === 'signIn') void refreshSession();

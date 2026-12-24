@@ -15,7 +15,7 @@ import en from '@/messages/en.json';
 
 const h = vi.hoisted(() => ({
   enabled: true, sessionAddress: null as string | null, isLoading: false,
-  isSignedIn: true, mismatch: false, isSigningIn: false, signInError: null as Error | null, signIn: vi.fn(),
+  isSignedIn: true, mismatch: false, isSigningIn: false, signInError: null as Error | null, signIn: vi.fn(), refreshSession: vi.fn(),
 }));
 vi.mock('@/lib/env', () => ({ env: { get enableAgentPurchases() { return h.enabled; } } }));
 vi.mock('@/hooks/useSiweSession', () => ({ useSiweSession: () => ({ ...h }) }));
@@ -67,6 +67,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.enabled = true; h.isSignedIn = true; h.mismatch = false; h.sessionAddress = null; h.isLoading = false; h.isSigningIn = false; h.signInError = null;
   h.signIn.mockReset().mockResolvedValue(undefined);
+  h.refreshSession.mockReset().mockImplementation(async () => h.sessionAddress);
   mockFetch.mockReset().mockImplementation(async () => response(success()));
   vi.stubGlobal('fetch', mockFetch);
   window.history.replaceState(null, '', '/en/agent');
@@ -590,13 +591,13 @@ describe('G4: linked agents', () => {
     expect(screen.queryByText(other)).toBeNull();
   });
 
-  it.each(['read', 'unbind'])('requires sign-in if a bindings %s rejects the session', async (operation) => {
+  it.each([['read', 'not_signed_in'], ['unbind', 'not_signed_in'], ['read', 'session_mismatch'], ['unbind', 'session_mismatch']])('requires sign-in if a bindings %s answers %s', async (operation, reason) => {
     h.sessionAddress = owner;
     mockFetch.mockImplementation(async (url) => {
       if (String(url).endsWith('/bindings')) return operation === 'read'
-        ? response({ reason: 'not_signed_in' }, 401)
+        ? response({ reason }, 401)
         : response({ addresses: [{ address: other, boundAt: '2026-09-23T09:00:00.000Z' }] });
-      if (String(url).endsWith('/unbind')) return response({ reason: 'not_signed_in' }, 401);
+      if (String(url).endsWith('/unbind')) return response({ reason }, 401);
       return response(success());
     });
     mount();
@@ -609,6 +610,55 @@ describe('G4: linked agents', () => {
     await screen.findByRole('button', { name: c.signIn });
     expect(screen.queryByRole('table')).toBeNull();
     expect(screen.queryByText(other)).toBeNull();
+  });
+
+  it('requires sign-in even if the list is closed before its unlink answers', async () => {
+    h.sessionAddress = owner;
+    stubBindings();
+    const original = mockFetch.getMockImplementation()!;
+    const unlink = deferred<Response>();
+    mockFetch.mockImplementation(async (url, init) => String(url).endsWith('/unbind') ? unlink.promise : original(url, init));
+    mount();
+    await openList();
+    const row = (await screen.findByText(other)).closest('li')!;
+    const button = within(row).getByRole('button', { name: c.unbindAddress.replace('{address}', other) });
+    fireEvent.click(button); fireEvent.click(button);
+    const details = row.closest('details')!;
+    await act(async () => { details.open = false; fireEvent(details, new Event('toggle')); });
+    expect(screen.queryByText(other)).toBeNull();
+    await act(async () => { unlink.resolve(response({ reason: 'session_mismatch' }, 401)); });
+    await screen.findByRole('button', { name: c.signIn });
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it('does not reload as the previous owner while the new session is being resolved, and clears the unlink confirmation', async () => {
+    h.sessionAddress = owner;
+    mockFetch.mockImplementation(async (url) => String(url).endsWith('/unbind') ? response({ reason: 'session_mismatch' }, 401) : response(success()));
+    const view = mount();
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: c.unbind }));
+    fireEvent.click(screen.getByRole('button', { name: c.unbind }));
+    const signIn = await screen.findByRole('button', { name: c.signIn });
+    const reads = () => mockFetch.mock.calls.filter(([url]) => String(url).includes('/purchases?')).map(([, init]) => new Headers(init?.headers).get('x-openpay-wallet'));
+    // 別の本人になった: 前の本人のままでは読み直さず、作り直された画面が新しい本人で読む。
+    h.refreshSession.mockResolvedValueOnce(other);
+    await act(async () => { fireEvent.click(signIn); });
+    expect(reads()).toEqual([owner]);
+    // 取り直せなかった: 失敗として伝え、読み直さない。
+    h.refreshSession.mockResolvedValueOnce(undefined);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: c.signIn })); });
+    expect(screen.getByRole('status')).toHaveTextContent(c.signInError);
+    expect(reads()).toEqual([owner]);
+    // 同じ本人: 読み直し、解除の確かめは最初から。
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: c.signIn })); });
+    await screen.findByRole('table');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: c.unbind }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getByRole('status')).toHaveTextContent(c.unbindConfirm);
+    expect(mockFetch.mock.calls.filter(([url]) => String(url).endsWith('/unbind'))).toHaveLength(1);
+    view.unmount();
   });
 
   it('keeps bindings and purchases visible when unlink fails', async () => {
@@ -652,6 +702,7 @@ describe('G4: linked agents', () => {
       if (String(url).endsWith('/bindings')) return response({ addresses: bindings });
       if (String(url).endsWith('/unbind')) {
         expect(JSON.parse(String(init?.body))).toEqual({ address: other });
+        expect(new Headers(init?.headers).get('x-openpay-wallet')).toBe(owner);
         bindings = [];
         return new Response(null, { status: 204 });
       }

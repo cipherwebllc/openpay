@@ -204,7 +204,11 @@ export function AdminShopsDelistView() {
     let next: Snapshot | null = null;
     let error: LoadError | null = null;
     try {
-      const res = await fetch('/api/admin/shops', { credentials: 'same-origin', cache: 'no-store' });
+      const res = await fetch('/api/admin/shops', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: screenWalletHeaders(who),
+      });
       const body: unknown = await res.json().catch(() => null);
       if (res.ok && isSnapshot(body)) {
         next = { max: body.max, count: body.count, listed: body.listed, delisted: body.delisted };
@@ -261,6 +265,12 @@ export function AdminShopsDelistView() {
     let stop: StopReason | null = null;
     const trimmedNote = note.trim();
     for (let i = 0; i < handles.length; i += ADMIN_SHOPS_BATCH) {
+      // 送っている間に画面の本人が替わった・切れたら、残りは送らない (cookie が前の本人のままだと、API の照合は通る)。
+      if (viewerRef.current !== who) {
+        stop = 'signIn';
+        for (const handle of handles.slice(i)) rows.push({ handle, result: 'notSent' });
+        break;
+      }
       const chunk = handles.slice(i, i + ADMIN_SHOPS_BATCH);
       let got: RowResult[] | null = null;
       try {
@@ -309,9 +319,10 @@ export function AdminShopsDelistView() {
       setSelectedDelisted(new Set());
       if (stop === 'signIn') void refreshSession();
     } else {
-      // 結果の分からない回があったら、選択をすべて外す (読み直した一覧を見て選び直してもらう: その間に handle が別の人に
-      // 渡っていると、残った選択のまま別の人のお店を外しうる)。
+      // 結果の分からない回があったら、送る前の一覧と選択を捨てる (読み直した一覧を見て選び直してもらう: その間に handle が
+      // 別の人に渡っていると、前の一覧や選択のまま別の人のお店を外しうる)。
       if (stop === 'unknown') {
+        setLoaded(null);
         setSelectedListed(new Set());
         setSelectedDelisted(new Set());
       }

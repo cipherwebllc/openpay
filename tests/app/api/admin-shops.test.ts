@@ -94,6 +94,7 @@ describe('画面のウォレットとサインイン中の本人の照合', () =
   it.each([
     ['delist', () => DELIST(post('delist', { handles: ['alice'], reason: 'flood' }, stranger))],
     ['relist', () => RELIST(post('relist', { handles: ['alice'] }, stranger))],
+    ['一覧', () => GET(get(stranger))],
   ])('%s: 違えば 401 session_mismatch (private, no-store) で store を呼ばない', async (_name, call) => {
     const res = await call();
     expect(res.status).toBe(401);
@@ -101,6 +102,7 @@ describe('画面のウォレットとサインイン中の本人の照合', () =
     await expectPrivate(res);
     expect(h.delist).not.toHaveBeenCalled();
     expect(h.relist).not.toHaveBeenCalled();
+    expect(h.snapshot).not.toHaveBeenCalled();
   });
 });
 

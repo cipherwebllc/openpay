@@ -197,6 +197,14 @@ function PurchasesForOwner({ address, locale, c, isConnected, session, proof, pr
     trackAgentEvent('agent_purchases_signin', { locale });
     try {
       await session.signIn(t('siweStatement'));
+      // 本人が決まるのを待つ。別の本人に替わったら、この画面は作り直される (前の本人のまま読み直さない)。
+      const signedInAs = await session.refreshSession();
+      if (!signedInAs) {
+        setSignInFailed(true);
+        return;
+      }
+      if (signedInAs.toLowerCase() !== owner) return;
+      setConfirmUnbind(false);
       setAuthRequired(false);
       verify.reset();
       unbind.reset();
@@ -320,15 +328,20 @@ function BindingsList({ owner, locale, c, button, onAuthRequired, onUnbound }: {
     retry: false,
     onSuccess: (_data, address) => removeRow(address),
     onError: async (error, address) => {
-      if (error instanceof PurchaseError && error.reason === 'not_bound') await removeRow(address);
+      if (!(error instanceof PurchaseError)) return;
+      // 一覧を閉じた後に届いても、親の購入履歴を閉じてサインインに戻す。
+      if (isSignedOut(error.reason)) onAuthRequired();
+      if (error.reason === 'not_bound') await removeRow(address);
     },
   });
   const error = unbind.error ?? query.error;
   const reason = error instanceof PurchaseError ? error.reason : undefined;
+  // 解除の失敗が残っていても隠れないように、取得の失敗だけを見る。
+  const listReason = query.error instanceof PurchaseError ? query.error.reason : undefined;
   useEffect(() => {
     // 期限切れ session の一覧を保持せず、購入履歴と同じ再ログイン導線に戻す。
-    if (isSignedOut(reason)) onAuthRequired();
-  }, [reason, onAuthRequired]);
+    if (isSignedOut(listReason)) onAuthRequired();
+  }, [listReason, onAuthRequired]);
   const formatter = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
   return <div className="mt-3 min-w-0 text-sm text-slate-600">
     <p role="status">{reason === 'feature_disabled' ? c.failures.feature_disabled

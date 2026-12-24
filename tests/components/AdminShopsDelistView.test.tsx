@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithIntl } from '../_helpers/i18n';
 
@@ -490,7 +490,7 @@ describe('AdminShopsDelistView', () => {
     let release!: () => void;
     vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const method = init?.method ?? 'GET';
-      calls.push({ url: String(input), method, wallet: null, body: null });
+      calls.push({ url: String(input), method, wallet: new Headers(init?.headers).get('x-openpay-wallet'), body: null });
       if (method === 'GET') return json(200, snap([shop('a')]));
       await new Promise<void>((resolve) => {
         release = resolve;
@@ -509,6 +509,63 @@ describe('AdminShopsDelistView', () => {
     expect(screen.getByRole('button', { name: 'サインインして始める' })).toBeDisabled();
     release();
     await waitFor(() => expect(screen.getByRole('button', { name: 'サインインして始める' })).toBeEnabled());
+  });
+
+  it.each([
+    ['別のウォレットに替わった', { sessionAddress: '0x4444444444444444444444444444444444444444' }],
+    ['サインインが切れた', { isSignedIn: false }],
+  ])('送っている間に画面の本人が変わったら (%s)、残りの回を送らない', async (_name, change) => {
+    const many = Array.from({ length: 26 }, (_, i) => shop(`s${String(i).padStart(2, '0')}`));
+    snapshots = [{ status: 200, body: snap(many) }];
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    let release: () => void = () => {};
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const res = await base(input, init);
+      if (init?.method === 'POST') await new Promise<void>((resolve) => { release = resolve; });
+      return res;
+    });
+    const user = userEvent.setup();
+    const view = renderWithIntl(<AdminShopsDelistView />, { locale: 'ja' });
+    await user.click(screen.getByRole('button', { name: '一覧を読む' }));
+    await user.click(await screen.findByRole('button', { name: '表示中の 26 件を選ぶ' }));
+    await user.click(screen.getByRole('button', { name: '選んだ 26 件の掲載を外す' }));
+    await user.click(screen.getByRole('button', { name: '外す' }));
+    await screen.findByText('26 件のうち 0 件を送りました…');
+    h.siwe = { ...h.siwe, ...change };
+    view.rerender(<AdminShopsDelistView />);
+    await act(async () => release());
+    await waitFor(() => expect(h.siwe.refreshSession).toHaveBeenCalled());
+    expect(posted().map((c) => [c.wallet, c.body?.handles.length])).toEqual([[ADMIN, 25]]);
+    if ('isSignedIn' in change) expect(screen.getByText('処理していません: 1 件')).toBeInTheDocument();
+  });
+
+  it('結果が分からないときは、送る前の一覧も捨て、外す・戻すの両方の選択を外す', async () => {
+    const same = { status: 200, body: snap([shop('a')], [mark('old')]) };
+    for (const [button, confirm] of [['選んだ 1 件の掲載を外す', '外す'], ['選んだ 1 件を戻す', '戻す']]) {
+      snapshots = [same];
+      posts = [{ status: 503, body: { ok: false, error: 'storage_unavailable' } }];
+      const user = userEvent.setup();
+      const view = renderWithIntl(<AdminShopsDelistView />, { locale: 'ja' });
+      await user.click(screen.getByRole('button', { name: '一覧を読む' }));
+      for (const box of await screen.findAllByRole('checkbox')) await user.click(box);
+      // 送った後の読み直しを止めておき、その間に古い一覧が出ていないことを見る。
+      const base = vi.mocked(fetch).getMockImplementation()!;
+      let release: () => void = () => {};
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        if (init?.method !== 'POST') await new Promise<void>((resolve) => { release = resolve; });
+        return base(input, init);
+      });
+      await user.click(screen.getByRole('button', { name: button }));
+      await user.click(screen.getByRole('button', { name: confirm }));
+      await screen.findByText(/確かめられませんでした: 1 件/);
+      expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+      await act(async () => release());
+      const boxes = await screen.findAllByRole('checkbox');
+      expect(boxes).toHaveLength(2);
+      for (const box of boxes) expect(box).not.toBeChecked();
+      vi.mocked(fetch).mockImplementation(base);
+      view.unmount();
+    }
   });
 
   it('サインインが切れただけなら、理由とメモは消さない (同じウォレットで続けられる)', async () => {
@@ -653,7 +710,7 @@ describe('AdminShopsDelistView', () => {
     ];
     vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const method = init?.method ?? 'GET';
-      calls.push({ url: String(input), method, wallet: null, body: null });
+      calls.push({ url: String(input), method, wallet: new Headers(init?.headers).get('x-openpay-wallet'), body: null });
       if (method === 'GET') return json(200, snap([shop('a')]));
       await new Promise<void>((resolve) => {
         release = resolve;

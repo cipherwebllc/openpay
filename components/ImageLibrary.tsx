@@ -109,7 +109,7 @@ export function ImageLibrary() {
 
 type RowError = { error: ImageLibraryFailure };
 
-function ImageLibraryList({ wallet, onAccessLost }: { wallet: string; onAccessLost: () => Promise<void> }) {
+function ImageLibraryList({ wallet, onAccessLost }: { wallet: string; onAccessLost: () => Promise<unknown> }) {
   const t = useTranslations('ImageLibrary');
   const locale = useLocale();
   const [rows, setRows] = useState<ImageLibraryItem[]>([]);

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithIntl } from '../_helpers/i18n';
 
@@ -75,9 +75,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+let view: ReturnType<typeof renderWithIntl>;
 async function showShop(input: string) {
   const user = userEvent.setup();
-  renderWithIntl(<AdminStoreTakedownView />, { locale: 'ja' });
+  view = renderWithIntl(<AdminStoreTakedownView />, { locale: 'ja' });
   await user.type(screen.getByLabelText('店のページの URL か @名前'), input);
   await user.click(screen.getByRole('button', { name: '商品を表示' }));
   return user;
@@ -293,6 +294,45 @@ describe('AdminStoreTakedownView', () => {
     // 止まったか分からない商品は、自動で読み直した同じ店の一覧で選び直せる (止めた記録には入れない)。
     expect(await screen.findByText(/自動で読み直した下の一覧/)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('checkbox')).toBeEnabled());
+  });
+
+  it('別のウォレットでサインインし直したら、前の本人の選択と確かめを消す', async () => {
+    listingResponses = [{ ok: true, items: [item(ID_A, 'SSRFProd A')] }];
+    const user = await showShop('@pssrf30ed2f66');
+    await user.click(await screen.findByRole('checkbox'));
+    await user.click(screen.getByRole('button', { name: '選んだ 1 件の販売を止める' }));
+    expect(screen.getByRole('button', { name: '止める' })).toBeInTheDocument();
+    h.siwe = { ...h.siwe, sessionAddress: '0x4444444444444444444444444444444444444444' };
+    view.rerender(<AdminStoreTakedownView />);
+    expect(screen.queryByRole('button', { name: '止める' })).toBeNull();
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+  });
+
+  it.each([
+    ['別のウォレットに替わった', { sessionAddress: '0x4444444444444444444444444444444444444444' }],
+    ['サインインが切れた', { isSignedIn: false }],
+  ])('止めている間に画面の本人が変わったら (%s)、残りを送らず、別の本人には前の結果を出さない', async (_name, change) => {
+    listingResponses = [{ ok: true, items: [item(ID_A, 'SSRFProd A'), item(ID_B, 'SSRFProd B')] }];
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    let release: () => void = () => {};
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const res = await base(input, init);
+      if (init?.method === 'POST') await new Promise<void>((resolve) => { release = resolve; });
+      return res;
+    });
+    const user = await showShop('@pssrf30ed2f66');
+    await user.click(await screen.findByRole('button', { name: 'すべて選ぶ' }));
+    await user.click(screen.getByRole('button', { name: '選んだ 2 件の販売を止める' }));
+    await user.click(screen.getByRole('button', { name: '止める' }));
+    h.siwe = { ...h.siwe, ...change };
+    view.rerender(<AdminStoreTakedownView />);
+    const signedOut = 'isSignedIn' in change;
+    if (signedOut) expect(screen.getByRole('button', { name: 'サインインして始める' })).toBeDisabled();
+    await act(async () => release());
+    await waitFor(() => expect(calls.at(-1)?.method).toBe('GET'));
+    expect(calls.filter((c) => c.method === 'POST').map((c) => c.url)).toEqual([`/api/admin/store/products/${ID_A}/takedown`]);
+    if (signedOut) expect(screen.getByText('止めました')).toBeInTheDocument();
+    else expect(screen.queryByText('止めました')).toBeNull();
   });
 
   it('401 ではサインインの状態を読み直し、サインインのボタンと案内を出す', async () => {

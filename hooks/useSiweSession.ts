@@ -63,7 +63,12 @@ export function useSiweSession() {
   const { address, chainId, status: accountStatus } = useAccount();
   const { signMessageAsync } = useSignMessage();
   const qc = useQueryClient();
-  const refreshSession = useCallback(() => qc.invalidateQueries({ queryKey: ME_KEY }), [qc]);
+  // 取り直した後の本人を返す (未サインインは null・取り直せなかったら undefined)。
+  const refreshSession = useCallback(async (): Promise<Address | null | undefined> => {
+    await qc.invalidateQueries({ queryKey: ME_KEY });
+    const state = qc.getQueryState<MeData>(ME_KEY);
+    return state?.status === 'success' ? state.data?.address : undefined;
+  }, [qc]);
 
   const me = useQuery({
     queryKey: ME_KEY,
