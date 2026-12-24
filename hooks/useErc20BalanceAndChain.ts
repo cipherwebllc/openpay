@@ -41,16 +41,18 @@ export function useErc20BalanceAndChain(
 
   // 残高が分かる前に押すと、署名した後で残高不足と断られる。RPC の遅れや障害が支払いを止め続けないよう、待つ時間は区切る。
   // isLoading は通信の一時停止で false になり、待つ時間がやり直しになるので、結果がまだ無いこと (isPending) で見る。
-  const reading = enabled && balanceQuery.isPending;
-  // 口座・トークンが変わったら、描画の中で前の待ち切りを捨てる (A → B → A と戻っても残らない)。
+  // 一度終わった待ち (届いた・読めなかった・時間切れ) は、同じ口座・トークンの読み直しでは繰り返さない。口座・トークンが
+  // 変わったら、描画の中で前の結果を捨てる (A → B → A と戻っても残らない)。
   const readKey = `${address}:${deployment.chainId}:${deployment.address}`;
   const [wait, setWait] = useState({ key: readKey, over: false });
-  if (wait.key !== readKey) setWait({ key: readKey, over: false });
+  const over = enabled && ((wait.key === readKey && wait.over) || !balanceQuery.isPending);
+  if (wait.key !== readKey || wait.over !== over) setWait({ key: readKey, over });
+  const balanceLoading = enabled && !over;
   useEffect(() => {
-    if (!reading) return;
+    if (!balanceLoading) return;
     const id = setTimeout(() => setWait({ key: readKey, over: true }), BALANCE_WAIT_MS);
     return () => clearTimeout(id);
-  }, [reading, readKey]);
+  }, [balanceLoading, readKey]);
 
   const insufficientBalance =
     balanceQuery.data !== undefined &&
@@ -62,7 +64,7 @@ export function useErc20BalanceAndChain(
 
   return {
     balance: balanceQuery.data,
-    balanceLoading: reading && !wait.over,
+    balanceLoading,
     insufficientBalance,
     wrongChain,
   };

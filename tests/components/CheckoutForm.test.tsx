@@ -4992,6 +4992,22 @@ describe('CheckoutForm — R14 admission の二重送信と await 後の再確�
     expect(mutate).toHaveBeenCalledTimes(disconnected ? 0 : 1);
   });
 
+  it.each([false, true])('admission の await 中に残高の読み込みが始まったら署名へ進まない (読み込み=%s)', async (loading) => {
+    usdcReady();
+    const { admissionCalls, admit } = deferredAdmission();
+    const view = render(<CheckoutForm params={USDC_HANDLE} />);
+    fireEvent.click(screen.getByRole('button', { name: /を支払う/ }));
+    expect(admissionCalls()).toBe(1);
+    if (loading) {
+      setAccount({ connected: true, chainId: baseSepolia.id, address: MERCHANT });
+      mockHook(useReadContract, { data: undefined, isPending: true, error: null });
+    }
+    view.rerender(<CheckoutForm params={USDC_HANDLE} />);
+    admit();
+    await settle();
+    expect(mutate).toHaveBeenCalledTimes(loading ? 0 : 1);
+  });
+
   it.each([false, true])('admission の await 中に同一店舗の支払い hold が立ったら relay 署名へ進まない (hold=%s)', async (held) => {
     vi.mocked(resolveJpycGaslessProvider).mockReturnValue('eip3009-relay');
     setAccount({ connected: true, chainId: polygonAmoy.id });

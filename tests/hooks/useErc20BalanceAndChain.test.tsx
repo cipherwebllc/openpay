@@ -91,6 +91,29 @@ describe('useErc20BalanceAndChain の balanceLoading', () => {
     expect(result.current.balanceLoading).toBe(false);
   });
 
+  it('読めなかった後の読み直しでは、もう一度待たせない', async () => {
+    readBalance.mockRejectedValueOnce(new Error('rpc'));
+    const { result } = setup();
+    await pass(10);
+    expect(result.current.balanceLoading).toBe(false);
+    act(() => onlineManager.setOnline(false));
+    act(() => onlineManager.setOnline(true));
+    await pass(10);
+    expect(readBalance).toHaveBeenCalledTimes(2);
+    expect(result.current.balanceLoading).toBe(false);
+  });
+
+  it('待っている途中で口座を替えたら、替えた時点から 5 秒待つ', async () => {
+    const { result, rerender } = setup();
+    await pass(4_999);
+    wallet.address = B;
+    rerender();
+    await pass(4_999);
+    expect(result.current.balanceLoading).toBe(true);
+    await pass(1);
+    expect(result.current.balanceLoading).toBe(false);
+  });
+
   it('待ち切った口座から別の口座へ替えて戻っても、それぞれ待ち直す', async () => {
     const { result, rerender } = setup();
     await pass(5_000);
