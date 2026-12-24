@@ -8,6 +8,8 @@ import { type TokenDeployment } from '@/lib/tokens';
 // aa-sdk / account-kit を mock。実 SDK を呼ばずに facade の振る舞いだけ検証する。
 const sendUserOperationMock = vi.fn();
 const createModularAccountV2Mock = vi.fn();
+// SDK が組み立てた account の口座。
+let builtAddress = '0x2C3aEA8502A0074e2b9B3a804E247139293Dfa12';
 const erc7677MiddlewareMock = vi.fn();
 const createAaClientMock = vi.fn();
 const splitMock = vi.fn();
@@ -41,7 +43,7 @@ vi.mock('@aa-sdk/core', () => ({
 vi.mock('@account-kit/smart-contracts', () => ({
   createModularAccountV2: (args: unknown) => {
     createModularAccountV2Mock(args);
-    return { address: '0x2C3aEA8502A0074e2b9B3a804E247139293Dfa12' };
+    return { address: builtAddress };
   },
 }));
 
@@ -106,16 +108,33 @@ const usdcErc20: TokenDeployment = {
   paymasterMode: 'erc20',
 };
 
-const fakeWalletClient = { account: { address: '0x' } } as never;
+const OWNER: Address = '0x2C3aEA8502A0074e2b9B3a804E247139293Dfa12';
+const fakeWalletClient = { account: { address: OWNER } } as never;
 const fakePublicClient = {
   transport: { url: 'https://polygon-rpc.example/test' },
 } as never;
 
 beforeEach(() => {
+  builtAddress = '0x2C3aEA8502A0074e2b9B3a804E247139293Dfa12';
   vi.clearAllMocks();
 });
 
 describe('buildMav2SmartAccountClient', () => {
+  it('組み立てた account が支払う口座と違えば、使える client を返さない', async () => {
+    builtAddress = '0x3333333333333333333333333333333333333333';
+    await expect(
+      buildMav2SmartAccountClient({
+        walletClient: fakeWalletClient,
+        publicClient: fakePublicClient,
+        chain: polygon,
+        chainId: polygon.id,
+        account: OWNER,
+        deployment: jpycSponsorship,
+      }),
+    ).rejects.toThrow('Smart Account がまだ初期化されていません');
+    expect(createAaClientMock).not.toHaveBeenCalled();
+  });
+
   it('sponsorship (JPYC): aa-sdk client を構築し facade が sendUserOperation を露出', async () => {
     sendUserOperationMock.mockResolvedValue({ hash: '0xdeadbeef' });
 
@@ -124,6 +143,7 @@ describe('buildMav2SmartAccountClient', () => {
       publicClient: fakePublicClient,
       chain: polygon,
       chainId: polygon.id,
+      account: OWNER,
       deployment: jpycSponsorship,
     });
 
@@ -157,6 +177,7 @@ describe('buildMav2SmartAccountClient', () => {
         publicClient: fakePublicClient,
         chain: polygon,
         chainId: polygon.id,
+        account: OWNER,
         deployment: usdcErc20,
       }),
     ).rejects.toBeInstanceOf(IncompatibleSmartAccountError);
@@ -171,6 +192,7 @@ describe('buildMav2SmartAccountClient', () => {
       publicClient: fakePublicClient,
       chain: polygon,
       chainId: polygon.id,
+      account: OWNER,
       deployment: jpycSponsorship,
     });
     expect(createAaClientMock).toHaveBeenCalledOnce();
@@ -186,6 +208,7 @@ describe('buildMav2SmartAccountClient', () => {
       publicClient: fakePublicClient,
       chain: polygon,
       chainId: polygon.id,
+      account: OWNER,
       deployment: jpycSponsorship,
     });
     const mav2Args = createModularAccountV2Mock.mock.calls[0]?.[0] as {
@@ -215,6 +238,7 @@ describe('buildMav2SmartAccountClient', () => {
       publicClient: fakePublicClient,
       chain: kaia,
       chainId: kaia.id,
+      account: OWNER,
       deployment: jpycKaia,
     }).catch((e) => {
       captured = e;
@@ -247,6 +271,7 @@ describe('buildMav2SmartAccountClient', () => {
         publicClient: fakePublicClient,
         chain: kairos,
         chainId: kairos.id,
+        account: OWNER,
         deployment: jpycKairos,
       }),
     ).rejects.toBeInstanceOf(IncompatibleSmartAccountError);
@@ -264,6 +289,7 @@ describe('buildMav2SmartAccountClient', () => {
       publicClient: fakePublicClient,
       chain: polygon,
       chainId: polygon.id,
+      account: OWNER,
       deployment: jpycSponsorship,
     });
     expect(splitMock).toHaveBeenCalledOnce();

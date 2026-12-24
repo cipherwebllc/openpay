@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { PublicClient } from 'viem';
 import {
+  assertBuiltFor,
   detectAccountKind,
   IncompatibleSmartAccountError,
   isIncompatibleSmartAccountError,
@@ -175,5 +176,17 @@ describe('isIncompatibleSmartAccountError', () => {
   it('name=IncompatibleSmartAccountError を持つ任意 object は true (HMR 耐性)', () => {
     const fake = { name: 'IncompatibleSmartAccountError', message: 'replicated' };
     expect(isIncompatibleSmartAccountError(fake)).toBe(true);
+  });
+});
+
+describe('assertBuiltFor', () => {
+  it('同じ口座なら、大文字小文字の書き方が違っても通す (ウォレットは小文字で答えることがある)', () => {
+    expect(() => assertBuiltFor(ADDR.toLowerCase(), ADDR)).not.toThrow();
+    expect(() => assertBuiltFor(ADDR, ADDR.toLowerCase())).not.toThrow();
+  });
+
+  it('別の口座・口座なしは投げる', () => {
+    expect(() => assertBuiltFor(METAMASK_DELEGATOR_ADDRESS, ADDR)).toThrow('Smart Account がまだ初期化されていません');
+    expect(() => assertBuiltFor(undefined, ADDR)).toThrow('Smart Account がまだ初期化されていません');
   });
 });

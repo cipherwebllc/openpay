@@ -547,7 +547,8 @@ export function useBatchPayment(
 ) {
   const { data: clients } = useSmartAccount(deployment, enabled, disableCircle);
   const { address: customer, chainId } = useAccount();
-  const { data: walletClient } = useWalletClient();
+  // useSmartAccount と同じ取得を使う (片方だけ取得できた状態を作らない)。
+  const { data: walletClient } = useWalletClient({ account: customer });
   const publicClient = usePublicClient();
 
   const pimlicoStorageKey = pendingStorageKey({

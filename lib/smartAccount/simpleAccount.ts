@@ -10,7 +10,7 @@
 // activated、memory:project_kaia_evaluation)。新規 chain 追加時は EIP-7702
 // activation を必ず確認すること。
 
-import { http, type PublicClient } from 'viem';
+import { http, type Address, type PublicClient } from 'viem';
 import { createSmartAccountClient, type SmartAccountClient } from 'permissionless';
 import { to7702SimpleSmartAccount } from 'permissionless/accounts';
 import { prepareUserOperationForErc20Paymaster } from 'permissionless/experimental/pimlico';
@@ -23,6 +23,7 @@ import {
   pimlicoUrl,
 } from '@/lib/pimlico';
 import type { TokenDeployment } from '@/lib/tokens';
+import { assertBuiltFor } from '@/lib/accountDetection';
 
 export type SimpleAccountClient = SmartAccountClient;
 
@@ -49,6 +50,8 @@ export async function buildSimpleSmartAccountClient(args: {
   walletClient: ConnectedWalletClient;
   publicClient: PublicClient;
   chainId: number;
+  // 支払う口座 (useAccount の address)。組み立てた account がこの口座のものかを確かめる。
+  account: Address;
   deployment: TokenDeployment;
 }): Promise<SmartAccountBundle> {
   const { walletClient, publicClient, chainId, deployment } = args;
@@ -65,6 +68,7 @@ export async function buildSimpleSmartAccountClient(args: {
     client: publicClient,
     owner: walletClient,
   });
+  assertBuiltFor(account.address, args.account);
 
   const smartAccountClient = createSmartAccountClient({
     account,

@@ -31,6 +31,7 @@ import {
   detectAccountKind,
   IncompatibleSmartAccountError,
   isIncompatibleSmartAccountError,
+  smartAccountNotReady,
 } from '@/lib/accountDetection';
 import { buildSimpleSmartAccountClient } from '@/lib/smartAccount/simpleAccount';
 import { resolveUsdcGaslessProvider } from '@/lib/circlePaymaster';
@@ -47,9 +48,12 @@ export function useSmartAccount(
   // されると送信時に "permitAmount 未算定" で throw する。そうした文脈で true を渡す。
   disableCircle: boolean = false,
 ) {
-  const { data: walletClient } = useWalletClient();
   const publicClient = usePublicClient();
   const { address, chainId } = useAccount();
+  // 口座を渡して、取得とキャッシュを口座ごとに分ける。渡さないと、口座が替わった直後に前の口座の client が返り、署名をその口座に
+  // 求める Smart Account を組み立てうる (MAv2・MetaMask は walletClient の口座に署名を求める)。
+  // 取得できずに終わったとき (ウォレットがこの口座を答えない) は、準備を始めて error にする (準備中のまま止めない)。
+  const { data: walletClient, isError: walletClientFailed } = useWalletClient({ account: address });
 
   // USDC ガスレスを Circle Paymaster (v0.8) で組むか Pimlico erc20 (v0.7) のままに
   // するかの解決 (単一の真実点)。queryKey に provider/entryPointVersion を含めて、
@@ -62,7 +66,7 @@ export function useSmartAccount(
   return useQuery({
     enabled:
       enabled &&
-      !!walletClient &&
+      (walletClientFailed || !!walletClient) &&
       !!publicClient &&
       !!address &&
       isSupportedChainId(chainId) &&
@@ -71,19 +75,23 @@ export function useSmartAccount(
       'openpay',
       'smart-account',
       address,
+      // walletClient が無い間は、前に準備した結果を返さない (元の口座に戻った直後の取り直しの間に、払えないまま押せてしまう)。
+      !!walletClient,
       chainId,
       deployment.symbol,
       deployment.chainId,
       usdcProvider,
       entryPointVersion,
     ],
-    queryFn: async () => {
-      // enabled で全条件を確認済みだが TS の narrowing のために再チェック
+    queryFn: async ({ signal }) => {
+      // walletClient を取得できずに終わったとき。ほかは enabled で確認済みだが TS の narrowing のために再チェック
       if (!walletClient || !publicClient || !chainId || !address) {
-        throw new Error('not ready');
+        throw smartAccountNotReady();
       }
 
       const detection = await detectAccountKind(publicClient, address);
+      // 口座が替わって要らなくなった準備はここで終える (react-query が結果も error も残さない)。
+      if (signal.aborted) throw smartAccountNotReady();
 
       // canonical EIP-7702 非対応 chain (Avalanche C-Chain = ACP-209「7702 style」AA) の
       // ガード。委任済み (= 7702 系: pimlico-simple / mav2 / metamask) の口は、どの builder に
@@ -130,6 +138,7 @@ export function useSmartAccount(
             walletClient,
             publicClient,
             chainId,
+            account: address,
             deployment,
           });
         }
@@ -137,6 +146,7 @@ export function useSmartAccount(
           walletClient,
           publicClient,
           chainId,
+          account: address,
           deployment,
         });
       }
@@ -184,6 +194,7 @@ export function useSmartAccount(
           publicClient,
           chain: walletClient.chain,
           chainId,
+          account: address,
           deployment,
         });
       }

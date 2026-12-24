@@ -23,7 +23,7 @@ vi.mock('wagmi', () => ({
 // 構築 / Pimlico bundler への http 通信) を mock する。テスト対象である
 // useSmartAccount のロジック (paymaster mode 分岐 / config 組み立て) は
 // 実コードを実行する。
-const stubAccount = { address: '0xS', entryPoint: { address: '0xEP', version: '0.7' } };
+const stubAccount = { address: '0x1111111111111111111111111111111111111111', entryPoint: { address: '0xEP', version: '0.7' } };
 const to7702SimpleSmartAccount = vi.fn(async (_args: unknown) => stubAccount);
 vi.mock('permissionless/accounts', () => ({
   to7702SimpleSmartAccount: (args: unknown) => to7702SimpleSmartAccount(args),

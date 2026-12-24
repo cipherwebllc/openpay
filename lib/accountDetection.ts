@@ -118,3 +118,21 @@ export function isIncompatibleSmartAccountError(
       (err as { name?: unknown }).name === 'IncompatibleSmartAccountError')
   );
 }
+
+/** ウォレットの口座を確かめられず、Smart Account を使える状態にできないときの error (文は useBatchPayment の未準備の文と同じ)。 */
+export function smartAccountNotReady(): Error {
+  return new Error(
+    'Smart Account がまだ初期化されていません。ウォレット接続とネットワーク選択を確認してください。',
+  );
+}
+
+/**
+ * 組み立てた Smart Account の口座 (built) が、支払う口座 (expected) と同じかを確かめる。違えば投げ、使わせない。
+ * SDK はウォレットに「今の口座」を聞いて組み立てるので、組み立てている間に口座が替わると、別の口座のものができる。
+ * 呼び出し元 (useSmartAccount) の再試行で作り直す。それでも合わないときだけ画面に出る。
+ */
+export function assertBuiltFor(built: string | undefined, expected: string): void {
+  if (built?.toLowerCase() !== expected.toLowerCase()) {
+    throw smartAccountNotReady();
+  }
+}

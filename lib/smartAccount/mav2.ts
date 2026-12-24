@@ -44,7 +44,7 @@ import {
   pimlicoUrl,
 } from '@/lib/pimlico';
 import type { TokenDeployment } from '@/lib/tokens';
-import { IncompatibleSmartAccountError } from '@/lib/accountDetection';
+import { assertBuiltFor, IncompatibleSmartAccountError } from '@/lib/accountDetection';
 import { logger } from '@/lib/logger';
 import type {
   ConnectedWalletClient,
@@ -62,6 +62,8 @@ export async function buildMav2SmartAccountClient(args: {
   publicClient: PublicClient;
   chain: Chain;
   chainId: number;
+  // 支払う口座 (useAccount の address)。組み立てた account がこの口座のものかを確かめる。
+  account: Address;
   deployment: TokenDeployment;
 }): Promise<SmartAccountBundle> {
   const { walletClient, publicClient, chain, chainId, deployment } = args;
@@ -150,6 +152,7 @@ export async function buildMav2SmartAccountClient(args: {
     signer,
     mode: '7702',
   });
+  assertBuiltFor(account.address, args.account);
 
   // Pimlico bundler URL は ERC-7677 paymaster method を同 endpoint で expose。
   // erc7677Middleware が pm_getPaymasterStubData / pm_getPaymasterData を
