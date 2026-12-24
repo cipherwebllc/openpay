@@ -9,20 +9,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
-import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, MessageCircleHeart } from 'lucide-react';
 import { formatUnits } from 'viem';
 import { env } from '@/lib/env';
 import { useSiweSession } from '@/hooks/useSiweSession';
-
-type TipInboxItem = {
-  from: string;
-  amountWei: string;
-  chainId: number;
-  txHash: string;
-  message: string;
-  ts: number;
-};
+import { useTipMessages } from '@/hooks/useTipMessages';
 
 function lastSeenKey(address: string): string {
   return `openpay:tip-inbox-seen:${address.toLowerCase()}`;
@@ -47,13 +38,6 @@ function writeLastSeen(address: string, ts: number): void {
   }
 }
 
-async function fetchTipInbox(): Promise<TipInboxItem[]> {
-  const res = await fetch('/api/tip-messages', { cache: 'no-store' });
-  if (!res.ok) throw new Error(`tip_inbox_${res.status}`);
-  const body = (await res.json()) as { items?: TipInboxItem[] };
-  return Array.isArray(body.items) ? body.items : [];
-}
-
 function formatJpyc(amountWei: string): string {
   try {
     const value = formatUnits(BigInt(amountWei), 18);
@@ -72,39 +56,32 @@ function EnabledTipInboxCard() {
   const t = useTranslations('MePage');
   const locale = useLocale();
   const { isSignedIn, sessionAddress } = useSiweSession();
-  const [expanded, setExpanded] = useState(false);
+  // 開いた本人を持つ (別の本人に替わったら閉じた状態に戻る)。
+  const [expandedFor, setExpandedFor] = useState<string | null>(null);
+  const expanded = isSignedIn && expandedFor !== null && expandedFor === sessionAddress;
+  useEffect(() => {
+    if (!expanded) setExpandedFor(null);
+  }, [expanded]);
   const [lastSeen, setLastSeen] = useState(0);
 
   useEffect(() => {
     if (sessionAddress) setLastSeen(readLastSeen(sessionAddress));
   }, [sessionAddress]);
 
-  const inbox = useQuery({
-    queryKey: ['tip-inbox', sessionAddress],
-    queryFn: fetchTipInbox,
-    enabled: isSignedIn && !!sessionAddress,
-    staleTime: 30_000,
-    retry: 1,
-  });
-
-  const items = useMemo(() => inbox.data ?? [], [inbox.data]);
+  const inbox = useTipMessages();
+  const { items } = inbox;
   const unread = useMemo(
     () => items.filter((item) => item.ts > lastSeen).length,
     [items, lastSeen],
   );
 
-  const openList = () => {
-    setExpanded((current) => {
-      const next = !current;
-      // 一覧を開いたら既読 (端末ローカルのヒント)。閉じる操作では動かさない。
-      if (next && sessionAddress && items.length > 0) {
-        const newest = Math.max(...items.map((item) => item.ts));
-        writeLastSeen(sessionAddress, newest);
-        setLastSeen(newest);
-      }
-      return next;
-    });
-  };
+  // 一覧が見えたら既読 (端末ローカルのヒント)。開いてから届いた分も含む。
+  useEffect(() => {
+    if (!expanded || !sessionAddress || items.length === 0) return;
+    const newest = Math.max(...items.map((item) => item.ts));
+    writeLastSeen(sessionAddress, newest);
+    setLastSeen(newest);
+  }, [expanded, sessionAddress, items]);
 
   const cardClass =
     'rounded-2xl border border-slate-200/80 bg-white shadow-[0_2px_8px_-2px_rgba(15,23,42,0.07)]';
@@ -140,7 +117,7 @@ function EnabledTipInboxCard() {
 
   return (
     <div className={cardClass}>
-      <button type="button" onClick={openList} className={headClass}>
+      <button type="button" onClick={() => setExpandedFor(expanded ? null : sessionAddress)} className={headClass}>
         <span className="relative grid h-10 w-10 flex-shrink-0 place-items-center rounded-xl bg-rose-50">
           <MessageCircleHeart className="h-5 w-5 text-rose-500" aria-hidden />
           {unread > 0 ? (

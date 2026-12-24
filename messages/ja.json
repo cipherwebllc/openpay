@@ -965,6 +965,7 @@
     "tipInboxAmount": "{amount}",
     "tipInboxFrom": "送信元 {address}",
     "tipInboxDeleteAll": "すべて削除",
+    "tipInboxDeleteConfirm": "受け取った応援メッセージをすべて削除しますか？（取り消せません）",
     "tipInboxDeleting": "削除中…",
     "tipInboxDeleteError": "削除できませんでした。もう一度お試しください。",
     "receiverLabel": "受取ウォレットアドレス",

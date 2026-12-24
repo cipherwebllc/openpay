@@ -20,7 +20,7 @@ const MESSAGE_TTL_MS = 10 * 60_000;
 // これらは wallet 固有なので別 wallet へのログイン/ログアウト後に旧 wallet の
 // status/mapping/inbox を再利用させない。
 const AUTH_DEPENDENT_KEYS = [
-  ['siwe', 'me'],
+  ME_KEY,
   ['freee'],
   ['entitlement'],
   ['pro'],
@@ -28,27 +28,18 @@ const AUTH_DEPENDENT_KEYS = [
   ['tip-messages'],
 ] as const;
 
-type MeResponse = {
-  ok: boolean;
+/** /me の応答 (cache にもこのまま入れる)。画像の 3 つは server が true のときだけ送る (欠けていれば false として返す)。 */
+type MeData = {
   address: Address | null;
   imageUpload?: boolean;
   imageUploadSignIn?: boolean;
   imageUploadOpen?: boolean;
 };
 
-/** /me の cache の値。画像の 3 つは server が true のときだけ送る (欠けていれば false)。 */
-type MeData = { address: Address | null; imageUpload: boolean; imageUploadSignIn: boolean; imageUploadOpen: boolean };
-
 async function fetchMe(): Promise<MeData> {
   const res = await fetch('/api/auth/siwe/me', { cache: 'no-store' });
   if (!res.ok) throw new Error(`siwe_me_http_${res.status}`);
-  const json = (await res.json()) as MeResponse;
-  return {
-    address: json.address ?? null,
-    imageUpload: json.imageUpload === true,
-    imageUploadSignIn: json.imageUploadSignIn === true,
-    imageUploadOpen: json.imageUploadOpen === true,
-  };
+  return res.json();
 }
 
 async function postJson(url: string, body?: unknown): Promise<Response> {
@@ -113,7 +104,15 @@ export function useSiweSession() {
       // 失効の失敗を成功扱いにして、セッションが残った端末を安全だと誤認させない。
       if (!res.ok) throw new Error(`siwe_logout_http_${res.status}`);
     },
-    onSuccess: invalidateAuthScoped,
+    onSuccess: async () => {
+      // 先に送った取得が後から届いて、サインイン中に戻さないようにする (初回の取得中・画面に居ない間は、下の取り直しでは止まらない)。
+      await qc.cancelQueries({ queryKey: ME_KEY });
+      // 失効したことは確かなので、先に未サインインにする (続く /me の取り直しに失敗しても、本人だけの内容を出し続けない)。
+      qc.setQueryData<MeData>(ME_KEY, (old) => old && { ...old, address: null });
+      // 応援メッセージは捨てる (取り直しも、送ってある取得の続きもしない。その 401 が、進行中の /me を取り消してしまう)。
+      qc.removeQueries({ queryKey: ['tip-messages'] });
+      invalidateAuthScoped();
+    },
   });
 
   const sessionAddress = me.data?.address ?? null;
@@ -162,14 +161,14 @@ export function useSiweSession() {
      * サインイン済みの本人が画像のアップロード・一覧・削除を使えるか (/me の imageUpload)。今の取得が成功していて、
      * セッションが接続中の wallet と一致しているときだけ true (取り直しの失敗中・別の wallet に切り替えた後は、前の true を使わない)。
      */
-    imageUpload: sameAddress && me.isSuccess && me.data.imageUpload,
+    imageUpload: sameAddress && me.isSuccess && me.data.imageUpload === true,
     /** サインインすると画像の機能を使えるかもしれない (/me の imageUploadSignIn・ヘッダのサインインの導線 = 掟 7)。 */
-    imageUploadSignIn: me.isSuccess && me.data.imageUploadSignIn,
+    imageUploadSignIn: me.isSuccess && me.data.imageUploadSignIn === true,
     /**
      * サインインすれば誰でも画像をアップロードできる段階か (/me の imageUploadOpen・段階 all)。レジの商品・モバイル注文の店の
      * 「サインインすると画像をアップロードできます」の 1 行に使う (admin の段階では運営者でない人にできないことを言わない)。
      */
-    imageUploadOpen: me.isSuccess && me.data.imageUploadOpen,
+    imageUploadOpen: me.isSuccess && me.data.imageUploadOpen === true,
     /**
      * /me を取り直す (画面の API が 401 session_mismatch・403 などで「本人が替わった・権限が無くなった」と分かったとき)。
      * 結果は sessionAddress・isSignedIn・imageUpload に反映される。

@@ -124,7 +124,7 @@ beforeEach(() => {
 function renderWithQueryClient() {
   const client = new QueryClient({
     defaultOptions: {
-      queries: { retry: false },
+      queries: { retry: false, retryDelay: 0 },
       mutations: { retry: false },
     },
   });
@@ -264,6 +264,8 @@ describe('TipEmbedGenerator — 受け取った応援メッセージ inbox', () 
 
     expect(fetchSpy).toHaveBeenCalledWith('/api/tip-messages', {
       cache: 'no-store',
+      headers: { 'x-openpay-wallet': VALID },
+      signal: expect.any(AbortSignal),
     });
     expect(within(inbox).getByText(/300 JPYC/)).toBeInTheDocument();
     expect(within(inbox).getByText(/0x9999…9999/)).toBeInTheDocument();
@@ -283,6 +285,10 @@ describe('TipEmbedGenerator — 受け取った応援メッセージ inbox', () 
     enableTipMessageInbox(true);
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
+      // 1 回目と、自動の再試行 (1 回)。
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: 'unavailable' }), { status: 503 }),
+      )
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ error: 'unavailable' }), { status: 503 }),
       )
@@ -300,8 +306,9 @@ describe('TipEmbedGenerator — 受け取った応援メッセージ inbox', () 
       await within(inbox).findByRole('button', { name: /再読み込み/ }),
     );
 
-    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(3));
     expect(fetchSpy.mock.calls.map(([url]) => url)).toEqual([
+      '/api/tip-messages',
       '/api/tip-messages',
       '/api/tip-messages',
     ]);
@@ -310,6 +317,7 @@ describe('TipEmbedGenerator — 受け取った応援メッセージ inbox', () 
 
   it.each([[401, 1], [503, 0]])('「すべて削除」の失敗 %i: 失敗の文を出し、サインインの状態を取り直す回数は %i', async (status, times) => {
     enableTipMessageInbox(true);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
     const item = { from: VALID, amountWei: '1', chainId: POLYGON_ID, txHash: `0x${'b'.repeat(64)}`, message: '残る', ts: Date.UTC(2026, 6, 28) };
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) =>
       init?.method === 'DELETE'
@@ -323,8 +331,23 @@ describe('TipEmbedGenerator — 受け取った応援メッセージ inbox', () 
     expect(siwe.refreshSession).toHaveBeenCalledTimes(times);
   });
 
+  it('「すべて削除」の確認で「キャンセル」を選ぶと、何も送らず一覧も残る', async () => {
+    enableTipMessageInbox(true);
+    const item = { from: VALID, amountWei: '1', chainId: POLYGON_ID, txHash: `0x${'b'.repeat(64)}`, message: '残る', ts: Date.UTC(2026, 6, 28) };
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ items: [item] }), { status: 200 }));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const user = userEvent.setup();
+    renderWithQueryClient();
+    const inbox = await screen.findByTestId('tip-message-inbox');
+    await user.click(await within(inbox).findByRole('button', { name: /すべて削除/ }));
+    expect(confirm).toHaveBeenCalledWith('受け取った応援メッセージをすべて削除しますか？（取り消せません）');
+    expect(fetchSpy.mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(0);
+    expect(within(inbox).getByText('残る')).toBeInTheDocument();
+  });
+
   it('「すべて削除」は DELETE no-store 後に同じ address query key を invalidate', async () => {
     enableTipMessageInbox(true);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
     const item = {
       from: '0x9999999999999999999999999999999999999999',
       amountWei: (5n * 10n ** 18n).toString(),

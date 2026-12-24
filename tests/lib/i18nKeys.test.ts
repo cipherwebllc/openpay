@@ -369,6 +369,7 @@ describe('i18n: 非公開 tip message の namespace / privacy disclosure', () =>
     'tipInboxAmount',
     'tipInboxFrom',
     'tipInboxDeleteAll',
+    'tipInboxDeleteConfirm',
     'tipInboxDeleting',
     'tipInboxDeleteError',
   ] as const;

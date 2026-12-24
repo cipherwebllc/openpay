@@ -1,35 +1,19 @@
 'use client';
 
-// 受け取った応援メッセージの受信箱 (flag ON のときだけ親の TipEmbedGenerator が mount する)。取得と削除の
-// query / mutation はこの component が持つ (分割前から別 component の局所 state)。
+// 受け取った応援メッセージの受信箱 (flag ON のときだけ親の TipEmbedGenerator が mount する)。取得は
+// /me のカードと共通 (hooks/useTipMessages.ts)、削除の mutation はこの component が持つ。
 
 import { useMemo } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { formatUnits } from 'viem';
-import { useAccount } from 'wagmi';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Inbox } from 'lucide-react';
 import { useSiweSession } from '@/hooks/useSiweSession';
+import { tipMessagesKey, useTipMessages, type TipMessagesData } from '@/hooks/useTipMessages';
 import { SignInGate } from '@/components/SignInGate';
 import { shortAddress } from '@/lib/format';
+import { HttpStatusError, isSignedOutError } from '@/lib/net/httpStatusError';
 import { screenWalletHeaders } from '@/lib/net/screenWalletHeader';
-
-type TipMessageItem = {
-  from: string;
-  amountWei: string;
-  chainId: number;
-  txHash: string;
-  message: string;
-  ts: number;
-};
-
-async function fetchTipMessages(): Promise<TipMessageItem[]> {
-  const res = await fetch('/api/tip-messages', { cache: 'no-store' });
-  if (!res.ok) throw new Error(`tip_messages_http_${res.status}`);
-  const json = (await res.json()) as { items?: unknown };
-  if (!Array.isArray(json.items)) throw new Error('tip_messages_invalid_response');
-  return json.items as TipMessageItem[];
-}
 
 async function deleteTipMessages(wallet: string | null): Promise<void> {
   const res = await fetch('/api/tip-messages', {
@@ -37,28 +21,36 @@ async function deleteTipMessages(wallet: string | null): Promise<void> {
     headers: screenWalletHeaders(wallet),
     cache: 'no-store',
   });
-  if (!res.ok) throw Object.assign(new Error(`tip_messages_delete_http_${res.status}`), { status: res.status });
+  if (!res.ok) throw new HttpStatusError(`tip_messages_delete_http_${res.status}`, res.status);
 }
 
 export function TipMessageInbox() {
   const t = useTranslations('TipEmbedGenerator');
   const tNav = useTranslations('Nav');
   const locale = useLocale();
-  const { address } = useAccount();
   const { isSignedIn, sessionAddress, refreshSession } = useSiweSession();
   const queryClient = useQueryClient();
-  const queryKey = ['tip-messages', address] as const;
-  const inbox = useQuery({
-    queryKey,
-    enabled: isSignedIn && address !== undefined,
-    queryFn: fetchTipMessages,
-  });
+  const inbox = useTipMessages();
   const clearInbox = useMutation({
     mutationFn: deleteTipMessages,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey }),
+    // 通信が切れている間は、つながったときに送らず、すぐ失敗にする (その間の新着まで、見せる前に消さない)。
+    networkMode: 'always',
+    onSuccess: async (_data, wallet) => {
+      const queryKey = tipMessagesKey(wallet);
+      // 消したことは確かなので、先に手元の一覧を空にする (取り直しに失敗しても、ウォレットを切り替えて取り直さなくても、
+      // 先に送った取得が後から届いて、消した本文を戻さないようにする)。
+      await queryClient.cancelQueries({ queryKey });
+      queryClient.setQueryData<TipMessagesData>(queryKey, []);
+      await queryClient.invalidateQueries({ queryKey });
+    },
     // サインイン中の本人が替わった・切れた: 画面の表示を実際の本人に合わせる。
-    onError: (error) => {
-      if ((error as { status?: number }).status === 401) void refreshSession();
+    onError: async (error, wallet) => {
+      if (!isSignedOutError(error)) return;
+      const queryKey = tipMessagesKey(wallet);
+      // 先に送った取得が後から届いて、本文を戻さないようにする。
+      await queryClient.cancelQueries({ queryKey });
+      queryClient.setQueryData<TipMessagesData>(queryKey, null);
+      void refreshSession();
     },
   });
   const dateFormatter = useMemo(
@@ -69,7 +61,7 @@ export function TipMessageInbox() {
       }),
     [locale],
   );
-  const items = inbox.data ?? [];
+  const { items } = inbox;
 
   return (
     // 見た目は上のカード (SectionCard) に揃える。data-testid を付けるため section は自前で書く。
@@ -91,11 +83,14 @@ export function TipMessageInbox() {
             {t('tipInboxDescription')}
           </p>
         </div>
-        {isSignedIn && items.length > 0 ? (
+        {/* 消せるのは、いま見えている最新の一覧だけ (取り直している間と、読めなかったときは消させない)。 */}
+        {isSignedIn && items.length > 0 && !inbox.isError ? (
           <button
             type="button"
-            disabled={clearInbox.isPending}
-            onClick={() => clearInbox.mutate(sessionAddress)}
+            disabled={clearInbox.isPending || inbox.isRefreshing}
+            onClick={() => {
+              if (window.confirm(t('tipInboxDeleteConfirm'))) clearInbox.mutate(sessionAddress);
+            }}
             className="shrink-0 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
           >
             {clearInbox.isPending
