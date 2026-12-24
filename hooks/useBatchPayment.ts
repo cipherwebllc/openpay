@@ -943,7 +943,8 @@ export function useBatchPayment(
     },
     onError: (error, params) => {
       // 口座が替わって止めた試みは何も送っていないので、失敗として記録しない。「最後に送った支払い」も押す前に戻す
-      // (残すと、この画面で前に送った、結果の分からない支払いを後で確かめたときに、別の支払い扱いになる。確認を止めたときは同じ値なので変わらない)。
+      // (残すと、この画面で前に送った、結果の分からない支払いを後で確かめたときに、別の支払い扱いになる。止めた口座の組が残ると、
+      // その口座が別の画面で送った同じ内容の支払いを、この画面の支払いと取り違える。確認を止めたときは同じ値なので変わらない)。
       if (error instanceof PaymentWalletChangedError) {
         setSubmitted(attemptRef.current.previous);
         return;

@@ -1216,7 +1216,7 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
         ? notifyFor(standard.data.merchantTxHash, restoredStandardOrderLinkAttempt.from)
         : relay.data?.success && relay.data.txHash && restoredRelayOrderIntent
           ? notifyFor(relay.data.txHash, restoredRelayOrderIntent.from)
-          : // ガスレス: この画面で試みていない口座の、同じ内容の支払い。この注文を開き直す前に払ったものかもしれないので、完了画面と
+          : // ガスレス: この画面でその内容を試みていない口座の、同じ内容の支払い。この注文を開き直す前に払ったものかもしれないので、完了画面と
             // 自動の通知は出さないが、払った記録は残す (残さないと、読み直したときに同じ注文をもう一度払えてしまう)。
             !isStandard && !useRelay && gasless.data?.success && gasless.settledSameContent
             ? notifyFor(gasless.data.txHash, gasless.data.payer)

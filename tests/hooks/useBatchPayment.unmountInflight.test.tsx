@@ -903,4 +903,33 @@ describe('押した後で口座が替わったら、替わった後の口座に�
     await waitFor(() => expect(hook.result.current.data?.payer).toBe(B));
     expect(hook.result.current).toMatchObject({ settledOtherIntent: true, settledSameContent: true });
   });
+
+  it('押して止めた試みの口座は残さない。その口座が別の画面で送った同じ内容の支払いは、別の支払いとして扱う', async () => {
+    const a = connect(A);
+    const hook = render();
+    a.signUserOperation.mockRejectedValueOnce(new Error('User rejected the request.'));
+    hook.result.current.mutate(PARAMS);
+    await waitFor(() => expect(hook.lastMutation().status).toBe('error'));
+    await waitFor(() => expect(hook.result.current.isPending).toBe(false));
+    connect(B);
+    hook.rerender();
+    onlineManager.setOnline(false);
+    hook.result.current.mutate(PARAMS);
+    await paused(hook);
+    connect(A);
+    hook.rerender();
+    onlineManager.setOnline(true);
+    await stopped(hook);
+    await waitFor(() => expect(hook.result.current.isPending).toBe(false));
+    const otherFake = connect(B);
+    const other = render();
+    await leaveUnknown(other, otherFake);
+    other.unmount();
+    connect(B);
+    hook.rerender();
+    await waitFor(() => expect(hook.result.current.isUnknown).toBe(true));
+    hook.result.current.retryReceipt();
+    await waitFor(() => expect(hook.result.current.data?.payer).toBe(B));
+    expect(hook.result.current).toMatchObject({ settledOtherIntent: true, settledSameContent: true });
+  });
 });
