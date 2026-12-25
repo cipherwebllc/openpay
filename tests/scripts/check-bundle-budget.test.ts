@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 const SCRIPT = resolve('./scripts/check-bundle-budget.mjs');
 const PAY_ROW = '├ ● /[locale]/pay                                 10.3 kB         410 kB';
-const TIP_ROW = '├ ƒ /[locale]/tip/[address]                       12.5 kB         402 kB';
+const TIP_ROW = '├ ƒ /[locale]/tip/[address]                       12.5 kB         403 kB';
 const CHECKOUT_ROW = '├ ● /[locale]/checkout                            20.2 kB         427 kB';
 const MANIFEST_ROW = '├ ○ /manifest.webmanifest                           620 B         171 kB';
 const SHARED_ROW = '+ First Load JS shared by all                      171 kB';
@@ -90,7 +90,7 @@ const BUDGETED = [
 // discovery・discovery/arc-payout・history・order・scan・store・pay・tip・manifest・共有 chunk) の First Load JS は、
 // main e089ba5a の CI の Route 表の値に置き換えた (Size の列と API・metadata の行は元のまま)。
 // /pay と /tip は予算ちょうどの値にして「上限は通る」を固定する (2026-11-13 第 10 回レビュー PR-41 で /pay 408 → 409・/tip 401 → 402・
-// /checkout 432 → 433・/[handle] 447 → 448。2026-12-25 に /pay 409 → 410・/[handle] 448 → 449。理由は scripts/check-bundle-budget.mjs の /pay の注記。2026-11-18 に /checkout だけ
+// /checkout 432 → 433・/[handle] 447 → 448。2026-12-25 に /pay 409 → 410・/[handle] 448 → 449・/tip 402 → 403。理由は scripts/check-bundle-budget.mjs の各行の注記。2026-11-18 に /checkout だけ
 // 433 → 434・2026-11-20 に 434 → 435・理由は同じ file の /checkout の注記)。
 const NORMAL_BUILD_OUTPUT = `
 Route (app)                                          Size  First Load JS
@@ -193,7 +193,7 @@ describe('check-bundle-budget CLI', () => {
     expect(result.stdout.match(/\[OK\]/g)).toHaveLength(BUDGETED.length);
     expect(result.stdout).toContain('[OK] /manifest.webmanifest: 171 kB / 予算 176 kB');
     expect(result.stdout).toContain('[OK] /[locale]/pay: 410 kB / 予算 410 kB');
-    expect(result.stdout).toContain('[OK] /[locale]/tip/[address]: 402 kB / 予算 402 kB');
+    expect(result.stdout).toContain('[OK] /[locale]/tip/[address]: 403 kB / 予算 403 kB');
     expect(result.stdout).toContain('[OK] /[locale]/checkout: 427 kB / 予算 435 kB');
     expect(result.stdout).toContain('OK: 全ルートが予算内');
     // 予算表の外の API・metadata の route (/.well-known/x402・/api/relay/jpyc・/sitemap.xml) は出さない
@@ -440,8 +440,8 @@ Route (pages)                                        Size  First Load JS
   it.each([
     [PAY_ROW, '/[locale]/pay', '410001 B', '410.001', 410],
     [PAY_ROW, '/[locale]/pay', '411 kB', '411', 410],
-    [TIP_ROW, '/[locale]/tip/[address]', '402001 B', '402.001', 402],
-    [TIP_ROW, '/[locale]/tip/[address]', '403 kB', '403', 402],
+    [TIP_ROW, '/[locale]/tip/[address]', '403001 B', '403.001', 403],
+    [TIP_ROW, '/[locale]/tip/[address]', '404 kB', '404', 403],
   ])('enforces the tightened budget for %s with %s at %s', (row, route, size, expectedKb, budget) => {
     const result = runGate(NORMAL_BUILD_OUTPUT.replace(row, `├ ƒ ${route}   12 kB   ${size}`));
 
