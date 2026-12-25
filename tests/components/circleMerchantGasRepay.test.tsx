@@ -430,6 +430,7 @@ describe('ガス代がお客様の負担の USDC: 請求の見分け方', () => 
     ['注文番号が違う会計', { form: 'checkout', orderId: 'A-1' }, { form: 'checkout', orderId: 'B-500' }],
     ['レシート番号が違う QR', { form: 'pay', receiptNo: 'R-1' }, { form: 'pay', receiptNo: 'R-2' }],
     ['商品名だけが違う QR', { form: 'pay', product: 'Coffee' }, { form: 'pay', product: 'Tea' }],
+    ['レシート番号が違う分配つきの QR', { form: 'pay', split: SPLIT, receiptNo: 'R-1' }, { form: 'pay', split: SPLIT, receiptNo: 'R-2' }],
   ];
 
   it.each(PAIRS)('%s: 結果の分からない支払いの後、同じ店・同じ額でも前の結果を付けない', async (_name, before, next) => {
@@ -455,12 +456,28 @@ describe('ガス代がお客様の負担の USDC: 請求の見分け方', () => 
     expect(await payAgain()).toBe(2);
   });
 
-  it.each<[string, Bill, Partial<Bill>]>([
+  const SAME: Array<[string, Bill, Partial<Bill>]> = [
     ['Checkout', { form: 'checkout' }, {}],
+    ['番号が無く、単価の書き方が変わった Checkout', { form: 'checkout' }, { price: '99.00' }],
     ['同じ注文番号で、単価の書き方が変わった Checkout', { form: 'checkout', orderId: 'A-1' }, { price: '99.00' }],
     ['Pay', { form: 'pay', receiptNo: 'R-1', product: 'Coffee' }, {}],
     ['番号の無い Pay', { form: 'pay' }, {}],
-  ])('%s: 同じ請求なら、読み込み直しても別のタブでも、新しい署名を求めず 1 本目の結果を受け取る', async (_name, bill, reopened) => {
+  ];
+
+  // 90 秒より後の押し直しは、このタブの対応 (記録と同じ値) が 1 本目に結び付ける。
+  it.each(SAME)('%s: 同じ請求なら、読み込み直して 5 分たっても、新しい署名を求めず 1 本目の結果を受け取る', async (_name, bill, reopened) => {
+    (await payUnconfirmed(customer(bill))).unmount();
+    const [record] = records();
+    const mapping = `${ATTEMPT_KEY_PREFIX}${record.chainId}:${record.sender}:${record.callHash}`;
+    expect(window.sessionStorage.getItem(mapping)).toBe(record.paymentAttemptId);
+    await tick(300_000);
+    open(customer({ ...bill, ...reopened }));
+    expect(await payAgain()).toBe(1);
+    expect(permitRequests).toHaveLength(1);
+    expect(window.sessionStorage.getItem(mapping)).toBeNull();
+  });
+
+  it.each(SAME)('%s: 同じ請求なら、別のタブでも、新しい署名を求めず 1 本目の結果を受け取る', async (_name, bill, reopened) => {
     (await payUnconfirmed(customer(bill))).unmount();
     window.sessionStorage.clear();
     open(customer({ ...bill, ...reopened }));

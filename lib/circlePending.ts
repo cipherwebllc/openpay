@@ -198,7 +198,7 @@ export function computeCallHash(
  *   請求の見出し (billRef・Checkout の注文番号か会計の指紋、Pay のレシート番号と商品名) は、同じ店・同じ額の別の請求に、
  *   前の支払いの結果を付けないため。どちらも URL から決まり、押し直し・再読み込み・別のタブで変わらない。
  *
- * 署名して送る中身は変えない。見分け方だけ。saleAmount の無い呼び出しは送金の中身のまま。 */
+ * 署名して送る中身は変えない。見分け方だけ。お店の負担で saleAmount の無い呼び出しは送金の中身のまま。 */
 export function computePaymentHash(
   calls: ReadonlyArray<{ to: Address; data: Hex; value?: bigint }>,
   payment: {
