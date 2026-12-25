@@ -37,8 +37,12 @@ const TipStandardEngine = dynamic(
 const SignReassurance = dynamic(
   () => import('./SignReassurance').then((m) => m.SignReassurance),
 );
+// 記録があるときだけ読み込む。読めなくても、額を選んでおかないだけで、チップは送れる。
+const TipAmountRecall = safeDynamic('TipAmountRecall', () => import('./TipAmountRecall').then((m) => m.TipAmountRecall));
 import { useAttemptUndo } from '@/hooks/useAttemptUndo';
 import { useCircleRecheck } from '@/hooks/useCircleRecheck';
+import { hasCirclePending } from '@/lib/circlePendingPresence';
+import { safeDynamic } from './safeDynamic';
 import { useCircleUnsettled } from '@/hooks/useCircleUnsettled';
 import { useBatchPayment } from '@/hooks/useBatchPayment';
 import { useJpycEip3009Payment } from '@/hooks/useJpycEip3009Payment';
@@ -393,8 +397,22 @@ export function TipForm({
     gasless.isPending,
   );
   const circlePaymentUnsettled = circleUnsettled || circleRecord !== 'none';
-  const circleRecheckReady =
-    circleRecord === 'found' && !isStandard && !useRelay && !wrongChain && saData?.provider === 'circle';
+  const circleReady = !isStandard && !useRelay && !wrongChain && saData?.provider === 'circle';
+  const circleRecheckReady = circleRecord === 'found' && circleReady;
+  // 開き直したとき、結果の分からないチップの額を、お客様の代わりに選んでおく (TipAmountRecall)。選んだ口座とチェーンを持つ。
+  // 'touched' = お客様が額に触れた・送った。その後は選ばない。送る・確かめ直す押下は、自動で選んだ印を消さない (amountStarted)。
+  // 何の波及を断つか: お客様が選んでいない額の、新しい送金。自動で選んだ額では、額に触れるまで確かめ直しだけを通す (押している
+  // 途中で額が替わっても、確かめ直す間に記録が片づいても、新しい署名を求めない)。
+  const [amountPick, setAmountPick] = useState('');
+  const amountTouched = () => setAmountPick('touched');
+  const amountStarted = useCallback(() => setAmountPick((pick) => pick || 'touched'), []);
+  const amountRecalled = amountPick !== '' && amountPick !== 'touched';
+  const recallScope = `${address}:${deployment.chainId}`;
+  if (amountRecalled && amountPick !== recallScope) {
+    // 口座・チェーンが替わったら、前の口座の記録で選んだ額を残さない。描画の中で戻し、新しい口座の部品に前の額を渡さない。
+    setAmountPick('');
+    selectPreset(presetAmounts[0]);
+  }
 
   // 再送封鎖・flow pending・送信可否は /tip 専用の policy (route 限定ロック・完了後の次のチップ) に置く
   // (R14・式は移動のみ)。
@@ -435,6 +453,7 @@ export function TipForm({
     insufficientBalance,
     balanceLoading,
     circleRecheckReady,
+    amountRecalled,
   });
 
   // 額の欄 (preset のボタン・カスタム額の欄) とメッセージの欄を閉じる条件。送信の途中 (flowPending) に加えて、混雑 (429) で
@@ -589,6 +608,7 @@ export function TipForm({
 
   const onCrossChainAttemptStart = useCallback(
     (attemptAmount: bigint) => {
+      amountStarted();
       preloadPaymentParts(TipSuccessPanel);
       // cross-chain の network gas は native token の別払い。控えには execute 開始時点の
       // USDC 額を固定し、後続の preset 変更から切り離す。
@@ -602,7 +622,7 @@ export function TipForm({
       );
       setCrossChainLocked(true);
     },
-    [deployment, address],
+    [amountStarted, deployment, address],
   );
   const onCrossChainExecutingChange = useCallback((executing: boolean) => {
     setCrossChainLocked(executing);
@@ -719,6 +739,7 @@ export function TipForm({
     // 通常決済の二度押し (standardPressedOnRef の注記): この描画が見ている engine の状態からは、もう mutate を呼んである。
     // 断った押下は何も変えない (控えの snapshot・engine の試みを上書きしない)。
     if (isStandard && standardPressedOnRef.current === standard) return;
+    amountStarted();
     // 完了画面のチャイムを iOS でも鳴らせるよう、この gesture 内で AudioContext を解錠。
     primeChimeAudio();
     preloadPaymentParts(TipSuccessPanel);
@@ -949,7 +970,10 @@ export function TipForm({
               <button
                 key={preset.amount}
                 type="button"
-                onClick={() => selectPreset(preset.amount)}
+                onClick={() => {
+                  amountTouched();
+                  selectPreset(preset.amount);
+                }}
                 disabled={inputsLocked}
                 className={`rounded-xl border ${
                   preset.label ? 'px-2 py-2' : 'px-2 py-3'
@@ -997,8 +1021,14 @@ export function TipForm({
               inputMode="decimal"
               value={customAmount}
               disabled={inputsLocked}
-              onFocus={selectCustom}
-              onChange={(e) => changeCustomAmount(e.target.value)}
+              onFocus={() => {
+                amountTouched();
+                selectCustom();
+              }}
+              onChange={(e) => {
+                amountTouched();
+                changeCustomAmount(e.target.value);
+              }}
               placeholder={
                 params.token === 'jpyc'
                   ? t('amountCustomPlaceholderJpyc')
@@ -1188,6 +1218,25 @@ export function TipForm({
           </div>
         )}
 
+        {/* 別チェーン払いの中断の走査 (下の hint・いまの額で探す) が終わってから調べる。先に額を替えると、中断を見つけられない。 */}
+        {amountPick === '' && circleReady && address &&
+          arcScannedScope === arcRecoveryScope && !inputsLocked && !settledNoRetry &&
+          hasCirclePending(deployment.chainId, address) && (
+          <TipAmountRecall
+            key={recallScope}
+            chainId={deployment.chainId}
+            sender={address}
+            amounts={presetAmounts}
+            decimals={deployment.decimals}
+            // ガス代はお客様の負担なので、記録の見分けに見積もりは入らない。チップの受取は額と同じ。
+            paymentOf={(saleAmount) => ({ ...gaslessParams, saleAmount, merchantAmount: saleAmount })}
+            onFound={(amount) => {
+              if (amount === amountStr) return; // もう選ばれている額は、替えない
+              setAmountPick(recallScope);
+              selectPreset(amount);
+            }}
+          />
+        )}
         {/* Cross-chain hint: USDC かつ params.crossChain !== false の時のみ
             mounting (hint 内部でも guard あり)。fan が dest chain で USDC 不足
             だが他 chain / Gateway に balance がある時、Circle Gateway / CCTP V2
@@ -1210,8 +1259,8 @@ export function TipForm({
             // 取得中は gasless 不可なので「ガス代要」表示にする。
             directIsGasless={!isStandard && !!saData}
             // 前に始めた別チェーン払いの続き (crossChainLocked) は通し、新しい送金は送金の直前で止める。
-            newTransferBlocked={circlePaymentUnsettled}
-            executionDisabled={directFlowPending || directSettledNoRetry || (circlePaymentUnsettled && !crossChainLocked)}
+            newTransferBlocked={circlePaymentUnsettled || amountRecalled}
+            executionDisabled={directFlowPending || directSettledNoRetry || ((circlePaymentUnsettled || amountRecalled) && !crossChainLocked)}
             onAttemptStart={onCrossChainAttemptStart}
             onExecutingChange={onCrossChainExecutingChange}
             onSuccess={onCrossChainSuccess}
@@ -1296,6 +1345,8 @@ export function TipForm({
                 ? t('btnSaInit')
                 : amountHidden
                 ? t('successTitle')
+                : amountRecalled && !settledNoRetry
+                ? t('btnSelectAmount')
                 : !gasQuoteReady
                   ? t('btnGasQuoteLoading')
                   : breakdown.merchantReceives === 0n

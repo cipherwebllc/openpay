@@ -42,6 +42,7 @@ type Readiness = {
   preview: boolean;
   splitBlocked: boolean;
   circleRecheckReady: boolean;
+  amountRecalled: boolean;
 };
 type State = {
   standard?: HookState;
@@ -95,6 +96,7 @@ const READY: Readiness = {
   preview: false,
   splitBlocked: false,
   circleRecheckReady: false,
+  amountRecalled: false,
 };
 
 // R14 で 3 フォームの判定式は lib/paymentFlowGuards/{pay,checkout,tip}.ts へ式を変えずに移った
@@ -191,6 +193,7 @@ function buildInput(route: Route, state: State = {}) {
     standardReady: ready.standardReady,
     splitBlocked: ready.splitBlocked,
     circleRecheckReady: ready.circleRecheckReady,
+    amountRecalled: ready.amountRecalled,
   };
 }
 
@@ -501,7 +504,7 @@ describe('pay: 確かめ直しの押下で緩める条件', () => {
 describe('tip: 確かめ直しの押下で緩める条件', () => {
   const submit = readDeriveSubmit('tip');
   const NEW_ONLY: Partial<Readiness>[] = [
-    { insufficientBalance: true }, { balanceLoading: true }, { quoteReady: false },
+    { insufficientBalance: true }, { balanceLoading: true }, { quoteReady: false }, { amountRecalled: true },
   ];
   it.each(NEW_ONLY)('%o は、確かめ直しでは止めない', (ready) => {
     expect(submit('circle', { ready }).canSubmit).toBe(false);

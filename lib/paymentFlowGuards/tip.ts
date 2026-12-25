@@ -42,6 +42,8 @@ export type TipGuardInput = SubmitReadinessInput & {
   standardReady: boolean;
   // 前に送った USDC ガスレスのチップの記録があり、いま確かめ直せる (接続・チェーン・経路・口座の準備がそろっている)。
   circleRecheckReady: boolean;
+  // いまの額は、お客様でなく画面が選んだ (前に送ったチップの額)。確かめ直しだけを通す。
+  amountRecalled: boolean;
 };
 
 export function deriveTipGuards({
@@ -68,6 +70,7 @@ export function deriveTipGuards({
   insufficientBalance,
   balanceLoading,
   circleRecheckReady,
+  amountRecalled,
 }: TipGuardInput) {
   const relayResponseUnknown = isRelayResponseUnknownError(relay.error);
   const relayAmbiguous = relay.recoveryState != null || relayResponseUnknown;
@@ -130,7 +133,7 @@ export function deriveTipGuards({
     // を弾くが、UI でも button を無効化して金額入力を促す。
     breakdown.merchantReceives > 0n &&
     breakdown.customerPays > 0n &&
-    (recheck || (!insufficientBalance && !balanceLoading && gasQuoteReady)) &&
+    (recheck || (!amountRecalled && !insufficientBalance && !balanceLoading && gasQuoteReady)) &&
     !flowPending &&
     !settledNoRetry &&
     // gasless 経路のみ封鎖 (relay へ切り替えれば支払える)。
