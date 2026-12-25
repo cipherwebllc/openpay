@@ -849,6 +849,13 @@ describe('TipForm — 送信', () => {
       expect(screen.queryByText(CIRCLE_ERRORS_JA[key])).toBeNull();
     });
 
+    // 前の支払いがまだ成立しうる間は、別のチェーンからの支払いを始めさせない (後で両方が成立しうる)。
+    it.each(CIRCLE_ERROR_CASES)('符号 %s: 別のチェーンからの支払いを始められるか', async (code) => {
+      renderWithGaslessError(codedError(code));
+      const blocked = ['unconfirmed', 'busy_elsewhere', 'unconfirmed_earlier'].includes(code);
+      await waitFor(() => expect(crossChainHintSpy.mock.lastCall?.[0]).toMatchObject({ executionDisabled: blocked }));
+    });
+
     it('知らない符号・符号の無い error は、今までどおり message をそのまま出す', () => {
       renderWithGaslessError(codedError('something_else'));
       expect(screen.getByText(new RegExp(RAW_ERROR_MESSAGE))).toBeInTheDocument();
