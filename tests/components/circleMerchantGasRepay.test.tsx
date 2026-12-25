@@ -24,10 +24,14 @@ import {
   PENDING_KEY_PREFIX,
   type PendingRecord,
 } from '@/lib/circlePending';
+import { IncompatibleSmartAccountError } from '@/lib/accountDetection';
 import { defaultDeploymentForSymbol } from '@/lib/tokens';
 import { logPaymentEvent } from '@/lib/paymentLog';
 import { HISTORY_STORAGE_KEY } from '@/lib/history/model';
 import { PAYER_RECEIPTS_STORAGE_KEY } from '@/lib/payerReceipt';
+import type { CheckoutParams } from '@/lib/url';
+import { rememberOrderPayment } from '@/lib/orderConfirmation';
+import { orderPaymentContextKey } from '@/lib/orderPaidLookup';
 
 vi.mock('@/hooks/useSmartAccount', () => ({
   useSmartAccount: vi.fn(),
@@ -300,11 +304,11 @@ const payButton = () => screen.getAllByRole('button').find((b) => /支払う|を
 const signedAmounts = () =>
   vi.mocked(prepareAndSignCircleUserOp).mock.calls.map((c) => c[0].calls.map((call) => BigInt(`0x${call.data.slice(-64)}`)));
 
-type Bill = { form: 'pay' | 'checkout' | 'tip'; gas?: 'merchant' | 'customer'; amount?: string; split?: string; orderId?: string; item?: string; price?: string; receiptNo?: string; product?: string; exp?: number; mode?: 'standard'; self?: boolean; preview?: boolean };
+type Bill = { form: 'pay' | 'checkout' | 'tip'; gas?: 'merchant' | 'customer'; amount?: string; split?: string; orderId?: string; item?: string; price?: string; receiptNo?: string; product?: string; exp?: number; mode?: 'standard'; self?: boolean; preview?: boolean; checkout?: Partial<CheckoutParams> };
 
 const THANKS = '応援ありがとう';
 
-function open({ form, gas = 'merchant', amount = '99', split, orderId, item = '商品', price = amount, receiptNo, product, exp, mode, self, preview }: Bill) {
+function open({ form, gas = 'merchant', amount = '99', split, orderId, item = '商品', price = amount, receiptNo, product, exp, mode, self, preview, checkout }: Bill) {
   url.q = `to=${self ? CUSTOMER : MERCHANT}&token=usdc&chain=base&amount=${amount}&gas=${gas}${split ? `&split=${split}` : ''}${receiptNo ? `&rcpt=${receiptNo}` : ''}${product ? `&pname=${product}` : ''}${exp ? `&exp=${exp}` : ''}${mode ? `&mode=${mode}` : ''}`;
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false }, queries: { retry: false } } });
   return render(
@@ -313,7 +317,7 @@ function open({ form, gas = 'merchant', amount = '99', split, orderId, item = '�
         {form === 'pay' ? <PaymentForm /> : form === 'tip' ? (
           <TipForm params={{ mode: 'gasless', to: MERCHANT, token: 'usdc', chain: 'base', presets: [amount, '7'], thanks: THANKS }} preview={preview} />
         ) : (
-          <CheckoutForm params={{ to: MERCHANT, token: 'usdc', chain: 'base', gas, mode: 'gasless', orderId, items: [{ name: item, qty: 1, price }] }} />
+          <CheckoutForm params={{ to: self ? CUSTOMER : MERCHANT, token: 'usdc', chain: 'base', gas, mode: mode ?? 'gasless', orderId, items: [{ name: item, qty: 1, price }], ...checkout }} />
         )}
       </QueryClientProvider>
     </NextIntlClientProvider>,
@@ -935,5 +939,322 @@ describe('Tip: 結果の分からないチップを、読み込み直した後�
     await settle();
     expect(page()).not.toContain(CHECKING);
     expect(page()).not.toContain(RECHECK);
+  });
+});
+
+describe('Checkout: 結果の分からない支払いを、読み込み直した後に確かめ直す', () => {
+  const T = messages.CheckoutForm;
+  const CHECKING = T.responseUnknownTitle;
+  const RECHECK = T.responseUnknownRetryButton;
+  const page = () => document.body.textContent ?? '';
+  const stored = (key: string) => JSON.parse(window.localStorage.getItem(key) ?? '[]') as Array<Record<string, unknown>>;
+  const logged = () => vi.mocked(logPaymentEvent).mock.calls.map(([event]) => event.result);
+  const recheckable = () => until(() => payButton()?.textContent === RECHECK && !payButton().disabled);
+  const payable = () => until(() => /支払う/.test(payButton()?.textContent ?? '') && !payButton().disabled);
+  const total = () => page().split(T.totalRow)[1]?.match(/^(—|[\d.,]+)/)?.[0];
+
+  const gasRow = () => [...document.querySelectorAll('dt')].find((dt) => dt.textContent?.includes('ネットワーク手数料'))?.parentElement?.querySelector('dd')?.textContent;
+
+  async function reopen(bill: Omit<Bill, 'form'> = {}, before?: () => void) {
+    (await payUnconfirmed({ ...bill, form: 'checkout', mode: undefined })).unmount();
+    window.localStorage.removeItem(HISTORY_STORAGE_KEY);
+    window.localStorage.removeItem(PAYER_RECEIPTS_STORAGE_KEY);
+    vi.mocked(logPaymentEvent).mockClear();
+    before?.();
+    return open({ ...bill, form: 'checkout' });
+  }
+
+  const realLocation = window.location;
+  const assign = vi.fn();
+  beforeEach(() => {
+    assign.mockReset();
+    Object.defineProperty(window, 'location', { configurable: true, value: { ...realLocation, href: realLocation.href, origin: realLocation.origin, search: '', assign } });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
+  });
+
+  it('記録が無ければ、今までどおり「支払う」だけを出す', async () => {
+    open({ form: 'checkout' });
+    await payable();
+    expect(page()).not.toContain(CHECKING);
+  });
+
+  it('確認中の欄を出し、結果を受け取ったら、完了画面と控えを出して店の画面へ戻る', async () => {
+    await reopen({ gas: 'customer', orderId: 'A-1', checkout: { successUrl: 'https://shop.example/thanks' } });
+    await recheckable();
+    expect(page()).toContain(CHECKING);
+    expect(await payAgain()).toBe(1);
+    expect(permitRequests).toHaveLength(1);
+    expect(page()).not.toContain(CHECKING);
+    expect(screen.queryByRole('dialog')).not.toBeNull();
+    expect(stored(PAYER_RECEIPTS_STORAGE_KEY)).toMatchObject([{ txHash: OP_FIRST.txHash, totalAmount: '99' }]);
+    expect(logged()).toEqual(['success']);
+    for (let i = 0; i < 4; i += 1) await tick(1_000);
+    expect(assign).toHaveBeenCalledTimes(1);
+    const to = new URL(assign.mock.calls[0][0]);
+    expect(to.origin + to.pathname).toBe('https://shop.example/thanks');
+    expect(Object.fromEntries(to.searchParams)).toMatchObject({ tx_hash: OP_FIRST.txHash, user_op_hash: OP_FIRST.userOpHash, order_id: 'A-1' });
+  });
+
+  it.each<[string, () => void]>([
+    ['残高が足りない', () => { wallet.balance = 0n; }],
+    ['見積もりを取れない', () => { quote.down = true; }],
+  ])('%s端末でも、前の支払いの結果を受け取れる', async (_name, before) => {
+    await reopen({ gas: 'customer' }, before);
+    await recheckable();
+    await settle();
+    for (const text of [T.errorGasQuote, '残高が不足']) expect(page()).not.toContain(text);
+    expect(await payAgain()).toBe(1);
+    expect(permitRequests).toHaveLength(1);
+    expect(page()).toContain(OP_FIRST.txHash);
+  });
+
+  it('見積もりが無いとき・お客様の負担: 控えと履歴は請求額で残し、支払った額は推測で出さず、店の画面へは戻る', async () => {
+    await reopen({ gas: 'customer', self: true, checkout: { successUrl: 'https://shop.example/thanks' } }, () => { quote.down = true; });
+    await recheckable();
+    expect(await payAgain()).toBe(1);
+    expect(stored(PAYER_RECEIPTS_STORAGE_KEY)).toMatchObject([{ txHash: OP_FIRST.txHash, totalAmount: '99' }]);
+    expect(stored(HISTORY_STORAGE_KEY)).toMatchObject([{ txHash: OP_FIRST.txHash, merchantAmount: '99000000', saleAmount: '99000000' }]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(total()).toBe('—');
+    for (let i = 0; i < 4; i += 1) await tick(1_000);
+    expect(assign).toHaveBeenCalledTimes(1);
+    // 後から見積もりが取れても、支払った額として出さない。
+    quote.down = false;
+    for (let i = 0; i < 14; i += 1) { await tick(5_000); await realWait(1); }
+    expect([total(), gasRow()]).toEqual(['—', '—']);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it.each<[string, () => void]>([
+    ['見積もりが無い', () => { quote.down = true; }],
+    ['見積もりが請求額を超えた', () => { quote.maxFeePerGas = 10n ** 15n; }],
+  ])('お店の負担で%sとき: 着金の額が分からないので、控え・履歴・集計に書かず、取引の番号だけを出す', async (_name, before) => {
+    await reopen({ self: true }, before);
+    await recheckable();
+    await settle();
+    expect(page()).not.toContain(T.errorTitle);
+    expect(await payAgain()).toBe(1);
+    expect(page()).toContain(OP_FIRST.txHash);
+    expect(gasRow()).toBe('—');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(stored(PAYER_RECEIPTS_STORAGE_KEY)).toEqual([]);
+    expect(stored(HISTORY_STORAGE_KEY)).toEqual([]);
+    expect(logged()).toEqual([]);
+  });
+
+  it('同じ画面での押し直しは、見積もりが動いた後でも、送ったときの額を記録して出す', async () => {
+    const view = open({ form: 'checkout', gas: 'customer' });
+    await payable();
+    const shown = total();
+    const gas = gasRow();
+    expect(gas).toContain('最大');
+    view.unmount();
+    await payUnconfirmed({ form: 'checkout', gas: 'customer' });
+    expect(total()).not.toBe(shown); // 見積もりが動いた
+    await recheckable();
+    expect(await payAgain()).toBe(1);
+    expect([total(), gasRow()]).toEqual([shown, gas]);
+    expect(screen.getByRole('dialog').textContent).toContain(shown);
+  });
+
+  it('同じ画面での押し直しは、お店の負担なら、署名した着金の額を記録する', async () => {
+    await payUnconfirmed({ form: 'checkout' });
+    const [[sent]] = signedAmounts();
+    vi.mocked(logPaymentEvent).mockClear();
+    await recheckable();
+    expect(await payAgain()).toBe(1);
+    expect(vi.mocked(logPaymentEvent).mock.calls.map(([event]) => event.merchantAmount)).toEqual([`${sent}`]);
+  });
+
+  describe('注文の受付', () => {
+    const SHOP: Omit<Bill, 'form'> = { gas: 'customer', checkout: { storeHandle: 'shop', feeKind: 'storefront' } };
+    let answer: () => Promise<boolean>;
+    const admission = vi.fn();
+    const asked = () => admission.mock.calls.filter(([to]) => `${to}`.includes('/api/order/admission')).length;
+    beforeEach(() => {
+      answer = async () => true;
+      admission.mockReset();
+      admission.mockImplementation(async () => { const ok = await answer(); return { ok, json: async () => ({ ok }) }; });
+      vi.stubGlobal('fetch', admission);
+    });
+    /** 結果の分からない記録を残して離れ、記録を隠して開き直す。返した関数で、別のタブが書いたように戻す。 */
+    async function hiddenRecord() {
+      (await payUnconfirmed({ ...SHOP, form: 'checkout' })).unmount();
+      const saved = records().map((r) => [PENDING_KEY_PREFIX + r.key, JSON.stringify(r)] as const);
+      window.localStorage.clear();
+      window.sessionStorage.clear();
+      open({ ...SHOP, form: 'checkout' });
+      await payable();
+      return () => {
+        saved.forEach(([key, value]) => window.localStorage.setItem(key, value));
+        act(() => { window.dispatchEvent(new StorageEvent('storage', { key: saved[0][0] })); });
+      };
+    }
+
+    it('断られた後でも、送った支払いの結果は、受付を通さずに受け取れる', async () => {
+      const appear = await hiddenRecord();
+      answer = async () => false;
+      fireEvent.click(payButton());
+      await until(() => page().includes(T.orderNotAccepting));
+      expect(asked()).toBe(2);
+      appear();
+      await recheckable();
+      expect(page()).not.toContain(T.orderNotAccepting);
+      expect(await payAgain()).toBe(1);
+      expect(page()).toContain(OP_FIRST.txHash);
+      expect(asked()).toBe(2);
+      expect(permitRequests).toHaveLength(1);
+    });
+
+    it('待つ間に前の支払いの記録が見つかったら、押した新しい支払いは続けず、確かめ直しのボタンに替える', async () => {
+      const appear = await hiddenRecord();
+      const gate = deferred<boolean>();
+      answer = () => gate.promise;
+      const lookedUp = lookups.length;
+      vi.mocked(waitForCircleReceipt).mockClear();
+      fireEvent.click(payButton());
+      await until(() => asked() === 2);
+      appear();
+      await until(() => page().includes(CHECKING));
+      gate.resolve(true);
+      await recheckable();
+      await settle();
+      expect(payButton().textContent).toBe(RECHECK);
+      expect(permitRequests).toHaveLength(1);
+      expect(lookups).toHaveLength(lookedUp);
+      expect(waitForCircleReceipt).not.toHaveBeenCalled();
+    });
+  });
+
+  it('注文リンク: ガス代が分からないまま確定しても、お店に知らせる欄を出し、払った記録を残す', async () => {
+    const link: Omit<Bill, 'form'> = { gas: 'customer', orderId: 'A-1', checkout: { ship: 'ask', contact: { kind: 'mail', address: 'shop@example.com' } } };
+    const view = await reopen(link, () => { quote.down = true; });
+    await recheckable();
+    expect(await payAgain()).toBe(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const mail = decodeURIComponent(screen.getAllByRole('link').map((a) => a.getAttribute('href') ?? '').find((href) => href.startsWith('mailto:'))!);
+    expect(mail).toContain(OP_FIRST.txHash);
+    expect(mail).toContain('99 USDC');
+    view.unmount();
+    open({ ...link, form: 'checkout' });
+    await until(() => page().includes(T.paidInThisTabNote));
+  });
+
+  it('支払い済みの会計では、結果の分からない前の支払いがあっても、確かめ直し (送り直し) をさせない', async () => {
+    const link: Omit<Bill, 'form'> = { gas: 'customer', orderId: 'A-1', checkout: { ship: 'ask' } };
+    const paid = { to: MERCHANT, token: 'usdc', chain: 'base', gas: 'customer', mode: 'gasless', orderId: 'A-1', items: [{ name: '商品', qty: 1, price: '99' }], ship: 'ask' } as CheckoutParams;
+    await reopen(link, () => {
+      rememberOrderPayment(orderPaymentContextKey(paid, 'base'), { txHash: OP_SECOND.txHash, paidAt: Date.now() });
+      landed.clear();
+    });
+    await until(() => page().includes(CHECKING) && page().includes(T.paidInThisTabNote));
+    await settle();
+    expect(payButton().disabled).toBe(true);
+    const sent = sentOps().length;
+    // 描画の disabled に頼らず、押下の処理そのものも止める。
+    const props = Object.entries(payButton()).find(([key]) => key.startsWith('__reactProps'))![1] as { onClick: () => void };
+    await act(async () => { props.onClick(); });
+    await settle();
+    expect(sentOps()).toHaveLength(sent);
+    expect(permitRequests).toHaveLength(1);
+    expect(page()).toContain(CHECKING);
+  });
+
+  it('別のタブが署名中で止まった押下の額を、後でそのタブの支払いを確かめ直したときに記録しない', async () => {
+    (await payUnconfirmed({ form: 'checkout' })).unmount();
+    window.sessionStorage.clear();
+    const [record] = records();
+    const key = PENDING_KEY_PREFIX + record.key;
+    window.localStorage.setItem(key, JSON.stringify({ ...record, status: 'awaiting_signature', updatedAt: Date.now() }));
+    open({ form: 'checkout' });
+    await payable();
+    const stopped = gasRow();
+    fireEvent.click(payButton());
+    await until(() => page().includes(messages.CircleErrors.busyElsewhere));
+    // そのタブが送り終えた。こちらの見積もりは動く。
+    window.localStorage.setItem(key, JSON.stringify({ ...record, updatedAt: Date.now() }));
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key })); });
+    await recheckable();
+    for (let n = 0; n < 14; n += 1) { await tick(5_000); await realWait(1); }
+    await until(() => gasRow() !== stopped);
+    const gas = Number(gasRow()!.match(/[\d.]+/)![0]);
+    vi.mocked(logPaymentEvent).mockClear();
+    expect(await payAgain()).toBe(1);
+    const [[event]] = vi.mocked(logPaymentEvent).mock.calls;
+    expect(Number(formatUnits(BigInt(event.merchantAmount), 6))).toBeCloseTo(99 - gas, 4);
+  });
+
+  it('お店の負担で失敗 (revert) した後、見積もりが請求額を超えていれば、払えない理由を伝える', async () => {
+    await reopen({}, () => { quote.maxFeePerGas = 10n ** 15n; reverted = true; });
+    await recheckable();
+    await settle();
+    await payAgain();
+    await until(() => page().includes(T.errorMerchantUnderflow.split('{')[0]));
+  });
+
+  it('押す直前に記録が無くなっていたら、何も送らず「支払う」に戻る', async () => {
+    await reopen({ gas: 'customer' });
+    await recheckable();
+    records().forEach((r) => window.localStorage.removeItem(PENDING_KEY_PREFIX + r.key));
+    fireEvent.click(payButton());
+    await payable();
+    expect(permitRequests).toHaveLength(1);
+    expect(page()).not.toContain(CHECKING);
+    expect(logged()).toEqual([]);
+  });
+
+  it('失敗 (revert) だったらその結果を伝え、見積もりが戻れば新しく払える', async () => {
+    await reopen({ gas: 'customer' }, () => { quote.down = true; reverted = true; });
+    await recheckable();
+    await payAgain();
+    expect(page()).toContain(T.errorReverted);
+    expect(page()).not.toContain(T.errorGasQuote);
+    quote.down = false;
+    reverted = false;
+    await tick(60_000);
+    await payable();
+    expect(page()).not.toContain(CHECKING);
+    expect(await payAgain()).toBe(2);
+  });
+
+  it('Circle 以外の経路と、そこから切り替えた通常決済では、欄だけを出し、ボタンは今までどおり', async () => {
+    const now = vi.mocked(useSmartAccount)(usdcDep);
+    const view = await reopen({ gas: 'customer' }, () => {
+      mockHook(useSmartAccount, { ...now, data: { ...now.data, provider: 'pimlico' } } as never);
+    });
+    await until(() => page().includes(CHECKING));
+    await payable();
+    expect(page()).not.toContain(RECHECK);
+    view.unmount();
+    mockHook(useSmartAccount, { ...now, data: undefined, error: new IncompatibleSmartAccountError({ delegateAddress: null, i18nKey: 'errorPristineNoBootstrap' }) } as never);
+    open({ form: 'checkout', gas: 'customer' });
+    fireEvent.click(screen.getByRole('button', { name: messages.SmartAccountFallback.switchButton }));
+    await payable();
+    await until(() => page().includes(CHECKING));
+    expect(page()).not.toContain(RECHECK);
+  });
+
+  it('送っている途中に画面へ戻ってきても、確認中の欄を出さない', async () => {
+    open({ form: 'checkout' });
+    await payable();
+    const gate = deferred<void>();
+    waitGates.set(OP_FIRST.userOpHash, gate.promise);
+    fireEvent.click(payButton());
+    await until(() => permitRequests.length === 1);
+    permitRequests[0].approve(PERMIT);
+    await until(() => userOpRequests.length === 1);
+    userOpRequests[0].approve(OP_FIRST);
+    await until(() => sentOps().length === 1);
+    await settle();
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    await settle();
+    expect(page()).not.toContain(CHECKING);
+    land(OP_FIRST, 100n);
+    gate.resolve();
+    await until(() => page().includes(T.successTitle));
+    expect(page()).not.toContain(CHECKING);
   });
 });

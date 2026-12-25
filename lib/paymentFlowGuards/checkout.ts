@@ -36,6 +36,8 @@ export type CheckoutGuardInput = SubmitReadinessInput & {
   merchantUnderflow: boolean;
   // この会計が受注を OpenPay 自身の notify (`/api/order/notify?h=`・JPYC) へ送るか (CheckoutForm が決める)。
   sendsOrderNotify: boolean;
+  // 前に送った USDC ガスレスの支払いの記録があり、いま確かめ直せる (接続・チェーン・経路・口座の準備がそろっている)。
+  circleRecheckReady: boolean;
 };
 
 export function deriveCheckoutGuards({
@@ -54,6 +56,7 @@ export function deriveCheckoutGuards({
   balanceLoading,
   merchantUnderflow,
   sendsOrderNotify,
+  circleRecheckReady,
 }: CheckoutGuardInput) {
   // relay 送信中に preflight の切替操作と競合して route が standard へ変わっていても、
   // response-unknown / IP 制限の再送封鎖を外さないため current route とは独立に判定する。
@@ -115,23 +118,27 @@ export function deriveCheckoutGuards({
     breakdown.merchantReceives > 0n &&
     breakdown.merchantReceives < ORDER_DUST_FLOOR_WEI;
 
+  // 「支払う」を、前に送った支払いを確かめ直すボタンに替える。新しい送金も署名もしないので、残高・見積もり・着金の不足では止めない
+  // (/pay と同じ)。
+  const recheck = circleRecheckReady && !settledNoRetry;
   const paymentReady =
     isConnected &&
     !wrongChain &&
     (isStandard || useRelay || !!saData) &&
-    // PaymentForm と揃える明示ガード。現状は totalWei>0 (有効 items) 不変で merchantUnderflow
-    // が拾うが、空 batch (merchant 受取 0) 送信を構造的にも塞ぐ defense-in-depth。
-    breakdown.merchantReceives > 0n &&
+    (recheck ||
+      // PaymentForm と揃える明示ガード。現状は totalWei>0 (有効 items) 不変で merchantUnderflow
+      // が拾うが、空 batch (merchant 受取 0) 送信を構造的にも塞ぐ defense-in-depth。
+      (breakdown.merchantReceives > 0n &&
+        breakdown.customerPays > 0n &&
+        !insufficientBalance &&
+        !balanceLoading &&
+        gasQuoteReady &&
+        !merchantUnderflow)) &&
     // 受注 (notify) は店の着金が ORDER_DUST_FLOOR_WEI 未満の tx を 422 で断り、受注の一覧に残さない
     // (server の権威はそのまま)。受注を送る会計に限り、払ったのに注文が残らない波及を署名の前で断つ。
     !orderBelowDustFloor &&
-    breakdown.customerPays > 0n &&
-    !insufficientBalance &&
-    !balanceLoading &&
     !paymentFlowPending &&
     !relay.orderPaymentHold &&
-    gasQuoteReady &&
-    !merchantUnderflow &&
     !settledNoRetry &&
     // gasless 経路のみ封鎖 (standard へ切り替えれば支払える)。
     !gaslessStoreUnavailable;
@@ -145,6 +152,7 @@ export function deriveCheckoutGuards({
     flowPending,
     gasQuoteReady,
     settledNoRetry,
+    recheck,
     paymentReady,
     canSubmit,
     orderBelowDustFloor,

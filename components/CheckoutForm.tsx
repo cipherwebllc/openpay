@@ -38,6 +38,8 @@ import {
 import type { SignReassuranceProps } from './SignReassurance';
 import { useAttemptUndo } from '@/hooks/useAttemptUndo';
 import { useBatchPayment } from '@/hooks/useBatchPayment';
+import { useCircleRecheck } from '@/hooks/useCircleRecheck';
+import { useCircleUnsettled } from '@/hooks/useCircleUnsettled';
 import { useStandardPayment } from '@/hooks/useStandardPayment';
 import { useStdBillMark } from '@/hooks/useStdBillMark';
 import { useSmartAccount } from '@/hooks/useSmartAccount';
@@ -87,6 +89,7 @@ import { env } from '@/lib/env';
 import { primeChimeAudio } from '@/lib/successChime';
 import { isGasCongestedError } from '@/lib/gasCeiling';
 import { circleErrorKey } from '@/lib/circleErrorKey';
+import type { BatchPaymentParams } from '@/lib/batchTransferCalls';
 import { isIncompatibleSmartAccountError } from '@/lib/accountDetection';
 import { logger } from '@/lib/logger';
 import { usePaymentHistory } from '@/hooks/usePaymentHistory';
@@ -383,6 +386,71 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
   const sendsOrderNotify =
     isJpyc && !!origin && !!params.webhook && isOwnOrderNotifyUrl(params.webhook, origin);
 
+  const remoteOrder = isRemoteOrderCheckout(params);
+  const checkoutContextKey = useMemo(
+    () =>
+      checkoutIntentContextFingerprint({
+        params,
+        chainId: deployment.chainId,
+        tokenAddress: deployment.address,
+        totalAtomic: totalWei.toString(),
+      }),
+    [
+      deployment.address,
+      deployment.chainId,
+      params,
+      totalWei,
+    ],
+  );
+  // 注文リンクの支払いの指紋 (第 9 回レビュー G-1)。注文リンクの支払いにだけ復旧 intent へ残し、読み直した後の完了を
+  // 「この注文リンク」の支払いにだけ結び付ける。会計の指紋 (checkoutContextKey) は ship を含まず、普通の /checkout と
+  // 同じ明細の「何度でも使える」リンクで同じ値になるため、既存の照合の意味は変えずに別の指紋で区別する。
+  const orderLinkKey = useMemo(
+    () => (remoteOrder ? orderLinkContextFingerprint(checkoutContextKey, params) : null),
+    [checkoutContextKey, params, remoteOrder],
+  );
+  // 番号があれば番号で見分ける (リンクを出し直して明細の書き方が変わっても、同じ注文のまま)。
+  // お客様負担で番号も注文リンクも無いときは、単価の書き方 (99 と 99.00) の違いで別の会計にしない。お店負担の値は変えない
+  // (変えると、前の版で送った確認待ちの支払いと一致しなくなる)。
+  const billRef = useMemo(
+    () =>
+      params.orderId ?? orderLinkKey ?? (effectiveGas === 'merchant' ? checkoutContextKey : checkoutIntentContextFingerprint({
+        params: { ...params, items: params.items.map((item) => ({ ...item, price: parseUnits(item.price, deployment.decimals).toString() })) },
+        chainId: deployment.chainId,
+        tokenAddress: deployment.address,
+        totalAtomic: totalWei.toString(),
+      })),
+    [checkoutContextKey, deployment.address, deployment.chainId, deployment.decimals, effectiveGas, orderLinkKey, params, totalWei],
+  );
+  // ガスレスで送る中身。送るときと、前に送った支払いを探すときに同じものを使う。
+  const gaslessParams: BatchPaymentParams = {
+    tokenAddress: deployment.address,
+    merchant: params.to,
+    merchantAmount: breakdown.merchantReceives,
+    feeReceiver: env.feeReceiver,
+    feeAmount: breakdown.feeAmount,
+    gasReimbursement,
+    saleAmount: totalWei,
+    networkFeeEquivalent: networkFeeEquivalent ?? undefined,
+    circlePermitAmount,
+    gasMode: effectiveGas,
+    billRef,
+  };
+  const circleContent = JSON.stringify([
+    address, requiredChain.id, deployment.address, params.to, `${totalWei}`, effectiveGas, billRef,
+  ]);
+  const circleUnsettled = useCircleUnsettled(gasless, circleContent);
+  // 前に送った支払いの記録がこの端末にあるか (読み込み直した後・別のタブで送ったものも)。
+  const circleRecord = useCircleRecheck(
+    deployment.chainId,
+    address,
+    circleContent,
+    params.token === 'usdc' && totalWei > 0n ? gaslessParams : null,
+    gasless.isPending,
+  );
+  const circleRecheckReady =
+    circleRecord === 'found' && !isStandard && !useRelay && !wrongChain && saData?.provider === 'circle';
+
   // 再送封鎖・flow pending・送信可否は /checkout 専用の policy (注文受付と同一店舗 hold を含む) に置く
   // (R14・式は移動のみ)。admission の await 後は canSubmit でなく paymentReady を読み直す (onSubmit)。
   const {
@@ -394,6 +462,7 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
     flowPending,
     gasQuoteReady,
     settledNoRetry,
+    recheck,
     paymentReady,
     canSubmit,
     orderBelowDustFloor,
@@ -413,15 +482,20 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
     balanceLoading,
     merchantUnderflow,
     sendsOrderNotify,
+    circleRecheckReady,
   });
+  // USDC ガスレスの結果を出している間は、新しく払うための案内を並べない。
+  const circleResult = !isStandard && gasless.data?.provider === 'circle' ? gasless.data : undefined;
   const standardUnknownTxHash = standard.isFeeUnknown
     ? standard.feeTxHash
     : standard.merchantTxHash;
 
   // 未接続時に最下部 CTA からウォレット選択セクションへ誘導するためのアンカー。
   const walletSectionRef = useRef<HTMLElement | null>(null);
-  const paymentReadyRef = useRef(paymentReady);
-  paymentReadyRef.current = paymentReady;
+  // 待つ間に、確かめ直しのボタンに替わった (recheck) ときも進まない。緩めた条件で、押したときの新しい支払いを続けないため。
+  const newPaymentReady = paymentReady && !recheck;
+  const paymentReadyRef = useRef(newPaymentReady);
+  paymentReadyRef.current = newPaymentReady;
   // この画面がまだ出ているか。onSubmit が注文の受付 (admission) を待った後で見る。paymentReadyRef は画面を離れても最後の
   // 値のまま残る (離れたことは分からない) ので、別に持つ。
   // useLayoutEffect にする: cleanup が、画面を外す commit の中で同期に走る。useEffect の cleanup は commit の後に遅れて
@@ -474,14 +548,14 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
     : circleKey
       ? tc(circleKey)
       : flowError?.message;
-  const error = orderAdmissionRejected
+  const error = orderAdmissionRejected && !recheck
     ? t('orderNotAccepting')
     : isGasCongestedError(flowError)
       ? t('errorGasCongested')
       : (flowErrorMessage ??
         (isStandard || useRelay || saFallback ? undefined : saError?.message) ??
-        (activeQuote.error ? t('errorGasQuote') : null) ??
-        (merchantUnderflow
+        (activeQuote.error && !recheck && !circleResult ? t('errorGasQuote') : null) ??
+        (merchantUnderflow && !recheck
           ? t('errorMerchantUnderflow', { min: fmt(minimumAmountWei) })
           : null) ??
         (orderBelowDustFloor ? t('errorOrderMerchantBelowFloor') : null) ??
@@ -540,14 +614,22 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
     merchantReceives: bigint;
     feeAmount: bigint;
     customerPays: bigint;
+    // ガス代が分からない (見積もりが無い・請求額を超えている) まま確かめ直した。支払った額を推測で出さない。
+    amountUnknown: boolean;
+    gasAmount: bigint | undefined;
+    // この画面で送ったときの、内容と引数。
+    gasless?: { content: string; params: BatchPaymentParams };
   } | null>(null);
+  const amountHidden = !!circleResult?.success && !!submitSnapshotRef.current?.amountUnknown;
+  // 払った額とガス代。USDC ガスレスの成功の後は、「支払う」(読み込み直した後は確かめ直し) を押したときの額 (見積もりが動いても・無くなっても変えない)。
+  const gasShown = circleResult?.success ? submitSnapshotRef.current?.gasAmount : gasAmount;
+  const customerPaid = (circleResult?.success && submitSnapshotRef.current?.customerPays) || totalCustomerOutflow;
   // 遠隔の注文の確認の署名をしてもらうウォレット (支払いを送った時点の接続先)。
   const submittedPayerRef = useRef<Address | undefined>(undefined);
   const undoAttemptRef = useAttemptUndo(relay, gasless);
   // このタブで払った記録は、リンクが受け付ける全部のチェーンで探す (別のチェーンを選んで二重に払わせない)。
   // 記録があれば払うボタンを止める。何度でも使えるリンクは「新しい注文として払う」で別の注文として払える
   // (番号つきの注文は同じ注文なので払わせない・Codex P1)。
-  const remoteOrder = isRemoteOrderCheckout(params);
   const [rememberedPayment, setRememberedPayment] = useState<{
     chain: ChainSlug;
     payment: RememberedOrderPayment;
@@ -564,21 +646,6 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
     relay,
     useRecover,
     deployment.chainId,
-  );
-  const checkoutContextKey = useMemo(
-    () =>
-      checkoutIntentContextFingerprint({
-        params,
-        chainId: deployment.chainId,
-        tokenAddress: deployment.address,
-        totalAtomic: totalWei.toString(),
-      }),
-    [
-      deployment.address,
-      deployment.chainId,
-      params,
-      totalWei,
-    ],
   );
   const restoredStandardOrderAttempt = useMemo(() => {
     const submitted = standard.lastSubmittedParams;
@@ -619,13 +686,6 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
     standard.restoredFromStorage,
     totalWei,
   ]);
-  // 注文リンクの支払いの指紋 (第 9 回レビュー G-1)。注文リンクの支払いにだけ復旧 intent へ残し、読み直した後の完了を
-  // 「この注文リンク」の支払いにだけ結び付ける。会計の指紋 (checkoutContextKey) は ship を含まず、普通の /checkout と
-  // 同じ明細の「何度でも使える」リンクで同じ値になるため、既存の照合の意味は変えずに別の指紋で区別する。
-  const orderLinkKey = useMemo(
-    () => (remoteOrder ? orderLinkContextFingerprint(checkoutContextKey, params) : null),
-    [checkoutContextKey, params, remoteOrder],
-  );
   // 読み直した画面で復元した通常決済の支払いが、この注文リンクのものか: 既存の照合 (restoredStandardOrderAttempt) に
   // 加え、注文リンクの指紋が一致するときだけ (指紋の無い復元 = 普通の /checkout や以前の保存は一致としない)。
   const restoredStandardOrderLinkAttempt =
@@ -875,7 +935,10 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
       ? { error: null }
       : useRelay
         ? relayHistoryGasless
-        : gasless;
+        : gasless.variables?.amountUnknown
+          // 着金の額が分からない支払いは、推測の額を履歴・控えに書かず、取引の番号だけを出す。
+          ? { error: null }
+          : gasless;
   const standardForHistory =
     restoredCheckoutCompletion && isStandard
       ? { phase: 'idle', error: null }
@@ -918,8 +981,11 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
   }
 
   async function onSubmit() {
+    // 支払い済みの会計では、確かめ直しも通さない (前の署名済みの支払いを送り直すことがあり、払い直した後だと二重払いになる)。
     if (!canSubmit || paidInThisTab) return;
-    if (params.storeHandle && orderAdmissionMode) {
+    // 確かめ直す押下は、もう送った支払いの結果を受け取るだけなので、受付 (お店が今受け付けているか) を通さない。
+    if (recheck) setOrderAdmissionRejected(false);
+    else if (params.storeHandle && orderAdmissionMode) {
       // 同一 gesture の二重 click が React の再描画前に抜け、admission 後に二重署名へ
       // 波及するのを ref で同期的に遮断する。
       if (orderAdmissionInFlightRef.current) return;
@@ -1035,16 +1101,31 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
     // gas quote 再取得等で動きうるため、submit 時点の snapshot を真実とする)。
     // 下の各 mutate は breakdown.merchantReceives / breakdown.feeAmount / totalWei を渡す
     // (relay は totalWei・recover 控除は hook 側)。snapshot はそれと同源。
-    submitSnapshotRef.current = {
-      totalWei,
-      merchantReceives: breakdown.merchantReceives,
-      feeAmount: breakdown.feeAmount,
-      customerPays: breakdown.customerPays,
-    };
+    // 確かめ直す押下は、この画面で送ったときの引数と値を使う。読み込み直した後で、見積もりが無い・見積もりが請求額を超えている
+    // (着金が 0 と出る) ときは、額は分からないままにする。
+    const amountUnknown = recheck && (activeQuote.data === undefined || merchantUnderflow);
+    // 別の画面で進行中 (busyElsewhere) で止まった押下は、何も送っていないので使わない。
+    const sent = recheck && circleUnsettled && circleKey !== 'busyElsewhere' && previousSnapshot?.gasless?.content === circleContent
+      ? previousSnapshot.gasless.params
+      : undefined;
+    const gaslessPayment = sent ??
+      (amountUnknown && isMerchantGas ? { ...gaslessParams, amountUnknown } : gaslessParams);
+    if (!sent) {
+      submitSnapshotRef.current = {
+        totalWei,
+        merchantReceives: breakdown.merchantReceives,
+        feeAmount: breakdown.feeAmount,
+        customerPays: breakdown.customerPays,
+        amountUnknown,
+        gasAmount,
+        // 確かめ直しただけの引数は、送ったときのものではないので覚えない (記録を読み終わる前の押下も、中で確かめ直しになりうる)。
+        ...(!isStandard && !useRelay && circleRecord === 'none' ? { gasless: { content: circleContent, params: gaslessPayment } } : {}),
+      };
+    }
     // 遠隔の注文の確認の署名は、この支払いを送ったウォレットでしてもらう (完了までに切り替えても変わらない)。
     submittedPayerRef.current = address;
     // 完了画面のチャイムを iOS でも鳴らせるよう、この gesture 内で AudioContext を解錠。
-    if (!orderAdmissionMode) primeChimeAudio();
+    if (!orderAdmissionMode || recheck) primeChimeAudio();
     preloadPaymentParts();
     if (isStandard) {
       const standardParams = {
@@ -1088,27 +1169,7 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
         ...(billKey ? { billKey } : {}),
       });
     } else {
-      gasless.mutate({
-        tokenAddress: deployment.address,
-        merchant: params.to,
-        merchantAmount: breakdown.merchantReceives,
-        feeReceiver: env.feeReceiver,
-        feeAmount: breakdown.feeAmount,
-        gasReimbursement,
-        saleAmount: totalWei,
-        networkFeeEquivalent: networkFeeEquivalent ?? undefined,
-        circlePermitAmount,
-        gasMode: effectiveGas,
-        // 番号があれば番号で見分ける (リンクを出し直して明細の書き方が変わっても、同じ注文のまま)。
-        // お客様負担で番号も注文リンクも無いときは、単価の書き方 (99 と 99.00) の違いで別の会計にしない。お店負担の値は変えない
-        // (変えると、前の版で送った確認待ちの支払いと一致しなくなる)。
-        billRef: params.orderId ?? orderLinkKey ?? (effectiveGas === 'merchant' ? checkoutContextKey : checkoutIntentContextFingerprint({
-          params: { ...params, items: params.items.map((item) => ({ ...item, price: parseUnits(item.price, deployment.decimals).toString() })) },
-          chainId: deployment.chainId,
-          tokenAddress: deployment.address,
-          totalAtomic: totalWei.toString(),
-        })),
-      });
+      gasless.mutate(recheck ? { ...gaslessPayment, recoverOnly: true } : gaslessPayment);
     }
   }
 
@@ -1148,7 +1209,7 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
   // ガードは従来の `completed && <mode> && <data>` と同値 (completed は mode 別に success/data を
   // 既に要求するため、各 `completed && gasless.data` 等は data.success と一致)。relay は userOpHash/
   // blockNumber を省き (undefined)、standard は userOpHash を省く — いずれも従来の overlay 呼び出しと
-  // 同じ。amountDisplay=fmt(totalCustomerOutflow)・merchantAddress=params.to・explorerBase は全経路
+  // 同じ。amountDisplay=fmt(totalCustomerOutflow) (ガスレスは fmt(customerPaid))・merchantAddress=params.to・explorerBase は全経路
   // 共通で従来どおり。
   // 遠隔の注文 (注文リンクや外部の /checkout リンク) なら、払ったことをお客様自身の LINE やメールでお店に知らせるボタンを出す。
   const notifyShop = isRemoteOrderCheckout(params);
@@ -1174,7 +1235,7 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
       ? null
       : !isStandard && !useRelay && gasless.data && gasless.data.success
       ? {
-          amountDisplay: fmt(totalCustomerOutflow),
+          amountDisplay: fmt(customerPaid),
           txHash: gasless.data.txHash,
           userOpHash: gasless.data.userOpHash,
           blockNumber: gasless.data.blockNumber,
@@ -1205,8 +1266,9 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
   // 履歴と控えの支払者と同じ値 (上の paidFrom・第 9 回レビュー A-4)。
   const notifyPayer = paidFrom;
   // 中身はチェーンを選ぶ画面と同じ関数で作る (第 9 回レビュー D-9)。金額はお客様が払う額 (breakdown.customerPays)。
+  // ガス代が分からないまま確定したときは、請求額になる (チェーンを選ぶ画面と同じ)。
   const notifyFor = (txHash: string, payer: Address | undefined, chain: ChainSlug = chainSlug): NotifyShopData =>
-    notifyShopData({ params, customerPays: totalCustomerOutflow, deployment, txHash, payer, chain });
+    notifyShopData({ params, customerPays: customerPaid, deployment, txHash, payer, chain });
   const notifyData: NotifyShopData | undefined =
     notifyShop && successOverlayPayload ? notifyFor(successOverlayPayload.txHash, notifyPayer) : undefined;
   // 読み直した画面で復元した支払いが完了した (receipt / relay の結果が届いた): 大きな完了画面と受注通知は出さないまま
@@ -1461,9 +1523,11 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
                             ? t('gasInfoUsdc', { nativeToken })
                             : t('gasInfoJpyc', { nativeToken }),
                         value:
-                          gasAmount !== undefined
-                            ? t('gasRowValue', { amount: fmt(gasAmount) })
-                            : t('gasRowPending'),
+                          amountHidden
+                            ? '—'
+                            : gasShown !== undefined
+                              ? t('gasRowValue', { amount: fmt(gasShown) })
+                              : t('gasRowPending'),
                       }
                 )
           }
@@ -1473,7 +1537,7 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
               : isMerchantGas
                 ? t('totalRowMerchantGas')
                 : t('totalRow'),
-            value: fmt(totalCustomerOutflow),
+            value: amountHidden && !isMerchantGas ? '—' : fmt(customerPaid),
             strong: true,
           }}
           hint={
@@ -1542,7 +1606,7 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
               第 9 回レビュー F-04)。 */}
           <WalletBalance
             balanceText={isConnected && !wrongChain && balance !== undefined ? fmt(balance) : null}
-            requiredAmountText={insufficientBalance ? fmt(totalCustomerOutflow) : null}
+            requiredAmountText={insufficientBalance && !recheck ? fmt(totalCustomerOutflow) : null}
             token={params.token}
           />
 
@@ -1566,7 +1630,7 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
 
       {/* 署名安心パネル/ヒント (支払いボタン直上)。経路別に kind を出し分ける (計画 §3.3)。
           完了後は出さない。表示専用で決済ロジックには触れない。 */}
-      {!completed && signReassurance && (
+      {!completed && signReassurance && !recheck && (
         <SignReassurance {...signReassurance} />
       )}
 
@@ -1613,6 +1677,8 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
             ? isStandard
               ? checkoutPhaseLabel(standard.phase, t)
               : t('btnSending')
+            : recheck
+            ? t('responseUnknownRetryButton')
             : !isConnected
               ? t('btnConnect')
               : wrongChain
@@ -1657,6 +1723,16 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
           actionLabel={t('responseUnknownRetryButton')}
           actionDisabled={gasless.isPending}
           onAction={gasless.retryReceipt}
+        />
+      )}
+
+      {/* 前に送った USDC ガスレスの支払いの結果が分からない (読み込み直した後も)。確かめ直すのは上の「支払う」のボタンなので、
+          ここには置かない。確かめ直せない経路・準備中でも、払い直す前に知らせるため出す。 */}
+      {!completed && circleRecord === 'found' && !settledNoRetry && (
+        <PaymentStatusPanel
+          title={t('responseUnknownTitle')}
+          body={t('responseUnknownBody')}
+          titleWithIcon
         />
       )}
 
@@ -1874,7 +1950,7 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
           standard の 3 連は共通 PaymentSuccessOverlay へ集約 (payload で mode 差を吸収・挙動不変)。 */}
       <PaymentSuccessOverlay
         dismissed={overlayDismissed || orderNotifyFailed}
-        payload={successOverlayPayload}
+        payload={amountHidden ? null : successOverlayPayload}
         notify={notifyData}
         onDismiss={() => setOverlayDismissed(true)}
       />

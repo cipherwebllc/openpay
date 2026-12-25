@@ -517,3 +517,24 @@ describe('tip: 確かめ直しの押下で緩める条件', () => {
     expect(submit('circle', { ...state, ready: { ...state.ready, circleRecheckReady: true } }).canSubmit).toBe(false);
   });
 });
+
+// Checkout は、注文の受付の途中と、同じ店の確認中の注文でも止める。
+describe('checkout: 確かめ直しの押下で緩める条件', () => {
+  const submit = readDeriveSubmit('checkout');
+  const NEW_ONLY: Partial<Readiness>[] = [
+    { insufficientBalance: true }, { balanceLoading: true }, { quoteReady: false }, { merchantUnderflow: true },
+    { merchantReceives: 0n }, { customerPays: 0n },
+  ];
+  it.each(NEW_ONLY)('%o は、確かめ直しでは止めない', (ready) => {
+    expect(submit('circle', { ready })).toEqual({ canSubmit: false, paymentReady: false });
+    expect(submit('circle', { ready: { ...ready, circleRecheckReady: true } })).toEqual({ canSubmit: true, paymentReady: true });
+  });
+  const STILL: State[] = [
+    { ready: { isConnected: false } }, { ready: { wrongChain: true } }, { ready: { saData: undefined } },
+    { gasless: { isPending: true } }, { gasless: { data: { success: true } } }, { gasless: { isUnknown: true } },
+    { gasless: { pendingStoreUnavailable: true } }, { relay: { orderPaymentHold: true } }, { orderAdmissionPending: true },
+  ];
+  it.each(STILL)('%o は、確かめ直しでも止める', (state) => {
+    expect(submit('circle', { ...state, ready: { ...state.ready, circleRecheckReady: true } }).canSubmit).toBe(false);
+  });
+});
