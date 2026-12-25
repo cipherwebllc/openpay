@@ -492,6 +492,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
   const {
     relayAmbiguous,
     gaslessAmbiguous,
+    gaslessSettledElsewhere,
     gaslessStoreUnavailable,
     gaslessResendBlocked,
     relayIpRateLimited,
@@ -842,10 +843,11 @@ function PaymentDetails({ params }: { params: PayParams }) {
   // 渡さない (渡すと、同じ支払いを読み直した後に別の額を打っただけで不一致になる)。額を読めない URL (amountWei = 0・
   // この画面からは払えない) も比べない。記録の額の形は、固定額の同じ支払いなら必ず URL の額と同じ: relay は free
   // (受取 = 額・利用料 0) かお店が利用料を負担する recover (受取 + 利用料 = 額)、通常決済とガスレスは saleAmount = 額。
+  const settlementScreen = unkeyedSettlementScreen(params.to, params.token, isFixed && amountWei > 0n ? amountWei : null);
   const foreignSettlement =
     (restoredRelayPayment || restoredStandardPayment || gaslessSettledOtherIntent) &&
     isForeignSettlement(
-      unkeyedSettlementScreen(params.to, params.token, isFixed && amountWei > 0n ? amountWei : null),
+      settlementScreen,
       isStandard
         ? { kind: 'standard', record: standard.lastSubmittedParams }
         : useRelay
@@ -854,9 +856,17 @@ function PaymentDetails({ params }: { params: PayParams }) {
           : { kind: 'gasless', record: gasless.variables },
     );
   const settledTitle = t(foreignSettlement ? 'foreignSettlementTitle' : 'successTitle');
-  const settledReload = foreignSettlement
-    ? { body: t('foreignSettlementBody'), label: t('foreignSettlementReload') }
-    : undefined;
+  const reloadNotice = { body: t('foreignSettlementBody'), label: t('foreignSettlementReload') };
+  const settledReload = foreignSettlement ? reloadNotice : undefined;
+  // 通常決済・relay の画面で確かめ直したガスレスの支払いが、この画面の支払いでないと証明できたか (同じ判定。この画面で
+  // 送った支払いも比べるが、その内容は必ず一致する)。この画面の支払いが済んで
+  // いれば、読み込み直しは案内しない (もう一度払わせない)。
+  const foreignElsewhere =
+    gaslessSettledElsewhere &&
+    isForeignSettlement(settlementScreen, { kind: 'gasless', record: gasless.variables });
+  // merchantBlockNumber = お店への送金は確定済み (確定の後の再照会に失敗して data が外れても残る)。
+  const paidHere =
+    (isStandard ? !!standard.data || standard.merchantBlockNumber !== undefined : !!relay.data?.success) || !!crossChainResult;
   usePaymentHistory(
     directAttemptSnapshotRef.current?.historyCtx ?? unattributedHistoryCtx,
     gaslessForHistory,
@@ -1506,8 +1516,9 @@ function PaymentDetails({ params }: { params: PayParams }) {
             directIsGasless={!isStandard && !!saData}
             // 結果の分からない支払いがある間は、新しい別チェーン払いを止める。前に始めた別チェーン払いがあるとき (子がロックを報告して
             // いる) は、その続きを押せるように画面では止めず、新しい送金だけを子の関所で止める (newTransferBlocked)。
-            newTransferBlocked={circlePaymentUnsettled}
-            executionDisabled={directFlowPending || directSettledNoRetry || (circlePaymentUnsettled && !crossChainLocked)}
+            // 通常決済・relay の画面で確かめ直したガスレスの支払いが成功していたときも同じ。
+            newTransferBlocked={circlePaymentUnsettled || gaslessSettledElsewhere}
+            executionDisabled={directFlowPending || directSettledNoRetry || ((circlePaymentUnsettled || gaslessSettledElsewhere) && !crossChainLocked)}
             onAttemptStart={onCrossChainAttemptStart}
             onExecutingChange={onCrossChainExecutingChange}
             onSuccess={onCrossChainSuccess}
@@ -1741,20 +1752,24 @@ function PaymentDetails({ params }: { params: PayParams }) {
         </>
       )}
 
-      {!isStandard && !useRelay && gasless.data && gasless.data.success && (
+      {/* ガスレスの画面の完了と、通常決済・relay の画面で確かめ直した前のガスレスの支払いの結果。 */}
+      {((!isStandard && !useRelay) || gaslessSettledElsewhere) && gasless.data && gasless.data.success && (
         <>
           <PaymentResultPanel
-            title={settledTitle}
-            reload={settledReload}
+            title={gaslessSettledElsewhere ? t(foreignElsewhere ? 'foreignSettlementTitle' : 'successTitle') : settledTitle}
+            reload={gaslessSettledElsewhere ? (foreignElsewhere && !paidHere ? reloadNotice : undefined) : settledReload}
             rows={[
               { label: t('successUserOp'), value: gasless.data.userOpHash, copyable: true },
               { label: t('successTx'), value: gasless.data.txHash, copyable: true },
               { label: t('successBlock'), value: gasless.data.blockNumber.toString() },
             ]}
           />
-          <PayerReceiptCompletion
-            candidateIds={[gasless.data.txHash, gasless.data.userOpHash]}
-          />
+          {/* 確かめ直した支払いの欄は、結果の hash だけを出す (控えは、保存してあれば控えの一覧で見られる)。 */}
+          {!gaslessSettledElsewhere && (
+            <PayerReceiptCompletion
+              candidateIds={[gasless.data.txHash, gasless.data.userOpHash]}
+            />
+          )}
         </>
       )}
 

@@ -78,6 +78,10 @@ export function deriveCheckoutGuards({
   // 2 つが同時に立つ経路 (lib/smartAccount/pimlicoIntent.ts): resolveOpenIntent の送り直しの onNotStored と、
   // buildAndSend の作り直しの onNotStored で元の記録に戻せたとき。
   const gaslessResendBlocked = gaslessAmbiguous && gaslessStoreUnavailable;
+  // 通常決済・relay の画面で確かめ直した (retryReceipt はどの経路の画面でも押せる)、またはこの画面で送った後に経路が替わった
+  // ガスレスの支払いが成功していた。「支払う」を閉じ、
+  // その支払いの結果の欄を別に出す。今の経路の支払いの完了・通知・確認のボタンには影響させない。
+  const gaslessSettledElsewhere = (isStandard || useRelay) && !!gasless.data?.success;
   const relayIpRateLimited = isRelayIpRateLimitedError(relay.error)
     ? relay.error
     : null;
@@ -102,6 +106,7 @@ export function deriveCheckoutGuards({
   const settledNoRetry =
     relayAmbiguous ||
     gaslessAmbiguous ||
+    gaslessSettledElsewhere ||
     !!relayIpRateLimited ||
     (!isStandard && !useRelay && !!gasless.data?.success) ||
     (useRelay &&
@@ -148,6 +153,7 @@ export function deriveCheckoutGuards({
     gaslessAmbiguous,
     gaslessStoreUnavailable,
     gaslessResendBlocked,
+    gaslessSettledElsewhere,
     relayIpRateLimited,
     flowPending,
     gasQuoteReady,

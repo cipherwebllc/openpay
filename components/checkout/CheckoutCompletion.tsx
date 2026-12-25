@@ -3,7 +3,7 @@
 // /checkout (CheckoutForm) の支払い完了の枠: 見出し・説明・結果の行 (ガスレスの UserOp/Tx/ブロック・relay の Tx・通常決済の
 // 店舗送金/手数料/ブロック・受付番号)・「お店に知らせる / 注文を送る」・「注文状況を見る」・電子レシート (支払い控え)・
 // success_url への移動の案内と「今すぐ確認ページへ」・「ホームへ戻る」。CheckoutForm から切り出した表示だけの部品
-// (第 9 回レビュー F-04・Q11)。枠を出すか (completed と経路の data)・経路ごとにどの行を出すか・受付番号の出どころ
+// (第 9 回レビュー F-04・Q11)。枠を出すか (completed と経路の data・ほかの経路の画面で確かめ直した前の支払いは別の枠)・経路ごとにどの行を出すか・受付番号の出どころ
 // (注文の束縛・受注の控え・URL・読み直した画面では URL の番号を出さない)・リンクと移動の案内を出すかと文言 (秒数)・ホームへ
 // 戻るを出すか、と押したときに呼ぶ処理 (success_url への移動・ホームへの移動・音の解錠) は CheckoutForm が決めて、出すなら
 // 値・出さないなら null で渡す。ここは受け取った値を描くだけで、状態機械・決済の制御には触れない (掟 12・15)。
@@ -23,7 +23,7 @@ type Props = {
    * 出さない)。結果の行 (Tx Hash など) から下は同じ。
    */
   foreign: boolean;
-  /** ガスレス (Pimlico) の結果の行 (UserOp・Tx・ブロック)。ガスレスの経路で結果があるときだけ。null なら出さない。 */
+  /** ガスレス (Pimlico) の結果の行 (UserOp・Tx・ブロック)。ガスレスの経路で結果があるときと、ほかの経路の画面で確かめ直した前の支払いの欄 (CheckoutForm の gaslessSettledElsewhere)。null なら出さない。 */
   gasless: { userOpHash: string; txHash: string; blockNumber: string } | null;
   /** relay の Tx の行 (relay は UserOp・ブロックを持たない)。relay の経路で成功して Tx Hash があるときだけ。null なら出さない。 */
   relayTxHash: string | null;

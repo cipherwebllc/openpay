@@ -247,7 +247,7 @@ const rows: Row[] = [
   { name: 'standard restored success permits a new tip', state: { standard: { isSuccess: true, data: { success: true } } }, pay: 'LOO', tip: 'OOO' },
   { name: 'gasless pending', state: { gasless: { isPending: true } }, pay: 'OOP' },
   { name: 'gasless unknown', state: { gasless: { isUnknown: true } }, pay: 'BBB', tip: 'OOB' },
-  { name: 'gasless settled', state: { gasless: { data: { success: true } } }, pay: 'OOL' },
+  { name: 'gasless settled', state: { gasless: { data: { success: true } } }, pay: 'LLL', tip: 'OOL' },
   { name: 'gasless reverted', state: { gasless: { data: { success: false } } }, pay: 'OOO' },
   { name: 'cross-chain executing', state: { crossChainLocked: true }, pay: 'PPP', checkout: 'OOO' },
   { name: 'cross-chain settled', state: { crossChainResult: {} }, pay: 'LLL', checkout: 'OOO' },
@@ -368,7 +368,7 @@ const submitRows: SubmitRow[] = [
   { name: 'mixed: relay settled, other route selected', state: { relay: { data: { success: true } } }, pay: '101' },
   { name: 'mixed: standard pending while relay restoring', state: { standard: { isPending: true }, relay: { isRestoring: true } }, pay: '000' },
   { name: 'mixed: gasless pending while relay IP limited', state: { gasless: { isPending: true }, relay: { error: new RelayIpRateLimitedError(45) } }, pay: '000', tip: '100' },
-  { name: 'mixed: standard unknown and gasless settled', state: { standard: { isUnknown: true }, gasless: { data: { success: true } } }, pay: '010' },
+  { name: 'mixed: standard unknown and gasless settled', state: { standard: { isUnknown: true }, gasless: { data: { success: true } } }, pay: '000', tip: '010' },
   { name: 'mixed: gasless unknown, relay selected', state: { gasless: { isUnknown: true } }, pay: '000', tip: '110' },
   { name: 'mixed: relay broadcast pending and standard fee error', state: { relay: { data: { success: false, pending: true } }, standard: { isFeeError: true } }, pay: '001' },
   { name: 'mixed: gasless store unavailable and relay signing', state: { gasless: { pendingStoreUnavailable: true }, relay: { isPending: true } }, pay: '100' },
@@ -417,6 +417,27 @@ describe.each(['pay', 'checkout', 'tip'] as const)('%s UI outputs', (policy) => 
       }
     }
     expect(table).toMatchSnapshot();
+  });
+});
+
+// 通常決済・relay の画面で確かめ直したガスレスの支払いの成功: 今の経路の支払いの状態によらず、「支払う」を閉じて結果の欄を別に出す。
+// ガスレスの画面では立たない (完了の欄がそのまま出る)。/pay は、前に始めた別チェーン払いの続きを止める directSettledNoRetry には入れない。
+describe.each(['pay', 'checkout'] as const)('%s gaslessSettledElsewhere: a gasless payment confirmed from another route', (policy) => {
+  const guards = (route: Route, state: State) =>
+    policy === 'pay' ? derivePayGuards(buildInput(route, state)) : deriveCheckoutGuards(buildInput(route, state));
+  const gasless = { data: { success: true } };
+  it.each(['standard', 'relay-free', 'relay-recover', 'pimlico', 'circle'] as const)('%s', (route) => {
+    const elsewhere = route === 'standard' || route.startsWith('relay');
+    expect(guards(route, {}).gaslessSettledElsewhere).toBe(false);
+    expect(guards(route, { gasless: { data: { success: false } } }).gaslessSettledElsewhere).toBe(false);
+    const others: State[] = [{}, { standard: { isFeeError: true } }, { standard: { isUnknown: true } }, { relay: { recoveryState: 'exhausted' } }, { relay: { data: { success: false } } }];
+    for (const other of others) {
+      const result = guards(route, { ...other, gasless });
+      expect(result.gaslessSettledElsewhere).toBe(elsewhere);
+      expect(result.settledNoRetry).toBe(true);
+      expect(result.canSubmit).toBe(false);
+    }
+    if (policy === 'pay') expect(derivePayGuards(buildInput(route, { gasless })).directSettledNoRetry).toBe(!elsewhere);
   });
 });
 
