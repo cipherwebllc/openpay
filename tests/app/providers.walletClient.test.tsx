@@ -59,6 +59,7 @@ const moveTo = async (chain: number) => {
 };
 
 async function open(chain: number) {
+  wagmiConfig.setState((state) => ({ ...state, chainId: base.id }));
   wallet.chain = chain;
   await connect(wagmiConfig, { connector: wagmiConfig.connectors[0]! });
   render(<Providers><Probe /></Providers>);
@@ -84,12 +85,14 @@ describe('Providers: チェーンの切り替えと walletClient', () => {
     expect(seen).toEqual({ status: 'success', chain: base.id });
   });
 
-  it('設定に無い別のチェーンへ移っただけなら、使える状態にはしない', async () => {
+  it('設定に無い別のチェーンへ移っただけなら、取り直さない', async () => {
     await open(UNSUPPORTED);
     await tick(10_000);
+    const before = wallet.chainReads;
     await moveTo(250);
     await tick(10_000);
     expect(seen.status).toBe('error');
+    expect(wallet.chainReads).toBe(before);
     await moveTo(base.id);
     await tick(100);
     expect(seen).toEqual({ status: 'success', chain: base.id });
@@ -104,7 +107,9 @@ describe('Providers: チェーンの切り替えと walletClient', () => {
     const before = wallet.chainReads;
     await moveTo(UNSUPPORTED);
     await tick(100);
+    await moveTo(polygon.id);
+    await tick(100);
     expect(wallet.chainReads).toBe(before);
-    expect(seen.status).toBe('success');
+    expect(seen).toEqual({ status: 'success', chain: polygon.id });
   });
 });
