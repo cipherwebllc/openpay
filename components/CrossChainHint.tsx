@@ -65,6 +65,8 @@ export interface CrossChainHintProps {
   directIsGasless: boolean;
   /** 親の通常決済が pending / unknown / success の間、cross-chain execute だけを止める。 */
   executionDisabled?: boolean;
+  /** 同じ請求に同一チェーンで送った支払いの結果が分からない間は true。新しい送金だけを止める (既存の送金の続きは通す)。 */
+  newTransferBlocked?: boolean;
   /** 実行中または不可逆境界到達後の親 Pay 排他状態を通知する。 */
   onExecutingChange?: (executing: boolean) => void;
   /** cross-chain 完了結果を親の成功 UI へ伝える。 */
@@ -86,6 +88,7 @@ export function CrossChainHint(props: CrossChainHintProps) {
     requiredAtomic: props.requiredAtomic,
     recipient: props.recipient,
     feeReceiver: props.feeReceiver,
+    newTransferBlocked: props.newTransferBlocked,
     enabled:
       !CROSS_CHAIN_DISABLED &&
       props.token === 'usdc' &&

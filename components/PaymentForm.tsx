@@ -9,7 +9,6 @@ import { useAccount } from 'wagmi';
 import { useSwitchChainWithFeedback } from '@/hooks/useSwitchChainWithFeedback';
 import { ConnectButton } from './ConnectButton';
 import { PayStepStrip } from './PayStepStrip';
-import { PayEmptyLanding } from './PayEmptyLanding';
 import { breakdownRow } from './PaymentBreakdownRows';
 import { OnrampCta } from './OnrampCta';
 import { SmartAccountFallbackBanner } from './SmartAccountFallbackBanner';
@@ -32,10 +31,15 @@ const CrossChainHint = dynamic(
   () => import('./CrossChainHint').then((m) => m.CrossChainHint),
   { ssr: false },
 );
+// 請求の情報の無い /pay を開いたときだけの案内。
+const PayEmptyLanding = dynamic(
+  () => import('./PayEmptyLanding').then((m) => m.PayEmptyLanding),
+);
 const SignReassurance = dynamic(
   () => import('./SignReassurance').then((m) => m.SignReassurance),
 );
 import { useAttemptUndo } from '@/hooks/useAttemptUndo';
+import { useCircleRecheck } from '@/hooks/useCircleRecheck';
 import { useCircleUnsettled } from '@/hooks/useCircleUnsettled';
 import { useBatchPayment } from '@/hooks/useBatchPayment';
 import { useStandardPayment } from '@/hooks/useStandardPayment';
@@ -109,13 +113,17 @@ import {
 } from '@/lib/signPreview';
 import { appendPayerReceipt, buildPayerReceipt, payerReceiptSale } from '@/lib/payerReceipt';
 import { buildCheckoutLineItems } from '@/lib/checkoutLineItems';
+import type { BatchPaymentParams } from '@/lib/batchTransferCalls';
 import { hasSavedCctpResume } from '@/lib/crossChain/cctpResumePresence';
 import { RecoverFeeNotice } from './RecoverFeeNotice';
 
 type PaymentAttemptSnapshot = {
+  // 支払った額が分からないとき (読み込み直した後に、見積もりの無いまま確かめ直した) は空。大きな完了画面を出さない。
   amountDisplay: string;
   amountHuman: string;
   historyCtx: AppendPaymentHistoryCtx;
+  // ガスレスで新しく送ったときの内容と引数。確かめ直すときに同じ引数を使う (今の見積もりで額を作り直さない)。
+  gasless?: { content: string; params: BatchPaymentParams };
 };
 
 function snapshotHistoryCtx(
@@ -387,39 +395,9 @@ function PaymentDetails({ params }: { params: PayParams }) {
   // 同じ店・同じ額の別の請求 (レシート番号・商品名が違う QR) と見分ける値 (lib/circlePending の computePaymentHash)。
   const billRef = `${params.receiptNo ?? ''}\n${params.productName ?? ''}`;
 
-  // standard mode の送金は主受取人だけ (EOA 直列 transfer)。split つきの QR は standard で送信させない
-  // (splitBlock)。gas 軸は calcBreakdown と同じ effectiveGasAmount を使う (JPYC は無料経路で 0 のため
-  // 受取人の按分・顧客 outflow が gas で目減りしない。raw gasAmount を使うと JPYC split で
-  // gasReimbursement=0 と矛盾し受取人が過少配分になる)。
-  const splitBreakdown = useMemo(() => {
-    if (isStandard || !params.split || params.split.length === 0) return null;
-    // split は非 standard かつ relay 抑止 (disableRelay=hasSplit) のため、effectiveMode=params.mode・
-    // effectiveGas=params.gas??'customer' と一致する。byte 単位の同一性のため現行どおり params.mode /
-    // params.gas をそのまま渡す (calcSplitBreakdown の gasMode 既定 'customer' が undefined を吸収)。
-    return paymentSplitBreakdown({
-      totalWei: amountWei,
-      token: params.token,
-      primary: params.to,
-      splits: params.split,
-      payMode: params.mode,
-      gasMode: params.gas,
-      effectiveGasAmount,
-    });
-  }, [
-    isStandard,
-    amountWei,
-    params.token,
-    params.to,
-    params.split,
-    params.mode,
-    params.gas,
-    effectiveGasAmount,
-  ]);
-
-  // 顧客支払額: calcBreakdown が gasMode を考慮済 (customer なら +gas、merchant なら amount のまま)
-  const totalCustomerOutflow = splitBreakdown
-    ? splitBreakdown.customerPays
-    : breakdown.customerPays;
+  // 顧客支払額: calcBreakdown が gasMode を考慮済 (customer なら +gas、merchant なら amount のまま)。分配 (split) は受取人の側の
+  // 分け方なので、顧客の支払額は変わらない。
+  const totalCustomerOutflow = breakdown.customerPays;
 
   // JPYC ガス無料化: JPYC は recover (forwarder) 以外 gas を一切徴収しないため、JPYC の
   // gasReimbursement は常に 0 (OpenPay が全額負担)。mainnet USDC は erc20 で 0 (paymaster が
@@ -463,6 +441,53 @@ function PaymentDetails({ params }: { params: PayParams }) {
     totalCustomerOutflow,
   );
 
+  // ガスレスで送る中身。送るときと、前に送った支払いを探すときに同じものを使う (通常決済の経路でも、ガスレスで払った場合の中身)。
+  // recipients[0] は主受取人 (params.to)、それ以降が split。gas は breakdown と同じ effectiveGasAmount を使う (JPYC は無料経路で 0 の
+  // ため、受取人の按分が gas で目減りしない)。split つきの QR は通常決済では送信させない (splitBlock)。
+  const gaslessBreakdown = paymentSplitBreakdown({
+    totalWei: amountWei,
+    token: params.token,
+    primary: params.to,
+    splits: params.split ?? [],
+    payMode: 'gasless',
+    gasMode: effectiveGas,
+    effectiveGasAmount,
+  });
+  const [primary, ...extras] = gaslessBreakdown.recipients;
+  const splitBreakdown = hasSplit && !isStandard ? gaslessBreakdown : null;
+  const gaslessParams: BatchPaymentParams = {
+    tokenAddress: deployment.address,
+    merchant: primary.to,
+    merchantAmount: primary.amount,
+    feeReceiver: env.feeReceiver,
+    feeAmount: gaslessBreakdown.feeAmount,
+    gasReimbursement,
+    saleAmount: amountWei,
+    networkFeeEquivalent: networkFeeEquivalent ?? undefined,
+    circlePermitAmount,
+    gasMode: effectiveGas,
+    billRef,
+    ...(hasSplit
+      ? { extraRecipients: extras.map((e) => ({ to: e.to, amount: e.amount })), splits: params.split }
+      : {}),
+  };
+  const circleContent = JSON.stringify([
+    address, requiredChain.id, deployment.address, params.to, `${amountWei}`, effectiveGas, params.split, billRef,
+  ]);
+  const circleUnsettled = useCircleUnsettled(gasless, circleContent);
+  // 前に送った支払いの記録がこの端末にあるか (読み込み直した後・別のタブで送ったものも)。
+  const circleRecord = useCircleRecheck(
+    deployment.chainId,
+    address,
+    circleContent,
+    params.token === 'usdc' && amountWei > 0n ? gaslessParams : null,
+    gasless.isPending,
+  );
+
+  const circlePaymentUnsettled = circleUnsettled || circleRecord !== 'none';
+  const circleRecheckReady =
+    circleRecord === 'found' && !isStandard && !useRelay && !wrongChain && saData?.provider === 'circle';
+
   // 再送封鎖・flow pending・送信可否は /pay 専用の policy (FX 期限を含む) に置く (R14・式は移動のみ)。
   const {
     relayAmbiguous,
@@ -475,6 +500,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
     gasQuoteReady,
     directSettledNoRetry,
     settledNoRetry,
+    recheck,
     canSubmit,
   } = derivePayGuards({
     isStandard,
@@ -500,7 +526,17 @@ function PaymentDetails({ params }: { params: PayParams }) {
     expired,
     timeMeasured,
     splitBlocked,
+    circleRecheckReady,
   });
+  // USDC ガスレスの結果を出している間は、新しく払うための案内を並べない (見積もりと着金の不足は成功と revert、残高と期限は成功だけ)。
+  // 失敗 (revert) の後に金額を打ち替えたら、新しい金額への案内を出す。
+  const circleResult = !isStandard && gasless.data?.provider === 'circle' && gasless.variables?.saleAmount === amountWei
+    ? gasless.data
+    : undefined;
+  // 期限切れの案内 (QR の再発行を促す) は、前に送った支払いを確かめ直せる間と、成功した後には出さない。
+  const showExpired = expired && !recheck && !circleResult?.success;
+  // 額の分からないまま確定した (onSubmit の amountUnknown)。見積もりで動く額を、内訳に推測で出さない。
+  const amountHidden = circleResult?.success && directAttemptSnapshotRef.current?.amountDisplay === '';
   const standardUnknownTxHash = standard.isFeeUnknown
     ? standard.feeTxHash
     : standard.merchantTxHash;
@@ -549,7 +585,6 @@ function PaymentDetails({ params }: { params: PayParams }) {
   // Circle の経路 (USDC ガスレス) の error は、場面の符号 (circleCode) から locale の文を出す (lib/circleErrorKey.ts・第 10 回
   // レビュー PR-39c)。符号の無い error は今までどおり message をそのまま出す。
   const circleKey = circleErrorKey(flowError);
-  const circleUnsettled = useCircleUnsettled(gasless, `${address}:${requiredChain.id}:${params.to}:${amountWei}:${billRef}`);
   const flowErrorMessage = useRelay
     ? isFallbackSafeRelayError(flowError)
       ? t(relayErrorKey(flowError))
@@ -561,11 +596,11 @@ function PaymentDetails({ params }: { params: PayParams }) {
     ? t('errorGasCongested')
     : (flowErrorMessage ??
       (isStandard || useRelay || saFallback ? undefined : saError?.message) ??
-      (activeQuote.error ? t('errorGasQuote') : null) ??
+      (activeQuote.error && !recheck && !circleResult ? t('errorGasQuote') : null) ??
       (amountPrecisionError
         ? t('errorAmountPrecision', { decimals: deployment.decimals })
         : null) ??
-      (merchantUnderflow
+      (merchantUnderflow && !recheck && !circleResult
         ? t('errorMerchantUnderflow', { min: fmt(minimumAmountWei) })
         : null) ??
       (revertedNoFeedback ? t('errorReverted') : null));
@@ -782,7 +817,10 @@ function PaymentDetails({ params }: { params: PayParams }) {
       ? { error: null }
       : useRelay
         ? relayHistoryGasless
-        : gasless;
+        : gasless.variables?.amountUnknown
+          // 着金の額が分からない支払いは、推測の額を履歴・控えに書かず、取引の番号だけを出す。
+          ? { error: null }
+          : gasless;
   const standardForHistory = restoredStandardPayment
     ? { phase: 'idle', error: null }
     : standard;
@@ -933,11 +971,24 @@ function PaymentDetails({ params }: { params: PayParams }) {
       directAttemptSnapshotRef.current = previousSnapshot;
     };
     attemptRouteRef.current = route;
-    directAttemptSnapshotRef.current = {
-      amountDisplay: fmt(totalCustomerOutflow),
-      amountHuman: formatUnits(amountWei, deployment.decimals),
-      historyCtx: snapshotHistoryCtx(historyCtx),
-    };
+    // 確かめ直す押下は、この画面で送ったときの引数と値を使う。読み込み直した後で、見積もりが無い・見積もりが請求額を超えている
+    // (着金が 0 と出る) ときは、額は分からないままにする。
+    const amountUnknown = recheck && (activeQuote.data === undefined || merchantUnderflow);
+    // 別の画面で進行中 (busyElsewhere) で止まった押下は、何も送っていないので使わない。
+    const sent = recheck && circleUnsettled && circleKey !== 'busyElsewhere' && previousSnapshot?.gasless?.content === circleContent
+      ? previousSnapshot.gasless.params
+      : undefined;
+    const payment = sent ??
+      (amountUnknown && isMerchantGas ? { ...gaslessParams, amountUnknown } : gaslessParams);
+    if (!sent) {
+      directAttemptSnapshotRef.current = {
+        amountDisplay: amountUnknown ? '' : fmt(totalCustomerOutflow),
+        amountHuman: formatUnits(amountWei, deployment.decimals),
+        historyCtx: snapshotHistoryCtx(historyCtx),
+        // 確かめ直しただけの引数は、送ったときのものではないので覚えない (記録を読み終わる前の押下も、中で確かめ直しになりうる)。
+        ...(!isStandard && !useRelay && circleRecord === 'none' ? { gasless: { content: circleContent, params: payment } } : {}),
+      };
+    }
     // 完了画面のチャイムを iOS でも鳴らせるよう、この gesture 内で AudioContext を解錠。
     primeChimeAudio();
     preloadPaymentParts(PaymentResultPanel);
@@ -969,38 +1020,8 @@ function PaymentDetails({ params }: { params: PayParams }) {
         gasMode: effectiveGas,
         ...(billKey ? { billKey } : {}),
       });
-    } else if (splitBreakdown) {
-      // recipients[0] は primary (params.to)、それ以降が split entries
-      const [primary, ...extras] = splitBreakdown.recipients;
-      gasless.mutate({
-        tokenAddress: deployment.address,
-        merchant: primary.to,
-        merchantAmount: primary.amount,
-        feeReceiver: env.feeReceiver,
-        feeAmount: splitBreakdown.feeAmount,
-        gasReimbursement,
-        saleAmount: amountWei,
-        networkFeeEquivalent: networkFeeEquivalent ?? undefined,
-        extraRecipients: extras.map((e) => ({ to: e.to, amount: e.amount })),
-        circlePermitAmount,
-        gasMode: effectiveGas,
-        billRef,
-        splits: params.split,
-      });
     } else {
-      gasless.mutate({
-        tokenAddress: deployment.address,
-        merchant: params.to,
-        merchantAmount: breakdown.merchantReceives,
-        feeReceiver: env.feeReceiver,
-        feeAmount: breakdown.feeAmount,
-        gasReimbursement,
-        saleAmount: amountWei,
-        networkFeeEquivalent: networkFeeEquivalent ?? undefined,
-        circlePermitAmount,
-        gasMode: effectiveGas,
-        billRef,
-      });
+      gasless.mutate(recheck ? { ...payment, recoverOnly: true } : payment);
     }
   }
 
@@ -1222,7 +1243,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
           </p>
           {params.expiresAt !== undefined &&
             timeMeasured &&
-            (expired ? (
+            (expired ? showExpired && (
               <p className="mt-1 text-xs font-medium text-amber-700">
                 {t('fxExpiredShort')}
               </p>
@@ -1236,7 +1257,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
 
       {/* UI 上の期限目安超過: この画面では支払いをブロックし、再生成を促す。
           未署名 exp のためサーバ強制ではない旨は expiredBody で明示する。 */}
-      {expired && (
+      {showExpired && (
         <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
           <p className="font-semibold">{t('expiredTitle')}</p>
           <p className="mt-1 text-xs">{t('expiredBody')}</p>
@@ -1304,14 +1325,14 @@ function PaymentDetails({ params }: { params: PayParams }) {
                     i === 0 ? 'primaryRecipientRow' : 'splitRecipientRow',
                     { percent: r.percent, addr: shortAddress(r.to) },
                   ),
-                  value: fmt(r.amount),
+                  value: amountHidden && isMerchantGas ? '—' : fmt(r.amount),
                 },
                 r.to,
               ),
             )
             : breakdownRow({
               label: t('merchantRowAfterFee'),
-              value: fmt(breakdown.merchantReceives),
+              value: amountHidden && isMerchantGas ? '—' : fmt(breakdown.merchantReceives),
             })}
           {/* fee=0 のとき手数料行は非表示 (Phase 1 alpha)。 */}
           {(splitBreakdown ? splitBreakdown.feeAmount : breakdown.feeAmount) >
@@ -1367,7 +1388,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
                 : isMerchantGas
                   ? t('customerMerchantGas')
                   : t('customerCustomerGas'),
-            value: fmt(totalCustomerOutflow),
+            value: amountHidden && !isMerchantGas ? '—' : fmt(totalCustomerOutflow),
             strong: true,
           })}
         </dl>
@@ -1443,7 +1464,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
           </div>
         )}
 
-        {insufficientBalance && (
+        {insufficientBalance && !recheck && !circleResult?.success && (
           <div className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
             <p>
               {t('insufficientBalance', {
@@ -1483,7 +1504,10 @@ function PaymentDetails({ params }: { params: PayParams }) {
             // 構築済 (saData あり)」時のみ。pristine/未対応の fallback、init 失敗、
             // 取得中はいずれも gasless 不可なので chooser でも「ガス代要」と表示する。
             directIsGasless={!isStandard && !!saData}
-            executionDisabled={directFlowPending || directSettledNoRetry || circleUnsettled}
+            // 結果の分からない支払いがある間は、新しい別チェーン払いを止める。前に始めた別チェーン払いがあるとき (子がロックを報告して
+            // いる) は、その続きを押せるように画面では止めず、新しい送金だけを子の関所で止める (newTransferBlocked)。
+            newTransferBlocked={circlePaymentUnsettled}
+            executionDisabled={directFlowPending || directSettledNoRetry || (circlePaymentUnsettled && !crossChainLocked)}
             onAttemptStart={onCrossChainAttemptStart}
             onExecutingChange={onCrossChainExecutingChange}
             onSuccess={onCrossChainSuccess}
@@ -1505,7 +1529,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
           relay free=フルパネル / standard=1 行ヒント / Circle USDC=usdc-permit。recover と
           Pimlico 7702 はスコープ外で出さない。署名/確認待ち中は待機表示に置換する。
           表示専用で決済ロジックには触れない。 */}
-      {signReassurance && <SignReassurance {...signReassurance} />}
+      {signReassurance && !recheck && !circleResult?.success && <SignReassurance {...signReassurance} />}
 
       <button
         type="button"
@@ -1527,7 +1551,11 @@ function PaymentDetails({ params }: { params: PayParams }) {
           ? isStandard
             ? phaseLabel(standard.phase, t)
             : t('btnSending')
-          : expired
+          : recheck
+          ? t('responseUnknownRetryButton')
+          : amountHidden
+          ? settledTitle
+          : showExpired
             ? t('btnExpired')
             : splitBlocked
             ? t('btnSplitBlocked')
@@ -1576,6 +1604,16 @@ function PaymentDetails({ params }: { params: PayParams }) {
           actionLabel={t('responseUnknownRetryButton')}
           actionDisabled={gasless.isPending}
           onAction={gasless.retryReceipt}
+        />
+      )}
+
+      {/* 前に送った USDC ガスレスの支払いの結果が分からない (読み込み直した後も)。確かめ直すのは上の「支払う」のボタンなので、
+          ここには置かない。確かめ直せない経路・準備中でも、払い直す前に知らせるため出す。 */}
+      {circleRecord === 'found' && !settledNoRetry && (
+        <PaymentStatusPanel
+          title={t('responseUnknownTitle')}
+          body={t('responseUnknownBody')}
+          titleWithIcon
         />
       )}
 

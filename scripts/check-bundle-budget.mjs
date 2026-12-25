@@ -85,7 +85,10 @@ const BUDGETS_KB = {
   //   予算ちょうどのまま通る)。署名済みの op の欄の規則を client にも入れた後は、main から各 +127〜129 byte
   //   (pay 408,424・checkout 432,591・[handle] 447,417・tip 400,695)。
   //   Phase 3 (描かれていない error の文言を消す) の後に、実測で下げ直す。それまでに増えたら、上げる前に code-split を先に見る。
-  '/[locale]/pay': 409,
+  // 2026-12-25 PR 1349: /pay 409 → 410・/[handle] 448 → 449 (user 裁定)。読み込み直した後も、結果の分からない USDC の支払いを
+  //   確かめ直せるようにした分 (hooks/useCircleRecheck.ts・PaymentForm の条件と表示)。main 412ea996 の手元の build から pay 約 +0.9 kB・
+  //   [handle] 約 +0.1 kB (予算ちょうどだった)。重複した計算の統合と PayEmptyLanding の遅延を入れた後の値。
+  '/[locale]/pay': 410,
   // 2026-08-18 store USDC P2: /pay と同型の chunk 再分割 +1kB (tip から新規 USDC モジュール
   // への import 経路なしを grep で確認)。
   // 2026-08-17 store USDC P3: Terms 13 条追記 (messages 増) による再分割 +1kB (tip から
@@ -124,7 +127,8 @@ const BUDGETS_KB = {
   //   /me の imageUpload・imageUploadSignIn・imageUploadOpen と refreshSession・WalletBadge の導線) が数百 byte 増え、main の CI の表で
   //   /checkout が 434 と 435 を行き来した (cbc25f02 で 435 = 落ちた・同じ /checkout のコードの 0452dba9 で 434 = 通った)。
   //   /checkout 自身の import graph は変えていない。下げ直すときはサインインの部品を遅延にする案から (hydration #418 の前例に注意)。
-  '/[locale]/[handle]': 448,
+  // 2026-12-25 PR 1349: [handle] 448 → 449 (理由は上の /pay の 2026-12-25 の注記)。
+  '/[locale]/[handle]': 449,
   '/[locale]/checkout': 435,
   // 2026-10-10 E22/F2: 予算の外にあった主要画面。顧客の支払い導線 (/order = モバイル注文・/scan = 読み取り)・
   // お店の画面 (/history・/billing)・AI ストア (/store・/discovery)。実測 order 366 / scan 388 / history 407 /

@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { useCircleUnsettled } from '@/hooks/useCircleUnsettled';
+import { PaymentNothingToRecheckError } from '@/lib/nothingToRecheck';
 
 const coded = (circleCode: string) => Object.assign(new Error(circleCode), { circleCode });
 
 function setup() {
-  let state = { error: null as Error | null, data: undefined as unknown, isPending: false };
+  let state = { error: null as Error | null, data: undefined as unknown, isPending: false, stoppedAttempt: null as Error | null };
   let content = 'A:1';
   // 全部の描画の値 (途中の描画で一瞬だけ押せるようにならないことも見る)。
   const renders: boolean[] = [];
@@ -29,6 +30,7 @@ function setup() {
     },
     start: () => show({ error: null, data: undefined, isPending: true }),
     end: (error: Error) => show({ error, isPending: false }),
+    stop: (stoppedAttempt: Error) => show({ stoppedAttempt, isPending: false }),
   };
 }
 
@@ -44,6 +46,17 @@ describe('useCircleUnsettled', () => {
     expect(form.unsettled()).toBe(false);
     form.look('A:1');
     expect(form.unsettled()).toBe(true);
+  });
+
+  it('確かめる支払いが無いと分かったら止めない。口座が替わって止まっただけなら、まだ止める', () => {
+    const form = setup();
+    form.press({ error: coded('unconfirmed') });
+    form.start();
+    form.stop(new Error('wallet changed'));
+    expect(form.unsettled()).toBe(true);
+    form.start();
+    form.stop(new PaymentNothingToRecheckError());
+    expect(form.unsettled()).toBe(false);
   });
 
   it.each(['unconfirmed', 'unconfirmed_earlier'])('%s: 確かめ直しが手前で失敗しても、別の内容を払っても、結果が分かるまで止める', (code) => {

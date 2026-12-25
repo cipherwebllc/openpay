@@ -181,7 +181,8 @@ describe('支払いの部品の最小の表示', () => {
 
   // 支払いの後に出る部品を生の next/dynamic で足すと、読めないときにページごと消える。支払いの前に要る部品だけを許す。
   it.each([
-    ['PaymentForm', ['CrossChainHint', 'SignReassurance']],
+    // PayEmptyLanding は、請求の情報の無い /pay だけに出る (その画面では支払いが起きない)。
+    ['PaymentForm', ['CrossChainHint', 'PayEmptyLanding', 'SignReassurance']],
     ['TipForm', ['CrossChainHint', 'TipStandardEngine', 'SignReassurance']],
     ['CheckoutForm', ['SignReassurance']],
     ['StoreDeviceCheckoutForm', []],

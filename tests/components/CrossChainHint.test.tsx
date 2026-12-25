@@ -1408,6 +1408,18 @@ it('A-1: the CCTP recovery scan alone holds the parent lock until it finishes', 
   spy.mockRestore();
 });
 
+it.each([false, true])('newTransferBlocked は、送金の直前で止める hook まで届く (%s)', (newTransferBlocked) => {
+  const spy = vi.spyOn(crossChainHook, 'useCrossChainPayment').mockReturnValue({
+    gatewayRecovery: undefined, pathOptions: [], isExecuting: false, isCommitted: false, isFetchingBalances: false,
+  } as never);
+  renderWithIntl(<CrossChainHint token="usdc" enabled targetChainId={80002} requiredAtomic={1_000_000n}
+    recipient="0x1111111111111111111111111111111111111111" feeReceiver="0x2222222222222222222222222222222222222222"
+    tokenAddress="0x3333333333333333333333333333333333333333" displayDecimals={6} directIsGasless={false}
+    newTransferBlocked={newTransferBlocked} />);
+  expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ newTransferBlocked }));
+  spy.mockRestore();
+});
+
 it.each([false, true])('storage scans hold the parent lock without a warning on mount or amount change (enabled=%s)', (enabled) => {
   vi.spyOn(crossChainHook, 'useCrossChainPayment').mockReturnValue({
     gatewayRecovery: { kind: 'scanning' }, pathOptions: [], isExecuting: false, isCommitted: false,
