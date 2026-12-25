@@ -1325,6 +1325,19 @@ describe('PaymentForm — 送信フロー', () => {
       await waitFor(() => expect(crossChainHintSpy.mock.lastCall?.[0]).toMatchObject({ executionDisabled: blocked }));
     });
 
+    it('結果待ちの請求とレシート番号だけが違う請求は、別のチェーンから支払える', async () => {
+      setURL(`to=${MERCHANT}&token=usdc&amount=10&rcpt=R-1`);
+      setAccount({ connected: true, chainId: baseSepolia.id });
+      setBalance(20_000_000n);
+      setSmartAccount(true);
+      setPayment('error', codedError('unconfirmed'));
+      const view = render(<PaymentForm />);
+      await waitFor(() => expect(crossChainHintSpy.mock.lastCall?.[0]).toMatchObject({ executionDisabled: true }));
+      setURL(`to=${MERCHANT}&token=usdc&amount=10&rcpt=R-2`);
+      view.rerender(<PaymentForm />);
+      await waitFor(() => expect(crossChainHintSpy.mock.lastCall?.[0]).toMatchObject({ executionDisabled: false }));
+    });
+
     it('知らない符号・符号の無い error は、今までどおり message をそのまま出す', () => {
       renderWithGaslessError(codedError('something_else'));
       expect(screen.getByText(new RegExp(RAW_ERROR_MESSAGE))).toBeInTheDocument();
