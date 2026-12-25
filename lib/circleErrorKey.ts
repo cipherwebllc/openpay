@@ -48,8 +48,7 @@ export function circleErrorKey(error: unknown): CircleErrorKey | null {
 // 送った (または別の画面で進行中の) 支払いが、まだ成立しうる場面。
 const UNSETTLED = new Set<CircleErrorKey | null>(['unconfirmed', 'busyElsewhere', 'unconfirmedEarlier']);
 
-/** 前の支払いがまだ成立しうる error か。その間は、別のチェーンからの支払い (CrossChainHint) を始めさせない (後で両方が成立すると
- * 二重払いになる)。 */
+/** 前の支払いがまだ成立しうる error か (hooks/useCircleUnsettled.ts が使う)。 */
 export function isCircleUnsettled(error: unknown): boolean {
   return UNSETTLED.has(circleErrorKey(error));
 }

@@ -7,12 +7,19 @@ const coded = (circleCode: string) => Object.assign(new Error(circleCode), { cir
 function setup() {
   let state = { error: null as Error | null, data: undefined as unknown, isPending: false };
   let content = 'A:1';
-  const view = renderHook(() => useCircleUnsettled(state, content));
+  // 全部の描画の値 (途中の描画で一瞬だけ押せるようにならないことも見る)。
+  const renders: boolean[] = [];
+  const view = renderHook(() => {
+    const blocked = useCircleUnsettled(state, content);
+    renders.push(state.isPending || blocked);
+    return blocked;
+  });
   const show = (next: Partial<typeof state>) => {
     state = { ...state, ...next };
     view.rerender();
   };
   return {
+    renders,
     unsettled: () => view.result.current,
     look: (next: string) => { content = next; view.rerender(); },
     // 押す → 処理中 → 結果。
@@ -61,6 +68,26 @@ describe('useCircleUnsettled', () => {
     form.press({ error: coded('unconfirmed') });
     form.press(outcome);
     expect(form.unsettled()).toBe(false);
+  });
+
+  it('処理中から結果待ちに替わる途中の描画でも止める', () => {
+    const form = setup();
+    form.start();
+    form.renders.length = 0;
+    form.end(coded('unconfirmed'));
+    expect(form.renders).not.toContain(false);
+  });
+
+  it('別の画面で進行中は、その案内の間だけ止める。先に結果が分からない支払いがあれば、そちらは残る', () => {
+    const form = setup();
+    form.press({ error: coded('busy_elsewhere') });
+    expect(form.unsettled()).toBe(true);
+    form.press({ error: new Error('User rejected the request.') });
+    expect(form.unsettled()).toBe(false);
+    form.press({ error: coded('unconfirmed') });
+    form.press({ error: coded('busy_elsewhere') });
+    form.press({ error: new Error('User rejected the request.') });
+    expect(form.unsettled()).toBe(true);
   });
 
   it('処理中に口座が替わっても、押したときの内容として覚える', () => {

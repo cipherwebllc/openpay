@@ -11,6 +11,7 @@ const NONE: ReadonlySet<string> = new Set();
  *
  * 最後の error だけでは決めない: 確かめ直しが手前 (ガス価格の取得など) で失敗すると、error は別のものに替わる。結果が
  * 分かる (確定・revert・送っていないと分かる) まで覚えておく。内容ごとに覚えるので、金額や口座を替えた別の支払いは止めない。
+ * 別の画面で進行中 (busyElsewhere) は、この画面からは何も送っていないので覚えず、その error が出ている間だけ止める。
  */
 export function useCircleUnsettled(
   { error, data, isPending }: { error: Error | null; data: unknown; isPending: boolean },
@@ -27,7 +28,7 @@ export function useCircleUnsettled(
 
   useEffect(() => {
     const key = circleErrorKey(error);
-    const live = isCircleUnsettled(error);
+    const live = key === 'unconfirmed' || key === 'unconfirmedEarlier';
     if (!live && !data && key !== 'attemptEnded' && key !== 'sendRejected') return;
     setUnsettled((current) => {
       if (current.has(pressed.current) === live) return current;
@@ -38,5 +39,6 @@ export function useCircleUnsettled(
     });
   }, [error, data]);
 
-  return unsettled.has(content);
+  // error が届いた描画から止める (覚えるのは描画の後)。
+  return unsettled.has(content) || (isCircleUnsettled(error) && pressed.current === content);
 }
