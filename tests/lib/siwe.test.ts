@@ -8,7 +8,7 @@ import {
   createPublicClient,
   decodeFunctionResult,
   getAddress,
-  http,
+  custom,
   parseAbi,
 } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
@@ -331,7 +331,7 @@ describe('verifySiweLogin (DI core)', () => {
 });
 
 describe('verifySiweLogin: 実 EOA 署名の統合 (viem 本物・network 不要)', () => {
-  // 実鍵で署名 → 実 verifySiweMessage で検証。EOA の ECDSA recover はローカルなので RPC 不要。
+  // 実鍵で署名 → 実 verifySiweMessage で検証。RPC は使わせない (EOA の ECDSA recover はローカル)。
   // isSupportedChainId / isAllowedSiweDomain も本物を注入し、crypto+domain+chain を通しで確認。
   it('実鍵で署名 → ok・address は署名者・session 発行', async () => {
     const account = privateKeyToAccount(generatePrivateKey());
@@ -348,7 +348,9 @@ describe('verifySiweLogin: 実 EOA 署名の統合 (viem 本物・network 不要
       expirationTime: new Date(iat.getTime() + 10 * 60 * 1000),
     });
     const signature = await account.signMessage({ message });
-    const client = createPublicClient({ chain, transport: http() });
+    // viem は先に RPC で検証し、RPC が失敗したときだけ手元の ECDSA recover で確かめる。公開の RPC の速さに左右されないよう、必ず失敗させる。
+    const request = vi.fn().mockRejectedValue(new Error('offline'));
+    const client = createPublicClient({ chain, transport: custom({ request }, { retryCount: 0 }) });
 
     const result = await verifySiweLogin(
       { message, signature },
