@@ -528,10 +528,12 @@ function PaymentDetails({ params }: { params: PayParams }) {
     splitBlocked,
     circleRecheckReady,
   });
-  // 確かめ直した結果 (成功か revert) を出している間は、新しく払うための案内 (見積もり・残高・着金の不足・期限) を並べない。
-  const rechecked = !isStandard && gasless.variables?.recoverOnly ? gasless.data : undefined;
-  // 期限切れの案内 (QR の再発行を促す) は、前に送った支払いの結果が分からない間と、確かめ直して成功した後には出さない。
-  const showExpired = expired && circleRecord !== 'found' && !rechecked?.success;
+  // USDC ガスレスの結果 (成功か revert) を出している間は、新しく払うための案内 (見積もり・残高・着金の不足・期限) を並べない。
+  const circleResult = !isStandard && gasless.data?.provider === 'circle' ? gasless.data : undefined;
+  // 期限切れの案内 (QR の再発行を促す) は、前に送った支払いの結果が分からない間と、成功した後には出さない。
+  const showExpired = expired && circleRecord !== 'found' && !circleResult?.success;
+  // 額の分からないまま確定した (onSubmit の amountUnknown)。見積もりで動く額を、内訳に推測で出さない。
+  const amountHidden = circleResult?.success && directAttemptSnapshotRef.current?.amountDisplay === '';
   const standardUnknownTxHash = standard.isFeeUnknown
     ? standard.feeTxHash
     : standard.merchantTxHash;
@@ -591,11 +593,11 @@ function PaymentDetails({ params }: { params: PayParams }) {
     ? t('errorGasCongested')
     : (flowErrorMessage ??
       (isStandard || useRelay || saFallback ? undefined : saError?.message) ??
-      (activeQuote.error && !recheck && !rechecked ? t('errorGasQuote') : null) ??
+      (activeQuote.error && !recheck && !circleResult ? t('errorGasQuote') : null) ??
       (amountPrecisionError
         ? t('errorAmountPrecision', { decimals: deployment.decimals })
         : null) ??
-      (merchantUnderflow && !recheck && !rechecked
+      (merchantUnderflow && !recheck && !circleResult
         ? t('errorMerchantUnderflow', { min: fmt(minimumAmountWei) })
         : null) ??
       (revertedNoFeedback ? t('errorReverted') : null));
@@ -969,7 +971,8 @@ function PaymentDetails({ params }: { params: PayParams }) {
     // 確かめ直す押下は、この画面で送ったときの引数と値を使う。読み込み直した後で、見積もりが無い・見積もりが請求額を超えている
     // (着金が 0 と出る) ときは、額は分からないままにする。
     const amountUnknown = recheck && (activeQuote.data === undefined || merchantUnderflow);
-    const sent = recheck && circleUnsettled && previousSnapshot?.gasless?.content === circleContent
+    // 別の画面で進行中 (busyElsewhere) で止まった押下は、何も送っていないので使わない。
+    const sent = recheck && circleUnsettled && circleKey !== 'busyElsewhere' && previousSnapshot?.gasless?.content === circleContent
       ? previousSnapshot.gasless.params
       : undefined;
     const payment = sent ??
@@ -1319,14 +1322,14 @@ function PaymentDetails({ params }: { params: PayParams }) {
                     i === 0 ? 'primaryRecipientRow' : 'splitRecipientRow',
                     { percent: r.percent, addr: shortAddress(r.to) },
                   ),
-                  value: fmt(r.amount),
+                  value: amountHidden && isMerchantGas ? '—' : fmt(r.amount),
                 },
                 r.to,
               ),
             )
             : breakdownRow({
               label: t('merchantRowAfterFee'),
-              value: fmt(breakdown.merchantReceives),
+              value: amountHidden && isMerchantGas ? '—' : fmt(breakdown.merchantReceives),
             })}
           {/* fee=0 のとき手数料行は非表示 (Phase 1 alpha)。 */}
           {(splitBreakdown ? splitBreakdown.feeAmount : breakdown.feeAmount) >
@@ -1382,7 +1385,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
                 : isMerchantGas
                   ? t('customerMerchantGas')
                   : t('customerCustomerGas'),
-            value: fmt(totalCustomerOutflow),
+            value: amountHidden && !isMerchantGas ? '—' : fmt(totalCustomerOutflow),
             strong: true,
           })}
         </dl>
@@ -1458,7 +1461,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
           </div>
         )}
 
-        {insufficientBalance && !recheck && !rechecked?.success && (
+        {insufficientBalance && !recheck && !circleResult?.success && (
           <div className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
             <p>
               {t('insufficientBalance', {
@@ -1523,7 +1526,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
           relay free=フルパネル / standard=1 行ヒント / Circle USDC=usdc-permit。recover と
           Pimlico 7702 はスコープ外で出さない。署名/確認待ち中は待機表示に置換する。
           表示専用で決済ロジックには触れない。 */}
-      {signReassurance && !recheck && !rechecked?.success && <SignReassurance {...signReassurance} />}
+      {signReassurance && !recheck && !circleResult?.success && <SignReassurance {...signReassurance} />}
 
       <button
         type="button"

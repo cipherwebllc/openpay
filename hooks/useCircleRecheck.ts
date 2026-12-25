@@ -45,7 +45,7 @@ export function useCircleRecheck(
   }, []);
 
   useEffect(() => {
-    if (busy || !present || !sender) return;
+    if (busy || present === false || !sender) return;
     let live = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
     void import('@/lib/circleRecheck')
@@ -69,5 +69,5 @@ export function useCircleRecheck(
     // 読み直しのきっかけの後は、前の「無い」を使わない (「ある」は読み終わるまで使う)。
     if (result.turn === turn) return 'none';
   }
-  return present ? 'reading' : 'none';
+  return 'reading';
 }

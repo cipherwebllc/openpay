@@ -86,7 +86,8 @@ export interface UseCrossChainPaymentArgs {
   /** OpenPay 利用料の送り先 (operator)。fee=0 (Phase 1 alpha) では使われない。 */
   feeReceiver: Address;
   enabled?: boolean;
-  /** 同じ請求に同一チェーンで送った支払いの結果が分からない間は true。新しい送金だけを止め、既存の burn の続きは通す。 */
+  /** 同じ請求に同一チェーンで送った支払いの結果が分からない間は true。新しい送金だけを止め、既存の burn の続きは通す。
+   *  Arc 宛て (forward) は同一チェーンの USDC ガスレスの対象外で、これが立つことは無い。 */
   newTransferBlocked?: boolean;
 }
 
@@ -823,8 +824,7 @@ export function useCrossChainPayment(
     async (option: PathOption): Promise<ExecuteResult | null> => {
       if (forwardOnly) {
         // state reset 前に認可/排他を確認し、競合クリックで committed が解除されるのを防ぐ。
-        // 新しい forward の送金 (続きは recheckForward)。関所を通らないので、ここで止める。
-        if (newTransferBlocked.current || executionRef.current || pendingRecovery || scanRecovery() || !enabled || CROSS_CHAIN_DISABLED || !isArcCrossChainEnabled() ||
+        if (executionRef.current || pendingRecovery || scanRecovery() || !enabled || CROSS_CHAIN_DISABLED || !isArcCrossChainEnabled() ||
             !pathOptions.includes(option) || option.kind !== 'cctp-v2' || option.disabledReason || !option.acceptedQuote) throw new Error('Forward option unavailable');
         assertForwardQuoteBinding(option.acceptedQuote, { sourceChainId: option.sourceChainId,
           sourceDomain: option.sourceDomain, destChainId: args.targetChainId, destDomain: 26,

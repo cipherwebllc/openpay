@@ -115,4 +115,16 @@ describe('useCircleRecheck', () => {
     look.mockReset().mockReturnValue(false);
     await waitFor(() => expect(view.result.current).toBe('none'), { timeout: 8_000 });
   }, 12_000);
+
+  it('最初に端末の記録を読めなければ「無い」と言わず、読めるようになれば自分で読み直す', async () => {
+    save();
+    const denied = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => { throw new Error('denied'); });
+    look.mockImplementation(() => { throw new Error('storage'); });
+    const view = setup();
+    await act(async () => {});
+    expect(view.result.current).toBe('reading');
+    denied.mockRestore();
+    look.mockReset().mockReturnValue(true);
+    await waitFor(() => expect(view.result.current).toBe('found'), { timeout: 8_000 });
+  }, 12_000);
 });

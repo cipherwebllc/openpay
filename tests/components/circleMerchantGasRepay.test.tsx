@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { getAddress, numberToHex, type Address, type Hex } from 'viem';
+import { formatUnits, getAddress, numberToHex, type Address, type Hex } from 'viem';
 import {
   UserOperationReceiptNotFoundError,
   WaitForUserOperationReceiptTimeoutError,
@@ -608,6 +608,7 @@ describe('Pay: 結果の分からない支払いを、読み込み直した後�
     expect(saved(history())).toEqual([]);
     expect(logged()).toEqual([]);
     expect(page()).not.toContain('エラー');
+    expect(page()).toContain(`${messages.PaymentForm.merchantRowAfterFee}—`);
   });
 
   it('見積もりの無いまま確かめ直してまだ分からなくても、見積もりが取れた後に確定すれば記録する', async () => {
@@ -652,6 +653,34 @@ describe('Pay: 結果の分からない支払いを、読み込み直した後�
     await settle();
     expect(permitRequests).toHaveLength(1);
     expect(page()).toContain(OP_FIRST.txHash);
+  });
+
+  it('別のタブが署名中で止まった押下の額を、後でそのタブの支払いを確かめ直したときに記録しない', async () => {
+    (await payUnconfirmed({ form: 'pay' })).unmount();
+    window.sessionStorage.clear();
+    // 別のタブが署名中の記録にする。
+    const [record] = records();
+    const key = PENDING_KEY_PREFIX + record.key;
+    window.localStorage.setItem(key, JSON.stringify({ ...record, status: 'awaiting_signature', updatedAt: Date.now() }));
+    open({ form: 'pay' });
+    await until(() => /支払う/.test(payButton()?.textContent ?? '') && !payButton().disabled);
+    const shown = () => page().split(messages.PaymentForm.merchantRowAfterFee)[1].match(/^[\d.,]+/)![0];
+    const stopped = shown();
+    fireEvent.click(payButton());
+    await until(() => page().includes(messages.CircleErrors.busyElsewhere));
+    // そのタブが送り終えた。こちらの見積もりは動く。
+    window.localStorage.setItem(key, JSON.stringify({ ...record, updatedAt: Date.now() }));
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key })); });
+    await recheckable();
+    for (let i = 0; i < 14; i += 1) { await tick(5_000); await realWait(1); }
+    await until(() => shown() !== stopped);
+    const now = shown();
+    vi.mocked(logPaymentEvent).mockClear();
+    expect(await payAgain()).toBe(1);
+    expect(page()).toContain(OP_FIRST.txHash);
+    const [[event]] = vi.mocked(logPaymentEvent).mock.calls;
+    expect(formatUnits(BigInt(event.merchantAmount), 6)).toContain(now);
+    expect(now).not.toBe(stopped);
   });
 
   it('前に始めた別チェーン払いがあれば、画面では続きを止めず、新しい送金だけを止めると伝える', async () => {
