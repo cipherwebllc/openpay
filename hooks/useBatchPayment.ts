@@ -38,7 +38,6 @@ import { assertGasCeiling } from '@/lib/gasCeiling';
 import { resolveNativeJpycRate } from '@/lib/gasReimbursement';
 import {
   PaymentNothingToRecheckError,
-  PaymentWalletChangedError,
   assertSameWallet,
   isStoppedBeforeSend,
   stoppedAttemptOf,
@@ -850,7 +849,8 @@ export function useBatchPayment(
       }
 
       const { smartAccountClient, pimlicoClient } = clients;
-      if (retained) return openIntent(retained, clients);
+      // 確かめるだけの押下は client を渡さない (照合だけ・送り直しも再署名もしない)。
+      if (retained) return openIntent(retained, params.recoverOnly ? null : clients);
       // 確かめるだけの押下は、Circle の記録しか対象にしない。何の波及を断つか: Circle が使えなくなった後 (flag・委任の変更) に
       // 確かめ直したつもりの押下が、この下の新しい支払いの署名を求めること。
       if (params.recoverOnly) throw new PaymentNothingToRecheckError();

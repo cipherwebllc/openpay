@@ -1095,8 +1095,6 @@ export async function executeCirclePayment(
     }
     // reserved / awaiting_signature / signed (pre-submit・未 broadcast)。
     if (now() - rec.updatedAt > PRE_SUBMIT_STALE_MS) {
-      // 掃除は新しい支払いを通すためのもの。確かめるだけの押下は、別のタブの記録に触らない。
-      if (args.recoverOnly) continue;
       // reload で見捨てられた orphan → abandon して掃除し、block しない。並行遷移で from
       // 不一致になっても無害 (二重決済ではなく一過性エラー) なので握り潰して continue。
       try {

@@ -13,15 +13,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { getAddress, numberToHex, type Address, type Hex } from 'viem';
+import { encodeFunctionData, erc20Abi, getAddress, numberToHex, type Address, type Hex } from 'viem';
 import {
   UserOperationReceiptNotFoundError,
   WaitForUserOperationReceiptTimeoutError,
 } from 'viem/account-abstraction';
 import { baseSepolia } from 'viem/chains';
 import type { ReactNode } from 'react';
-import { useBatchPayment } from '@/hooks/useBatchPayment';
-import { PENDING_KEY_PREFIX } from '@/lib/circlePending';
+import { PIMLICO_PENDING_KEY_PREFIX, useBatchPayment } from '@/hooks/useBatchPayment';
+import { computeCallHash, PENDING_KEY_PREFIX } from '@/lib/circlePending';
 import * as paymentLog from '@/lib/paymentLog';
 import { defaultDeploymentForSymbol } from '@/lib/tokens';
 
@@ -564,5 +564,60 @@ describe('前に送った支払いの結果を確かめる押下', () => {
     }
     expect(permitRequests).toHaveLength(0);
     expect(window.localStorage.length).toBe(0);
+  });
+
+  it('Circle ではない経路に未解決の支払いがあっても、確かめるだけの押下は送り直しも署名もしない (記録は残る)', async () => {
+    const calls = [
+      {
+        to: PARAMS.tokenAddress,
+        data: encodeFunctionData({
+          abi: erc20Abi,
+          functionName: 'transfer',
+          args: [PARAMS.merchant, PARAMS.merchantAmount],
+        }),
+        value: 0n,
+      },
+    ];
+    const key = `${PIMLICO_PENDING_KEY_PREFIX}${baseSepolia.id}:${CUSTOMER.toLowerCase()}:${usdcDep.address.toLowerCase()}`;
+    const record = JSON.stringify({
+      schemaVersion: 1,
+      provider: 'pimlico',
+      status: 'pending',
+      chainId: baseSepolia.id,
+      customer: CUSTOMER.toLowerCase(),
+      tokenAddress: TOKEN,
+      callFingerprint: computeCallHash(calls),
+      userOpHash: OP_A.userOpHash,
+      params: {
+        tokenAddress: TOKEN,
+        merchant: MERCHANT,
+        merchantAmount: '99000000',
+        feeReceiver: FEE_RECV,
+        feeAmount: '0',
+      },
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+    window.localStorage.setItem(key, record);
+    const sendUserOperation = vi.fn();
+    const waitForUserOperationReceipt = vi.fn();
+    mockHook(useSmartAccount, {
+      data: {
+        provider: 'pimlico',
+        smartAccountClient: { sendUserOperation },
+        pimlicoClient: { waitForUserOperationReceipt },
+      } as never,
+      isLoading: false,
+      error: null,
+    });
+    const screen = openScreen();
+    await waitFor(() => expect(screen.result.current.isUnknown).toBe(true));
+    screen.result.current.mutate({ ...PARAMS, recoverOnly: true });
+    await waitFor(() => expect(screen.result.current.status).toBe('error'));
+    expect(screen.result.current.isUnknown).toBe(true);
+    expect(sendUserOperation).not.toHaveBeenCalled();
+    // 送れる client を渡していない (渡せば receipt の待ちに入る)。
+    expect(waitForUserOperationReceipt).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem(key)).toBe(record);
   });
 });

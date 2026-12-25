@@ -616,12 +616,14 @@ describe('H-W・H-Y: 送った後の終わり方 (hook → 本物の executeCirc
 // この試みが終わっていて渡した op も無いと分かったとき (署名の拒否・「既に終了」など) だけ。
 describe('storage の失敗の押下と attemptId の対応 (hook → 本物の executeCirclePayment)', () => {
   // localStorage の読み取りだけを投げさせる (sessionStorage は読める)。prefix を渡すと、その接頭辞の key だけ。
-  function breakLocalReads(prefix = '') {
+  // 最初の pass 回は通す。
+  function breakLocalReads(prefix = '', pass = 0) {
+    let left = pass;
     const realGetItem = Storage.prototype.getItem;
     return vi
       .spyOn(Storage.prototype, 'getItem')
       .mockImplementation(function (this: Storage, key: string) {
-        if (this === window.localStorage && key.startsWith(prefix)) throw new Error('SecurityError: storage is not available');
+        if (this === window.localStorage && key.startsWith(prefix) && left-- <= 0) throw new Error('SecurityError: storage is not available');
         return realGetItem.call(this, key);
       });
   }
@@ -709,6 +711,38 @@ describe('storage の失敗の押下と attemptId の対応 (hook → 本物の 
     expect(prepareAndSignCircleUserOp).toHaveBeenCalledOnce();
     expect(recordStatuses()).toEqual(['confirmed']);
     // 画面のある試みが受け取ったので、対応はここで消える (今までどおり)。
+    expect(mappings()).toEqual({});
+  });
+
+  it('確かめる支払いを見つけた後に localStorage が読めなくなる → storage の error で終わり、対応は残る → 戻して押し直すと結果を受け取る (ガス価格は取らない・送った op は 1 本)', async () => {
+    const screenA = openScreen();
+    screenA.result.current.mutate(PARAMS);
+    await waitFor(() => expect(permitRequests).toHaveLength(1));
+    const receiptA = deferred<void>();
+    receiptGates.set(OP_A.userOpHash, receiptA.promise);
+    permitRequests[0].approve(PERMIT);
+    await waitFor(() => expect(userOpRequests).toHaveLength(1));
+    userOpRequests[0].approve(OP_A);
+    await waitFor(() => expect(sentOps()).toEqual([OP_A.signedUserOp]));
+    screenA.unmount();
+    receiptA.resolve();
+    await waitFor(() => expect(screenA.state().status).toBe('success'));
+    const mappingOfA = mappings();
+
+    const screenB = openScreen();
+    // 対応の記録を読む 2 回 (使えるかの確認と本体) だけ通す。
+    const reads = breakLocalReads(PENDING_KEY_PREFIX, 2);
+    screenB.result.current.mutate(PARAMS);
+    await waitFor(() => expect(screenB.result.current.isError).toBe(true));
+    reads.mockRestore();
+    expect(screenB.result.current.error?.name).toBe('PendingStoreUnavailableError');
+    expect(mappings()).toEqual(mappingOfA);
+
+    screenB.result.current.mutate(PARAMS);
+    await waitFor(() => expect(screenB.result.current.isSuccess).toBe(true));
+    expect(screenB.result.current.data?.txHash).toBe(OP_A.txHash);
+    expect(getCircleUserOpGasPrice).toHaveBeenCalledOnce(); // A の 1 回だけ
+    expect(sentOps()).toEqual([OP_A.signedUserOp]);
     expect(mappings()).toEqual({});
   });
 

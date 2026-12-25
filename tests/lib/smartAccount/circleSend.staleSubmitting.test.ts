@@ -1125,11 +1125,20 @@ describe('確かめるだけの押下 (recoverOnly)', () => {
     nothingSent();
   });
 
-  it.each(['tab-1', 'tab-2'])('署名の途中で残った記録 (%s) は、署名も掃除もしない', async (attemptId) => {
-    seed('signed', { attemptId });
-    const before = rawRecord(attemptId);
+  it('自分の key の、署名の途中で残った記録は、続きを署名しない・書き換えない', async () => {
+    seed('signed', { attemptId: 'tab-2' });
+    const before = rawRecord('tab-2');
     await expect(recheck(T0 + 10 * MIN)).rejects.toMatchObject(nothing);
     nothingSent();
-    expect(rawRecord(attemptId)).toBe(before);
+    expect(rawRecord('tab-2')).toBe(before);
+  });
+
+  it('結果を受け取る押下も、別のタブに放置された署名の途中の記録を閉じる (遅れて返った署名を送らせない)', async () => {
+    seed('confirmed', { attemptId: 'tab-2' });
+    seed('signed', { attemptId: 'tab-1', o: OLD2, handedOffAt: T0 + 2 * MIN });
+    include(OLD, { block: 10n, ms: T0 + SEC });
+    await expect(recheck(T0 + 10 * MIN)).resolves.toMatchObject({ txHash: OLD.txHash });
+    nothingSent();
+    expect(stored('tab-1')?.status).toBe('abandoned');
   });
 });
