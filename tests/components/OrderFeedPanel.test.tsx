@@ -439,7 +439,7 @@ describe('営業中の操作: 押した直後に別の店を選ぶ', () => {
     const patched: { url: string; body: unknown }[] = [];
     const paused = new Set<string>();
     let answer = (_ok: boolean) => {};
-    const answered = new Promise<boolean>((resolve) => { answer = resolve; });
+    let answered = new Promise<boolean>((resolve) => { answer = resolve; });
     const base = global.fetch;
     global.fetch = vi.fn(async (url: string, init?: RequestInit) => {
       if (!url.includes('/api/shop/live')) return base(url, init);
@@ -456,7 +456,8 @@ describe('営業中の操作: 押した直後に別の店を選ぶ', () => {
     act(beforePress);
     fireEvent.click(pause);
     const settle = (ok: boolean) => act(async () => { answer(ok); await new Promise((resolve) => setTimeout(resolve, 20)); });
-    return { patched, settle };
+    const answerNext = (ok: boolean) => { answered = Promise.resolve(ok); };
+    return { patched, settle, answerNext };
   }
   const button = (name: string) => screen.findByRole('button', { name, hidden: true });
   const chooseShop = (handle: string) => fireEvent.change(screen.getByRole('combobox', { hidden: true }), { target: { value: handle } });
@@ -488,7 +489,7 @@ describe('営業中の操作: 押した直後に別の店を選ぶ', () => {
   });
 
   it('別の店を見ている間に失敗したら、別の店には出さず、押した店に戻ったときに失敗を出す', async () => {
-    const { settle } = await pauseShopA();
+    const { settle, answerNext } = await pauseShopA();
     chooseShop('shop-b');
     await settle(false);
     expect(await button('受付を停止')).toBeEnabled();
@@ -496,6 +497,11 @@ describe('営業中の操作: 押した直後に別の店を選ぶ', () => {
     chooseShop('shop-a');
     expect(await screen.findByText(FAILED)).toBeInTheDocument();
     expect(await button('受付を停止')).toBeEnabled();
+    // 押し直して成功したら、前の失敗は消える。
+    answerNext(true);
+    fireEvent.click(await button('受付を停止'));
+    expect(await button('受付を再開')).toBeEnabled();
+    expect(screen.queryByText(FAILED)).toBeNull();
   });
 
   it('通信が切れて待つ間に切り替えても、押した店に送る', async () => {

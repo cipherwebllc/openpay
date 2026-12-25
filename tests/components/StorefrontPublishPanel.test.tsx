@@ -1056,3 +1056,18 @@ it('通信が切れて待つ間に別の店を選んでも、押したときの�
   // 公開したのは shop-a。選んでいる shop-b の成功としては出さない。
   expect(screen.queryByText('公開しました 🎉')).toBeNull();
 });
+
+it('公開した後に未公開の店を選んだら、その店を公開済みとして出さない', async () => {
+  global.fetch = vi.fn(async (_url: unknown, init?: RequestInit) =>
+    init?.method === 'POST'
+      ? Response.json({ ok: true, updatedAt: 9 })
+      : Response.json({ handles: [{ handle: 'shop-a', config: CFG, updatedAt: 1 }, { handle: 'shop-b', config: CFG, updatedAt: 2 }], max: 5 }),
+  ) as unknown as typeof fetch;
+  renderPanel();
+  fireEvent.click(await readyButton('公開する'));
+  expect(await screen.findByText('公開しました 🎉')).toBeInTheDocument();
+  expect(screen.getByText('https://open-pay.jp/@shop-a')).toBeInTheDocument();
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'shop-b' } });
+  expect(screen.queryByText('公開しました 🎉')).toBeNull();
+  expect(screen.queryByText('https://open-pay.jp/@shop-b')).toBeNull();
+});
