@@ -42,7 +42,7 @@ vi.mock('wagmi', () => ({
   useSignMessage: vi.fn(() => ({ signMessageAsync: vi.fn(), isPending: false })),
 }));
 const wallet = vi.hoisted(() => ({ balance: 1_000_000_000n }));
-const crossChain = vi.hoisted(() => ({ disabled: undefined as boolean | undefined, locked: false }));
+const crossChain = vi.hoisted(() => ({ disabled: undefined as boolean | undefined, blocked: undefined as boolean | undefined, locked: false }));
 const url = vi.hoisted(() => ({ q: '' }));
 vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(url.q),
@@ -58,8 +58,8 @@ vi.mock('@/hooks/useStandardPayment', () => ({ useStandardPayment: () => ({ muta
 vi.mock('@/hooks/useJpycEip3009Payment', () => ({ useJpycEip3009Payment: () => ({ data: undefined, error: null, isPending: false, mutate: vi.fn(), variables: undefined, recoveryState: null, isRestoring: false, hasActiveIntent: false }) }));
 vi.mock('@/hooks/useRelayHealth', () => ({ useRelayHealth: () => ({ degraded: false }) }));
 vi.mock('@/hooks/useGaslessUnsupportedWallet', () => ({ useGaslessUnsupportedWallet: () => false }));
-vi.mock('@/components/CrossChainHint', () => ({ CrossChainHint: ({ executionDisabled, onExecutingChange }: { executionDisabled?: boolean; onExecutingChange?: (locked: boolean) => void }) => {
-  crossChain.disabled = executionDisabled;
+vi.mock('@/components/CrossChainHint', () => ({ CrossChainHint: ({ executionDisabled, newTransferBlocked, onExecutingChange }: { executionDisabled?: boolean; newTransferBlocked?: boolean; onExecutingChange?: (locked: boolean) => void }) => {
+  Object.assign(crossChain, { disabled: executionDisabled, blocked: newTransferBlocked });
   useEffect(() => { onExecutingChange?.(crossChain.locked); }, [onExecutingChange]);
   return null;
 } }));
@@ -579,7 +579,7 @@ describe('Pay: 結果の分からない支払いを、読み込み直した後�
     expect(page()).toContain(OP_FIRST.txHash);
     expect(logged()).toEqual(['success']);
     // 結果の横に、新しく払うための案内を並べない。
-    for (const text of ['ガス代見積の取得に失敗', '残高が不足', messages.PaymentForm.expiredTitle]) expect(page()).not.toContain(text);
+    for (const text of ['ガス代見積の取得に失敗', '残高が不足', messages.PaymentForm.expiredTitle, messages.PaymentForm.btnExpired]) expect(page()).not.toContain(text);
   });
 
   // 履歴に残るのは、受取先が自分の口座のときだけ (self)。
@@ -635,12 +635,29 @@ describe('Pay: 結果の分からない支払いを、読み込み直した後�
     expect(permitRequests).toHaveLength(1);
     expect(page()).toContain(messages.PaymentForm.errorReverted);
     expect(page()).not.toContain('ガス代見積の取得に失敗');
+    // 支払いは起きていないので、見積もりが戻れば新しく払える。
+    quote.down = false;
+    reverted = false;
+    await tick(60_000);
+    await until(() => /支払う/.test(payButton()?.textContent ?? '') && !payButton().disabled);
+    expect(page()).not.toContain(CHECKING);
+    expect(await payAgain()).toBe(2);
+    expect(permitRequests).toHaveLength(2);
   });
 
-  it('前に始めた別チェーン払いの続きは、記録があっても止めない', async () => {
+  it('記録を読み終わる前に「支払う」を押しても、前の支払いを確かめるだけで、新しい署名を求めない', async () => {
+    await reopen({ form: 'pay', gas: 'customer' });
+    await until(() => payButton()?.disabled === false);
+    fireEvent.click(payButton());
+    await settle();
+    expect(permitRequests).toHaveLength(1);
+    expect(page()).toContain(OP_FIRST.txHash);
+  });
+
+  it('前に始めた別チェーン払いがあれば、画面では続きを止めず、新しい送金だけを止めると伝える', async () => {
     await reopen({ form: 'pay', gas: 'customer' }, () => { crossChain.locked = true; });
     await until(() => page().includes(CHECKING));
-    expect(crossChain.disabled).toBe(false);
+    expect(crossChain).toMatchObject({ disabled: false, blocked: true });
   });
 
   it('同じ画面での押し直しは、見積もりが動いた後でも、送ったときの額を記録する', async () => {

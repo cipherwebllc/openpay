@@ -111,5 +111,8 @@ describe('useCircleRecheck', () => {
     act(() => { document.dispatchEvent(new Event('visibilitychange')); });
     await act(async () => {});
     expect(view.result.current).toBe('reading');
-  });
+    // 読めるようになれば、何もしなくても抜ける。
+    look.mockReset().mockReturnValue(false);
+    await waitFor(() => expect(view.result.current).toBe('none'), { timeout: 8_000 });
+  }, 12_000);
 });

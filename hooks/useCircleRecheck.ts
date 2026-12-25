@@ -5,6 +5,8 @@ import type { Address } from 'viem';
 import type { BatchPaymentParams } from '@/lib/batchTransferCalls';
 import { hasCirclePending, PENDING_KEY_PREFIX } from '@/lib/circlePendingPresence';
 
+const RETRY_MS = 5_000;
+
 /**
  * いまの内容で前に送った USDC ガスレスの支払いの、結果が分からない記録がこの端末にあるか。読み込み直した後も分かる。
  * 支払いの経路・ウォレットの準備・見積もりは見ない (どの状態でも、送った支払いがあることは変わらない)。
@@ -45,15 +47,19 @@ export function useCircleRecheck(
   useEffect(() => {
     if (busy || !present || !sender) return;
     let live = true;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     void import('@/lib/circleRecheck')
       .then(({ hasUnsettledCirclePayment }) => {
         const found = hasUnsettledCirclePayment(chainId, sender, latest.current!);
         if (live) setResult({ content, turn, found });
       })
-      // 読めないときは前の答えのまま (無いとは言えない)。支払い自体は、送る前の確認が別に止める。
-      .catch(() => {});
+      // 読めないときは「無い」と言わずに、少し後で読み直す (通信や storage が戻れば止めたままにしない)。
+      .catch(() => {
+        if (live) retry = setTimeout(() => setTurn((n) => n + 1), RETRY_MS);
+      });
     return () => {
       live = false;
+      clearTimeout(retry);
     };
   }, [busy, present, sender, chainId, content, turn]);
 

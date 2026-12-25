@@ -1026,6 +1026,39 @@ describe('A-1: CCTP recovery survives a source balance below the invoice', () =>
     }
   });
 
+  it('同じ請求の同一チェーンの支払いが未確定の間は、自分の記録の再 burn も新しい送金として止める (押した後に分かった場合も)', async () => {
+    balancesOf(3_000_000n);
+    publicClientFor(84532).getTransactionReceipt.mockResolvedValue({ status: 'reverted', logs: [] });
+    const { result, rerender } = renderHook((props) => useCrossChainPayment(props), { wrapper, initialProps: { ...legacyArgs, newTransferBlocked: false } });
+    await waitFor(() => expect(cctpOptions(result.current.pathOptions)).toHaveLength(1));
+    await waitFor(() => expect(result.current.cctpRecoveryScanning).toBe(false));
+    const option = result.current.pathOptions.find((o) => o.kind === 'cctp-v2')!;
+    const execute = result.current.executeOption;
+    await act(async () => {
+      await expect(execute(option)).rejects.toBeInstanceOf(CrossChainBurnUnresolvedError);
+    });
+    act(() => result.current.armManualReburn());
+    const armed = result.current.executeOption;
+    rerender({ ...legacyArgs, newTransferBlocked: true });
+    await act(async () => {
+      await expect(armed(option)).rejects.toMatchObject({ name: 'CrossChainRecoveryBurnBlockedError', reason: 'same-chain-unsettled' });
+    });
+    expect(switchChainAsync).not.toHaveBeenCalled();
+    expect(wallet.writeContract).not.toHaveBeenCalled();
+    expect(wallet.sendTransaction).not.toHaveBeenCalled();
+  });
+
+  it('同一チェーンの支払いが未確定でも、送り終えた burn の続き (mint) は通す', async () => {
+    balancesOf(3_000_000n);
+    wallet.sendTransaction.mockResolvedValue(mintHash);
+    const { result } = renderHook(() => useCrossChainPayment({ ...legacyArgs, newTransferBlocked: true }), { wrapper });
+    await waitFor(() => expect(cctpOptions(result.current.pathOptions)).toHaveLength(1));
+    await waitFor(() => expect(result.current.cctpRecoveryScanning).toBe(false));
+    await act(async () => { await result.current.executeOption(cctpOptions(result.current.pathOptions)[0]); });
+    expect(result.current.result).toMatchObject({ mintTxHash: mintHash });
+    expect(wallet.writeContract).not.toHaveBeenCalled();
+  });
+
   it('finds the readable record again after browser storage denial recovers and resumes it', async () => {
     balancesOf(500_000n);
     wallet.sendTransaction.mockResolvedValue(mintHash);

@@ -496,14 +496,14 @@ describe('PaymentForm — URL parse', () => {
     expect(screen.getByText(/to/)).toBeInTheDocument();
   });
 
-  it('bare /pay (query 完全空) → 赤エラーではなく friendly landing', () => {
+  it('bare /pay (query 完全空) → 赤エラーではなく friendly landing', async () => {
     setURL('');
     render(<PaymentForm />);
     // 赤エラーは出さない
     expect(screen.queryByText(/決済 URL が不正/)).not.toBeInTheDocument();
-    // landing の見出しが出る
+    // landing の見出しが出る (必要なときだけ読み込む)
     expect(
-      screen.getByRole('heading', {
+      await screen.findByRole('heading', {
         level: 2,
         name: 'ここは「顧客向け」決済ページです',
       }),

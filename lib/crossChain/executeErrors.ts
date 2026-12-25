@@ -52,8 +52,9 @@ export class CrossChainBurnUnresolvedError extends Error {
  *  未解決の記録 (別の送金元の burn の証拠・読めない記録・Gateway の未解決の記録)、または残高検査を経て
  *  いない回復専用の選択肢を理由に止めた。wallet に触れる前に止め、保存記録は残す (親のロックも外れない)。
  *  reason: recovery-only = 回復専用の選択肢で決定表が burn を返した / cctp-record = 別の送金元に burn の
- *  証拠がある / cctp-unreadable = CCTP の記録が読めない / gateway-unresolved = Gateway の記録が未解決。 */
-export type NewTransferBlockReason = 'recovery-only' | 'cctp-record' | 'cctp-unreadable' | 'gateway-unresolved';
+ *  証拠がある / cctp-unreadable = CCTP の記録が読めない / gateway-unresolved = Gateway の記録が未解決 /
+ *  same-chain-unsettled = 同じ請求に同一チェーンで送った支払いの結果が分からない (親フォームが知らせる)。 */
+export type NewTransferBlockReason = 'recovery-only' | 'cctp-record' | 'cctp-unreadable' | 'gateway-unresolved' | 'same-chain-unsettled';
 export class CrossChainRecoveryBurnBlockedError extends Error {
   readonly slot: BurnSlot;
   /** CCTP の決定表の行 (Gateway の認可では無い)。 */

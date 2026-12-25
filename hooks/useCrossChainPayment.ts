@@ -86,6 +86,8 @@ export interface UseCrossChainPaymentArgs {
   /** OpenPay 利用料の送り先 (operator)。fee=0 (Phase 1 alpha) では使われない。 */
   feeReceiver: Address;
   enabled?: boolean;
+  /** 同じ請求に同一チェーンで送った支払いの結果が分からない間は true。新しい送金だけを止め、既存の burn の続きは通す。 */
+  newTransferBlocked?: boolean;
 }
 
 export type ExecuteResult =
@@ -218,6 +220,9 @@ export function useCrossChainPayment(
 
   const forwardOnly = isForwardOnlyDestination(args.targetChainId);
   const executionRef = useRef(false);
+  // 関所は実行の途中でも今の値を読む (押した後に分かった場合も、wallet に触れる前に止める)。
+  const newTransferBlocked = useRef(false);
+  newTransferBlocked.current = args.newTransferBlocked === true;
   const [forwardQuotes, setForwardQuotes] = useState<Readonly<Record<number, AcceptedQuote>>>({});
   const [quoteRevision, setQuoteRevision] = useState(0);
   const [recoveryQuote, setRecoveryQuote] = useState<AcceptedQuote>();
@@ -379,6 +384,7 @@ export function useCrossChainPayment(
     const block = (reason: NewTransferBlockReason): never => {
       throw new CrossChainRecoveryBurnBlockedError({ slot: attempt.slot, row: attempt.row, sourceChainId: attempt.sourceChainId, reason });
     };
+    if (newTransferBlocked.current) block('same-chain-unsettled');
     // 回復専用の選択肢は残高検査を経ていないので、新しい burn は始めない。
     if (attempt.recoveryOnly) block('recovery-only');
     for (const target of BUYER_SOURCE_TARGETS) {
@@ -817,7 +823,8 @@ export function useCrossChainPayment(
     async (option: PathOption): Promise<ExecuteResult | null> => {
       if (forwardOnly) {
         // state reset 前に認可/排他を確認し、競合クリックで committed が解除されるのを防ぐ。
-        if (executionRef.current || pendingRecovery || scanRecovery() || !enabled || CROSS_CHAIN_DISABLED || !isArcCrossChainEnabled() ||
+        // 新しい forward の送金 (続きは recheckForward)。関所を通らないので、ここで止める。
+        if (newTransferBlocked.current || executionRef.current || pendingRecovery || scanRecovery() || !enabled || CROSS_CHAIN_DISABLED || !isArcCrossChainEnabled() ||
             !pathOptions.includes(option) || option.kind !== 'cctp-v2' || option.disabledReason || !option.acceptedQuote) throw new Error('Forward option unavailable');
         assertForwardQuoteBinding(option.acceptedQuote, { sourceChainId: option.sourceChainId,
           sourceDomain: option.sourceDomain, destChainId: args.targetChainId, destDomain: 26,
