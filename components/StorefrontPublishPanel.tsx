@@ -42,6 +42,13 @@ async function fetchJson(url: string, init?: RequestInit) {
   return { ok: res.ok, status: res.status, json };
 }
 
+type PublishSnapshot = {
+  wallet: string | null;
+  selectedHandle: MineResponse['handles'][number];
+  publishedStorefront: StorefrontParts;
+  receiver: Address | null;
+};
+
 export function StorefrontPublishPanel({
   storefront,
   receiver,
@@ -192,9 +199,9 @@ export function StorefrontPublishPanel({
   }, [canAutoLoad, onLoadStorefront, isSignedIn, sessionAddress, mine.isSuccess, handles, imageUploadBusy]);
 
   const publish = useMutation({
-    // wallet = 押したときの画面の本人 (server がサインイン中の本人と照合する)。
-    mutationFn: async (wallet: string | null) => {
-      if (!selectedHandle || !publishedStorefront) throw new Error('not_ready');
+    // 送る内容は、押したときの店・お店の中身・受取先に固定して引数で受け取る (通信が切れて待つ間に別の店を選んでも、その店へ
+    // 送らない)。wallet = 押したときの画面の本人 (server がサインイン中の本人と照合する)。
+    mutationFn: async ({ wallet, selectedHandle, publishedStorefront, receiver }: PublishSnapshot) => {
       // 受取先の権威化: ビルダーの受取先 (receiver) が有効かつ現 @handle の受取先 (config.to) と
       // 異なれば config.to を上書きして送る (= ビルダーで変更 → 公開更新でそのまま反映)。無効/空/同一
       // なら既存 config をそのまま維持し config.to を消さない。config は @handle 共通の単一受取
@@ -224,11 +231,11 @@ export function StorefrontPublishPanel({
         publishedStorefront,
       };
     },
-    onSuccess: ({ json, publishedHandle, publishedConfig, publishedStorefront }) => {
+    onSuccess: ({ json, publishedHandle, publishedConfig, publishedStorefront }, { wallet }) => {
       // POST が返した server timestamp と、実際に送った snapshot を同一 cache へ即反映する。
       // invalidate 後の GET でも同じ record に収束し、送信中に下書きを変えた場合は dirty が残る。
       const updatedAt = typeof json.updatedAt === 'number' ? json.updatedAt : undefined;
-      qc.setQueryData<MineResponse>(myHandlesQueryKey(sessionAddress), (current) =>
+      qc.setQueryData<MineResponse>(myHandlesQueryKey(wallet), (current) =>
         current
           ? {
               ...current,
@@ -604,8 +611,8 @@ export function StorefrontPublishPanel({
                 disabled={!canPublish}
                 onClick={() => {
                   // 押した処理の中でも確かめる (画像を送っている間・読み込み中の公開を止める)。
-                  if (!canPublish) return;
-                  publish.mutate(sessionAddress);
+                  if (!canPublish || !selectedHandle || !publishedStorefront) return;
+                  publish.mutate({ wallet: sessionAddress, selectedHandle, publishedStorefront, receiver });
                 }}
                 className="inline-flex shrink-0 items-center justify-center rounded-xl bg-brand px-5 py-3 text-base font-bold text-white transition-transform hover:bg-brand-dark active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
               >

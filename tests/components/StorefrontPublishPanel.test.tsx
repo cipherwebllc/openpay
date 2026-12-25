@@ -3,7 +3,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import { renderWithIntl } from '../_helpers/i18n';
 import type { StorefrontParts } from '@/lib/mobileOrder';
 import type { Address } from 'viem';
@@ -1003,5 +1003,38 @@ describe('StorefrontPublishPanel: 検索に載らなかったときの 1 文', (
     await waitFor(() => expect(btn).toBeEnabled());
     fireEvent.click(btn);
     expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+});
+
+it('通信が切れて待つ間に別の店を選んでも、押したときの店に、押したときの内容で公開する', async () => {
+  const shop = (handle: string, to: string, name: string, updatedAt: number) => ({
+    handle,
+    config: { ...CFG, to },
+    storefront: { ...STORE, menu: [{ id: 'a', name, price: '500' }] },
+    updatedAt,
+  });
+  const posts: unknown[] = [];
+  global.fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Response.json({ handles: [shop('shop-a', ADDR, 'A の品', 1), shop('shop-b', ADDR2, 'B の品', 2)], max: 5 });
+    posts.push(JSON.parse(String(init.body)));
+    return Response.json({ ok: true, updatedAt: 9 });
+  }) as unknown as typeof fetch;
+  renderPanel({ receiver: ADDR });
+  const button = await readyButton('公開を更新');
+  try {
+    act(() => onlineManager.setOnline(false));
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toBeDisabled());
+    expect(posts).toHaveLength(0);
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'shop-b' } });
+  } finally {
+    act(() => onlineManager.setOnline(true));
+  }
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0]).toMatchObject({
+    handle: 'shop-a',
+    config: { to: ADDR },
+    storefront: { menu: [{ name: 'ブレンド' }] },
+    expectedUpdatedAt: 1,
   });
 });

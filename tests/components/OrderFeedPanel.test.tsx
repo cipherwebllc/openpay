@@ -2,8 +2,8 @@
 // 明細/実着金額) / 空 / KV エラー / 「対応済み」で POST。useSiweSession と fetch をモック・QueryClient 注入。
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import { renderWithIntl } from '../_helpers/i18n';
 
 const ADDR = '0x52d4901142e2B5680027da5EB47C86CB02a3cA81';
@@ -424,4 +424,59 @@ it('通常の送金で届いた注文のカードにだけ「品物はお客様�
   expect(screen.getAllByText('通常の送金で支払われた注文です。品物はお客様と確かめてから渡してください。')).toHaveLength(1);
   expect(note).not.toHaveAttribute('role', 'alert');
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+describe('営業中の操作: 押した直後に別の店を選ぶ', () => {
+  const shop = (handle: string) => ({
+    handle,
+    config: { to: ADDR, name: handle },
+    storefront: { chain: 'polygon', mode: 'storefront', feePayer: 'merchant', menu: [{ id: 'a', name: '水', price: '100' }] },
+  });
+  // PATCH は release するまで返さない。
+  async function pauseShopA(beforePress = () => {}) {
+    envHold.enableShopLive = true;
+    envHold.enableHandles = true;
+    h.handles = [shop('shop-a'), shop('shop-b')];
+    const patched: string[] = [];
+    let release = () => {};
+    const answered = new Promise<void>((resolve) => { release = resolve; });
+    const base = global.fetch;
+    global.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method !== 'PATCH') return base(url, init);
+      patched.push(url);
+      await answered;
+      return jsonRes({ ok: true, live: { soldOut: [], paused: true, updatedAt: 1 } });
+    }) as unknown as typeof fetch;
+    render();
+    const pause = await screen.findByRole('button', { name: '受付を停止', hidden: true });
+    act(beforePress);
+    fireEvent.click(pause);
+    const chooseShop = (handle: string) => fireEvent.change(screen.getByRole('combobox', { hidden: true }), { target: { value: handle } });
+    return { patched, release, chooseShop };
+  }
+
+  it('応答が遅くても、別の店を停止中と表示せず、押した店の表示に反映する', async () => {
+    const { patched, release, chooseShop } = await pauseShopA();
+    await waitFor(() => expect(patched).toHaveLength(1));
+    chooseShop('shop-b');
+    await screen.findByRole('button', { name: '受付を停止', hidden: true });
+    await act(async () => { release(); await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(screen.getByRole('button', { name: '受付を停止', hidden: true })).toBeEnabled();
+    chooseShop('shop-a');
+    expect(await screen.findByRole('button', { name: '受付を再開', hidden: true })).toBeInTheDocument();
+  });
+
+  it('通信が切れて待つ間に切り替えても、押した店に送る', async () => {
+    try {
+      const { patched, release, chooseShop } = await pauseShopA(() => onlineManager.setOnline(false));
+      release();
+      expect(patched).toHaveLength(0);
+      chooseShop('shop-b');
+      act(() => onlineManager.setOnline(true));
+      await waitFor(() => expect(patched).toHaveLength(1));
+      expect(patched[0]).toContain('shop-a');
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
 });
