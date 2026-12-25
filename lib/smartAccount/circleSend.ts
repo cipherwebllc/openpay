@@ -27,7 +27,7 @@
 //   (4) それ以外すべて → CirclePendingError (確認待ち)
 // hook (useBatchPayment の runCirclePayment) は、CirclePendingError と storage の失敗 (PendingStoreUnavailableError・
 // PendingStoreWriteError) と、対応を保存できていない押下の停止 (CircleAttemptMappingUnavailableError・下の「対応を保存できて
-// いない押下」) 以外の error で attemptId の対応を消す。op を渡したかもしれない後にふつうの error で終わると、次の押下が
+// いない押下」) と、確かめる支払いが無かった押下 (PaymentNothingToRecheckError) 以外の error で attemptId の対応を消す。op を渡したかもしれない後にふつうの error で終わると、次の押下が
 // 新しい key になり、後から確定した前の支払い (90 秒より前の confirmed) を「正規のリピート」とみなして 2 本目を払う。なので (4) を
 // 1 か所 (inPostSubmit) で保証する。confirmed の記録の枝 (scan・resume) は包まない: resultFromConfirmed が照会の失敗を全部
 // 受けて (1) を返し、投げる処理が無い。(2) は何も渡していない・(3) は bundler がその op の hash を知らないと答えた終わり方で、

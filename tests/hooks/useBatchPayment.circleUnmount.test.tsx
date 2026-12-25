@@ -746,6 +746,24 @@ describe('storage の失敗の押下と attemptId の対応 (hook → 本物の 
     expect(mappings()).toEqual({});
   });
 
+  it('署名の途中で離れた記録だけがある → 確かめるだけの押下は、署名を求めず、記録も対応も変えない', async () => {
+    const screenA = openScreen();
+    screenA.result.current.mutate(PARAMS);
+    await waitFor(() => expect(permitRequests).toHaveLength(1));
+    screenA.unmount();
+    const before = { mappings: mappings(), records: recordAttemptIds() };
+    expect(Object.values(before.mappings)).toEqual(before.records);
+
+    const screenB = openScreen();
+    screenB.result.current.mutate({ ...PARAMS, recoverOnly: true });
+    await waitFor(() =>
+      expect(screenB.result.current.stoppedAttempt?.name).toBe('PaymentNothingToRecheckError'),
+    );
+    expect({ mappings: mappings(), records: recordAttemptIds() }).toEqual(before);
+    expect(recordStatuses()).toEqual(['awaiting_signature']);
+    expect(permitRequests).toHaveLength(1);
+  });
+
   it('新しい支払いで、記録の予約を書けない → storage の error で終わり、対応は残る → 戻して押し直すと、同じ attemptId で 1 回だけ送る', async () => {
     const screen = openScreen();
     const writes = breakLocalWrites(() => true);
