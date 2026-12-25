@@ -38,6 +38,7 @@ const SignReassurance = dynamic(
   () => import('./SignReassurance').then((m) => m.SignReassurance),
 );
 import { useAttemptUndo } from '@/hooks/useAttemptUndo';
+import { useCircleUnsettled } from '@/hooks/useCircleUnsettled';
 import { useBatchPayment } from '@/hooks/useBatchPayment';
 import { useJpycEip3009Payment } from '@/hooks/useJpycEip3009Payment';
 import { usePaymentRoute } from '@/hooks/usePaymentRoute';
@@ -57,7 +58,7 @@ import { blockExplorerUrl, chainForSlug } from '@/lib/chains';
 import { env } from '@/lib/env';
 import { primeChimeAudio } from '@/lib/successChime';
 import { isGasCongestedError } from '@/lib/gasCeiling';
-import { circleErrorKey, isCircleUnsettled } from '@/lib/circleErrorKey';
+import { circleErrorKey } from '@/lib/circleErrorKey';
 import { isIncompatibleSmartAccountError } from '@/lib/accountDetection';
 import { logger } from '@/lib/logger';
 import { resolvePaymasterMode } from '@/lib/pimlico';
@@ -496,6 +497,7 @@ export function TipForm({
   // Circle の経路 (USDC ガスレス) の error は、場面の符号 (circleCode) から locale の文を出す (lib/circleErrorKey.ts・第 10 回
   // レビュー PR-39c)。符号の無い error は今までどおり message をそのまま出す。
   const circleKey = circleErrorKey(flowError);
+  const circleUnsettled = useCircleUnsettled(gasless, `${address}:${params.to}:${amountWei}`);
   const flowErrorMessage = useRelay
     ? isFallbackSafeRelayError(flowError)
       ? t(relayErrorKey(flowError))
@@ -1181,7 +1183,7 @@ export function TipForm({
             // 実際に構築済 (saData あり) の時のみ。pristine/未対応 fallback・init 失敗・
             // 取得中は gasless 不可なので「ガス代要」表示にする。
             directIsGasless={!isStandard && !!saData}
-            executionDisabled={directFlowPending || directSettledNoRetry || isCircleUnsettled(gasless.error)}
+            executionDisabled={directFlowPending || directSettledNoRetry || circleUnsettled}
             onAttemptStart={onCrossChainAttemptStart}
             onExecutingChange={onCrossChainExecutingChange}
             onSuccess={onCrossChainSuccess}

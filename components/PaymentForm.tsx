@@ -36,6 +36,7 @@ const SignReassurance = dynamic(
   () => import('./SignReassurance').then((m) => m.SignReassurance),
 );
 import { useAttemptUndo } from '@/hooks/useAttemptUndo';
+import { useCircleUnsettled } from '@/hooks/useCircleUnsettled';
 import { useBatchPayment } from '@/hooks/useBatchPayment';
 import { useStandardPayment } from '@/hooks/useStandardPayment';
 import { useStdBillMark } from '@/hooks/useStdBillMark';
@@ -74,7 +75,7 @@ import { blockExplorerUrl, chainForSlug } from '@/lib/chains';
 import { env } from '@/lib/env';
 import { primeChimeAudio } from '@/lib/successChime';
 import { isGasCongestedError } from '@/lib/gasCeiling';
-import { circleErrorKey, isCircleUnsettled } from '@/lib/circleErrorKey';
+import { circleErrorKey } from '@/lib/circleErrorKey';
 import { isIncompatibleSmartAccountError } from '@/lib/accountDetection';
 import { logger } from '@/lib/logger';
 import {
@@ -548,6 +549,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
   // Circle の経路 (USDC ガスレス) の error は、場面の符号 (circleCode) から locale の文を出す (lib/circleErrorKey.ts・第 10 回
   // レビュー PR-39c)。符号の無い error は今までどおり message をそのまま出す。
   const circleKey = circleErrorKey(flowError);
+  const circleUnsettled = useCircleUnsettled(gasless, `${address}:${params.to}:${amountWei}`);
   const flowErrorMessage = useRelay
     ? isFallbackSafeRelayError(flowError)
       ? t(relayErrorKey(flowError))
@@ -1481,7 +1483,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
             // 構築済 (saData あり)」時のみ。pristine/未対応の fallback、init 失敗、
             // 取得中はいずれも gasless 不可なので chooser でも「ガス代要」と表示する。
             directIsGasless={!isStandard && !!saData}
-            executionDisabled={directFlowPending || directSettledNoRetry || isCircleUnsettled(gasless.error)}
+            executionDisabled={directFlowPending || directSettledNoRetry || circleUnsettled}
             onAttemptStart={onCrossChainAttemptStart}
             onExecutingChange={onCrossChainExecutingChange}
             onSuccess={onCrossChainSuccess}
