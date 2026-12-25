@@ -96,8 +96,10 @@
 // storage が空のときも書かない (閉じた記録を復活させない)。版が違う・別の intent・読めないときは、書かない・消さないまま、
 // 今までの終わり方 (応答不明・開いたまま) で終える。確定 (receipt が取れた op の片付け・hook の settle) だけは同じ intent の
 // どの版も消す (その nonce の op が取り込まれた以上、どの版も終わっている)。
-// 対象にしないのは、新しい intent の最初の保存と、送り直し・作り直しの直前の保存 (sendRecordedOp の先頭)。どちらもこの試みが
-// これから bundler へ渡す op の記録で、失効した試みは (a) が止める (両方とも画面にある別のタブとの競合は PR の「限界」)。
+// 送る前の保存 (sendRecordedOp の先頭) も、storage の記録を見てから行う (assertMaySend)。新しい intent は、記録が無いと読めたときだけ。
+// 送り直し・作り直しは、元にした記録と同じ支払いの同じ送信 (rev と updatedAt。hash の直しは問わない) が残り、知らない候補の hash が
+// 無いときだけ (保存を確かめられず memory に持つ記録だけは、storage が空か、書く前の版のままでもよい)。ほかの画面が送り直した・作り直した記録は、次の
+// 再確認の初めに取り込み (syncWithStored)、その回は確かめるだけにする。送り直すのはその次から。
 
 import { isAddress, isAddressEqual, isHex, type Address, type Client, type Hex } from 'viem';
 import { logger } from '@/lib/logger';
@@ -140,7 +142,7 @@ export type PimlicoSendLedger = {
   priorUserOpHashes?: Hex[];
 };
 
-// localStorage に保存する記録 (hook の PimlicoPendingRecord)。params の中はこの module では見ない (引き継ぐだけ)。
+// localStorage に保存する記録 (hook の PimlicoPendingRecord)。params の中はこの module では読まない (引き継ぐのと、同じ内容かの比較だけ)。
 export type PimlicoIntentRecord<Params> = {
   schemaVersion: 1;
   provider: 'pimlico';
@@ -321,14 +323,20 @@ function discardOwnVersion<Params, Result>(
 // 版の一致で比べない理由: memory のラッチと storage の版は、書き込みが返ったのに storage が黙って落とした・画面の無い試みが hash を
 // 直した等で、同じ intent のままずれることがあり、版の一致だと両方の版が期限を過ぎても閉じられず reload まで止まる。照合 (候補の
 // receipt・EntryPoint の nonce) は同じ nonce について行っているので、storage の版の op も同じ nonce で、取り込まれていれば nonce は
-// 使われている (c5)。読んでから消すまで await を挟まない。
+// 使われている (c5)。ただし storage の記録に、照合していない候補の hash があれば消さない (次の再確認で照合してから閉じる)。
+// 読んでから消すまで await を挟まない。
 function discardIfExpired<Params, Result>(
   host: PimlicoIntentHost<Params, Result>,
-  record: PimlicoIntentRecord<Params>,
+  record: LedgerIntentRecord<Params>,
 ): boolean {
   const stored = host.read();
   if (stored.kind === 'none') return true;
-  if (stored.kind === 'record' && isSameIntent(stored.record, record) && host.isExpired(stored.record)) {
+  if (
+    stored.kind === 'record' &&
+    isSameIntent(stored.record, record) &&
+    unknownHashes(stored.record as LedgerIntentRecord<Params>, record).length === 0 &&
+    host.isExpired(stored.record)
+  ) {
     return host.discard();
   }
   logger.warn('pimlico.pending.not-owner', { userOpHash: record.userOpHash, stored: 'other', action: 'discard' });
@@ -429,8 +437,90 @@ function holdAsUnknown<Params, Result>(
   return stayOpen(host, unknownRecord, logKey, error);
 }
 
+// 保存を確かめられず、storage に入ったか分からないまま memory に持つ記録。これだけは、storage に無くても・同じ支払いの前の版が
+// 残っていても、保存し直してから送ってよい。値 = 書く前に storage にあった記録 (空だったら無し)。
+const unverified = new WeakMap<object, { rev?: string; updatedAt: number } | undefined>();
+
+// 同じ支払いの記録か。作られた時刻と保存した内容 (金額・請求) も比べる: nonce の key が固定の account では、閉じた後の別の支払いが
+// 同じ nonce を使いうる。どちらも送り直し・作り直しでは変わらない。
+function isSamePayment<Params>(
+  a: PimlicoIntentRecord<Params>,
+  b: PimlicoIntentRecord<Params>,
+): a is LedgerIntentRecord<Params> {
+  return (
+    a.send !== undefined &&
+    isSameIntent(a, b) &&
+    a.createdAt === b.createdAt &&
+    JSON.stringify(a.params) === JSON.stringify(b.params)
+  );
+}
+
+// storage の記録が、この画面の知っている送信のものか (held の送信か、保存を確かめられなかった held の、書く前の版)。hash は比べない:
+// bundler の返した hash への直しは、送信を変えない。
+function isKnownSend<Params>(stored: PimlicoIntentRecord<Params>, held: PimlicoIntentRecord<Params>): boolean {
+  return [held, unverified.get(held)].some(
+    (send) => send !== undefined && send.rev === stored.rev && send.updatedAt === stored.updatedAt,
+  );
+}
+
+// from の候補の hash のうち、record が知らないもの (古いものから)。
+function unknownHashes<Params>(from: LedgerIntentRecord<Params>, record: LedgerIntentRecord<Params>): Hex[] {
+  const known = ledgerUserOpHashes(record);
+  return [...new Set(ledgerUserOpHashes(from))].filter((hash) => !known.includes(hash)).reverse();
+}
+
+// 開いている intent を確かめる前に、storage の同じ支払いの記録と候補の hash を合わせる。この画面の知らない送信なら、storage の版に
+// 乗り換える。checkOnly = この回は確かめるだけ (乗り換えた・storage を読めない): 送らず、期限でも閉じない。
+// 何の波及を断つか: 古い写しだけで確かめて、作り直した op の確定を見落とす・その hash を記録から失うこと。
+function syncWithStored<Params, Result>(
+  host: PimlicoIntentHost<Params, Result>,
+  held: LedgerIntentRecord<Params>,
+): { record: LedgerIntentRecord<Params>; checkOnly: boolean } {
+  const read = host.read();
+  if (read.kind !== 'record' || !isSamePayment(read.record, held)) {
+    return { record: held, checkOnly: read.kind === 'unavailable' };
+  }
+  const switched = !isKnownSend(read.record, held);
+  const [base, other] = switched ? [read.record, held] : [held, read.record];
+  const missing = unknownHashes(other, base);
+  if (!switched && missing.length === 0) return { record: held, checkOnly: false };
+  const record: LedgerIntentRecord<Params> = {
+    ...base,
+    send: { ...base.send, priorUserOpHashes: [...missing, ...(base.send.priorUserOpHashes ?? [])] },
+  };
+  if (unverified.has(base)) unverified.set(record, unverified.get(base));
+  host.hold(record, true);
+  return { record, checkOnly: switched };
+}
+
+// 送る前の保存の直前に、storage の記録を確かめる (base = 送り直す記録・作り直しの元の記録)。通らなければ、書かず・送らずに終える。
+// 何の波及を断つか: この画面が待っている間にほかの画面が閉じた・新しくした・始めた支払いの上に、古い判断で op を送ること・その記録を
+// 上書きすること。ここから保存まで await を挟まない。返すのは storage にあった記録 (空なら無し)。
+function assertMaySend<Params, Result>(
+  host: PimlicoIntentHost<Params, Result>,
+  base: LedgerIntentRecord<Params> | undefined,
+): PimlicoIntentRecord<Params> | undefined {
+  const read = host.read();
+  if (!base) {
+    if (read.kind === 'none') return undefined;
+    if (read.kind === 'unavailable') {
+      host.setStoreUnavailable(true);
+      throw host.storeUnavailableError();
+    }
+    return stayOpen(host, read.record, 'pimlico.send.other-record', new Error('stored-other'));
+  }
+  const maySend =
+    read.kind === 'record'
+      ? isSamePayment(read.record, base) &&
+        isKnownSend(read.record, base) &&
+        unknownHashes(read.record, base).length === 0
+      : read.kind === 'none' && unverified.has(base);
+  if (!maySend) stayOpen(host, base, 'pimlico.send.not-owner', new Error(`stored-${read.kind}`));
+  return read.kind === 'record' ? read.record : undefined;
+}
+
 // bundler へ op を渡す唯一の場所 (初回・送り直し・作り直しのどれも)。送る直前に、送る時刻 (updatedAt) を入れた記録を
-// 必ず書いて読み戻し、読み戻せたときだけ送る。何の波及を断つか:
+// 必ず書いて読み戻し、読み戻せたときだけ送る (書いてよいかは、先に assertMaySend で確かめる)。何の波及を断つか:
 //   - storage に無い (memory にしか無い) op を送ると、応答を失った後の reload で記録が無く、別の nonce の支払いが通って
 //     二重払いになる (第 10 回レビュー A-1 の Codex 第 2 回 MUST 1)。
 //   - 送った時刻を送る前に保存しないと、送り直しの後の更新が書けない・reload で失われたとき、storage の時刻は前に送った
@@ -448,6 +538,8 @@ async function sendRecordedOp<Params, Result>(
     // いま署名したばかりの op か (新しい支払い・作り直し)。保存してあった op の送り直しでは false。失効で捨てた署名を
     // 数える log にだけ使う。
     signedNow: boolean;
+    // 送り直す記録・作り直しの元の記録 (assertMaySend)。新しい支払いでは無し。
+    base?: LedgerIntentRecord<Params>;
     // attempted = 書こうとした記録 (送る時刻入り = 書けていれば storage にある版)。
     onNotStored: (
       stored: Exclude<PimlicoPersistResult, 'stored'>,
@@ -476,12 +568,16 @@ async function sendRecordedOp<Params, Result>(
     }
     throw cancelled();
   }
+  const before = assertMaySend(host, args.base);
   // c2 の時間の柵の起点 (単調な時計)。壁時計の起点は下の updatedAt。書く前に測る (経過を短く見積もらない側)。
   const sentAtMono = performance.now();
   // rev = この送信の一意の印 (版の一致・冒頭)。渡す直前の書き込みのたびに新しい値にする (送り直しでも前の値を引き継がない)。
   let record: LedgerIntentRecord<Params> = { ...args.record, updatedAt: Date.now(), rev: newRev() };
   const stored = host.persist(record);
-  if (stored !== 'stored') return args.onNotStored(stored, record);
+  if (stored !== 'stored') {
+    unverified.set(record, before);
+    return args.onNotStored(stored, record);
+  }
   host.setStoreUnavailable(false);
   host.hold(record, args.latched);
   // この試みが書いた (書こうとした) 版。送った後の書き込みは、storage がこのどれかのときだけ (冒頭の「版の一致」)。
@@ -601,6 +697,7 @@ async function buildAndSend<Params, Result>(
     record,
     latched: previous !== undefined,
     signedNow: true,
+    base: previous,
     // 保存を確かめられない: 署名済みの op はここで捨てる (どこにも送っていない)。保存なしで送ると、応答を失ったときに
     // 「同じ nonce」を失い、再試行が別の nonce の op になる (二重払い)。止めるのは gasless だけ (通常決済は、開いている
     // intent が無ければ開けたまま)。書けたかどうか分からない ('uncertain') ときは、送っていない op の記録を storage に
@@ -618,7 +715,7 @@ async function buildAndSend<Params, Result>(
         // 署名済みの op が storage に残っているかもしれない (reload の後に「同じ送信内容を再確認」で送られうる)。
         // 送っていなくても intent を開いたまま (応答不明) にして、通常決済・別の支払いを開けない。memory には書こうとした版を
         // 持つ。作り直しの書き戻しが「書けたかどうか分からない」で終わったときは storage が元の版のこともあるが、作り直しの版の
-        // まま持つ (時刻は元の版と数 ms しか違わず、期限は storage の版で判断する・次の再確認は送り直す前に保存し直すので、署名
+        // まま持つ (期限で閉じるのは、storage の版も期限を過ぎたときだけ・次の再確認は送り直す前に保存し直すので、署名
         // 済みの作り直しの op をウォレットの署名なしで送れる)。
         return stayOpen(host, attempted, 'pimlico.pending.persist-unverified', new Error(`persist-${stored}`));
       }
@@ -796,9 +893,10 @@ async function awaitReceipt<Params, Result>(
  */
 export async function resolveOpenIntent<Params, Result>(
   host: PimlicoIntentHost<Params, Result>,
-  record: LedgerIntentRecord<Params>,
+  held: LedgerIntentRecord<Params>,
   calls: readonly PimlicoCall[],
 ): Promise<Result> {
+  const { record, checkOnly } = syncWithStored(host, held);
   let state: LedgerProbe;
   try {
     state = await probeLedger(host, record);
@@ -809,7 +907,7 @@ export async function resolveOpenIntent<Params, Result>(
   if (state.kind === 'included') {
     return host.settle(record, state.userOpHash, state.receipt);
   }
-  if (state.kind !== 'unreadable' && host.isExpired(record)) {
+  if (state.kind !== 'unreadable' && !checkOnly && host.isExpired(record)) {
     // 最後に bundler へ渡して (渡そうとして) から 7 日を過ぎ、候補のどれにも receipt が無い。記録を消したと確かめてから閉じる (今の account で送れるかに
     // 依存しない: 委任を外した・変えた後も、ここで閉じられる)。
     //   c4 (open): EntryPoint の nonce も未使用。7 日前の署名済みの op を今送ると、その時点で支払いが成立しうるので
@@ -839,11 +937,12 @@ export async function resolveOpenIntent<Params, Result>(
     throw host.closedError();
   }
   const sender =
-    state.kind === 'open' && host.sender && ledgerMatchesAccount(record.send, host.sender.client)
+    state.kind === 'open' && !checkOnly && host.sender && ledgerMatchesAccount(record.send, host.sender.client)
       ? host.sender
       : null;
   if (!sender) {
-    // c5 (期限の前): 成功にも不成立にもせず receipt を待つ。今の account では送れない・記録の中が食い違う: 同じ。
+    // c5 (期限の前): 成功にも不成立にもせず receipt を待つ。今の account では送れない・記録の中が食い違う・確かめるだけの回
+    // (syncWithStored): 同じ。
     return awaitReceipt(host, record);
   }
   // まだ取り込まれておらず nonce も使われていない → 保存した署名済みの op を 1 字も変えずに送り直す。
@@ -851,6 +950,7 @@ export async function resolveOpenIntent<Params, Result>(
     record,
     latched: true,
     signedNow: false,
+    base: record,
     // 送り直しの前に保存を確かめられない (memory にしか無い op): 送らず開いたまま。memory に持つのは、storage に入ったかもしれない
     // 一番新しい版 (Codex の 3 回目のレビュー): 書き込みが投げた ('not-stored' = storage は書く前のまま) なら前の記録。書き込みは
     // 返った ('uncertain') なら送ろうとした版 (送る時刻入り) だが、storage を読んで前の記録の版がそのまま残っていれば (書き込みが

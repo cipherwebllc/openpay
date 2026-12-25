@@ -603,11 +603,20 @@ export function useBatchPayment(
       if (!mountedRef.current) throw new Error('payment_cancelled');
       // 口座が替わっていたら、記録も読まずに止める (記録は口座ごとなので、替わった後の口座の未解決の支払いを動かさない)。
       assertSameWallet(attemptRef.current.account, customer, attemptRef.current.recheck);
-      // memory の記録を差し替える。応答不明として画面に出す記録なら、画面の hash も合わせる。
+      // memory の記録を差し替える。応答不明として画面に出す記録なら、画面の hash も合わせる。払おうとして見つけた記録が、送金の中身は
+      // 同じで請求だけ違えば、otherBillsRef に入れる (押したとき・送る直前のどちらで見つけても)。
       const holdRecord = (record: PimlicoPendingRecord, latched: boolean) => {
         const held = { storageKey: pimlicoStorageKey, record };
         pendingRef.current = held;
         if (latched) setUnknownPending(held);
+        if (
+          billHashOf(params) !== billHashOf(record.params) &&
+          !attemptRef.current.recheck &&
+          !params.recoverOnly &&
+          fingerprintTransferCalls(buildTransferCalls(params)) === record.callFingerprint
+        ) {
+          otherBillsRef.current.push(record);
+        }
       };
 
       // memory と画面のラッチがこの記録なら外す。
@@ -745,9 +754,7 @@ export function useBatchPayment(
         // 送金の中身が同じでも、請求の見出しが違えば止める。何の波及を断つか: 別の請求の支払いの結果を、この請求の結果として
         // 受け取ること。callFingerprint は送金の中身だけのまま (前の版の画面も、この記録を確かめられる)。
         const otherBill = billHashOf(params) !== billHashOf(record.params);
-        const otherCalls = fingerprintTransferCalls(calls) !== record.callFingerprint;
-        if (otherBill && !otherCalls && !attemptRef.current.recheck && !params.recoverOnly) otherBillsRef.current.push(record);
-        if (otherCalls || otherBill) {
+        if (otherBill || fingerprintTransferCalls(calls) !== record.callFingerprint) {
           throw new PimlicoResponseUnknownError({
             userOpHash: record.userOpHash,
             callFingerprint: record.callFingerprint,
