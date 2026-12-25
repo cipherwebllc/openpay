@@ -302,6 +302,8 @@ const signedAmounts = () =>
 
 type Bill = { form: 'pay' | 'checkout' | 'tip'; gas?: 'merchant' | 'customer'; amount?: string; split?: string; orderId?: string; item?: string; price?: string; receiptNo?: string; product?: string; exp?: number; mode?: 'standard'; self?: boolean; preview?: boolean };
 
+const THANKS = '応援ありがとう';
+
 function open({ form, gas = 'merchant', amount = '99', split, orderId, item = '商品', price = amount, receiptNo, product, exp, mode, self, preview }: Bill) {
   url.q = `to=${self ? CUSTOMER : MERCHANT}&token=usdc&chain=base&amount=${amount}&gas=${gas}${split ? `&split=${split}` : ''}${receiptNo ? `&rcpt=${receiptNo}` : ''}${product ? `&pname=${product}` : ''}${exp ? `&exp=${exp}` : ''}${mode ? `&mode=${mode}` : ''}`;
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false }, queries: { retry: false } } });
@@ -309,7 +311,7 @@ function open({ form, gas = 'merchant', amount = '99', split, orderId, item = '�
     <NextIntlClientProvider locale="ja" messages={messages as never}>
       <QueryClientProvider client={client}>
         {form === 'pay' ? <PaymentForm /> : form === 'tip' ? (
-          <TipForm params={{ mode: 'gasless', to: MERCHANT, token: 'usdc', chain: 'base', presets: [amount, '7'] }} preview={preview} />
+          <TipForm params={{ mode: 'gasless', to: MERCHANT, token: 'usdc', chain: 'base', presets: [amount, '7'], thanks: THANKS }} preview={preview} />
         ) : (
           <CheckoutForm params={{ to: MERCHANT, token: 'usdc', chain: 'base', gas, mode: 'gasless', orderId, items: [{ name: item, qty: 1, price }] }} />
         )}
@@ -804,6 +806,7 @@ describe('Tip: 結果の分からないチップを、読み込み直した後�
     expect(await payAgain()).toBe(1);
     expect(permitRequests).toHaveLength(1);
     expect(page()).toContain(messages.TipForm.successTitle);
+    expect(page()).toContain(THANKS);
     expect(page()).not.toContain(CHECKING);
     expect(receipts()).toMatchObject([{ txHash: OP_FIRST.txHash, totalAmount: '99' }]);
     expect(vi.mocked(logPaymentEvent).mock.calls.map(([event]) => [event.result, event.merchantAmount])).toEqual([['success', '99000000']]);
@@ -828,15 +831,26 @@ describe('Tip: 結果の分からないチップを、読み込み直した後�
     expect(await payAgain()).toBe(1);
     expect(receipts()).toMatchObject([{ txHash: OP_FIRST.txHash, totalAmount: '99' }]);
     expect(screen.queryByRole('dialog')).toBeNull();
+    const hidden = () => {
+      expect(page()).toContain(`${messages.TipForm.customerRow}—`);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      for (const text of ['ガス代見積の取得に失敗', '残高が不足', messages.TipForm.reassuranceSummaryClosed, 'USDC を送る']) expect(page()).not.toContain(text);
+      expect(receipts()).toHaveLength(1);
+    };
+    // 見積もりが戻る前に、カスタムの額の欄に触れた (額は 0 になる)。
+    fireEvent.focus(screen.getByPlaceholderText(messages.TipForm.amountCustomPlaceholderUsdc));
+    await settle();
+    hidden();
     // 後から見積もりが取れても、支払った額として出さない。
     quote.down = false;
     for (let i = 0; i < 14; i += 1) { await tick(5_000); await realWait(1); }
-    expect(page()).toContain(`${messages.TipForm.customerRow}—`);
-    expect(page()).not.toContain('USDC を送る');
-    // 別の額を選んでも、額の無い完了画面を出さない。
+    fireEvent.click(preset('99'));
+    await settle();
+    expect(page()).toMatch(/最大 [\d.]+ USDC/); // 見積もりが取れた
+    hidden();
     fireEvent.click(preset('7'));
     await settle();
-    expect(screen.queryByRole('dialog')).toBeNull();
+    hidden();
   });
 
   it('押す直前に記録が無くなっていたら、何も送らず「送る」に戻る', async () => {

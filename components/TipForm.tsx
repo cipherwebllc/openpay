@@ -12,7 +12,7 @@ import { ConnectButton } from './ConnectButton';
 import { ExternalImage } from './ExternalImage';
 import { SmartAccountFallbackBanner } from './SmartAccountFallbackBanner';
 import { breakdownRow } from './PaymentBreakdownRows';
-import { OnrampCta } from './OnrampCta';
+import { OnrampCta } from './checkout/onrampCtaLazy';
 import { PaymentStatusPanel } from './checkout/paymentStatusPanelLazy';
 import { TipSuccessPanel } from './checkout/tipSuccessPanelLazy';
 import type { SignReassuranceProps } from './SignReassurance';
@@ -529,10 +529,11 @@ export function TipForm({
   // レビュー PR-39c)。符号の無い error は今までどおり message をそのまま出す。
   const circleKey = circleErrorKey(flowError);
   // USDC ガスレスの結果を出している間は、新しく送るための案内を並べない (見積もりは成功と revert、残高は成功だけ)。
-  // 失敗 (revert) の後に額を変えたら、新しい額への案内を出す。
-  const circleResult = !isStandard && gasless.data?.provider === 'circle' && gasless.variables?.saleAmount === amountWei
-    ? gasless.data
-    : undefined;
+  // 成功した後は、額を選び直しても送れないので結果のまま。失敗 (revert) の後に額を変えたら、新しい額への案内を出す。
+  const circleResult =
+    !isStandard && gasless.data?.provider === 'circle' && (gasless.data.success || gasless.variables?.saleAmount === amountWei)
+      ? gasless.data
+      : undefined;
   const flowErrorMessage = useRelay
     ? isFallbackSafeRelayError(flowError)
       ? t(relayErrorKey(flowError))
@@ -582,7 +583,7 @@ export function TipForm({
   // 成功 overlay の表示額は送信時点を固定 (送信後に金額編集しても overlay が live 値で
   // ぶれないように・Codex P2)。onSubmit で fmt(totalCustomerOutflow) を保存。
   const submittedAmountDisplayRef = useRef<string | null>(null);
-  // ガス代の分からないまま確定した (onSubmit で空にした)。支払った額を、内訳に推測で出さない (完了画面は額を選び直しても出さない)。
+  // ガス代の分からないまま確定した (onSubmit で空にした)。支払った額を、内訳と完了画面に推測で出さない。
   const amountHidden = circleResult?.success && submittedAmountDisplayRef.current === '';
   const undoAttemptRef = useAttemptUndo(relay, gasless);
 
@@ -780,7 +781,7 @@ export function TipForm({
   // txHash/userOpHash/blockNumber は flow* (relay は userOpHash/blockNumber 無し)。tip は店舗アドレス
   // explorer link を出さないため merchantAddress は渡さない (= 従来どおり省略)。未成功は null。
   const successOverlayPayload: PaymentSuccessOverlayPayload | null =
-    !restoredPayment && flowSuccess && flowTxHash && submittedAmountDisplayRef.current !== ''
+    !restoredPayment && flowSuccess && flowTxHash && !amountHidden
       ? {
           amountDisplay:
             submittedAmountDisplayRef.current ?? fmt(totalCustomerOutflow),

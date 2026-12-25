@@ -10,7 +10,7 @@ import { useSwitchChainWithFeedback } from '@/hooks/useSwitchChainWithFeedback';
 import { ConnectButton } from './ConnectButton';
 import { PayStepStrip } from './PayStepStrip';
 import { breakdownRow } from './PaymentBreakdownRows';
-import { OnrampCta } from './OnrampCta';
+import { OnrampCta } from './checkout/onrampCtaLazy';
 import { SmartAccountFallbackBanner } from './SmartAccountFallbackBanner';
 import { RelayFallbackBanner } from './RelayFallbackBanner';
 import { AlertCircle } from 'lucide-react';
