@@ -1016,7 +1016,7 @@ it('通信が切れて待つ間に別の店を選んでも、押したときの�
   const posts: unknown[] = [];
   global.fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
     if (init?.method !== 'POST') return Response.json({ handles: [shop('shop-a', ADDR, 'A の品', 1), shop('shop-b', ADDR2, 'B の品', 2)], max: 5 });
-    posts.push(JSON.parse(String(init.body)));
+    posts.push({ ...JSON.parse(String(init.body)), wallet: new Headers(init.headers).get('x-openpay-wallet') });
     return Response.json({ ok: true, updatedAt: 9 });
   }) as unknown as typeof fetch;
   const slot = document.createElement('div');
@@ -1048,9 +1048,11 @@ it('通信が切れて待つ間に別の店を選んでも、押したときの�
     config: { to: ADDR },
     storefront: { menu: [{ name: 'ブレンド' }] },
     expectedUpdatedAt: 1,
+    wallet: ADDR,
   });
   await waitFor(() => expect(qc.getQueryData(['handle-mine', ADDR])).toMatchObject({ handles: [{ handle: 'shop-a', updatedAt: 9 }, {}] }));
   expect(qc.getQueryData(['handle-mine', ADDR2])).not.toMatchObject({ handles: [{ updatedAt: 9 }, {}] });
+  await waitFor(() => expect(button).toBeEnabled());
   // 公開したのは shop-a。選んでいる shop-b の成功としては出さない。
   expect(screen.queryByText('公開しました 🎉')).toBeNull();
 });

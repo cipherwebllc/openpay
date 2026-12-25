@@ -116,8 +116,7 @@ beforeEach(() => {
   }) as unknown as typeof fetch;
 });
 
-function render() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function render(qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return renderWithIntl(
     <QueryClientProvider client={qc}>
       <OrderFeedPanel />
@@ -451,7 +450,8 @@ describe('営業中の操作: 押した直後に別の店を選ぶ', () => {
       }
       return jsonRes({ ok: true, live: { soldOut: [], paused: paused.has(url), updatedAt: 1 } });
     }) as unknown as typeof fetch;
-    render();
+    // アプリと同じく、短い間に戻っても取り直さない (成功の反映は PATCH の応答から)。
+    render(new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 10_000 } } }));
     const pause = await button('受付を停止');
     act(beforePress);
     fireEvent.click(pause);
@@ -474,6 +474,17 @@ describe('営業中の操作: 押した直後に別の店を選ぶ', () => {
     expect(await button('受付を停止')).toBeEnabled();
     chooseShop('shop-a');
     expect(await button('受付を再開')).toBeEnabled();
+  });
+
+  it('通信が切れている間、まだ読めていない店を「受付中」と出さない', async () => {
+    try {
+      await pauseShopA(() => onlineManager.setOnline(false));
+      chooseShop('shop-b');
+      expect(await screen.findByText('読み込み中…')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '受付を停止', hidden: true })).toBeNull();
+    } finally {
+      onlineManager.setOnline(true);
+    }
   });
 
   it('別の店を見ている間に失敗したら、別の店には出さず、押した店に戻ったときに失敗を出す', async () => {

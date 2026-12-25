@@ -29,7 +29,7 @@ export function ShopLivePanel({
     <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
       {!hideHeading && <h4 className="text-xs font-semibold text-slate-700">{t('heading')}</h4>}
       <p className="mt-0.5 text-[11px] text-slate-500">{t('intro')}</p>
-      {live.isLoading ? (
+      {live.isPending ? (
         <p className="mt-2 text-xs text-slate-500">{t('loading')}</p>
       ) : live.isError ? (
         <p className="mt-2 text-xs text-red-600">{t('loadError')}</p>
