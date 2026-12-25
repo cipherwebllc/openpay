@@ -28,7 +28,7 @@
 //
 // 単独で効かせられない条件 (ほかの条件と必ず同時に立つもの):
 // - 経路ごとの行の条件のうち data の有無 (ガスレスの `gasless.data`・relay の `relay.data?.success`・通常決済の `standard.data`):
-//   枠は `completed` のときだけ出て、completed は今の経路の data (と success) をそのまま要求する (ガスレスは gasless.data.success・
+//   (ほかの経路の画面で確かめ直した前のガスレスの支払いの枠は別で、CheckoutForm.test.tsx が固定する。) 枠は `completed` のときだけ出て、completed は今の経路の data (と success) をそのまま要求する (ガスレスは gasless.data.success・
 //   relay は relay.data.success・通常決済は standard.data)。だから今の経路の data が無い・成功でない状態では枠そのものが出ず、
 //   経路の判定が立っている行で data の側だけを外せる状態が無い (その経路の data が無いときの「枠を出さない」は下の 2 状態で固定)。
 // - 移動の案内の文言の `redirectIn !== null`: null は `> 0` でも偽になるので、外しても振る舞いは同じ (型の検査だけが止める)。
@@ -895,8 +895,9 @@ const CASES: Case[] = [
     want: () => null,
   },
   {
-    name: '(mock だけ) 通常決済の経路でガスレスの data だけある (今の経路は未完了): 枠を出さない',
-    setup: () => setGasless(GASLESS_DATA),
+    // 成功なら別の欄が出る (CheckoutForm.test.tsx の「…の画面で確かめた、前のガスレスの支払い」)。
+    name: '通常決済の経路でガスレスの取り消された (revert) 結果だけある: 枠を出さない',
+    setup: () => setGasless({ ...GASLESS_DATA, success: false }),
     params: () => jpycParams({ mode: 'standard' }),
     want: () => null,
   },

@@ -6138,6 +6138,99 @@ describe('CheckoutForm — 復元した前の支払いの確定を、この会�
     expect(paidRecords()).toHaveLength(0);
   });
 
+  // 前のガスレスの支払いは、通常決済・relay の画面からも「同じ送信内容を再確認」で確かめられる。成功と分かったら、どの経路の
+  // 画面でも、ガスレスの画面と同じ完了の欄を出し、「支払う」を出さない。
+  describe.each([
+    ['通常決済', { ...USDC_PARAMS, mode: 'standard' } as CheckoutParams, readyUsdc, gaslessVariables()],
+    ['relay', JPYC_PARAMS, () => {
+      vi.mocked(resolveJpycGaslessProvider).mockReturnValue('eip3009-relay');
+      ready();
+    }, gaslessVariables({ tokenAddress: deployment.address, merchantAmount: TOTAL, saleAmount: TOTAL })],
+  ] as const)('%s の画面で確かめた、前のガスレスの支払い', (_route, params, prepare, variables) => {
+    it('成功と分かったら完了を出し、「支払う」を出さない (大きな完了画面・払った記録・自動の移動は出さない)', async () => {
+      const user = userEvent.setup();
+      prepare();
+      setBatchPayment('unknown');
+      const makeUi = () => <CheckoutForm params={{ ...params, successUrl: 'https://shop.example/thanks' }} />;
+      const { rerender } = render(makeUi());
+      await user.click(await screen.findByRole('button', { name: '同じ送信内容を再確認' }));
+      expect(gaslessRetryReceipt).toHaveBeenCalledOnce();
+
+      setBatchPayment('success', undefined, { settledOtherIntent: true, variables });
+      rerender(makeUi());
+      expectOwnCompletion(GASLESS_TX);
+      await expectNoOverlay();
+      expect(screen.queryByRole('button', { name: /を支払う/ })).toBeNull();
+      expect(screen.queryByText(/秒後に|移動しています/)).toBeNull();
+      expect(paidRecords()).toHaveLength(0);
+    });
+
+    it('この画面で別の経路の支払いを試みた後でも、大きな完了画面・受注の通知・自動の移動をしない', async () => {
+      const user = userEvent.setup();
+      const fetchSpy = vi.fn().mockImplementation(notifyDelivered);
+      vi.stubGlobal('fetch', fetchSpy);
+      const assign = vi.fn();
+      Object.defineProperty(window, 'location', { configurable: true, value: { ...realLocation, origin: realLocation.origin, reload, assign } });
+      prepare();
+      setBatchPayment('idle');
+      const makeUi = () => <CheckoutForm params={{ ...params, successUrl: 'https://shop.example/thanks' }} />;
+      const { rerender } = render(makeUi());
+      await user.click(screen.getByRole('button', { name: /を支払う/ }));
+      setBatchPayment('success', undefined, { settledOtherIntent: false, variables });
+      vi.useFakeTimers();
+      try {
+        rerender(makeUi());
+        // 移動の秒読みは 1 秒ごとの描き直しで進むので、1 秒ずつ進める。
+        for (let i = 0; i < 6; i += 1) await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      } finally {
+        vi.useRealTimers();
+      }
+      expectOwnCompletion(GASLESS_TX);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(assign).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('別のお店への支払いなら「この画面の支払いではありません」と「読み込み直す」を出す', () => {
+      prepare();
+      setBatchPayment('success', undefined, { settledOtherIntent: true, variables: { ...variables, merchant: OTHER_MERCHANT } });
+      render(<CheckoutForm params={params} />);
+      expectForeignCompletion(GASLESS_TX);
+      expect(screen.queryByRole('button', { name: /を支払う/ })).toBeNull();
+    });
+  });
+
+  it('通常決済の利用料が未送信のままなら、ガスレスの完了で再送のボタンを隠さない', () => {
+    readyUsdc();
+    setStandardPayment('fee-error');
+    setBatchPayment('success', undefined, { settledOtherIntent: true, variables: gaslessVariables() });
+    render(<CheckoutForm params={{ ...USDC_PARAMS, mode: 'standard' }} />);
+    expect(screen.getByRole('button', { name: '手数料の送信を再試行' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /を支払う/ })).toBeNull();
+    expectOwnCompletion(GASLESS_TX);
+  });
+
+  it('通常決済の画面で支払いを試みた後に、前のガスレスの支払いを確かめても、この会計の受付番号・受注の通知を付けない', async () => {
+    const user = userEvent.setup();
+    const fetchSpy = vi.fn().mockImplementation(notifyDelivered);
+    vi.stubGlobal('fetch', fetchSpy);
+    ready();
+    const makeUi = () => <CheckoutForm params={{ ...JPYC_PARAMS, mode: 'standard', orderId: 'ORD-A', webhook: `${realLocation.origin}/api/order/notify?h=alice` }} />;
+    setBatchPayment('idle');
+    const { rerender } = render(makeUi());
+    await user.click(screen.getByRole('button', { name: /を支払う/ }));
+    await waitFor(() => expect(standardMutate).toHaveBeenCalledOnce());
+    setBatchPayment('success', undefined, {
+      settledOtherIntent: false,
+      variables: gaslessVariables({ tokenAddress: deployment.address, merchantAmount: TOTAL, saleAmount: TOTAL }),
+    });
+    rerender(makeUi());
+    expectOwnCompletion(GASLESS_TX);
+    await expectNoOverlay();
+    expect(screen.queryAllByText('受付番号')).toHaveLength(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it('ガスレス: この画面から送った支払いの確定は判定しない (完了の欄と大きな完了画面・今までどおり)', async () => {
     const user = userEvent.setup();
     readyUsdc();

@@ -4881,6 +4881,98 @@ describe('PaymentForm — 復元した前の支払いの確定を、この画面
     await expectOwnResult(STANDARD_TX);
   });
 
+  // 前のガスレスの支払いは、通常決済・relay の画面からも「同じ送信内容を再確認」で確かめられる。成功と分かったら、どの経路の
+  // 画面でも、ガスレスの画面と同じ完了の欄を出し、「支払う」を閉じる。
+  describe.each([
+    ['通常決済', () => readyUsdc(`${FIXED_USDC_100}&mode=standard`)],
+    ['relay', () => readyJpyc(FIXED_JPYC)],
+  ] as const)('%s の画面で確かめた、前のガスレスの支払い', (route, ready) => {
+    const own = () => gaslessRecord(route === 'relay'
+      ? { tokenAddress: jpycAddress, merchantAmount: 300n * E18, saleAmount: 300n * E18 }
+      : {});
+
+    it('確認中は「支払う」を閉じ、成功と分かったら完了を出して閉じたままにする', async () => {
+      const user = userEvent.setup();
+      ready();
+      setPayment('unknown');
+      const { rerender } = render(<PaymentForm />);
+      const recheck = await screen.findByRole('button', { name: '同じ送信内容を再確認' });
+      expect(screen.getByRole('button', { name: /送信中|確認中|支払/ })).toBeDisabled();
+      await user.click(recheck);
+      expect(gaslessRetryReceipt).toHaveBeenCalledOnce();
+
+      setPayment('success', undefined, { settledOtherIntent: true, recoveredIntent: null, variables: own() });
+      rerender(<PaymentForm />);
+      await expectOwnResult(GASLESS_TX);
+      await expectNoOverlay();
+      expect(screen.getByRole('button', { name: /を支払う/ })).toBeDisabled();
+    });
+
+    it('別のお店への支払いなら「この画面の支払いではありません」と「読み込み直す」を出す', async () => {
+      ready();
+      setPayment('success', undefined, { settledOtherIntent: true, recoveredIntent: null, variables: { ...own(), merchant: OTHER_MERCHANT } });
+      render(<PaymentForm />);
+      await expectForeignResult(GASLESS_TX);
+      expect(screen.getByRole('button', { name: /を支払う/ })).toBeDisabled();
+    });
+
+    it('この画面で別の経路の支払いを試みた後なら、その額を大きな完了画面に出さない', async () => {
+      const user = userEvent.setup();
+      ready();
+      setPayment('idle');
+      const { rerender } = render(<PaymentForm />);
+      await user.click(screen.getByRole('button', { name: /を支払う/ }));
+      setPayment('success', undefined, { settledOtherIntent: false, variables: own() });
+      rerender(<PaymentForm />);
+      await expectOwnResult(GASLESS_TX);
+      await expectNoOverlay();
+    });
+
+    if (route === '通常決済') {
+      it('欄に出すのは結果の hash だけ (控えは保存するが、ここには出さない)', async () => {
+        ready();
+        const intent = { ...own(), merchant: OTHER_MERCHANT, merchantAmount: 7_000_000n, saleAmount: 7_000_000n };
+        setPayment('success', undefined, { settledOtherIntent: true, recoveredIntent: intent, variables: intent });
+        render(<PaymentForm />);
+        await waitFor(() => expect(loadPayerReceipts()).toHaveLength(1));
+        expect(loadPayerReceipts()[0]).toMatchObject({ merchantAddress: OTHER_MERCHANT, amount: '7', paymentMode: 'gasless' });
+        expect((await screen.findAllByText(GASLESS_TX)).length).toBeGreaterThan(0);
+        expect(screen.queryByText('支払い控え')).toBeNull();
+      });
+
+      it.each([
+        ['成功', () => setStandardPayment('success-no-fee')],
+        ['お店への送金は確定・利用料が未送信', () => setStandardPayment('fee-error')],
+      ])('この画面の支払いが済んでいれば (%s)、「読み込み直す」を案内しない', async (_label, paid) => {
+        ready();
+        paid();
+        setPayment('success', undefined, { settledOtherIntent: true, recoveredIntent: null, variables: { ...own(), merchant: OTHER_MERCHANT } });
+        render(<PaymentForm />);
+        expect(await screen.findByText('前に確認中だった支払いが完了しました。この画面の支払いではありません。')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: '読み込み直す' })).toBeNull();
+      });
+
+      it('新しい別チェーン払いも止める (前に始めた別チェーン払いの続きは止めない)', () => {
+        ready();
+        setPayment('success', undefined, { settledOtherIntent: true, recoveredIntent: null, variables: own() });
+        render(<PaymentForm />);
+        const props = () => crossChainHintSpy.mock.lastCall?.[0] as { newTransferBlocked: boolean; executionDisabled: boolean; onExecutingChange: (executing: boolean) => void };
+        expect(props()).toMatchObject({ newTransferBlocked: true, executionDisabled: true });
+        act(() => props().onExecutingChange(true));
+        expect(props()).toMatchObject({ newTransferBlocked: true, executionDisabled: false });
+      });
+    }
+
+    it('取り消された (revert) と分かったら、もう一度払える', () => {
+      ready();
+      setPayment('idle', undefined, {});
+      const reverted = { ...vi.mocked(useBatchPayment).getMockImplementation()!({} as never), data: { userOpHash: GASLESS_TX, txHash: GASLESS_TX, blockNumber: 42n, success: false } };
+      vi.mocked(useBatchPayment).mockReturnValue(reverted as unknown as ReturnType<typeof useBatchPayment>);
+      render(<PaymentForm />);
+      expect(screen.getByRole('button', { name: /を支払う/ })).toBeEnabled();
+    });
+  });
+
   it('ガスレス: 別の intent でない成功は、variables の受取先が画面と違っても判定しない (今までどおりの題)', async () => {
     readyGasless(FIXED_USDC_100);
     setPayment('success', undefined, { settledOtherIntent: false, variables: gaslessRecord({ merchant: OTHER_MERCHANT }) });

@@ -456,6 +456,7 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
   const {
     relayAmbiguous,
     gaslessAmbiguous,
+    gaslessSettledElsewhere,
     gaslessStoreUnavailable,
     gaslessResendBlocked,
     relayIpRateLimited,
@@ -1630,7 +1631,7 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
 
       {/* 署名安心パネル/ヒント (支払いボタン直上)。経路別に kind を出し分ける (計画 §3.3)。
           完了後は出さない。表示専用で決済ロジックには触れない。 */}
-      {!completed && signReassurance && !recheck && (
+      {!completed && !gaslessSettledElsewhere && signReassurance && !recheck && (
         <SignReassurance {...signReassurance} />
       )}
 
@@ -1655,7 +1656,7 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
         <p className="text-center text-sm text-slate-700">{t('paidInThisTabNote')}</p>
       )}
 
-      {!completed && (
+      {!completed && (!gaslessSettledElsewhere || flowPending) && (
         <button
           type="button"
           // 未接続時: ラベルは「ウォレットを接続」なのに disabled で押せない矛盾を解消 —
@@ -1852,6 +1853,30 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
         <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
           {t('orderNotifyTooOld')}
         </p>
+      )}
+
+      {/* 通常決済・relay の画面で確かめ直した、前のガスレスの支払いの結果。この画面の支払いの完了 (completed) とは別の欄にし、受付番号・
+          控え・受注通知・success_url への移動は付けない。 */}
+      {!completed && gaslessSettledElsewhere && gasless.data && (
+        <CheckoutCompletion
+          foreign={isForeignSettlement(settlementScreen, { kind: 'gasless', record: gasless.variables })}
+          gasless={{
+            userOpHash: gasless.data.userOpHash,
+            txHash: gasless.data.txHash,
+            blockNumber: gasless.data.blockNumber.toString(),
+          }}
+          relayTxHash={null}
+          standard={null}
+          orderId={null}
+          notifyData={undefined}
+          orderStatusHref={null}
+          onOrderStatusClick={() => {}}
+          receiptCandidateIds={[]}
+          redirectNotice={null}
+          onRedirectNow={() => {}}
+          showReturnHome
+          onReturnHome={() => router.push('/')}
+        />
       )}
 
       {/* 支払い完了の枠 (見出し・結果の行・受付番号・お店に知らせる・注文状況を見る・電子レシート・success_url への移動の
