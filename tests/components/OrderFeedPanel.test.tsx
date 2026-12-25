@@ -2,8 +2,8 @@
 // 明細/実着金額) / 空 / KV エラー / 「対応済み」で POST。useSiweSession と fetch をモック・QueryClient 注入。
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import { renderWithIntl } from '../_helpers/i18n';
 
 const ADDR = '0x52d4901142e2B5680027da5EB47C86CB02a3cA81';
@@ -116,8 +116,7 @@ beforeEach(() => {
   }) as unknown as typeof fetch;
 });
 
-function render() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function render(qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return renderWithIntl(
     <QueryClientProvider client={qc}>
       <OrderFeedPanel />
@@ -424,4 +423,97 @@ it('通常の送金で届いた注文のカードにだけ「品物はお客様�
   expect(screen.getAllByText('通常の送金で支払われた注文です。品物はお客様と確かめてから渡してください。')).toHaveLength(1);
   expect(note).not.toHaveAttribute('role', 'alert');
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+describe('営業中の操作: 押した直後に別の店を選ぶ', () => {
+  const shop = (handle: string) => ({
+    handle,
+    config: { to: ADDR, name: handle },
+    storefront: { chain: 'polygon', mode: 'storefront', feePayer: 'merchant', menu: [{ id: 'a', name: '水', price: '100' }] },
+  });
+  // PATCH は answer するまで返さない。GET は、PATCH が成功した店だけ「停止中」を返す。
+  async function pauseShopA(beforePress = () => {}) {
+    envHold.enableShopLive = true;
+    envHold.enableHandles = true;
+    h.handles = [shop('shop-a'), shop('shop-b')];
+    const patched: { url: string; body: unknown }[] = [];
+    const paused = new Set<string>();
+    let answer = (_ok: boolean) => {};
+    let answered = new Promise<boolean>((resolve) => { answer = resolve; });
+    const base = global.fetch;
+    global.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (!url.includes('/api/shop/live')) return base(url, init);
+      if (init?.method === 'PATCH') {
+        patched.push({ url, body: JSON.parse(String(init.body)) });
+        if (!(await answered)) return jsonRes({ ok: false, error: 'kv_error' }, 503);
+        paused.add(url);
+      }
+      return jsonRes({ ok: true, live: { soldOut: [], paused: paused.has(url), updatedAt: 1 } });
+    }) as unknown as typeof fetch;
+    // アプリと同じく、短い間に戻っても取り直さない (成功の反映は PATCH の応答から)。
+    render(new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 10_000 } } }));
+    const pause = await button('受付を停止');
+    act(beforePress);
+    fireEvent.click(pause);
+    const settle = (ok: boolean) => act(async () => { answer(ok); await new Promise((resolve) => setTimeout(resolve, 20)); });
+    const answerNext = (ok: boolean) => { answered = Promise.resolve(ok); };
+    return { patched, settle, answerNext };
+  }
+  const button = (name: string) => screen.findByRole('button', { name, hidden: true });
+  const chooseShop = (handle: string) => fireEvent.change(screen.getByRole('combobox', { hidden: true }), { target: { value: handle } });
+  const FAILED = '更新できませんでした。もう一度お試しください。';
+
+  it('応答を待つ間、別の店は操作でき、押した店に戻ると操作できない。結果は押した店に反映する', async () => {
+    const { patched, settle } = await pauseShopA();
+    await waitFor(() => expect(patched).toHaveLength(1));
+    chooseShop('shop-b');
+    expect(await button('受付を停止')).toBeEnabled();
+    chooseShop('shop-a');
+    expect(await button('受付を停止')).toBeDisabled();
+    chooseShop('shop-b');
+    await settle(true);
+    expect(await button('受付を停止')).toBeEnabled();
+    chooseShop('shop-a');
+    expect(await button('受付を再開')).toBeEnabled();
+  });
+
+  it('通信が切れている間、まだ読めていない店を「受付中」と出さない', async () => {
+    try {
+      await pauseShopA(() => onlineManager.setOnline(false));
+      chooseShop('shop-b');
+      expect(await screen.findByText('読み込み中…')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '受付を停止', hidden: true })).toBeNull();
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+
+  it('別の店を見ている間に失敗したら、別の店には出さず、押した店に戻ったときに失敗を出す', async () => {
+    const { settle, answerNext } = await pauseShopA();
+    chooseShop('shop-b');
+    await settle(false);
+    expect(await button('受付を停止')).toBeEnabled();
+    expect(screen.queryByText(FAILED)).toBeNull();
+    chooseShop('shop-a');
+    expect(await screen.findByText(FAILED)).toBeInTheDocument();
+    expect(await button('受付を停止')).toBeEnabled();
+    // 押し直して成功したら、前の失敗は消える。
+    answerNext(true);
+    fireEvent.click(await button('受付を停止'));
+    expect(await button('受付を再開')).toBeEnabled();
+    expect(screen.queryByText(FAILED)).toBeNull();
+  });
+
+  it('通信が切れて待つ間に切り替えても、押した店に送る', async () => {
+    try {
+      const { patched, settle } = await pauseShopA(() => onlineManager.setOnline(false));
+      expect(patched).toHaveLength(0);
+      chooseShop('shop-b');
+      act(() => onlineManager.setOnline(true));
+      await settle(true);
+      expect(patched).toEqual([{ url: '/api/shop/live?h=shop-a', body: { op: 'paused', value: true } }]);
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
 });

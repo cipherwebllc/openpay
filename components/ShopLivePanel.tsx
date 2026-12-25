@@ -19,7 +19,7 @@ export function ShopLivePanel({
   hideHeading?: boolean;
 }) {
   const t = useTranslations('ShopLive');
-  const { live, patch } = useShopLive(handle);
+  const { live, patch, patchPending, patchFailed } = useShopLive(handle);
 
   const state = live.data;
   const soldOut = new Set(state?.soldOut ?? []);
@@ -29,7 +29,7 @@ export function ShopLivePanel({
     <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
       {!hideHeading && <h4 className="text-xs font-semibold text-slate-700">{t('heading')}</h4>}
       <p className="mt-0.5 text-[11px] text-slate-500">{t('intro')}</p>
-      {live.isLoading ? (
+      {live.isPending ? (
         <p className="mt-2 text-xs text-slate-500">{t('loading')}</p>
       ) : live.isError ? (
         <p className="mt-2 text-xs text-red-600">{t('loadError')}</p>
@@ -42,7 +42,7 @@ export function ShopLivePanel({
             </span>
             <button
               type="button"
-              disabled={patch.isPending}
+              disabled={patchPending}
               onClick={() => patch.mutate({ op: 'paused', value: !paused })}
               className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold disabled:opacity-50 ${
                 paused ? 'bg-amber-500 text-white' : 'bg-slate-200 text-slate-700'
@@ -60,7 +60,7 @@ export function ShopLivePanel({
                 {soldOut.size > 0 && (
                   <button
                     type="button"
-                    disabled={patch.isPending}
+                    disabled={patchPending}
                     onClick={() => patch.mutate({ op: 'clearSoldOut' })}
                     className="text-[11px] font-medium text-brand hover:underline disabled:opacity-50"
                   >
@@ -82,7 +82,7 @@ export function ShopLivePanel({
                       </span>
                       <button
                         type="button"
-                        disabled={patch.isPending}
+                        disabled={patchPending}
                         onClick={() => patch.mutate({ op: 'soldOut', itemId: m.id, value: !out })}
                         aria-pressed={out}
                         className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium disabled:opacity-50 ${
@@ -99,7 +99,7 @@ export function ShopLivePanel({
               </ul>
             </div>
           )}
-          {patch.isError && <p className="text-xs text-red-600">{t('patchError')}</p>}
+          {patchFailed && <p className="text-xs text-red-600">{t('patchError')}</p>}
         </div>
       )}
     </div>

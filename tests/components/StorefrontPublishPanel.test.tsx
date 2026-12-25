@@ -3,7 +3,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import { renderWithIntl } from '../_helpers/i18n';
 import type { StorefrontParts } from '@/lib/mobileOrder';
 import type { Address } from 'viem';
@@ -1004,4 +1004,70 @@ describe('StorefrontPublishPanel: 検索に載らなかったときの 1 文', (
     fireEvent.click(btn);
     expect(await screen.findByText(text)).toBeInTheDocument();
   });
+});
+
+it('通信が切れて待つ間に別の店を選んでも、押したときの店に、押したときの内容で公開する', async () => {
+  const shop = (handle: string, to: string, name: string, updatedAt: number) => ({
+    handle,
+    config: { ...CFG, to },
+    storefront: { ...STORE, menu: [{ id: 'a', name, price: '500' }] },
+    updatedAt,
+  });
+  const posts: unknown[] = [];
+  global.fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Response.json({ handles: [shop('shop-a', ADDR, 'A の品', 1), shop('shop-b', ADDR2, 'B の品', 2)], max: 5 });
+    posts.push({ ...JSON.parse(String(init.body)), wallet: new Headers(init.headers).get('x-openpay-wallet') });
+    return Response.json({ ok: true, updatedAt: 9 });
+  }) as unknown as typeof fetch;
+  const slot = document.createElement('div');
+  document.body.appendChild(slot);
+  const qc = new QueryClient();
+  const ui = (storefront: StorefrontParts, receiver: Address) => (
+    <QueryClientProvider client={qc}>
+      <StorefrontPublishPanel storefront={storefront} receiver={receiver} barSlots={[slot]} />
+    </QueryClientProvider>
+  );
+  const view = renderWithIntl(ui(STORE, ADDR));
+  const button = await readyButton('公開を更新');
+  try {
+    act(() => onlineManager.setOnline(false));
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toBeDisabled());
+    expect(posts).toHaveLength(0);
+    // 待つ間に、下書き・受取先・店・サインイン中の本人が替わる。
+    h.sessionAddress = ADDR2;
+    qc.setQueryData(['handle-mine', ADDR2], { handles: [shop('shop-a', ADDR2, '別の本人の品', 5), shop('shop-b', ADDR2, 'B の品', 2)], max: 5 });
+    view.rerender(ui({ ...STORE, menu: [{ id: 'a', name: '後の下書き', price: '900' }] }, ADDR2));
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'shop-b' } });
+  } finally {
+    act(() => onlineManager.setOnline(true));
+  }
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0]).toMatchObject({
+    handle: 'shop-a',
+    config: { to: ADDR },
+    storefront: { menu: [{ name: 'ブレンド' }] },
+    expectedUpdatedAt: 1,
+    wallet: ADDR,
+  });
+  await waitFor(() => expect(qc.getQueryData(['handle-mine', ADDR])).toMatchObject({ handles: [{ handle: 'shop-a', updatedAt: 9 }, {}] }));
+  expect(qc.getQueryData(['handle-mine', ADDR2])).not.toMatchObject({ handles: [{ updatedAt: 9 }, {}] });
+  await waitFor(() => expect(button).toBeEnabled());
+  // 公開したのは shop-a。選んでいる shop-b の成功としては出さない。
+  expect(screen.queryByText('公開しました 🎉')).toBeNull();
+});
+
+it('公開した後に未公開の店を選んだら、その店を公開済みとして出さない', async () => {
+  global.fetch = vi.fn(async (_url: unknown, init?: RequestInit) =>
+    init?.method === 'POST'
+      ? Response.json({ ok: true, updatedAt: 9 })
+      : Response.json({ handles: [{ handle: 'shop-a', config: CFG, updatedAt: 1 }, { handle: 'shop-b', config: CFG, updatedAt: 2 }], max: 5 }),
+  ) as unknown as typeof fetch;
+  renderPanel();
+  fireEvent.click(await readyButton('公開する'));
+  expect(await screen.findByText('公開しました 🎉')).toBeInTheDocument();
+  expect(screen.getByText('https://open-pay.jp/@shop-a')).toBeInTheDocument();
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'shop-b' } });
+  expect(screen.queryByText('公開しました 🎉')).toBeNull();
+  expect(screen.queryByText('https://open-pay.jp/@shop-b')).toBeNull();
 });

@@ -3,7 +3,7 @@
 // 店舗ライブ状態の GET/PATCH を共有する client hook。
 // cache key と PATCH 成功時の正本反映は ShopLivePanel 抽出前と同一に保つ。
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ShopLivePatch, ShopLiveState } from '@/lib/shopLive';
 
 async function fetchJson(url: string, init?: RequestInit) {
@@ -11,6 +11,8 @@ async function fetchJson(url: string, init?: RequestInit) {
   const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   return { ok: res.ok, json };
 }
+
+const PATCH_KEY = 'shop-live-patch';
 
 export function useShopLive(handle: string) {
   const qc = useQueryClient();
@@ -25,7 +27,9 @@ export function useShopLive(handle: string) {
     },
   });
 
+  // key を店ごとに分ける: 操作の途中で handle が替わっても、送信先と結果の反映先は押したときの店のまま。
   const patch = useMutation({
+    mutationKey: [PATCH_KEY, handle],
     mutationFn: async (body: ShopLivePatch): Promise<ShopLiveState> => {
       const { ok, json } = await fetchJson(`/api/shop/live?h=${encodeURIComponent(handle)}`, {
         method: 'PATCH',
@@ -39,5 +43,16 @@ export function useShopLive(handle: string) {
     onSuccess: (state) => qc.setQueryData(['shop-live', handle], state),
   });
 
-  return { live, patch };
+  // この店への操作だけの状態。ほかの店を見て戻っても残る (patch の状態は、handle が替わると消える)。
+  const statuses = useMutationState({
+    filters: { mutationKey: [PATCH_KEY] },
+    select: ({ options, state }) => ({ handle: options.mutationKey?.[1], status: state.status }),
+  }).filter((operation) => operation.handle === handle);
+
+  return {
+    live,
+    patch,
+    patchPending: statuses.some(({ status }) => status === 'pending'),
+    patchFailed: statuses.at(-1)?.status === 'error',
+  };
 }
