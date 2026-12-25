@@ -2345,6 +2345,26 @@ describe('照合 (読むだけ) は今の account で送れるかに依存しな
     );
   });
 
+  it('送れる account があっても、結果を確かめるだけの押下 (recoverOnly) は照合だけで、送り直しも署名もしない', async () => {
+    const hash = await seedOpenIntent(false);
+    const before = storedRecord();
+    const fake = mountClients();
+    const lookups = routePimlicoReceiptApi(world);
+    const pub = fakePublicClient(world);
+    vi.mocked(usePublicClient).mockReturnValue(pub.client as never);
+
+    const restored = await renderRestored();
+    restored.result.current.mutate({ ...PARAMS, recoverOnly: true });
+    await waitFor(() => expect(pub.readContract).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(restored.result.current.isPending).toBe(false));
+
+    expect(lookups).toHaveBeenCalledWith(hash);
+    expect(fake.bundlerSend).not.toHaveBeenCalled();
+    expect(fake.signUserOperation).not.toHaveBeenCalled();
+    expect(restored.result.current.isUnknown).toBe(true);
+    expect(storedRecord()?.send).toEqual(before?.send);
+  });
+
   it('委任を外した後でも、op が取り込まれていれば receipt で確定する (期限の前)', async () => {
     const hash = await seedOpenIntent(true);
     world.mine(hash);
