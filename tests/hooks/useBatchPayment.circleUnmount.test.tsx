@@ -615,15 +615,13 @@ describe('H-W・H-Y: 送った後の終わり方 (hook → 本物の executeCirc
 // 直した後: storage の失敗 (PendingStoreUnavailableError・PendingStoreWriteError) の押下は対応を残す。消すのは今までどおり、
 // この試みが終わっていて渡した op も無いと分かったとき (署名の拒否・「既に終了」など) だけ。
 describe('storage の失敗の押下と attemptId の対応 (hook → 本物の executeCirclePayment)', () => {
-  type GasPrice = { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint };
-
-  // localStorage の読み取りだけを投げさせる (sessionStorage は読める)。
-  function breakLocalReads() {
+  // localStorage の読み取りだけを投げさせる (sessionStorage は読める)。prefix を渡すと、その接頭辞の key だけ。
+  function breakLocalReads(prefix = '') {
     const realGetItem = Storage.prototype.getItem;
     return vi
       .spyOn(Storage.prototype, 'getItem')
       .mockImplementation(function (this: Storage, key: string) {
-        if (this === window.localStorage) throw new Error('SecurityError: storage is not available');
+        if (this === window.localStorage && key.startsWith(prefix)) throw new Error('SecurityError: storage is not available');
         return realGetItem.call(this, key);
       });
   }
@@ -652,7 +650,7 @@ describe('storage の失敗の押下と attemptId の対応 (hook → 本物の 
       );
   }
 
-  it('送った後に離れた試みが裏で確定 → 100 秒後に開き直して押し、ガス価格を待つ間に localStorage が読めなくなる → storage の error で終わり、対応は残る → 戻して押し直すと既払いの結果 (送られた op は A の 1 本だけ)', async () => {
+  it('送った後に離れた試みが裏で確定 → 100 秒後に開き直して押すと、Circle の記録だけ読めない → storage の error で終わり、対応は残る → 戻して押し直すと既払いの結果 (送られた op は A の 1 本だけ)', async () => {
     const receiptA = deferred<void>();
     receiptGates.set(OP_A.userOpHash, receiptA.promise);
 
@@ -685,16 +683,10 @@ describe('storage の失敗の押下と attemptId の対応 (hook → 本物の 
       args.beforeSign?.();
       return OP_B;
     });
-    const gas = deferred<GasPrice>();
-    vi.mocked(getCircleUserOpGasPrice).mockReturnValueOnce(gas.promise);
     const screenB = openScreen();
+    // hook の最初の storage の確認 (Pimlico の記録の読み取り) は通り、前の支払いを探す読み取りと、入口の scan が投げる。
+    const reads = breakLocalReads(PENDING_KEY_PREFIX);
     screenB.result.current.mutate(PARAMS);
-    // hook の最初の storage の確認 (Pimlico の記録の読み取り) は通り、ガス価格を待っている。
-    await waitFor(() => expect(getCircleUserOpGasPrice).toHaveBeenCalledTimes(2));
-
-    // ガス価格を待つ間に localStorage が読めなくなる → 入口の scan が投げる。
-    const reads = breakLocalReads();
-    gas.resolve({ maxFeePerGas: 5n * GWEI, maxPriorityFeePerGas: 1n });
     await waitFor(() => expect(screenB.result.current.isError).toBe(true));
     reads.mockRestore();
 
@@ -978,7 +970,7 @@ describe('r10-ss: タブの対応 (sessionStorage) を保存できていない�
   }
 
   // sessionStorage の getItem だけを投げさせる (localStorage は読める = hook の最初の確認は通る)。
-  // from = 何回目の読み取りから投げるか (既定 1 = 全部。2 = 最初の読み取りは通り、書いた後の読み戻しだけ投げる)。
+  // from = 何回目の読み取りから投げるか (既定 1 = 全部。1 回目 = 前の支払いを探す・2 回目 = 最初の対応・3 回目 = 書いた後の読み戻し)。
   function breakSessionReads(from = 1) {
     const realGetItem = Storage.prototype.getItem;
     let reads = 0;
@@ -1133,7 +1125,7 @@ describe('r10-ss: タブの対応 (sessionStorage) を保存できていない�
     window.sessionStorage.clear();
 
     clockOffset += 30_000;
-    const reads = breakSessionReads(2);
+    const reads = breakSessionReads(3);
     const screenB = openScreen();
     screenB.result.current.mutate(PARAMS);
     await waitFor(() => expect(screenB.result.current.isSuccess).toBe(true));
@@ -1248,7 +1240,7 @@ describe('r10-ss: タブの対応 (sessionStorage) を保存できていない�
     ],
     ['sessionStorage の setItem が黙って落とす (書いたのに残らない)', dropSessionWrites, 'readback', 0],
     ['sessionStorage の setItem が別の値を残す (読み戻すと別の値)', garbleSessionWrites, 'readback', 1],
-    ['sessionStorage の、書いた後の読み戻しだけが throw (書いた値は残っている)', () => breakSessionReads(2), 'readback', 1],
+    ['sessionStorage の、書いた後の読み戻しだけが throw (書いた値は残っている)', () => breakSessionReads(3), 'readback', 1],
     ['sessionStorage の getItem だけが throw', breakSessionReads, 'read', 0],
   ];
   it.each(brokenDevices)(

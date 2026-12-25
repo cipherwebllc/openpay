@@ -1077,3 +1077,59 @@ describe('H-Z: 本物の viem の client (transport だけ偽物) で、RPC に�
     ).toEqual([numberToHex(100n), 'latest']);
   });
 });
+
+describe('確かめるだけの押下 (recoverOnly)', () => {
+  const recheck = (at: number, overrides: Partial<Parameters<typeof executeCirclePayment>[0]> = {}) =>
+    press(at, { recoverOnly: true, permitAmount: 0n, calls: [], paymentHash: CALL_HASH, ...overrides });
+  const nothing = { name: 'PaymentNothingToRecheckError' };
+  const nothingSent = () => {
+    expect(signatureRequests()).toBe(0);
+    expect(sentOps()).toEqual([]);
+  };
+
+  it('記録が無い → 予約も署名も送信もしない (対応を保存できていない押下でも同じ終わり方)', async () => {
+    await expect(recheck(T0)).rejects.toMatchObject(nothing);
+    await expect(recheck(T0, { mappingSaved: false })).rejects.toMatchObject(nothing);
+    nothingSent();
+    expect(window.localStorage.length).toBe(0);
+  });
+
+  it('自分の key の submitting は、31 分より後でも、成立していれば結果を受け取る', async () => {
+    seed('submitting', { attemptId: 'tab-2' });
+    include(OLD, { block: 10n, ms: T0 + SEC });
+    await expect(recheck(T0 + WINDOW + MIN)).resolves.toMatchObject({ txHash: OLD.txHash, success: true });
+    nothingSent();
+    expect(stored('tab-2')?.status).toBe('confirmed');
+  });
+
+  it('別の key の submitting (窓の内) も結果を受け取る', async () => {
+    seed('submitting');
+    include(OLD, { block: 10n, ms: T0 + SEC });
+    await expect(recheck(T0 + MIN)).resolves.toMatchObject({ txHash: OLD.txHash });
+    nothingSent();
+  });
+
+  it('まだ取り込まれていない → 同じ op だけを送り直し、確認待ちで終わる', async () => {
+    seed('submitting', { attemptId: 'tab-2' });
+    mockBroadcast.mockResolvedValue(OLD.userOpHash);
+    await expect(recheck(T0 + MIN)).rejects.toBeInstanceOf(CirclePendingError);
+    expect(signatureRequests()).toBe(0);
+    expect(sentOps()).toEqual([OLD.signedUserOp]);
+  });
+
+  it('30 分より前に終わった別の key の記録だけ → 新しい支払いへ進まない', async () => {
+    seed('submitting');
+    include(OLD, { block: 10n, ms: T0 + SEC });
+    chain.latestMs = T0 + WINDOW + 2 * MIN;
+    await expect(recheck(T0 + WINDOW + 2 * MIN)).rejects.toMatchObject(nothing);
+    nothingSent();
+  });
+
+  it.each(['tab-1', 'tab-2'])('署名の途中で残った記録 (%s) は、署名も掃除もしない', async (attemptId) => {
+    seed('signed', { attemptId });
+    const before = rawRecord(attemptId);
+    await expect(recheck(T0 + 10 * MIN)).rejects.toMatchObject(nothing);
+    nothingSent();
+    expect(rawRecord(attemptId)).toBe(before);
+  });
+});

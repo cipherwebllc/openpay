@@ -37,8 +37,10 @@ import type { PublicClient } from 'viem';
 import { assertGasCeiling } from '@/lib/gasCeiling';
 import { resolveNativeJpycRate } from '@/lib/gasReimbursement';
 import {
+  PaymentNothingToRecheckError,
   PaymentWalletChangedError,
   assertSameWallet,
+  isStoppedBeforeSend,
   stoppedAttemptOf,
   visiblePaymentError,
 } from '@/lib/walletErrors';
@@ -101,6 +103,8 @@ type BatchPaymentParams = {
   // 1 回の「支払う」操作で固定の冪等試行 ID (retry で不変)。未指定なら mutationFn が
   // 採番する (同一試行内の crash recovery は callHash スキャンで担保される)。
   paymentAttemptId?: string;
+  // true なら、前に送った USDC ガスレスの支払いの結果を確かめるだけ。確かめる支払いが無くても、新しい支払いは始めない。
+  recoverOnly?: boolean;
 };
 
 type BatchPaymentResult = {
@@ -801,6 +805,7 @@ export function useBatchPayment(
         const read = held ? null : readPimlicoPending(pimlicoStorageKey);
         const open = held ?? (read?.kind === 'record' ? read.record : null);
         if (open && hasSendLedger(open)) return openIntent(open, null);
+        if (params.recoverOnly) throw new PaymentNothingToRecheckError();
         throw new Error(
           'Smart Account がまだ初期化されていません。ウォレット接続とネットワーク選択を確認してください。',
         );
@@ -846,6 +851,9 @@ export function useBatchPayment(
 
       const { smartAccountClient, pimlicoClient } = clients;
       if (retained) return openIntent(retained, clients);
+      // 確かめるだけの押下は、Circle の記録しか対象にしない。何の波及を断つか: Circle が使えなくなった後 (flag・委任の変更) に
+      // 確かめ直したつもりの押下が、この下の新しい支払いの署名を求めること。
+      if (params.recoverOnly) throw new PaymentNothingToRecheckError();
 
       // 新しい支払い。送信を分ける部品と intent の関所を読む (dynamic import)。ここで失敗しても nonce の採番・署名・保存・
       // 送信の前なので、今までどおりの error で終わる (応答不明にしない)。
@@ -943,10 +951,10 @@ export function useBatchPayment(
       }
     },
     onError: (error, params) => {
-      // 口座が替わって止めた試みは何も送っていないので、失敗として記録しない。「最後に送った支払い」も押す前に戻す
+      // 何も送らずに止めた試み (口座が替わった・確かめる支払いが無かった) は、失敗として記録しない。「最後に送った支払い」も押す前に戻す
       // (残すと、この画面で前に送った、結果の分からない支払いを後で確かめたときに、別の支払い扱いになる。止めた口座の組が残ると、
       // その口座が別の画面で送った同じ内容の支払いを、この画面の支払いと取り違える。確認を止めたときは同じ値なので変わらない)。
-      if (error instanceof PaymentWalletChangedError) {
+      if (isStoppedBeforeSend(error)) {
         setSubmitted(attemptRef.current.previous);
         return;
       }
@@ -1075,7 +1083,7 @@ export function useBatchPayment(
       mutation.error instanceof PimlicoIntentClosedError
         ? null
         : visiblePaymentError(mutation.error),
-    isError: mutation.isError && !(mutation.error instanceof PaymentWalletChangedError),
+    isError: mutation.isError && !isStoppedBeforeSend(mutation.error),
     stoppedAttempt: stoppedAttemptOf(mutation.error),
     isUnknown: activeUnknown !== null,
     settledOtherIntent,
@@ -1125,6 +1133,16 @@ function buildTransferCalls(
   return calls;
 }
 
+// 同じ支払いかを見分ける hash。お店の負担のときは送金の中身を使わないので、送金を組まない (見積もりが請求額を超えて着金が 0 に
+// なると組めないが、前に送った支払いは確かめられる)。
+function circlePaymentHash(
+  params: BatchPaymentParams,
+  computePaymentHash: typeof import('@/lib/circlePending').computePaymentHash,
+): Hex {
+  const byBill = params.gasMode === 'merchant' && params.saleAmount !== undefined;
+  return computePaymentHash(byBill ? [] : buildTransferCalls(params), params);
+}
+
 // Circle Paymaster (USDC ガスレス) 経路。二重決済耐性 FSM (executeCirclePayment) に
 // 委譲する。permitAmount は useGasQuoteCircle (chunk5) が算定した確定値が params 経由で
 // 渡る。gas ceiling (顧客 USDC 保護) は送信前に適用する。
@@ -1144,20 +1162,19 @@ async function runCirclePayment(args: {
       'ウォレットが接続されていません。接続とネットワークを確認してください。',
     );
   }
-  const permitAmount = params.circlePermitAmount;
-  if (permitAmount === undefined || permitAmount <= 0n) {
-    throw new Error(
-      'USDC ガスレス決済のガス上限 (permitAmount) が未算定です。再読み込みして再試行してください。',
-    );
-  }
-
   // Circle 実装群を dynamic import (baseline bundle から除外・circle 決済実行時のみロード)。
   // circlePending は circleSend (動的) が依存する軽量モジュールなので同じ群に含めて baseline から外す。
   const [
     { getCircleUserOpGasPrice },
     { executeCirclePayment },
     { auditCircleReceipt },
-    { computePaymentHash, stableAttemptId, clearStableAttemptId, setStableAttemptId },
+    {
+      computePaymentHash,
+      findUnsettled,
+      stableAttemptId,
+      clearStableAttemptId,
+      setStableAttemptId,
+    },
   ] = await Promise.all([
     import('@/lib/smartAccount/circleAccount'),
     import('@/lib/smartAccount/circleSend'),
@@ -1165,11 +1182,40 @@ async function runCirclePayment(args: {
     import('@/lib/circlePending'),
   ]);
 
-  // gas ceiling: 顧客の USDC 出費上限の UX 保護 (混雑時に異常 gas を弾く)。
-  const gasPrice = await getCircleUserOpGasPrice(bundle);
-  assertGasCeiling(chainId ?? bundle.chainId, gasPrice.maxFeePerGas);
+  // sender は executeCirclePayment が computeIdempotencyKey に使う owner (=customer) と同一値、
+  // chainId は executeCirclePayment が使う bundle.chainId と同一値にする (key 不一致を避ける)。
+  // callHash は executeCirclePayment が記録の key と scan に使う値と同一 (paymentHash で渡す)。
+  const attemptArgs = {
+    chainId: bundle.chainId,
+    sender: customer,
+    callHash: circlePaymentHash(params, computePaymentHash),
+  };
+  const usesStableMapping = params.paymentAttemptId === undefined;
 
-  const calls = buildTransferCalls(params);
+  // 前に送った同じ支払いの結果が分かっていなければ、この押下はそれを確かめるだけにする。署名しないので、ガスの見積もりも上限も要らない。
+  // 何の波及を断つか: ガス価格の取得の失敗・混雑・見積もりの未取得が、送り終えた支払いの結果の受け取りまで止めること。
+  let recoverOnly = params.recoverOnly === true;
+  if (!recoverOnly && usesStableMapping) {
+    try {
+      recoverOnly = findUnsettled({ ...attemptArgs, now: Date.now() }) !== undefined;
+    } catch {
+      // storage を読めない端末は今までどおり進み、executeCirclePayment の scan が送る前に止める (fail-closed)。
+    }
+  }
+  const permitAmount = params.circlePermitAmount ?? 0n;
+  if (!recoverOnly) {
+    if (permitAmount <= 0n) {
+      throw new Error(
+        'USDC ガスレス決済のガス上限 (permitAmount) が未算定です。再読み込みして再試行してください。',
+      );
+    }
+    // gas ceiling: 顧客の USDC 出費上限の UX 保護 (混雑時に異常 gas を弾く)。
+    const gasPrice = await getCircleUserOpGasPrice(bundle);
+    assertGasCeiling(chainId ?? bundle.chainId, gasPrice.maxFeePerGas);
+  }
+
+  // 確かめるだけなら送金は組まない (上の circlePaymentHash と同じ理由)。
+  const calls = recoverOnly ? [] : buildTransferCalls(params);
 
   // 失効した試みは、ここから先 (attemptId の対応の作成・古い記録の掃除と scan の abandon・記録の予約) を始めない。mutationFn の
   // 先頭の確認の後に、上の await (動的 import・ガス価格) が 2 つある。何の波及を断つか: その間に画面を離れた試みが、誰も署名
@@ -1194,11 +1240,6 @@ async function runCirclePayment(args: {
   //     復旧できるようになった支払い (例: 最後に渡してから 30 分より後の記録で、receipt が後から引けるようになったもの) を、
   //     この画面から受け取れなくなる。押すたびに scan が走り、復旧できれば結果を受け取り、できなければ、また新しい支払いの
   //     直前で止まる。既にある対応を読めた押下 (saved: true・確認待ちの続き) は、今までどおり。
-  // sender は executeCirclePayment が computeIdempotencyKey に使う owner (=customer) と同一値、
-  // chainId は executeCirclePayment が使う bundle.chainId と同一値にする (key 不一致を避ける)。
-  const usesStableMapping = params.paymentAttemptId === undefined;
-  // callHash は executeCirclePayment が記録の key と scan に使う値と同一 (paymentHash で渡す)。
-  const attemptArgs = { chainId: bundle.chainId, sender: customer, callHash: computePaymentHash(calls, params) };
   const { attemptId, saved } =
     params.paymentAttemptId === undefined
       ? stableAttemptId(attemptArgs)
@@ -1223,6 +1264,7 @@ async function runCirclePayment(args: {
       paymentAttemptId: attemptId,
       isAlive,
       mappingSaved: saved,
+      recoverOnly,
       // 対応の付け替え (第 10 回レビュー 穴 B・条件は circleSend.ts の冒頭の「対応の付け替え」)。scan が別の key の記録
       // (別のタブ・閉じたタブの支払い) の結果を受け取りに行く押下は、自分の attemptId の記録を作らない。そのまま画面を離れる・
       // 確認待ちで終わると、対応は記録の無い attemptId を指し、次の押下が、後から確定したその支払いを「正規のリピート」と
@@ -1261,6 +1303,8 @@ async function runCirclePayment(args: {
     // 「冪等試行 ID」・circleSend.ts の冒頭の「対応を保存できていない押下」) でも破棄しない: この押下の attemptId は保存
     // できていない id で、対応に残っている値 (読み戻しの不一致で残った値など) は、この試みのものと言えない。error はそのまま
     // 投げる (場面の符号つき・フォームが locale の文を出す)。
+    // 確かめる記録が無かった押下 (PaymentNothingToRecheckError) でも破棄しない: 何も始めておらず、対応は署名前の記録を指して
+    // いることがある (次の押下がその続きになる)。
     const name = (error as Error).name;
     if (
       usesStableMapping &&
@@ -1268,7 +1312,8 @@ async function runCirclePayment(args: {
       name !== 'CirclePendingError' &&
       name !== 'PendingStoreUnavailableError' &&
       name !== 'PendingStoreWriteError' &&
-      name !== 'CircleAttemptMappingUnavailableError'
+      name !== 'CircleAttemptMappingUnavailableError' &&
+      name !== 'PaymentNothingToRecheckError'
     ) {
       clearStableAttemptId(attemptArgs, mappedAttemptId);
     }

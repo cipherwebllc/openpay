@@ -84,6 +84,32 @@ export function isTerminal(status: PendingStatus): boolean {
   return TERMINAL_STATES.has(status);
 }
 
+// 終端 record (confirmed/failed/abandoned) を localStorage に保持する期間。これを過ぎたら
+// pruneTerminal が物理削除する。CONFIRMED_DEDUP_WINDOW_MS (90s) を十分上回る必要がある
+// (confirmed を消す前に偶発二重決済の dedup 窓を確実に過ぎさせる)。
+export const TERMINAL_RETENTION_MS = 24 * 60 * 60 * 1000;
+
+// submitting のまま放置された孤児 record を物理削除するまでの期間。broadcast 直後に reload →
+// 同一 callHash を二度と起動しないと、submitting record は gcStalePreSubmit (pre-submit のみ) にも
+// pruneTerminal (terminal のみ) にも該当せず永久残留する (緩慢リーク)。基準は最後に bundler へ渡した時刻 (updatedAt)。
+// 消した後の同じ内容の押下は、記録が無いので新しい支払いになる (nonce の照合もしない)。「7 日たった op はもう取り込まれない」
+// という根拠は無い (op に期限は無い): 容量の回収のための線で、7 日より前に渡した op が未使用のまま残っていて、消した後に
+// 取り込まれると、新しい支払いと両方成立しうる (circleSend.ts の冒頭の「古い submitting の記録」の残る限界)。
+export const SUBMITTING_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** 別の key の submitting の記録を、EntryPoint の nonce を読まずに復旧してよい、最後に bundler へ渡した時刻 (updatedAt) からの
+ * 経過の上限。取り込まれた op について、取り込まれた時刻からの経過の上限にも使う (circleSend.ts の冒頭の「古い submitting の記録」)。
+ * **ちょうど 30 分は窓の内** (今までどおり復旧)。
+ *
+ * 30 分は user の裁定 (2026-11-12)。server の受注通知が「30 分以内の tx」を今回の注文の支払いとして受ける線
+ * (app/api/order/notify) とそろえた値。窓ごとに失うもの:
+ *   - 窓の内: 同じ内容 (同じ店・同じ額・同じウォレット・同じ chain) の **別の購入** を別のタブから押しても、前の支払いの結果が
+ *     出る (署名なし)。成功を画面に出す前にタブが閉じた支払いの記録が残っている間だけ。
+ *   - 窓の外: 前の支払いが成立していたのに、その成功をどの画面でも見ていない人が、同じ内容を **押し直す** と、新しい支払いに
+ *     なる (2 本目)。
+ * 短くすると後者 (知らずに払う 2 本目) が増え、長くすると前者 (偽の成功) が増える。 */
+export const STALE_SUBMITTING_WINDOW_MS = 30 * 60 * 1000;
+
 /** localStorage に保存する署名済 UserOp。呼出側 (circleSend) が
  * formatUserOperationRequest で RPC hex 形式に変換済の opaque blob を渡す
  * (bigint を含まず JSON 安全)。store は中身を解釈しない。 */
@@ -819,6 +845,42 @@ export function findLiveByCallHash(args: {
       r.status !== 'abandoned' &&
       r.status !== 'failed',
   );
+}
+
+/** いまの内容 (chain・sender・callHash) で前に送った支払いのうち、結果を確かめ直すべき記録を返す。無ければ undefined。
+ * 読むだけ (記録も attemptId の対応も書かない・stableAttemptId は無い対応を作るので使わない)。localStorage が使えなければ throw。
+ *   1. このタブの対応が指す記録: submitting (最後に渡してからの時間を問わない = 同じ key の resume と同じ)、または、まだ画面に
+ *      出していない confirmed (成功が画面に出ると対応は消える)。revert (success: false) は支払いが起きていないので入れない。
+ *   2. 別の key の submitting で、最後に渡してから STALE_SUBMITTING_WINDOW_MS 以内。複数あれば新しい順。
+ * 署名の途中の記録・別の key の confirmed は入れない (送っていない・見終わった支払いを「確認中」にしない)。保持期間を過ぎた
+ * 記録も入れない (executeCirclePayment が入口で消すので、当てにすると、確かめる記録が無くなる)。 */
+export function findUnsettled(args: {
+  chainId: number;
+  sender: Address;
+  callHash: Hex;
+  now: number;
+}): PendingRecord | undefined {
+  const age = (rec: PendingRecord) => args.now - rec.updatedAt;
+  let mapped: string | null = null;
+  try {
+    mapped = window.sessionStorage.getItem(attemptStorageKey(args));
+  } catch {
+    // 何の波及を断つか: sessionStorage だけが読めない端末で、localStorage にある記録 (下の 2) まで見つけられなくなること。
+  }
+  if (mapped) {
+    const own = loadPendingRecord(computeIdempotencyKey({ ...args, paymentAttemptId: mapped }));
+    if (own?.status === 'submitting' && age(own) <= SUBMITTING_RETENTION_MS) return own;
+    if (
+      own?.status === 'confirmed' &&
+      own.success !== false &&
+      age(own) <= TERMINAL_RETENTION_MS
+    ) {
+      return own;
+    }
+  }
+  return findLiveByCallHash(args)
+    .filter((rec) => rec.status === 'submitting' && age(rec) <= STALE_SUBMITTING_WINDOW_MS)
+    .sort((a, b) => b.updatedAt - a.updatedAt)[0];
 }
 
 /** 宙吊りの pre-submit 孤児 (reserved/awaiting_signature/signed のまま submitting に

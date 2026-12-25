@@ -22,6 +22,7 @@ import { baseSepolia } from 'viem/chains';
 import type { ReactNode } from 'react';
 import { useBatchPayment } from '@/hooks/useBatchPayment';
 import { PENDING_KEY_PREFIX } from '@/lib/circlePending';
+import * as paymentLog from '@/lib/paymentLog';
 import { defaultDeploymentForSymbol } from '@/lib/tokens';
 
 vi.mock('@/hooks/useSmartAccount', () => ({
@@ -466,5 +467,102 @@ describe('r10-ss: 新しい支払いの直前で止まった後に、復旧で�
 
     expect(sentOps()).toEqual([OP_A.signedUserOp]);
     expect(recordStatuses()).toEqual(['submitting']);
+  });
+});
+
+describe('前に送った支払いの結果を確かめる押下', () => {
+  // 確認待ちで終わった同じ画面。
+  async function pendingScreen(params: Parameters<ReturnType<typeof useBatchPayment>['mutate']>[0] = PARAMS) {
+    bundlerDown = true;
+    const screen = openScreen();
+    screen.result.current.mutate(params);
+    await waitFor(() => expect(permitRequests).toHaveLength(1));
+    permitRequests[0].approve(PERMIT);
+    await waitFor(() => expect(userOpRequests).toHaveLength(1));
+    userOpRequests[0].approve(OP_A);
+    await waitFor(() => expect(screen.result.current.error?.name).toBe('CirclePendingError'));
+    bundlerDown = false;
+    vi.mocked(getCircleUserOpGasPrice).mockClear();
+    return screen;
+  }
+  const settled = (screen: ReturnType<typeof openScreen>) =>
+    waitFor(() => expect(screen.result.current.isPending || screen.result.current.isIdle).toBe(false));
+
+  it('見積もりが無く、ガス価格も取れないときでも、成立した結果を受け取る。成功の後は対応が消える', async () => {
+    const screen = await pendingScreen();
+    land(OP_A, 100n);
+    vi.mocked(getCircleUserOpGasPrice).mockRejectedValue(new Error('503'));
+    screen.result.current.mutate({ ...PARAMS, circlePermitAmount: undefined });
+    await waitFor(() => expect(screen.result.current.isSuccess).toBe(true));
+    expect(screen.result.current.data).toMatchObject({ txHash: OP_A.txHash, provider: 'circle' });
+    expect(screen.result.current.settledOtherIntent).toBe(false);
+    expect(getCircleUserOpGasPrice).not.toHaveBeenCalled();
+    expect(permitRequests).toHaveLength(1);
+    expect(window.sessionStorage.length).toBe(0);
+  });
+
+  it('お店の負担で、見積もりが請求額を超えて着金が 0 になっても、結果を受け取る', async () => {
+    const bill = { ...PARAMS, gasMode: 'merchant' as const, saleAmount: 100_000_000n, billRef: 'R-1' };
+    const screen = await pendingScreen(bill);
+    land(OP_A, 100n);
+    screen.result.current.mutate({ ...bill, merchantAmount: 0n, circlePermitAmount: undefined });
+    await waitFor(() => expect(screen.result.current.isSuccess).toBe(true));
+    expect(screen.result.current.data?.txHash).toBe(OP_A.txHash);
+    expect(permitRequests).toHaveLength(1);
+  });
+
+  it('確かめる記録が無い内容は、今までどおり見積もりとガスの上限で止まる', async () => {
+    const screen = openScreen();
+    screen.result.current.mutate({ ...PARAMS, circlePermitAmount: undefined });
+    await waitFor(() => expect(screen.result.current.error?.message).toContain('permitAmount'));
+    vi.mocked(getCircleUserOpGasPrice).mockResolvedValue({ maxFeePerGas: 10n ** 15n, maxPriorityFeePerGas: 1n });
+    screen.result.current.mutate(PARAMS);
+    await waitFor(() => expect(getCircleUserOpGasPrice).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.result.current.error?.message).not.toContain('permitAmount'));
+    expect(screen.result.current.isError).toBe(true);
+    expect(permitRequests).toHaveLength(0);
+    expect(recordStatuses()).toEqual([]);
+  });
+
+  it('確かめるだけの押下で記録が無い → 失敗として出さず、記録も支払いの log も残さない。もう一度押せば払える', async () => {
+    const log = vi.spyOn(paymentLog, 'logPaymentEvent');
+    const screen = openScreen();
+    screen.result.current.mutate({ ...PARAMS, recoverOnly: true });
+    await waitFor(() => expect(screen.result.current.stoppedAttempt).not.toBeNull());
+    expect(screen.result.current.error).toBeNull();
+    expect(screen.result.current.isError).toBe(false);
+    expect(log).not.toHaveBeenCalled();
+    expect(recordStatuses()).toEqual([]);
+    screen.result.current.mutate(PARAMS);
+    await waitFor(() => expect(permitRequests).toHaveLength(1));
+  });
+
+  it.each([
+    ['Circle ではない経路', true],
+    ['準備ができていない', false],
+  ])('%s では、確かめるだけの押下が新しい支払いを始めない', async (_label, ready) => {
+    const sendUserOperation = vi.fn();
+    const signUserOperation = vi.fn();
+    const getUserOperationGasPrice = vi.fn();
+    mockHook(useSmartAccount, {
+      data: ready
+        ? ({
+            provider: 'pimlico',
+            smartAccountClient: { sendUserOperation, signUserOperation },
+            pimlicoClient: { getUserOperationGasPrice },
+          } as never)
+        : undefined,
+      isLoading: false,
+      error: null,
+    });
+    const screen = openScreen();
+    screen.result.current.mutate({ ...PARAMS, recoverOnly: true });
+    await settled(screen);
+    expect(screen.result.current.stoppedAttempt?.name).toBe('PaymentNothingToRecheckError');
+    for (const call of [sendUserOperation, signUserOperation, getUserOperationGasPrice]) {
+      expect(call).not.toHaveBeenCalled();
+    }
+    expect(permitRequests).toHaveLength(0);
+    expect(window.localStorage.length).toBe(0);
   });
 });

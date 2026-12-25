@@ -44,12 +44,27 @@ export function assertSameWallet(pressed: string | undefined, current: string | 
   if (current && pressed?.toLowerCase() !== current.toLowerCase()) throw new PaymentWalletChangedError(recheck);
 }
 
-/** 画面に出す error。口座が替わって止めたものは出さない。 */
-export function visiblePaymentError(error: Error | null): Error | null {
-  return error instanceof PaymentWalletChangedError ? null : error;
+// 前に送った支払いの結果を確かめるだけの押下で、確かめる支払いが無かった (押す直前に別のタブで終わった・掃除された)。何も署名・
+// 送信していないので失敗ではない。画面には出さず、普段の入力に戻す。もう一度押せば、新しい支払いになる。
+export class PaymentNothingToRecheckError extends Error {
+  constructor() {
+    super('nothing_to_recheck');
+    this.name = 'PaymentNothingToRecheckError';
+  }
 }
 
-/** 口座が替わって止めた、何も送っていない支払いの試み (止めるたびに別の物)。無ければ null。 */
+/** 何も署名・送信せずに止めた (支払いの失敗ではない) か。 */
+export function isStoppedBeforeSend(error: Error | null): boolean {
+  return error instanceof PaymentWalletChangedError || error instanceof PaymentNothingToRecheckError;
+}
+
+/** 画面に出す error。何も送らずに止めたものは出さない。 */
+export function visiblePaymentError(error: Error | null): Error | null {
+  return isStoppedBeforeSend(error) ? null : error;
+}
+
+/** 何も送らずに止めた支払いの試み (止めるたびに別の物)。無ければ null。 */
 export function stoppedAttemptOf(error: Error | null): Error | null {
-  return error instanceof PaymentWalletChangedError && !error.recheck ? error : null;
+  if (error instanceof PaymentWalletChangedError && error.recheck) return null;
+  return isStoppedBeforeSend(error) ? error : null;
 }
