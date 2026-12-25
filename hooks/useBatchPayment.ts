@@ -37,12 +37,12 @@ import type { PublicClient } from 'viem';
 import { assertGasCeiling } from '@/lib/gasCeiling';
 import { resolveNativeJpycRate } from '@/lib/gasReimbursement';
 import {
-  PaymentNothingToRecheckError,
+  PaymentWalletChangedError,
   assertSameWallet,
-  isStoppedBeforeSend,
   stoppedAttemptOf,
   visiblePaymentError,
 } from '@/lib/walletErrors';
+import { PaymentNothingToRecheckError } from '@/lib/nothingToRecheck';
 import { logger } from '@/lib/logger';
 import {
   buildPaymentLogEvent,
@@ -954,7 +954,10 @@ export function useBatchPayment(
       // 何も送らずに止めた試み (口座が替わった・確かめる支払いが無かった) は、失敗として記録しない。「最後に送った支払い」も押す前に戻す
       // (残すと、この画面で前に送った、結果の分からない支払いを後で確かめたときに、別の支払い扱いになる。止めた口座の組が残ると、
       // その口座が別の画面で送った同じ内容の支払いを、この画面の支払いと取り違える。確認を止めたときは同じ値なので変わらない)。
-      if (isStoppedBeforeSend(error)) {
+      if (
+        error instanceof PaymentWalletChangedError ||
+        error instanceof PaymentNothingToRecheckError
+      ) {
         setSubmitted(attemptRef.current.previous);
         return;
       }
@@ -1068,6 +1071,9 @@ export function useBatchPayment(
       ? unknownPending.record
       : null;
 
+  const nothingToRecheck =
+    mutation.error instanceof PaymentNothingToRecheckError ? mutation.error : null;
+
   return {
     ...mutation,
     mutate,
@@ -1080,11 +1086,15 @@ export function useBatchPayment(
     error:
       activeUnknown ||
       pendingStoreUnavailable ||
+      nothingToRecheck ||
       mutation.error instanceof PimlicoIntentClosedError
         ? null
         : visiblePaymentError(mutation.error),
-    isError: mutation.isError && !isStoppedBeforeSend(mutation.error),
-    stoppedAttempt: stoppedAttemptOf(mutation.error),
+    isError:
+      mutation.isError &&
+      !nothingToRecheck &&
+      !(mutation.error instanceof PaymentWalletChangedError),
+    stoppedAttempt: nothingToRecheck ?? stoppedAttemptOf(mutation.error),
     isUnknown: activeUnknown !== null,
     settledOtherIntent,
     settledSameContent,

@@ -217,7 +217,7 @@ import {
   SUBMITTING_RETENTION_MS,
   TERMINAL_RETENTION_MS,
 } from '@/lib/circlePending';
-import { PaymentNothingToRecheckError } from '@/lib/walletErrors';
+import { PaymentNothingToRecheckError } from '@/lib/nothingToRecheck';
 import type { CircleErrorCode } from '@/lib/circleErrorKey';
 import { logger } from '@/lib/logger';
 import type { PublicClient } from 'viem';
