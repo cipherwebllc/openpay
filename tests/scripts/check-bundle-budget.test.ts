@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const SCRIPT = resolve('./scripts/check-bundle-budget.mjs');
-const PAY_ROW = '├ ● /[locale]/pay                                 10.3 kB         409 kB';
+const PAY_ROW = '├ ● /[locale]/pay                                 10.3 kB         410 kB';
 const TIP_ROW = '├ ƒ /[locale]/tip/[address]                       12.5 kB         402 kB';
 const CHECKOUT_ROW = '├ ● /[locale]/checkout                            20.2 kB         427 kB';
 const MANIFEST_ROW = '├ ○ /manifest.webmanifest                           620 B         171 kB';
@@ -90,7 +90,7 @@ const BUDGETED = [
 // discovery・discovery/arc-payout・history・order・scan・store・pay・tip・manifest・共有 chunk) の First Load JS は、
 // main e089ba5a の CI の Route 表の値に置き換えた (Size の列と API・metadata の行は元のまま)。
 // /pay と /tip は予算ちょうどの値にして「上限は通る」を固定する (2026-11-13 第 10 回レビュー PR-41 で /pay 408 → 409・/tip 401 → 402・
-// /checkout 432 → 433・/[handle] 447 → 448。理由は scripts/check-bundle-budget.mjs の /pay の注記。2026-11-18 に /checkout だけ
+// /checkout 432 → 433・/[handle] 447 → 448。2026-12-25 に /pay 409 → 410・/[handle] 448 → 449。理由は scripts/check-bundle-budget.mjs の /pay の注記。2026-11-18 に /checkout だけ
 // 433 → 434・2026-11-20 に 434 → 435・理由は同じ file の /checkout の注記)。
 const NORMAL_BUILD_OUTPUT = `
 Route (app)                                          Size  First Load JS
@@ -192,7 +192,7 @@ describe('check-bundle-budget CLI', () => {
     expect(result.stderr).toBe('');
     expect(result.stdout.match(/\[OK\]/g)).toHaveLength(BUDGETED.length);
     expect(result.stdout).toContain('[OK] /manifest.webmanifest: 171 kB / 予算 176 kB');
-    expect(result.stdout).toContain('[OK] /[locale]/pay: 409 kB / 予算 409 kB');
+    expect(result.stdout).toContain('[OK] /[locale]/pay: 410 kB / 予算 410 kB');
     expect(result.stdout).toContain('[OK] /[locale]/tip/[address]: 402 kB / 予算 402 kB');
     expect(result.stdout).toContain('[OK] /[locale]/checkout: 427 kB / 予算 435 kB');
     expect(result.stdout).toContain('OK: 全ルートが予算内');
@@ -284,18 +284,18 @@ describe('check-bundle-budget CLI', () => {
     const withHeader = (output: string) => output.replace('Route (app)                                          Size  First Load JS', ISR_HEADER);
 
     it('reads a budgeted ISR route within budget', () => {
-      const result = runGate(withHeader(NORMAL_BUILD_OUTPUT).replace(PAY_ROW, '├ ◐ /[locale]/pay                                 10.3 kB         409 kB          5m      1y'));
+      const result = runGate(withHeader(NORMAL_BUILD_OUTPUT).replace(PAY_ROW, '├ ◐ /[locale]/pay                                 10.3 kB         410 kB          5m      1y'));
 
       expect(result.status).toBe(0);
-      expect(result.stdout).toContain('[OK] /[locale]/pay: 409 kB / 予算 409 kB');
+      expect(result.stdout).toContain('[OK] /[locale]/pay: 410 kB / 予算 410 kB');
       expect(result.stdout).not.toContain('[MISSING]');
     });
 
     it('fails a budgeted ISR route over budget', () => {
-      const result = runGate(withHeader(NORMAL_BUILD_OUTPUT).replace(PAY_ROW, '├ ◐ /[locale]/pay                                 10.3 kB         410 kB          1h      1y'));
+      const result = runGate(withHeader(NORMAL_BUILD_OUTPUT).replace(PAY_ROW, '├ ◐ /[locale]/pay                                 10.3 kB         411 kB          1h      1y'));
 
       expect(result.status).toBe(1);
-      expect(result.stdout).toContain('[OVER] /[locale]/pay: 410 kB / 予算 409 kB');
+      expect(result.stdout).toContain('[OVER] /[locale]/pay: 411 kB / 予算 410 kB');
     });
 
     it('fails an unbudgeted ISR route above 300 kB', () => {
@@ -306,10 +306,10 @@ describe('check-bundle-budget CLI', () => {
     });
 
     it('still takes First Load JS (the second size), not the Size column, on plain rows', () => {
-      const result = runGate(NORMAL_BUILD_OUTPUT.replace(PAY_ROW, '├ ● /[locale]/pay                                 410 kB          409 kB'));
+      const result = runGate(NORMAL_BUILD_OUTPUT.replace(PAY_ROW, '├ ● /[locale]/pay                                 411 kB          410 kB'));
 
       expect(result.status).toBe(0);
-      expect(result.stdout).toContain('[OK] /[locale]/pay: 409 kB / 予算 409 kB');
+      expect(result.stdout).toContain('[OK] /[locale]/pay: 410 kB / 予算 410 kB');
     });
 
     it('does not count shared chunk file rows (one size, no route) as routes', () => {
@@ -324,18 +324,18 @@ describe('check-bundle-budget CLI', () => {
   // MIN_DURATION)。この注記を許容しないと、注記付きの予算対象は [MISSING]・予算外の重い route は素通りになる (Codex #789 2 回目 P2)。
   describe('rows with a generation-time note after the route name', () => {
     it('reads a budgeted route with a note within budget', () => {
-      const result = runGate(NORMAL_BUILD_OUTPUT.replace(PAY_ROW, '├ ● /[locale]/pay (301 ms)                        10.3 kB         409 kB'));
+      const result = runGate(NORMAL_BUILD_OUTPUT.replace(PAY_ROW, '├ ● /[locale]/pay (301 ms)                        10.3 kB         410 kB'));
 
       expect(result.status).toBe(0);
-      expect(result.stdout).toContain('[OK] /[locale]/pay: 409 kB / 予算 409 kB');
+      expect(result.stdout).toContain('[OK] /[locale]/pay: 410 kB / 予算 410 kB');
       expect(result.stdout).not.toContain('[MISSING]');
     });
 
     it('fails a budgeted route with a note over budget', () => {
-      const result = runGate(NORMAL_BUILD_OUTPUT.replace(PAY_ROW, '├ ● /[locale]/pay (1.2 s)                         10.3 kB         410 kB'));
+      const result = runGate(NORMAL_BUILD_OUTPUT.replace(PAY_ROW, '├ ● /[locale]/pay (1.2 s)                         10.3 kB         411 kB'));
 
       expect(result.status).toBe(1);
-      expect(result.stdout).toContain('[OVER] /[locale]/pay: 410 kB / 予算 409 kB');
+      expect(result.stdout).toContain('[OVER] /[locale]/pay: 411 kB / 予算 410 kB');
     });
 
     it('fails an unbudgeted route with a note above 300 kB', () => {
@@ -346,10 +346,10 @@ describe('check-bundle-budget CLI', () => {
     });
 
     it('reads a note together with ISR columns', () => {
-      const result = runGate(NORMAL_BUILD_OUTPUT.replace(PAY_ROW, '├ ◐ /[locale]/pay (2345 ms)                       10.3 kB         410 kB          5m      1y'));
+      const result = runGate(NORMAL_BUILD_OUTPUT.replace(PAY_ROW, '├ ◐ /[locale]/pay (2345 ms)                       10.3 kB         411 kB          5m      1y'));
 
       expect(result.status).toBe(1);
-      expect(result.stdout).toContain('[OVER] /[locale]/pay: 410 kB / 予算 409 kB');
+      expect(result.stdout).toContain('[OVER] /[locale]/pay: 411 kB / 予算 410 kB');
     });
 
     it('does not count a child path with a note (no sizes) as a route', () => {
@@ -377,10 +377,10 @@ ${SHARED_ROW}
     });
 
     it('fails a budgeted route over budget when it is the only row', () => {
-      const result = runGate(NORMAL_BUILD_OUTPUT.replace(PAY_ROW, '─ ● /[locale]/pay                                 10.3 kB         410 kB'));
+      const result = runGate(NORMAL_BUILD_OUTPUT.replace(PAY_ROW, '─ ● /[locale]/pay                                 10.3 kB         411 kB'));
 
       expect(result.status).toBe(1);
-      expect(result.stdout).toContain('[OVER] /[locale]/pay: 410 kB / 予算 409 kB');
+      expect(result.stdout).toContain('[OVER] /[locale]/pay: 411 kB / 予算 410 kB');
     });
   });
 
@@ -410,7 +410,7 @@ Route (pages)                                        Size  First Load JS
     const result = runGate(NORMAL_BUILD_OUTPUT.replace(PAY_ROW, '├ ƒ /[locale]/pay   12 kB   1.02 MB'));
 
     expect(result.status).toBe(1);
-    expect(result.stdout).toContain('[OVER] /[locale]/pay: 1020 kB / 予算 409 kB');
+    expect(result.stdout).toContain('[OVER] /[locale]/pay: 1020 kB / 予算 410 kB');
     expect(result.stderr).toContain('FAIL:');
     expect(result.stdout).not.toContain('OK: 全ルートが予算内');
   });
@@ -438,8 +438,8 @@ Route (pages)                                        Size  First Load JS
   });
 
   it.each([
-    [PAY_ROW, '/[locale]/pay', '409001 B', '409.001', 409],
-    [PAY_ROW, '/[locale]/pay', '410 kB', '410', 409],
+    [PAY_ROW, '/[locale]/pay', '410001 B', '410.001', 410],
+    [PAY_ROW, '/[locale]/pay', '411 kB', '411', 410],
     [TIP_ROW, '/[locale]/tip/[address]', '402001 B', '402.001', 402],
     [TIP_ROW, '/[locale]/tip/[address]', '403 kB', '403', 402],
   ])('enforces the tightened budget for %s with %s at %s', (row, route, size, expectedKb, budget) => {
