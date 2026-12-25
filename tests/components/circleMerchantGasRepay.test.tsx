@@ -18,6 +18,7 @@ import { NextIntlClientProvider } from 'next-intl';
 import messages from '@/messages/ja.json';
 import { CheckoutForm } from '@/components/CheckoutForm';
 import { PaymentForm } from '@/components/PaymentForm';
+import { TipForm } from '@/components/TipForm';
 import {
   ATTEMPT_KEY_PREFIX,
   PENDING_KEY_PREFIX,
@@ -294,20 +295,22 @@ const until = async (cond: () => boolean) => {
   for (let i = 0; i < 400 && !cond(); i += 1) { await tick(1); await realWait(5); }
   expect(cond()).toBe(true);
 };
-const payButton = () => screen.getAllByRole('button').find((b) => /支払う|同じ送信内容を再確認/.test(b.textContent ?? '')) as HTMLButtonElement;
+const payButton = () => screen.getAllByRole('button').find((b) => /支払う|を送る|同じ送信内容を再確認/.test(b.textContent ?? '')) as HTMLButtonElement;
 // 署名した送金の額 (受取人の順)。
 const signedAmounts = () =>
   vi.mocked(prepareAndSignCircleUserOp).mock.calls.map((c) => c[0].calls.map((call) => BigInt(`0x${call.data.slice(-64)}`)));
 
-type Bill = { form: 'pay' | 'checkout'; gas?: 'merchant' | 'customer'; amount?: string; split?: string; orderId?: string; item?: string; price?: string; receiptNo?: string; product?: string; exp?: number; mode?: 'standard'; self?: boolean };
+type Bill = { form: 'pay' | 'checkout' | 'tip'; gas?: 'merchant' | 'customer'; amount?: string; split?: string; orderId?: string; item?: string; price?: string; receiptNo?: string; product?: string; exp?: number; mode?: 'standard'; self?: boolean; preview?: boolean };
 
-function open({ form, gas = 'merchant', amount = '99', split, orderId, item = '商品', price = amount, receiptNo, product, exp, mode, self }: Bill) {
+function open({ form, gas = 'merchant', amount = '99', split, orderId, item = '商品', price = amount, receiptNo, product, exp, mode, self, preview }: Bill) {
   url.q = `to=${self ? CUSTOMER : MERCHANT}&token=usdc&chain=base&amount=${amount}&gas=${gas}${split ? `&split=${split}` : ''}${receiptNo ? `&rcpt=${receiptNo}` : ''}${product ? `&pname=${product}` : ''}${exp ? `&exp=${exp}` : ''}${mode ? `&mode=${mode}` : ''}`;
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false }, queries: { retry: false } } });
   return render(
     <NextIntlClientProvider locale="ja" messages={messages as never}>
       <QueryClientProvider client={client}>
-        {form === 'pay' ? <PaymentForm /> : (
+        {form === 'pay' ? <PaymentForm /> : form === 'tip' ? (
+          <TipForm params={{ mode: 'gasless', to: MERCHANT, token: 'usdc', chain: 'base', presets: [amount, '7'] }} preview={preview} />
+        ) : (
           <CheckoutForm params={{ to: MERCHANT, token: 'usdc', chain: 'base', gas, mode: 'gasless', orderId, items: [{ name: item, qty: 1, price }] }} />
         )}
       </QueryClientProvider>
@@ -764,5 +767,138 @@ describe('Pay: 結果の分からない支払いを、読み込み直した後�
     act(() => { window.dispatchEvent(new StorageEvent('storage', { key: saved[0][0] })); });
     await recheckable();
     expect(page()).toContain(CHECKING);
+  });
+});
+
+describe('Tip: 結果の分からないチップを、読み込み直した後に確かめ直す', () => {
+  const CHECKING = '送信結果を確認中';
+  const RECHECK = '同じ送信内容を再確認';
+  const page = () => document.body.textContent ?? '';
+  const receipts = () => JSON.parse(window.localStorage.getItem(PAYER_RECEIPTS_STORAGE_KEY) ?? '[]') as Array<Record<string, unknown>>;
+  const recheckable = () => until(() => payButton()?.textContent === RECHECK && !payButton().disabled);
+  const sendable = () => until(() => /を送る/.test(payButton()?.textContent ?? '') && !payButton().disabled);
+
+  const preset = (n: string) => screen.getAllByRole('button').find((b) => b !== payButton() && new RegExp(`^${n}\\b`).test(b.textContent ?? ''))!;
+
+  async function reopen(before?: () => void) {
+    (await payUnconfirmed({ form: 'tip' })).unmount();
+    window.localStorage.removeItem(PAYER_RECEIPTS_STORAGE_KEY);
+    vi.mocked(logPaymentEvent).mockClear();
+    before?.();
+    return open({ form: 'tip' });
+  }
+
+  it('記録が無ければ、今までどおり「送る」だけを出し、別のチェーンからの支払いも止めない', async () => {
+    open({ form: 'tip' });
+    await sendable();
+    expect(page()).not.toContain(CHECKING);
+    expect(crossChain).toMatchObject({ disabled: false, blocked: false });
+  });
+
+  it('確認中の欄を出し、別のチェーンからの支払いを止め、結果を受け取ったら欄を消してお礼と控えを出す', async () => {
+    await reopen();
+    expect(crossChain.disabled).toBe(true); // 記録を読み終わる前から止める
+    await recheckable();
+    expect(page()).toContain(CHECKING);
+    expect(crossChain).toMatchObject({ disabled: true, blocked: true });
+    expect(await payAgain()).toBe(1);
+    expect(permitRequests).toHaveLength(1);
+    expect(page()).toContain(messages.TipForm.successTitle);
+    expect(page()).not.toContain(CHECKING);
+    expect(receipts()).toMatchObject([{ txHash: OP_FIRST.txHash, totalAmount: '99' }]);
+    expect(vi.mocked(logPaymentEvent).mock.calls.map(([event]) => [event.result, event.merchantAmount])).toEqual([['success', '99000000']]);
+  });
+
+  it.each<[string, () => void]>([
+    ['残高が足りない', () => { wallet.balance = 0n; }],
+    ['見積もりを取れない', () => { quote.down = true; }],
+  ])('%s端末でも、前のチップの結果を受け取れる', async (_name, before) => {
+    await reopen(before);
+    await recheckable();
+    for (const text of ['ガス代見積の取得に失敗', '残高が不足']) expect(page()).not.toContain(text);
+    expect(await payAgain()).toBe(1);
+    expect(permitRequests).toHaveLength(1);
+    expect(page()).toContain(OP_FIRST.txHash);
+    for (const text of ['ガス代見積の取得に失敗', '残高が不足']) expect(page()).not.toContain(text);
+  });
+
+  it('見積もりが無いとき: 控えはチップの額で残し、支払った額は推測で出さない', async () => {
+    await reopen(() => { quote.down = true; });
+    await recheckable();
+    expect(await payAgain()).toBe(1);
+    expect(receipts()).toMatchObject([{ txHash: OP_FIRST.txHash, totalAmount: '99' }]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // 後から見積もりが取れても、支払った額として出さない。
+    quote.down = false;
+    for (let i = 0; i < 14; i += 1) { await tick(5_000); await realWait(1); }
+    expect(page()).toContain(`${messages.TipForm.customerRow}—`);
+    expect(page()).not.toContain('USDC を送る');
+    // 別の額を選んでも、額の無い完了画面を出さない。
+    fireEvent.click(preset('7'));
+    await settle();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('押す直前に記録が無くなっていたら、何も送らず「送る」に戻る', async () => {
+    await reopen();
+    await recheckable();
+    records().forEach((r) => window.localStorage.removeItem(PENDING_KEY_PREFIX + r.key));
+    fireEvent.click(payButton());
+    await sendable();
+    expect(permitRequests).toHaveLength(1);
+    expect(page()).not.toContain(CHECKING);
+    expect(crossChain.disabled).toBe(false);
+    expect(receipts()).toEqual([]);
+  });
+
+  it('失敗 (revert) だったらその結果を伝え、見積もりが戻れば新しく送れる', async () => {
+    await reopen(() => { quote.down = true; reverted = true; });
+    await recheckable();
+    await payAgain();
+    expect(page()).toContain(messages.TipForm.errorReverted);
+    expect(page()).not.toContain('ガス代見積の取得に失敗');
+    quote.down = false;
+    reverted = false;
+    await tick(60_000);
+    await sendable();
+    expect(page()).not.toContain(CHECKING);
+    expect(await payAgain()).toBe(2);
+  });
+
+  it('額を変えれば別のチップとして送れ、戻せば確かめ直しに戻る', async () => {
+    await reopen();
+    await recheckable();
+    fireEvent.click(preset('7'));
+    await sendable();
+    expect(page()).not.toContain(CHECKING);
+    await until(() => crossChain.disabled === false && crossChain.blocked === false);
+    fireEvent.click(preset('99'));
+    await recheckable();
+  });
+
+  it('前に始めた別チェーン払いがあれば、画面では続きを止めず、新しい送金だけを止めると伝える', async () => {
+    await reopen(() => { crossChain.locked = true; });
+    await until(() => page().includes(CHECKING));
+    expect(crossChain).toMatchObject({ disabled: false, blocked: true });
+  });
+
+  it('確かめ直せない経路 (Circle 以外) では、欄だけを出し、ボタンは今までどおり', async () => {
+    await reopen(() => {
+      const now = vi.mocked(useSmartAccount)(usdcDep);
+      mockHook(useSmartAccount, { ...now, data: { ...now.data, provider: 'pimlico' } } as never);
+    });
+    await until(() => page().includes(CHECKING));
+    await settle();
+    expect(page()).not.toContain(RECHECK);
+    await sendable();
+    expect(crossChain.disabled).toBe(true);
+  });
+
+  it('作成画面の見本では、記録を見ない', async () => {
+    (await payUnconfirmed({ form: 'tip' })).unmount();
+    open({ form: 'tip', preview: true });
+    await settle();
+    expect(page()).not.toContain(CHECKING);
+    expect(page()).not.toContain(RECHECK);
   });
 });
