@@ -12,7 +12,7 @@ import { ConnectButton } from './ConnectButton';
 import { ExternalImage } from './ExternalImage';
 import { SmartAccountFallbackBanner } from './SmartAccountFallbackBanner';
 import { breakdownRow } from './PaymentBreakdownRows';
-import { OnrampCta } from './OnrampCta';
+import { OnrampCta } from './checkout/onrampCtaLazy';
 import { PaymentStatusPanel } from './checkout/paymentStatusPanelLazy';
 import { TipSuccessPanel } from './checkout/tipSuccessPanelLazy';
 import type { SignReassuranceProps } from './SignReassurance';
@@ -38,6 +38,7 @@ const SignReassurance = dynamic(
   () => import('./SignReassurance').then((m) => m.SignReassurance),
 );
 import { useAttemptUndo } from '@/hooks/useAttemptUndo';
+import { useCircleRecheck } from '@/hooks/useCircleRecheck';
 import { useCircleUnsettled } from '@/hooks/useCircleUnsettled';
 import { useBatchPayment } from '@/hooks/useBatchPayment';
 import { useJpycEip3009Payment } from '@/hooks/useJpycEip3009Payment';
@@ -367,6 +368,34 @@ export function TipForm({
     totalCustomerOutflow,
   );
 
+  // ガスレスで送る中身。送るときと、前に送ったチップを探すときに同じものを使う。
+  const gaslessParams = {
+    tokenAddress: deployment.address,
+    merchant: params.to,
+    merchantAmount: breakdown.merchantReceives,
+    feeReceiver: env.feeReceiver,
+    // 利用手数料 (サービス料) と gas 立替回収を分離。feeReceiver への on-chain transfer は
+    // useBatchPayment が両者を合算する (挙動不変)。会計記録は分離フィールドで残す。
+    feeAmount: breakdown.feeAmount,
+    gasReimbursement,
+    saleAmount: amountWei,
+    networkFeeEquivalent: networkFeeEquivalent ?? undefined,
+    circlePermitAmount,
+  };
+  const circleContent = `${address}:${requiredChain.id}:${params.to}:${amountWei}`;
+  const circleUnsettled = useCircleUnsettled(gasless, circleContent);
+  // 前に送ったチップの記録がこの端末にあるか (読み込み直した後・別のタブで送ったものも)。
+  const circleRecord = useCircleRecheck(
+    deployment.chainId,
+    address,
+    circleContent,
+    !preview && params.token === 'usdc' && amountWei > 0n ? gaslessParams : null,
+    gasless.isPending,
+  );
+  const circlePaymentUnsettled = circleUnsettled || circleRecord !== 'none';
+  const circleRecheckReady =
+    circleRecord === 'found' && !isStandard && !useRelay && !wrongChain && saData?.provider === 'circle';
+
   // 再送封鎖・flow pending・送信可否は /tip 専用の policy (route 限定ロック・完了後の次のチップ) に置く
   // (R14・式は移動のみ)。
   const {
@@ -380,6 +409,7 @@ export function TipForm({
     gasQuoteReady,
     directSettledNoRetry,
     settledNoRetry,
+    recheck,
     canSubmit,
   } = deriveTipGuards({
     isStandard,
@@ -404,6 +434,7 @@ export function TipForm({
     breakdown,
     insufficientBalance,
     balanceLoading,
+    circleRecheckReady,
   });
 
   // 額の欄 (preset のボタン・カスタム額の欄) とメッセージの欄を閉じる条件。送信の途中 (flowPending) に加えて、混雑 (429) で
@@ -497,7 +528,12 @@ export function TipForm({
   // Circle の経路 (USDC ガスレス) の error は、場面の符号 (circleCode) から locale の文を出す (lib/circleErrorKey.ts・第 10 回
   // レビュー PR-39c)。符号の無い error は今までどおり message をそのまま出す。
   const circleKey = circleErrorKey(flowError);
-  const circleUnsettled = useCircleUnsettled(gasless, `${address}:${requiredChain.id}:${params.to}:${amountWei}`);
+  // USDC ガスレスの結果を出している間は、新しく送るための案内を並べない (見積もりは成功と revert、残高は成功だけ)。
+  // 成功した後は、額を選び直しても送れないので結果のまま。失敗 (revert) の後に額を変えたら、新しい額への案内を出す。
+  const circleResult =
+    !isStandard && gasless.data?.provider === 'circle' && (gasless.data.success || gasless.variables?.saleAmount === amountWei)
+      ? gasless.data
+      : undefined;
   const flowErrorMessage = useRelay
     ? isFallbackSafeRelayError(flowError)
       ? t(relayErrorKey(flowError))
@@ -509,7 +545,7 @@ export function TipForm({
     ? t('errorGasCongested')
     : (flowErrorMessage ??
       (isStandard || useRelay || saFallback ? undefined : saError?.message) ??
-      (!isStandard && !useRelay && activeQuote.error ? t('errorGasQuote') : null) ??
+      (!isStandard && !useRelay && activeQuote.error && !recheck && !circleResult ? t('errorGasQuote') : null) ??
       (amountPrecisionError
         ? t('errorAmountPrecision', { decimals: deployment.decimals })
         : null) ??
@@ -547,6 +583,8 @@ export function TipForm({
   // 成功 overlay の表示額は送信時点を固定 (送信後に金額編集しても overlay が live 値で
   // ぶれないように・Codex P2)。onSubmit で fmt(totalCustomerOutflow) を保存。
   const submittedAmountDisplayRef = useRef<string | null>(null);
+  // ガス代の分からないまま確定した (onSubmit で空にした)。支払った額を、内訳と完了画面に推測で出さない。
+  const amountHidden = circleResult?.success && submittedAmountDisplayRef.current === '';
   const undoAttemptRef = useAttemptUndo(relay, gasless);
 
   const onCrossChainAttemptStart = useCallback(
@@ -693,7 +731,7 @@ export function TipForm({
       submittedAmountDisplayRef.current = previousAmountDisplay;
     };
     submittedRef.current = { amount: amountStr, payer: address };
-    submittedAmountDisplayRef.current = fmt(totalCustomerOutflow);
+    submittedAmountDisplayRef.current = recheck && !activeQuote.data ? '' : fmt(totalCustomerOutflow);
     if (isStandard) {
       const snapshot: StandardPaymentParams = {
         chainId: deployment.chainId,
@@ -728,19 +766,7 @@ export function TipForm({
       });
       return;
     }
-    gasless.mutate({
-      tokenAddress: deployment.address,
-      merchant: params.to,
-      merchantAmount: breakdown.merchantReceives,
-      feeReceiver: env.feeReceiver,
-      // 利用手数料 (サービス料) と gas 立替回収を分離。feeReceiver への on-chain transfer は
-      // useBatchPayment が両者を合算する (挙動不変)。会計記録は分離フィールドで残す。
-      feeAmount: breakdown.feeAmount,
-      gasReimbursement,
-      saleAmount: amountWei,
-      networkFeeEquivalent: networkFeeEquivalent ?? undefined,
-      circlePermitAmount,
-    });
+    gasless.mutate(recheck ? { ...gaslessParams, recoverOnly: true } : gaslessParams);
   }
 
   const explorerBase = blockExplorerUrl(deployment.chainId);
@@ -755,7 +781,7 @@ export function TipForm({
   // txHash/userOpHash/blockNumber は flow* (relay は userOpHash/blockNumber 無し)。tip は店舗アドレス
   // explorer link を出さないため merchantAddress は渡さない (= 従来どおり省略)。未成功は null。
   const successOverlayPayload: PaymentSuccessOverlayPayload | null =
-    !restoredPayment && flowSuccess && flowTxHash
+    !restoredPayment && flowSuccess && flowTxHash && submittedAmountDisplayRef.current !== ''
       ? {
           amountDisplay:
             submittedAmountDisplayRef.current ?? fmt(totalCustomerOutflow),
@@ -1070,7 +1096,7 @@ export function TipForm({
           <div className="my-1 border-t border-slate-200" />
           {breakdownRow({
             label: t('customerRow'),
-            value: fmt(totalCustomerOutflow),
+            value: amountHidden ? '—' : fmt(totalCustomerOutflow),
             strong: true,
           })}
         </dl>
@@ -1151,7 +1177,7 @@ export function TipForm({
           </p>
         )}
 
-        {insufficientBalance && (
+        {insufficientBalance && !recheck && !circleResult?.success && (
           <div className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
             <p>
               {t('insufficientBalance', {
@@ -1183,7 +1209,9 @@ export function TipForm({
             // 実際に構築済 (saData あり) の時のみ。pristine/未対応 fallback・init 失敗・
             // 取得中は gasless 不可なので「ガス代要」表示にする。
             directIsGasless={!isStandard && !!saData}
-            executionDisabled={directFlowPending || directSettledNoRetry || circleUnsettled}
+            // 前に始めた別チェーン払いの続き (crossChainLocked) は通し、新しい送金は送金の直前で止める。
+            newTransferBlocked={circlePaymentUnsettled}
+            executionDisabled={directFlowPending || directSettledNoRetry || (circlePaymentUnsettled && !crossChainLocked)}
             onAttemptStart={onCrossChainAttemptStart}
             onExecutingChange={onCrossChainExecutingChange}
             onSuccess={onCrossChainSuccess}
@@ -1204,7 +1232,7 @@ export function TipForm({
           チップは折りたたみ既定 (CTA 前のスクロール量を 1 画面分減らす引き算)。署名/確認
           待ち中はウォレット照合が本番になるため強制展開する (checkout/pay は常時展開のまま)。
           手数料の重複開示 (旧 RecoverFeeNotice) は撤去 — 金額の単一ソースは直上の明細。 */}
-      {signReassurance &&
+      {signReassurance && !recheck && !circleResult?.success &&
         (signReassurance.awaiting ? (
           <SignReassurance {...signReassurance} />
         ) : (
@@ -1258,12 +1286,16 @@ export function TipForm({
           ? t('responseUnknownTitle')
           : flowPending || relayPending
           ? t('btnSending')
+          : recheck
+          ? t('responseUnknownRetryButton')
           : !isConnected
             ? t('btnConnect')
             : wrongChain
               ? t('btnSwitchChain')
               : !isStandard && !useRelay && !saData
                 ? t('btnSaInit')
+                : amountHidden
+                ? t('successTitle')
                 : !gasQuoteReady
                   ? t('btnGasQuoteLoading')
                   : breakdown.merchantReceives === 0n
@@ -1290,6 +1322,16 @@ export function TipForm({
           actionLabel={t('responseUnknownRetryButton')}
           actionDisabled={gasless.isPending}
           onAction={gasless.retryReceipt}
+        />
+      )}
+
+      {/* 前に送った USDC ガスレスのチップの結果が分からない (読み込み直した後も)。確かめ直すのは上の「送る」のボタンなので、
+          ここには置かない。確かめ直せない経路・準備中でも、送り直す前に知らせるため出す。 */}
+      {circleRecord === 'found' && !settledNoRetry && (
+        <PaymentStatusPanel
+          title={t('responseUnknownTitle')}
+          body={t('responseUnknownBody')}
+          titleWithIcon
         />
       )}
 

@@ -40,6 +40,8 @@ export type TipGuardInput = SubmitReadinessInput & {
   // この請求の宛先・受取人に CCTP の中断記録がこのブラウザにある (lib/crossChain/cctpResumePresence)。
   cctpResumeSaved: boolean;
   standardReady: boolean;
+  // 前に送った USDC ガスレスのチップの記録があり、いま確かめ直せる (接続・チェーン・経路・口座の準備がそろっている)。
+  circleRecheckReady: boolean;
 };
 
 export function deriveTipGuards({
@@ -65,6 +67,7 @@ export function deriveTipGuards({
   breakdown,
   insufficientBalance,
   balanceLoading,
+  circleRecheckReady,
 }: TipGuardInput) {
   const relayResponseUnknown = isRelayResponseUnknownError(relay.error);
   const relayAmbiguous = relay.recoveryState != null || relayResponseUnknown;
@@ -115,6 +118,8 @@ export function deriveTipGuards({
         (!!relay.data && (relay.data.success || !!relay.data.pending))));
   const settledNoRetry = directSettledNoRetry || !!crossChainResult;
 
+  // 「送る」を、前に送ったチップを確かめ直すボタンに替える。新しい送金も署名もしないので、残高・見積もりでは止めない (/pay と同じ)。
+  const recheck = circleRecheckReady && !settledNoRetry;
   const canSubmit =
     !preview &&
     isConnected &&
@@ -125,10 +130,8 @@ export function deriveTipGuards({
     // を弾くが、UI でも button を無効化して金額入力を促す。
     breakdown.merchantReceives > 0n &&
     breakdown.customerPays > 0n &&
-    !insufficientBalance &&
-    !balanceLoading &&
+    (recheck || (!insufficientBalance && !balanceLoading && gasQuoteReady)) &&
     !flowPending &&
-    gasQuoteReady &&
     !settledNoRetry &&
     // gasless 経路のみ封鎖 (relay へ切り替えれば支払える)。
     !gaslessStoreUnavailable;
@@ -143,6 +146,7 @@ export function deriveTipGuards({
     gasQuoteReady,
     directSettledNoRetry,
     settledNoRetry,
+    recheck,
     canSubmit,
   };
 }

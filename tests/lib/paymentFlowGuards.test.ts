@@ -496,3 +496,24 @@ describe('pay: 確かめ直しの押下で緩める条件', () => {
     expect(submit('circle', { ...state, ready: { ...state.ready, circleRecheckReady: true } }).canSubmit).toBe(false);
   });
 });
+
+// Tip も同じ。期限・着金の不足・分配は Tip に無い。
+describe('tip: 確かめ直しの押下で緩める条件', () => {
+  const submit = readDeriveSubmit('tip');
+  const NEW_ONLY: Partial<Readiness>[] = [
+    { insufficientBalance: true }, { balanceLoading: true }, { quoteReady: false },
+  ];
+  it.each(NEW_ONLY)('%o は、確かめ直しでは止めない', (ready) => {
+    expect(submit('circle', { ready }).canSubmit).toBe(false);
+    expect(submit('circle', { ready: { ...ready, circleRecheckReady: true } }).canSubmit).toBe(true);
+  });
+  const STILL: State[] = [
+    { ready: { isConnected: false } }, { ready: { wrongChain: true } }, { ready: { saData: undefined } }, { ready: { preview: true } },
+    { ready: { merchantReceives: 0n } }, { ready: { customerPays: 0n } },
+    { gasless: { isPending: true } }, { gasless: { data: { success: true } } }, { gasless: { isUnknown: true } },
+    { gasless: { pendingStoreUnavailable: true } }, { crossChainLocked: true }, { crossChainResult: {} },
+  ];
+  it.each(STILL)('%o は、確かめ直しでも止める', (state) => {
+    expect(submit('circle', { ...state, ready: { ...state.ready, circleRecheckReady: true } }).canSubmit).toBe(false);
+  });
+});

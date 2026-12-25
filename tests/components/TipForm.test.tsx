@@ -687,13 +687,13 @@ describe('TipForm — 接続状態', () => {
     ).toBeDisabled();
   });
 
-  it('残高不足 (USDC) → onramp link が SBI VC トレード で正しい security 属性', () => {
+  it('残高不足 (USDC) → onramp link が SBI VC トレード で正しい security 属性', async () => {
     setAccount({ connected: true, chainId: baseSepolia.id });
     setBalance(500_000n);
     setSmartAccount(true);
     setGasQuote('ready', 0n);
     render(<TipForm params={USDC_PARAMS} />);
-    const onramp = screen.getByRole('link', {
+    const onramp = await screen.findByRole('link', {
       name: /SBI VC トレード で USDC を購入/,
     });
     expect(onramp).toHaveAttribute('href', 'https://www.sbivc.co.jp/');
@@ -701,14 +701,14 @@ describe('TipForm — 接続状態', () => {
     expect(onramp).toHaveAttribute('rel', 'noopener noreferrer');
   });
 
-  it('残高不足 (JPYC) → onramp link が JPYC EX (token prop の wiring 確認)', () => {
+  it('残高不足 (JPYC) → onramp link が JPYC EX (token prop の wiring 確認)', async () => {
     setAccount({ connected: true, chainId: polygonAmoy.id });
     setBalance(0n);
     setSmartAccount(true);
     setGasQuote('ready', 0n);
     render(<TipForm params={JPYC_PARAMS} />);
     expect(screen.getByText(/残高が不足/)).toBeInTheDocument();
-    const onramp = screen.getByRole('link', {
+    const onramp = await screen.findByRole('link', {
       name: /JPYC EX で JPYC を購入/,
     });
     expect(onramp).toHaveAttribute('href', 'https://jpyc.co.jp/');
