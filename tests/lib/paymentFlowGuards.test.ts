@@ -501,7 +501,7 @@ describe('pay: 確かめ直しの押下で緩める条件', () => {
 describe('tip: 確かめ直しの押下で緩める条件', () => {
   const submit = readDeriveSubmit('tip');
   const NEW_ONLY: Partial<Readiness>[] = [
-    { insufficientBalance: true }, { balanceLoading: true }, { quoteReady: false }, { merchantReceives: 0n }, { customerPays: 0n },
+    { insufficientBalance: true }, { balanceLoading: true }, { quoteReady: false },
   ];
   it.each(NEW_ONLY)('%o は、確かめ直しでは止めない', (ready) => {
     expect(submit('circle', { ready }).canSubmit).toBe(false);
@@ -509,6 +509,7 @@ describe('tip: 確かめ直しの押下で緩める条件', () => {
   });
   const STILL: State[] = [
     { ready: { isConnected: false } }, { ready: { wrongChain: true } }, { ready: { saData: undefined } }, { ready: { preview: true } },
+    { ready: { merchantReceives: 0n } }, { ready: { customerPays: 0n } },
     { gasless: { isPending: true } }, { gasless: { data: { success: true } } }, { gasless: { isUnknown: true } },
     { gasless: { pendingStoreUnavailable: true } }, { crossChainLocked: true }, { crossChainResult: {} },
   ];

@@ -781,7 +781,7 @@ export function TipForm({
   // txHash/userOpHash/blockNumber は flow* (relay は userOpHash/blockNumber 無し)。tip は店舗アドレス
   // explorer link を出さないため merchantAddress は渡さない (= 従来どおり省略)。未成功は null。
   const successOverlayPayload: PaymentSuccessOverlayPayload | null =
-    !restoredPayment && flowSuccess && flowTxHash && !amountHidden
+    !restoredPayment && flowSuccess && flowTxHash && submittedAmountDisplayRef.current !== ''
       ? {
           amountDisplay:
             submittedAmountDisplayRef.current ?? fmt(totalCustomerOutflow),

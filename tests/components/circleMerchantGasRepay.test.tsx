@@ -200,7 +200,7 @@ beforeEach(() => {
   reverted = false;
   Object.assign(quote, { calls: 0, maxFeePerGas: 1_000_000_000n, drift: 0n, down: false });
   wallet.balance = 1_000_000_000n;
-  Object.assign(crossChain, { disabled: undefined, locked: false });
+  Object.assign(crossChain, { disabled: undefined, blocked: undefined, locked: false });
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
 
   // chain の RPC。EntryPoint.getNonce(sender, key): 取り込まれた op の key は seq が 1 進んでいる。
@@ -826,7 +826,7 @@ describe('Tip: 結果の分からないチップを、読み込み直した後�
   });
 
   it('見積もりが無いとき: 控えはチップの額で残し、支払った額は推測で出さない', async () => {
-    await reopen(() => { quote.down = true; });
+    await reopen(() => { quote.down = true; wallet.balance = 0n; });
     await recheckable();
     expect(await payAgain()).toBe(1);
     expect(receipts()).toMatchObject([{ txHash: OP_FIRST.txHash, totalAmount: '99' }]);
@@ -906,6 +906,27 @@ describe('Tip: 結果の分からないチップを、読み込み直した後�
     expect(page()).not.toContain(RECHECK);
     await sendable();
     expect(crossChain.disabled).toBe(true);
+  });
+
+  it('送っている途中に画面へ戻ってきても、確認中の欄を出さない', async () => {
+    open({ form: 'tip' });
+    await sendable();
+    const gate = deferred<void>();
+    waitGates.set(OP_FIRST.userOpHash, gate.promise);
+    fireEvent.click(payButton());
+    await until(() => permitRequests.length === 1);
+    permitRequests[0].approve(PERMIT);
+    await until(() => userOpRequests.length === 1);
+    userOpRequests[0].approve(OP_FIRST);
+    await until(() => sentOps().length === 1);
+    await settle();
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    await settle();
+    expect(page()).not.toContain(CHECKING);
+    land(OP_FIRST, 100n);
+    gate.resolve();
+    await until(() => page().includes(messages.TipForm.successTitle));
+    expect(page()).not.toContain(CHECKING);
   });
 
   it('作成画面の見本では、記録を見ない', async () => {
