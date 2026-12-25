@@ -1077,3 +1077,68 @@ describe('H-Z: 本物の viem の client (transport だけ偽物) で、RPC に�
     ).toEqual([numberToHex(100n), 'latest']);
   });
 });
+
+describe('確かめるだけの押下 (recoverOnly)', () => {
+  const recheck = (at: number, overrides: Partial<Parameters<typeof executeCirclePayment>[0]> = {}) =>
+    press(at, { recoverOnly: true, permitAmount: 0n, calls: [], paymentHash: CALL_HASH, ...overrides });
+  const nothing = { name: 'PaymentNothingToRecheckError' };
+  const nothingSent = () => {
+    expect(signatureRequests()).toBe(0);
+    expect(sentOps()).toEqual([]);
+  };
+
+  it('記録が無い → 予約も署名も送信もしない (対応を保存できていない押下でも同じ終わり方)', async () => {
+    await expect(recheck(T0)).rejects.toMatchObject(nothing);
+    await expect(recheck(T0, { mappingSaved: false })).rejects.toMatchObject(nothing);
+    nothingSent();
+    expect(window.localStorage.length).toBe(0);
+  });
+
+  it('自分の key の submitting は、31 分より後でも、成立していれば結果を受け取る', async () => {
+    seed('submitting', { attemptId: 'tab-2' });
+    include(OLD, { block: 10n, ms: T0 + SEC });
+    await expect(recheck(T0 + WINDOW + MIN)).resolves.toMatchObject({ txHash: OLD.txHash, success: true });
+    nothingSent();
+    expect(stored('tab-2')?.status).toBe('confirmed');
+  });
+
+  it('別の key の submitting (窓の内) も結果を受け取る', async () => {
+    seed('submitting');
+    include(OLD, { block: 10n, ms: T0 + SEC });
+    await expect(recheck(T0 + MIN)).resolves.toMatchObject({ txHash: OLD.txHash });
+    nothingSent();
+  });
+
+  it('まだ取り込まれていない → 同じ op だけを送り直し、確認待ちで終わる', async () => {
+    seed('submitting', { attemptId: 'tab-2' });
+    mockBroadcast.mockResolvedValue(OLD.userOpHash);
+    await expect(recheck(T0 + MIN)).rejects.toBeInstanceOf(CirclePendingError);
+    expect(signatureRequests()).toBe(0);
+    expect(sentOps()).toEqual([OLD.signedUserOp]);
+  });
+
+  it('30 分より前に終わった別の key の記録だけ → 新しい支払いへ進まない', async () => {
+    seed('submitting');
+    include(OLD, { block: 10n, ms: T0 + SEC });
+    chain.latestMs = T0 + WINDOW + 2 * MIN;
+    await expect(recheck(T0 + WINDOW + 2 * MIN)).rejects.toMatchObject(nothing);
+    nothingSent();
+  });
+
+  it('自分の key の、署名の途中で残った記録は、続きを署名しない・書き換えない', async () => {
+    seed('signed', { attemptId: 'tab-2' });
+    const before = rawRecord('tab-2');
+    await expect(recheck(T0 + 10 * MIN)).rejects.toMatchObject(nothing);
+    nothingSent();
+    expect(rawRecord('tab-2')).toBe(before);
+  });
+
+  it('結果を受け取る押下も、別のタブに放置された署名の途中の記録を閉じる (遅れて返った署名を送らせない)', async () => {
+    seed('confirmed', { attemptId: 'tab-2' });
+    seed('signed', { attemptId: 'tab-1', o: OLD2, handedOffAt: T0 + 2 * MIN });
+    include(OLD, { block: 10n, ms: T0 + SEC });
+    await expect(recheck(T0 + 10 * MIN)).resolves.toMatchObject({ txHash: OLD.txHash });
+    nothingSent();
+    expect(stored('tab-1')?.status).toBe('abandoned');
+  });
+});

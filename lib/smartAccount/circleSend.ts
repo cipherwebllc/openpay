@@ -27,7 +27,7 @@
 //   (4) それ以外すべて → CirclePendingError (確認待ち)
 // hook (useBatchPayment の runCirclePayment) は、CirclePendingError と storage の失敗 (PendingStoreUnavailableError・
 // PendingStoreWriteError) と、対応を保存できていない押下の停止 (CircleAttemptMappingUnavailableError・下の「対応を保存できて
-// いない押下」) 以外の error で attemptId の対応を消す。op を渡したかもしれない後にふつうの error で終わると、次の押下が
+// いない押下」) と、確かめる支払いが無かった押下 (PaymentNothingToRecheckError) 以外の error で attemptId の対応を消す。op を渡したかもしれない後にふつうの error で終わると、次の押下が
 // 新しい key になり、後から確定した前の支払い (90 秒より前の confirmed) を「正規のリピート」とみなして 2 本目を払う。なので (4) を
 // 1 か所 (inPostSubmit) で保証する。confirmed の記録の枝 (scan・resume) は包まない: resultFromConfirmed が照会の失敗を全部
 // 受けて (1) を返し、投げる処理が無い。(2) は何も渡していない・(3) は bundler がその op の hash を知らないと答えた終わり方で、
@@ -213,10 +213,16 @@ import {
   reserveOrResume,
   type PendingRecord,
   type PendingStatus,
+  STALE_SUBMITTING_WINDOW_MS,
+  SUBMITTING_RETENTION_MS,
+  TERMINAL_RETENTION_MS,
 } from '@/lib/circlePending';
+import { PaymentNothingToRecheckError } from '@/lib/nothingToRecheck';
 import type { CircleErrorCode } from '@/lib/circleErrorKey';
 import { logger } from '@/lib/logger';
 import type { PublicClient } from 'viem';
+
+export { STALE_SUBMITTING_WINDOW_MS };
 
 // pre-submit (reserved/awaiting_signature/signed) record をどれだけ「進行中」とみなすか。
 // これを超えて更新されていない pre-submit は reload で見捨てられた orphan とみなし、
@@ -229,32 +235,6 @@ const PRE_SUBMIT_STALE_MS = 3 * 60 * 1000;
 // 過ぎた同額再決済は **正規のリピート購入** (例: 同じ店で同額を再度) とみなし通す
 // (callHash は paymentAttemptId 非依存なので、窓が無いと正規リピートを恒久抑止してしまう)。
 const CONFIRMED_DEDUP_WINDOW_MS = 90 * 1000;
-
-// 終端 record (confirmed/failed/abandoned) を localStorage に保持する期間。これを過ぎたら
-// pruneTerminal が物理削除する。CONFIRMED_DEDUP_WINDOW_MS (90s) を十分上回る必要がある
-// (confirmed を消す前に偶発二重決済の dedup 窓を確実に過ぎさせる)。
-const TERMINAL_RETENTION_MS = 24 * 60 * 60 * 1000;
-
-// submitting のまま放置された孤児 record を物理削除するまでの期間。broadcast 直後に reload →
-// 同一 callHash を二度と起動しないと、submitting record は gcStalePreSubmit (pre-submit のみ) にも
-// pruneTerminal (terminal のみ) にも該当せず永久残留する (緩慢リーク)。基準は最後に bundler へ渡した時刻 (updatedAt)。
-// 消した後の同じ内容の押下は、記録が無いので新しい支払いになる (nonce の照合もしない)。「7 日たった op はもう取り込まれない」
-// という根拠は無い (op に期限は無い): 容量の回収のための線で、7 日より前に渡した op が未使用のまま残っていて、消した後に
-// 取り込まれると、新しい支払いと両方成立しうる (冒頭の「古い submitting の記録」の残る限界)。
-const SUBMITTING_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
-
-/** 別の key の submitting の記録を、EntryPoint の nonce を読まずに復旧してよい、最後に bundler へ渡した時刻 (updatedAt) からの
- * 経過の上限。取り込まれた op について、取り込まれた時刻からの経過の上限にも使う (冒頭の「古い submitting の記録」)。
- * **ちょうど 30 分は窓の内** (今までどおり復旧)。
- *
- * 30 分は user の裁定 (2026-11-12)。server の受注通知が「30 分以内の tx」を今回の注文の支払いとして受ける線
- * (app/api/order/notify) とそろえた値。窓ごとに失うもの:
- *   - 窓の内: 同じ内容 (同じ店・同じ額・同じウォレット・同じ chain) の **別の購入** を別のタブから押しても、前の支払いの結果が
- *     出る (署名なし)。成功を画面に出す前にタブが閉じた支払いの記録が残っている間だけ。
- *   - 窓の外: 前の支払いが成立していたのに、その成功をどの画面でも見ていない人が、同じ内容を **押し直す** と、新しい支払いに
- *     なる (2 本目)。
- * 短くすると後者 (知らずに払う 2 本目) が増え、長くすると前者 (偽の成功) が増える。 */
-export const STALE_SUBMITTING_WINDOW_MS = 30 * 60 * 1000;
 
 // gcStalePreSubmit が pre-submit 孤児を「確実に死んでいる」とみなす閾値。
 // **PRE_SUBMIT_STALE_MS (3分) より遥かに長くする**こと。理由: GC は全 callHash 横断で
@@ -913,7 +893,7 @@ export type ExecuteCirclePaymentArgs = {
   /** 同じ支払いかを見分ける hash (lib/circlePending の computePaymentHash)。hook が attemptId の対応に使ったのと同じ値を渡す
    * (違う値だと、対応と記録の key が食い違う)。省略時は calls の hash。 */
   paymentHash?: Hex;
-  /** Circle paymaster に与える permit allowance (gas 実費+surcharge を賄う上限・chunk5)。 */
+  /** Circle paymaster に与える permit allowance (gas 実費+surcharge を賄う上限・chunk5)。recoverOnly では使わない。 */
   permitAmount: bigint;
   /** 1 回の「支払う」操作で固定の試行 ID (retry で不変・正規の再決済では別値)。 */
   paymentAttemptId: string;
@@ -937,6 +917,9 @@ export type ExecuteCirclePaymentArgs = {
    * いない押下」)。false のとき、scan (既にある支払いの復旧・結果の受け取り) は今までどおり行い、新しい記録を予約する直前で
    * CircleAttemptMappingUnavailableError を投げる。省略時は true (明示の paymentAttemptId の呼び出しは今までどおり)。 */
   mappingSaved?: boolean;
+  /** true なら、前に送った支払いの結果を確かめるだけ (scan の復旧と、同じ key の resume)。確かめる記録が無ければ、新しい記録の
+   * 予約・署名・送信をせずに PaymentNothingToRecheckError で終える。permitAmount とガスの上限を確かめずに呼べるのは、このため。 */
+  recoverOnly?: boolean;
 };
 
 // 失効した試みを終える error (冒頭の「失効」)。relay の hook (hooks/useJpycEip3009Payment.ts) と Pimlico の経路
@@ -1127,6 +1110,10 @@ export async function executeCirclePayment(
     throw new CirclePendingError(rec.userOpHash, 'busy_elsewhere');
   }
 
+  // --- 確かめるだけの押下は、新しい記録を予約しない ---------------------------
+  // scan は自分の key の記録を見ない (excludeKey) ので、あれば下の resume に渡す。予約 (下の reserveOrResume) と同じ tick。
+  if (args.recoverOnly && !loadPendingRecord(key)) throw new PaymentNothingToRecheckError();
+
   // --- 対応を保存できていない押下は、新しい記録を予約しない (冒頭の「対応を保存できていない押下」) ---
   // ここに来た = 上の scan に、結果を返す記録も、復旧する記録も、待つ記録も無かった (この先は新しい支払い)。何の波及を断つか:
   // 保存していない attemptId で新しい支払いを送ると、確認待ちで終わった後の押下が別の key になり、裏で確定した前の支払いの後に
@@ -1178,6 +1165,8 @@ export async function executeCirclePayment(
     // pre-submit (reserved/awaiting_signature/signed): まだ broadcast していないので
     // 下の通常フローで (再) 署名して送信して良い。
   }
+  // ここから先は署名と送信。確かめるだけの押下は進まない (残っていたのは署名前の記録 = 何も送っていない)。
+  if (args.recoverOnly) throw new PaymentNothingToRecheckError();
 
   // --- normal flow --------------------------------------------------------
   markAwaitingSignature({ key, sender, now: now() });
