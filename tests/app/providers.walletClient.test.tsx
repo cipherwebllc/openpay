@@ -1,5 +1,6 @@
 // 設定に無いチェーンで開き、walletClient の取得が error で終わった後に対応チェーンへ切り替えたら、取り直すこと (app/providers.tsx)。
 // 本物で通すもの: Providers・wagmi・TanStack Query。ウォレット (EIP-1193 の provider) と RPC は偽物。
+import { useQuery } from '@tanstack/react-query';
 import { act, render } from '@testing-library/react';
 import { custom, type Address } from 'viem';
 import { base, polygon } from 'viem/chains';
@@ -46,8 +47,10 @@ vi.mock('@/lib/wagmi', () => {
 });
 
 let seen: { status: string; chain?: number };
+const unrelated = vi.fn(async () => { throw new Error('unrelated'); });
 function Probe() {
   const { status, data } = useWalletClient();
+  useQuery({ queryKey: ['unrelated'], queryFn: unrelated, retry: false });
   seen = { status, chain: data?.chain?.id };
   return null;
 }
@@ -78,11 +81,15 @@ describe('Providers: チェーンの切り替えと walletClient', () => {
     await open(UNSUPPORTED);
     await tick(10_000);
     expect(seen.status).toBe('error');
+    const unrelatedCalls = unrelated.mock.calls.length;
+    expect(unrelatedCalls).toBeGreaterThan(0);
     // 覚えているチェーンは切り替え先と同じ = key は変わらない。
     expect(wagmiConfig.state.chainId).toBe(base.id);
     await moveTo(base.id);
     await tick(100);
     expect(seen).toEqual({ status: 'success', chain: base.id });
+    // ほかの、失敗で終わった取得は触らない。
+    expect(unrelated).toHaveBeenCalledTimes(unrelatedCalls);
   });
 
   it('設定に無い別のチェーンへ移っただけなら、取り直さない', async () => {
