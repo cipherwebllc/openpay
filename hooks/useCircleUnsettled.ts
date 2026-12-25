@@ -1,12 +1,12 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { circleErrorKey, isCircleUnsettled } from '@/lib/circleErrorKey';
+import { circleErrorKey } from '@/lib/circleErrorKey';
 
 const NONE: ReadonlySet<string> = new Set();
 
 /**
- * いまの内容 (口座・受取先・金額) で前に押した USDC ガスレスの支払いが、まだ成立しうるか。その間は、別のチェーンからの支払いを
+ * いまの内容 (口座・チェーン・受取先・金額・請求) で前に押した USDC ガスレスの支払いが、まだ成立しうるか。その間は、別のチェーンからの支払いを
  * 始めさせない (後で両方が成立すると二重払いになる)。
  *
  * 最後の error だけでは決めない: 確かめ直しが手前 (ガス価格の取得など) で失敗すると、error は別のものに替わる。結果が
@@ -19,6 +19,8 @@ export function useCircleUnsettled(
 ): boolean {
   const pressed = useRef(content);
   const [unsettled, setUnsettled] = useState(NONE);
+  const key = circleErrorKey(error);
+  const live = key === 'unconfirmed' || key === 'unconfirmedEarlier';
 
   // 押したときの内容。
   useEffect(() => {
@@ -27,18 +29,17 @@ export function useCircleUnsettled(
   }, [isPending]);
 
   useEffect(() => {
-    const key = circleErrorKey(error);
-    const live = key === 'unconfirmed' || key === 'unconfirmedEarlier';
+    const at = pressed.current;
     if (!live && !data && key !== 'attemptEnded' && key !== 'sendRejected') return;
     setUnsettled((current) => {
-      if (current.has(pressed.current) === live) return current;
+      if (current.has(at) === live) return current;
       const next = new Set(current);
-      if (live) next.add(pressed.current);
-      else next.delete(pressed.current);
+      if (live) next.add(at);
+      else next.delete(at);
       return next;
     });
-  }, [error, data]);
+  }, [error, data, key, live]);
 
   // error が届いた描画から止める (覚えるのは描画の後)。
-  return unsettled.has(content) || (isCircleUnsettled(error) && pressed.current === content);
+  return unsettled.has(content) || ((live || key === 'busyElsewhere') && pressed.current === content);
 }

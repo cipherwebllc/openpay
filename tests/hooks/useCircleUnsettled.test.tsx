@@ -46,9 +46,9 @@ describe('useCircleUnsettled', () => {
     expect(form.unsettled()).toBe(true);
   });
 
-  it('確かめ直しが手前で失敗しても、別の内容を払っても、結果が分かるまで止める', () => {
+  it.each(['unconfirmed', 'unconfirmed_earlier'])('%s: 確かめ直しが手前で失敗しても、別の内容を払っても、結果が分かるまで止める', (code) => {
     const form = setup();
-    form.press({ error: coded('unconfirmed') });
+    form.press({ error: coded(code) });
     form.press({ error: new Error('gas price unavailable') });
     expect(form.unsettled()).toBe(true);
     form.look('A:5');
@@ -87,6 +87,26 @@ describe('useCircleUnsettled', () => {
     form.press({ error: coded('unconfirmed') });
     form.press({ error: coded('busy_elsewhere') });
     form.press({ error: new Error('User rejected the request.') });
+    expect(form.unsettled()).toBe(true);
+  });
+
+  it('2 つの内容が結果待ちのとき、結果が分かった方だけ止めない (処理中に内容が替わっても、押した方の結果とする)', () => {
+    const form = setup();
+    form.press({ error: coded('unconfirmed') });
+    form.look('A:5');
+    form.press({ error: coded('unconfirmed') });
+    form.start();
+    form.look('A:1');
+    form.end(coded('send_rejected'));
+    expect(form.unsettled()).toBe(true);
+    form.look('A:5');
+    expect(form.unsettled()).toBe(false);
+  });
+
+  it('この端末に記録を保存できず始めなかったとき (mapping_unavailable) は、前の支払いの結果は分からないままなので、止め続ける', () => {
+    const form = setup();
+    form.press({ error: coded('unconfirmed') });
+    form.press({ error: coded('mapping_unavailable') });
     expect(form.unsettled()).toBe(true);
   });
 

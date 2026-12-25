@@ -497,7 +497,7 @@ export function TipForm({
   // Circle の経路 (USDC ガスレス) の error は、場面の符号 (circleCode) から locale の文を出す (lib/circleErrorKey.ts・第 10 回
   // レビュー PR-39c)。符号の無い error は今までどおり message をそのまま出す。
   const circleKey = circleErrorKey(flowError);
-  const circleUnsettled = useCircleUnsettled(gasless, `${address}:${params.to}:${amountWei}`);
+  const circleUnsettled = useCircleUnsettled(gasless, `${address}:${requiredChain.id}:${params.to}:${amountWei}`);
   const flowErrorMessage = useRelay
     ? isFallbackSafeRelayError(flowError)
       ? t(relayErrorKey(flowError))
