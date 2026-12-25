@@ -1,7 +1,7 @@
 // ガスレスの支払い 1 回ぶんの中身 (useBatchPayment の mutate の引数) と、そこから組む送金・見分ける hash。
 // 送るとき (hooks/useBatchPayment) と、前に送った支払いを探すとき (lib/circleRecheck) が同じものを使う。
 
-import { encodeFunctionData, erc20Abi, type Address, type Hex } from 'viem';
+import { encodeFunctionData, erc20Abi, keccak256, toHex, type Address, type Hex } from 'viem';
 
 export type BatchPaymentParams = {
   tokenAddress: Address;
@@ -33,8 +33,10 @@ export type BatchPaymentParams = {
   // 同じ支払いかを請求額 (saleAmount) と割合で見分ける (lib/circlePending の computePaymentHash)。
   gasMode?: 'customer' | 'merchant';
   splits?: ReadonlyArray<{ to: Address; percent: number }>;
-  // 請求の見出し (注文番号など)。同じ店・同じ額の別の請求と見分ける。hash に入れるだけで、保存も送信もしない。
+  // 請求の見出し (注文番号など)。同じ店・同じ額の別の請求と見分ける。hash に入れるだけで、そのままの形では保存も送信もしない。
   billRef?: string;
+  // 保存した記録から戻した中身だけが持つ、見出しの hash (billHashOf)。
+  billHash?: Hex;
   // 1 回の「支払う」操作で固定の冪等試行 ID (retry で不変)。未指定なら mutationFn が
   // 採番する (同一試行内の crash recovery は callHash スキャンで担保される)。
   paymentAttemptId?: string;
@@ -89,4 +91,10 @@ export function circlePaymentHash(
 ): Hex {
   const byBill = params.gasMode === 'merchant' && params.saleAmount !== undefined;
   return computePaymentHash(byBill ? [] : buildTransferCalls(params), params);
+}
+
+/** 請求の見出しの hash。見出しが無ければ (空白だけも) null。記録に残るので、作り方を変えない (変えると、前の版で送った支払いが、
+ * 同じ請求でも別の請求に見える)。 */
+export function billHashOf({ billRef, billHash }: Pick<BatchPaymentParams, 'billRef' | 'billHash'>): Hex | null {
+  return billHash ?? (billRef?.trim() ? keccak256(toHex(billRef)) : null);
 }

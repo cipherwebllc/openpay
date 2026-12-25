@@ -10,7 +10,7 @@ type CanonicalValue =
 /**
  * standard merchant leg の reload 復元を、公開注文文脈へ暗号学的に束縛する。
  * callback URL・customerEmail・秘密値は入力にせず、sessionStorage へは digest だけを渡す。
- * 番号の無い会計の Circle の支払いの見分け (lib/circlePending の billRef) にも使う。欄や版を変えると、変える前の版で送った
+ * 番号の無い会計のガスレスの支払いの見分け (BatchPaymentParams の billRef) にも使う。欄や版を変えると、変える前の版で送った
  * 確認待ちの支払いとは別の支払いになる。
  */
 export function checkoutIntentContextFingerprint({

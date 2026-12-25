@@ -95,6 +95,7 @@ const OTHER_PARAMS = { ...PARAMS, merchantAmount: 20_000_000n };
 
 type SignedOp = Record<string, unknown>;
 type StoredRecord = {
+  createdAt: number;
   status: string;
   userOpHash: Hex;
   callFingerprint: Hex;
@@ -2011,7 +2012,9 @@ describe('hash の扱いと、分けない client (A-1)', () => {
   it('bundler の返した hash が計算と違う → 返った hash を正として記録を直し、warn を残す', async () => {
     const fake = mountClients();
     const returned = `0x${'e'.repeat(64)}` as Hex;
+    let createdAt: number | undefined;
     fake.bundlerSend.mockImplementationOnce(async ({ params }) => {
+      createdAt = storedRecord()?.createdAt;
       world.accept(params[0]);
       return { result: returned };
     });
@@ -2031,6 +2034,9 @@ describe('hash の扱いと、分けない client (A-1)', () => {
     expect(waitForReceipt).toHaveBeenCalledWith({ hash: returned });
     expect(result.current.pendingUserOpHash).toBe(returned);
     expect(storedRecord()?.userOpHash).toBe(returned);
+    // 作られた時刻もそのまま (別の請求の記録かを見分けるのに使う)。
+    expect(createdAt).toEqual(expect.any(Number));
+    expect(storedRecord()?.createdAt).toBe(createdAt);
     // nonce と署名済みの op はそのまま (安全の根拠は nonce)。
     expect(recordNonce(storedRecord())).toBe(BigInt(sentOp(fake, 0).nonce as Hex));
   });
