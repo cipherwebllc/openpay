@@ -273,8 +273,8 @@ export function StorefrontPublishPanel({
 
   // 公開はできたが AI エージェント検索に載らなかったとき (運営が外した掲載・掲載数の上限) に、店主へ伝える 1 文 (外部の監査 M-05)。
   // POST /api/handle の listing をそのまま読む。公開した @handle を今選んでいるときだけ出す (別の @handle に結果を見せない)。
-  const publishedListing =
-    publish.isSuccess && publish.data.publishedHandle === effectiveSelected ? publish.data.json.listing : undefined;
+  const justPublished = publish.isSuccess && publish.data.publishedHandle === effectiveSelected;
+  const publishedListing = justPublished ? publish.data.json.listing : undefined;
   const listingNote =
     publishedListing === 'delisted'
       ? t('agentListingDelistedNote')
@@ -409,9 +409,9 @@ export function StorefrontPublishPanel({
               </div>
               {/* 公開済み (今 publish した or 既に storefront あり) なら固定店舗 URL を常に提示
                   (コピー/開く/QR)。@handle が唯一の共有導線なので、再公開せずとも取り出せるように。 */}
-              {(publish.isSuccess || selectedHandle?.storefront) && shopUrl && (
+              {(justPublished || selectedHandle?.storefront) && shopUrl && (
                 <div className="mt-2">
-                  {publish.isSuccess ? (
+                  {justPublished ? (
                     <p className="text-sm font-semibold text-emerald-700">{t('published')}</p>
                   ) : null}
                   {listingNote ? (

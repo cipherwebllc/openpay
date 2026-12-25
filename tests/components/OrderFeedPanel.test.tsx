@@ -432,49 +432,69 @@ describe('営業中の操作: 押した直後に別の店を選ぶ', () => {
     config: { to: ADDR, name: handle },
     storefront: { chain: 'polygon', mode: 'storefront', feePayer: 'merchant', menu: [{ id: 'a', name: '水', price: '100' }] },
   });
-  // PATCH は release するまで返さない。
+  // PATCH は answer するまで返さない。GET は、PATCH が成功した店だけ「停止中」を返す。
   async function pauseShopA(beforePress = () => {}) {
     envHold.enableShopLive = true;
     envHold.enableHandles = true;
     h.handles = [shop('shop-a'), shop('shop-b')];
-    const patched: string[] = [];
-    let release = () => {};
-    const answered = new Promise<void>((resolve) => { release = resolve; });
+    const patched: { url: string; body: unknown }[] = [];
+    const paused = new Set<string>();
+    let answer = (_ok: boolean) => {};
+    const answered = new Promise<boolean>((resolve) => { answer = resolve; });
     const base = global.fetch;
     global.fetch = vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method !== 'PATCH') return base(url, init);
-      patched.push(url);
-      await answered;
-      return jsonRes({ ok: true, live: { soldOut: [], paused: true, updatedAt: 1 } });
+      if (!url.includes('/api/shop/live')) return base(url, init);
+      if (init?.method === 'PATCH') {
+        patched.push({ url, body: JSON.parse(String(init.body)) });
+        if (!(await answered)) return jsonRes({ ok: false, error: 'kv_error' }, 503);
+        paused.add(url);
+      }
+      return jsonRes({ ok: true, live: { soldOut: [], paused: paused.has(url), updatedAt: 1 } });
     }) as unknown as typeof fetch;
     render();
-    const pause = await screen.findByRole('button', { name: '受付を停止', hidden: true });
+    const pause = await button('受付を停止');
     act(beforePress);
     fireEvent.click(pause);
-    const chooseShop = (handle: string) => fireEvent.change(screen.getByRole('combobox', { hidden: true }), { target: { value: handle } });
-    return { patched, release, chooseShop };
+    const settle = (ok: boolean) => act(async () => { answer(ok); await new Promise((resolve) => setTimeout(resolve, 20)); });
+    return { patched, settle };
   }
+  const button = (name: string) => screen.findByRole('button', { name, hidden: true });
+  const chooseShop = (handle: string) => fireEvent.change(screen.getByRole('combobox', { hidden: true }), { target: { value: handle } });
+  const FAILED = '更新できませんでした。もう一度お試しください。';
 
-  it('応答が遅くても、別の店を停止中と表示せず、押した店の表示に反映する', async () => {
-    const { patched, release, chooseShop } = await pauseShopA();
+  it('応答を待つ間、別の店は操作でき、押した店に戻ると操作できない。結果は押した店に反映する', async () => {
+    const { patched, settle } = await pauseShopA();
     await waitFor(() => expect(patched).toHaveLength(1));
     chooseShop('shop-b');
-    await screen.findByRole('button', { name: '受付を停止', hidden: true });
-    await act(async () => { release(); await new Promise((resolve) => setTimeout(resolve, 20)); });
-    expect(screen.getByRole('button', { name: '受付を停止', hidden: true })).toBeEnabled();
+    expect(await button('受付を停止')).toBeEnabled();
     chooseShop('shop-a');
-    expect(await screen.findByRole('button', { name: '受付を再開', hidden: true })).toBeInTheDocument();
+    expect(await button('受付を停止')).toBeDisabled();
+    chooseShop('shop-b');
+    await settle(true);
+    expect(await button('受付を停止')).toBeEnabled();
+    chooseShop('shop-a');
+    expect(await button('受付を再開')).toBeEnabled();
+  });
+
+  it('別の店を見ている間に失敗したら、別の店には出さず、押した店に戻ったときに失敗を出す', async () => {
+    const { settle } = await pauseShopA();
+    chooseShop('shop-b');
+    await settle(false);
+    expect(await button('受付を停止')).toBeEnabled();
+    expect(screen.queryByText(FAILED)).toBeNull();
+    chooseShop('shop-a');
+    expect(await screen.findByText(FAILED)).toBeInTheDocument();
+    expect(await button('受付を停止')).toBeEnabled();
   });
 
   it('通信が切れて待つ間に切り替えても、押した店に送る', async () => {
     try {
-      const { patched, release, chooseShop } = await pauseShopA(() => onlineManager.setOnline(false));
-      release();
+      const { patched, settle } = await pauseShopA(() => onlineManager.setOnline(false));
       expect(patched).toHaveLength(0);
       chooseShop('shop-b');
       act(() => onlineManager.setOnline(true));
-      await waitFor(() => expect(patched).toHaveLength(1));
-      expect(patched[0]).toContain('shop-a');
+      await settle(true);
+      expect(patched).toEqual([{ url: '/api/shop/live?h=shop-a', body: { op: 'paused', value: true } }]);
     } finally {
       onlineManager.setOnline(true);
     }

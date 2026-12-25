@@ -158,7 +158,7 @@ function RegisterModeWithShopLive(props: RegisterModeProps) {
     queryFn: fetchMyHandles,
   });
   const liveHandle = mine.data?.handles.find((h) => h.storefront)?.handle ?? '';
-  const { live, patch } = useShopLive(liveHandle);
+  const { live, patch, patchPending } = useShopLive(liveHandle);
 
   // handle/live の障害をレジ本来の会計・商品選択 UI へ波及させないため、取得成功時だけ付加 UI を渡す。
   const shopLive: RegisterShopLive | undefined =
@@ -167,7 +167,7 @@ function RegisterModeWithShopLive(props: RegisterModeProps) {
           state: live.data,
           toggleSoldOut: (itemId, value) =>
             patch.mutate({ op: 'soldOut', itemId, value }),
-          isPending: patch.isPending,
+          isPending: patchPending,
         }
       : undefined;
 

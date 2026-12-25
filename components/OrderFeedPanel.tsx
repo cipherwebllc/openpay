@@ -420,9 +420,7 @@ export function OrderFeedPanel({
                     ))}
                   </select>
                 )}
-                {/* key = 店ごとに作り直す。店を切り替えたとき、前の店への操作の送信先と結果が、切り替えた後の店のものにならない。 */}
                 <ShopLivePanel
-                  key={liveSelected.handle}
                   handle={liveSelected.handle}
                   menu={liveSelected.storefront.menu}
                   hideHeading

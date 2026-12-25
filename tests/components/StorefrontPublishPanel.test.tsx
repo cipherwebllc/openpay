@@ -1019,13 +1019,25 @@ it('通信が切れて待つ間に別の店を選んでも、押したときの�
     posts.push(JSON.parse(String(init.body)));
     return Response.json({ ok: true, updatedAt: 9 });
   }) as unknown as typeof fetch;
-  renderPanel({ receiver: ADDR });
+  const slot = document.createElement('div');
+  document.body.appendChild(slot);
+  const qc = new QueryClient();
+  const ui = (storefront: StorefrontParts, receiver: Address) => (
+    <QueryClientProvider client={qc}>
+      <StorefrontPublishPanel storefront={storefront} receiver={receiver} barSlots={[slot]} />
+    </QueryClientProvider>
+  );
+  const view = renderWithIntl(ui(STORE, ADDR));
   const button = await readyButton('公開を更新');
   try {
     act(() => onlineManager.setOnline(false));
     fireEvent.click(button);
     await waitFor(() => expect(button).toBeDisabled());
     expect(posts).toHaveLength(0);
+    // 待つ間に、下書き・受取先・店・サインイン中の本人が替わる。
+    h.sessionAddress = ADDR2;
+    qc.setQueryData(['handle-mine', ADDR2], { handles: [shop('shop-a', ADDR2, '別の本人の品', 5), shop('shop-b', ADDR2, 'B の品', 2)], max: 5 });
+    view.rerender(ui({ ...STORE, menu: [{ id: 'a', name: '後の下書き', price: '900' }] }, ADDR2));
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'shop-b' } });
   } finally {
     act(() => onlineManager.setOnline(true));
@@ -1037,4 +1049,8 @@ it('通信が切れて待つ間に別の店を選んでも、押したときの�
     storefront: { menu: [{ name: 'ブレンド' }] },
     expectedUpdatedAt: 1,
   });
+  await waitFor(() => expect(qc.getQueryData(['handle-mine', ADDR])).toMatchObject({ handles: [{ handle: 'shop-a', updatedAt: 9 }, {}] }));
+  expect(qc.getQueryData(['handle-mine', ADDR2])).not.toMatchObject({ handles: [{ updatedAt: 9 }, {}] });
+  // 公開したのは shop-a。選んでいる shop-b の成功としては出さない。
+  expect(screen.queryByText('公開しました 🎉')).toBeNull();
 });
