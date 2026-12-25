@@ -94,4 +94,22 @@ describe('useCircleRecheck', () => {
     view.rerender({ content: 'A', busy: false, payment, sender: SENDER });
     expect(view.result.current).toBe('found');
   });
+
+  it('「無い」の後に別のタブが記録を変えたら、読み終わるまで「無い」と言わない。読めなければそのまま', async () => {
+    save();
+    look.mockReturnValue(false);
+    const view = setup();
+    await waitFor(() => expect(view.result.current).toBe('none'));
+    look.mockReturnValue(true);
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: `${PENDING_KEY_PREFIX}x` })); });
+    expect(view.result.current).toBe('reading');
+    await waitFor(() => expect(view.result.current).toBe('found'));
+    look.mockReturnValue(false);
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    await waitFor(() => expect(view.result.current).toBe('none'));
+    look.mockImplementation(() => { throw new Error('storage'); });
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    await act(async () => {});
+    expect(view.result.current).toBe('reading');
+  });
 });

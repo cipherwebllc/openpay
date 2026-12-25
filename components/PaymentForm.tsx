@@ -119,7 +119,7 @@ type PaymentAttemptSnapshot = {
   amountDisplay: string;
   amountHuman: string;
   historyCtx: AppendPaymentHistoryCtx;
-  // ガスレスで送ったときの内容と引数。確かめ直すときに同じ引数を使う (今の見積もりで額を作り直さない)。
+  // ガスレスで新しく送ったときの内容と引数。確かめ直すときに同じ引数を使う (今の見積もりで額を作り直さない)。
   gasless?: { content: string; params: BatchPaymentParams };
 };
 
@@ -550,6 +550,8 @@ function PaymentDetails({ params }: { params: PayParams }) {
     splitBlocked,
     circleRecheckReady,
   });
+  // 確かめ直した結果 (成功か revert) を出している間は、新しく払うための案内 (見積もり・残高・着金の不足・期限) を並べない。
+  const rechecked = !isStandard && gasless.variables?.recoverOnly ? gasless.data : undefined;
   const standardUnknownTxHash = standard.isFeeUnknown
     ? standard.feeTxHash
     : standard.merchantTxHash;
@@ -609,11 +611,11 @@ function PaymentDetails({ params }: { params: PayParams }) {
     ? t('errorGasCongested')
     : (flowErrorMessage ??
       (isStandard || useRelay || saFallback ? undefined : saError?.message) ??
-      (activeQuote.error && !recheck ? t('errorGasQuote') : null) ??
+      (activeQuote.error && !recheck && !rechecked ? t('errorGasQuote') : null) ??
       (amountPrecisionError
         ? t('errorAmountPrecision', { decimals: deployment.decimals })
         : null) ??
-      (merchantUnderflow && !recheck
+      (merchantUnderflow && !recheck && !rechecked
         ? t('errorMerchantUnderflow', { min: fmt(minimumAmountWei) })
         : null) ??
       (revertedNoFeedback ? t('errorReverted') : null));
@@ -984,8 +986,9 @@ function PaymentDetails({ params }: { params: PayParams }) {
       directAttemptSnapshotRef.current = previousSnapshot;
     };
     attemptRouteRef.current = route;
-    // 確かめ直す押下は、この画面で送ったときの引数と値を使う。読み込み直した後で見積もりも無ければ、額は分からないままにする。
-    const amountUnknown = recheck && activeQuote.data === undefined;
+    // 確かめ直す押下は、この画面で送ったときの引数と値を使う。読み込み直した後で、見積もりが無い・見積もりが請求額を超えている
+    // (着金が 0 と出る) ときは、額は分からないままにする。
+    const amountUnknown = recheck && (activeQuote.data === undefined || merchantUnderflow);
     const sent = recheck && circleUnsettled && previousSnapshot?.gasless?.content === circleContent
       ? previousSnapshot.gasless.params
       : undefined;
@@ -996,7 +999,8 @@ function PaymentDetails({ params }: { params: PayParams }) {
         amountDisplay: amountUnknown ? '' : fmt(totalCustomerOutflow),
         amountHuman: formatUnits(amountWei, deployment.decimals),
         historyCtx: snapshotHistoryCtx(historyCtx),
-        ...(!isStandard && !useRelay ? { gasless: { content: circleContent, params: payment } } : {}),
+        // 確かめ直しただけの引数は、送ったときのものではないので覚えない。
+        ...(!isStandard && !useRelay && !recheck ? { gasless: { content: circleContent, params: payment } } : {}),
       };
     }
     // 完了画面のチャイムを iOS でも鳴らせるよう、この gesture 内で AudioContext を解錠。
@@ -1267,7 +1271,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
 
       {/* UI 上の期限目安超過: この画面では支払いをブロックし、再生成を促す。
           未署名 exp のためサーバ強制ではない旨は expiredBody で明示する。 */}
-      {expired && circleRecord !== 'found' && (
+      {expired && circleRecord !== 'found' && !rechecked?.success && (
         <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
           <p className="font-semibold">{t('expiredTitle')}</p>
           <p className="mt-1 text-xs">{t('expiredBody')}</p>
@@ -1474,7 +1478,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
           </div>
         )}
 
-        {insufficientBalance && !recheck && (
+        {insufficientBalance && !recheck && !rechecked?.success && (
           <div className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
             <p>
               {t('insufficientBalance', {
@@ -1514,7 +1518,11 @@ function PaymentDetails({ params }: { params: PayParams }) {
             // 構築済 (saData あり)」時のみ。pristine/未対応の fallback、init 失敗、
             // 取得中はいずれも gasless 不可なので chooser でも「ガス代要」と表示する。
             directIsGasless={!isStandard && !!saData}
-            executionDisabled={directFlowPending || directSettledNoRetry || circleUnsettled || circleRecord !== 'none'}
+            // 端末の記録では、新しい別チェーン払いだけを止める。前に始めた別チェーン払いの続き (子がロックを報告している) は止めない
+            // (送り終えた送金を受け取れなくなる。新しい送金は子の関所が止める)。
+            executionDisabled={
+              directFlowPending || directSettledNoRetry || circleUnsettled || (circleRecord !== 'none' && !crossChainLocked)
+            }
             onAttemptStart={onCrossChainAttemptStart}
             onExecutingChange={onCrossChainExecutingChange}
             onSuccess={onCrossChainSuccess}

@@ -13,7 +13,7 @@ import {
   WaitForUserOperationReceiptTimeoutError,
 } from 'viem/account-abstraction';
 import { baseSepolia } from 'viem/chains';
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { NextIntlClientProvider } from 'next-intl';
 import messages from '@/messages/ja.json';
 import { CheckoutForm } from '@/components/CheckoutForm';
@@ -42,7 +42,7 @@ vi.mock('wagmi', () => ({
   useSignMessage: vi.fn(() => ({ signMessageAsync: vi.fn(), isPending: false })),
 }));
 const wallet = vi.hoisted(() => ({ balance: 1_000_000_000n }));
-const crossChain = vi.hoisted(() => ({ disabled: undefined as boolean | undefined }));
+const crossChain = vi.hoisted(() => ({ disabled: undefined as boolean | undefined, locked: false }));
 const url = vi.hoisted(() => ({ q: '' }));
 vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(url.q),
@@ -58,7 +58,11 @@ vi.mock('@/hooks/useStandardPayment', () => ({ useStandardPayment: () => ({ muta
 vi.mock('@/hooks/useJpycEip3009Payment', () => ({ useJpycEip3009Payment: () => ({ data: undefined, error: null, isPending: false, mutate: vi.fn(), variables: undefined, recoveryState: null, isRestoring: false, hasActiveIntent: false }) }));
 vi.mock('@/hooks/useRelayHealth', () => ({ useRelayHealth: () => ({ degraded: false }) }));
 vi.mock('@/hooks/useGaslessUnsupportedWallet', () => ({ useGaslessUnsupportedWallet: () => false }));
-vi.mock('@/components/CrossChainHint', () => ({ CrossChainHint: (props: { executionDisabled?: boolean }) => { crossChain.disabled = props.executionDisabled; return null; } }));
+vi.mock('@/components/CrossChainHint', () => ({ CrossChainHint: ({ executionDisabled, onExecutingChange }: { executionDisabled?: boolean; onExecutingChange?: (locked: boolean) => void }) => {
+  crossChain.disabled = executionDisabled;
+  useEffect(() => { onExecutingChange?.(crossChain.locked); }, [onExecutingChange]);
+  return null;
+} }));
 vi.mock('@/components/ConnectButton', () => ({ ConnectButton: () => null }));
 vi.mock('@/lib/paymentLog', async (o) => ({ ...(await o<typeof import('@/lib/paymentLog')>()), logPaymentEvent: vi.fn() }));
 vi.mock('@/lib/logger', () => ({
@@ -153,6 +157,8 @@ let lookupGates: Map<Hex, Promise<void>>;
 let lookups: Hex[];
 // true の間、bundler は receipt を返せない (5xx): 待ちも照会も失敗する。
 let bundlerDown: boolean;
+// 取り込まれた op が revert したか。
+let reverted: boolean;
 
 const readContract = vi.fn();
 const getBlock = vi.fn();
@@ -163,7 +169,7 @@ const sentOps = () =>
 function receiptOf(o: Op) {
   return {
     receipt: { transactionHash: o.txHash, blockNumber: landed.get(o.userOpHash)!.block },
-    success: true,
+    success: !reverted,
     actualGasCost: 1000n,
   };
 }
@@ -190,9 +196,10 @@ beforeEach(() => {
   lookupGates = new Map();
   lookups = [];
   bundlerDown = false;
+  reverted = false;
   Object.assign(quote, { calls: 0, maxFeePerGas: 1_000_000_000n, drift: 0n, down: false });
   wallet.balance = 1_000_000_000n;
-  crossChain.disabled = undefined;
+  Object.assign(crossChain, { disabled: undefined, locked: false });
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
 
   // chain の RPC。EntryPoint.getNonce(sender, key): 取り込まれた op の key は seq が 1 進んでいる。
@@ -292,10 +299,10 @@ const payButton = () => screen.getAllByRole('button').find((b) => /支払う|同
 const signedAmounts = () =>
   vi.mocked(prepareAndSignCircleUserOp).mock.calls.map((c) => c[0].calls.map((call) => BigInt(`0x${call.data.slice(-64)}`)));
 
-type Bill = { form: 'pay' | 'checkout'; gas?: 'merchant' | 'customer'; amount?: string; split?: string; orderId?: string; item?: string; price?: string; receiptNo?: string; product?: string; exp?: number; mode?: 'standard' };
+type Bill = { form: 'pay' | 'checkout'; gas?: 'merchant' | 'customer'; amount?: string; split?: string; orderId?: string; item?: string; price?: string; receiptNo?: string; product?: string; exp?: number; mode?: 'standard'; self?: boolean };
 
-function open({ form, gas = 'merchant', amount = '99', split, orderId, item = '商品', price = amount, receiptNo, product, exp, mode }: Bill) {
-  url.q = `to=${MERCHANT}&token=usdc&chain=base&amount=${amount}&gas=${gas}${split ? `&split=${split}` : ''}${receiptNo ? `&rcpt=${receiptNo}` : ''}${product ? `&pname=${product}` : ''}${exp ? `&exp=${exp}` : ''}${mode ? `&mode=${mode}` : ''}`;
+function open({ form, gas = 'merchant', amount = '99', split, orderId, item = '商品', price = amount, receiptNo, product, exp, mode, self }: Bill) {
+  url.q = `to=${self ? CUSTOMER : MERCHANT}&token=usdc&chain=base&amount=${amount}&gas=${gas}${split ? `&split=${split}` : ''}${receiptNo ? `&rcpt=${receiptNo}` : ''}${product ? `&pname=${product}` : ''}${exp ? `&exp=${exp}` : ''}${mode ? `&mode=${mode}` : ''}`;
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false }, queries: { retry: false } } });
   return render(
     <NextIntlClientProvider locale="ja" messages={messages as never}>
@@ -571,26 +578,69 @@ describe('Pay: 結果の分からない支払いを、読み込み直した後�
     expect(permitRequests).toHaveLength(1);
     expect(page()).toContain(OP_FIRST.txHash);
     expect(logged()).toEqual(['success']);
+    // 結果の横に、新しく払うための案内を並べない。
+    for (const text of ['ガス代見積の取得に失敗', '残高が不足', messages.PaymentForm.expiredTitle]) expect(page()).not.toContain(text);
   });
 
+  // 履歴に残るのは、受取先が自分の口座のときだけ (self)。
+  const saved = (raw: string | null) => (raw ? JSON.parse(raw) : []) as Array<Record<string, unknown>>;
+
   it('見積もりが無いとき・お客様の負担: 控えと履歴は請求額で残し、支払った額を出す大きな完了画面は出さない', async () => {
-    await reopen({ form: 'pay', gas: 'customer' }, () => { quote.down = true; });
+    await reopen({ form: 'pay', gas: 'customer', self: true }, () => { quote.down = true; });
     await recheckable();
     expect(await payAgain()).toBe(1);
-    expect(receipts()).toContain(OP_FIRST.txHash);
-    expect(receipts()).toContain('"99"');
+    expect(saved(receipts())).toMatchObject([{ txHash: OP_FIRST.txHash, totalAmount: '99' }]);
+    expect(saved(history())).toMatchObject([{ txHash: OP_FIRST.txHash, merchantAmount: '99000000', saleAmount: '99000000' }]);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('見積もりが無いとき・お店の負担: 着金の額が分からないので、控え・履歴・集計に書かず、取引の番号だけを出す', async () => {
-    await reopen({ form: 'pay' }, () => { quote.down = true; });
+  it.each<[string, () => void]>([
+    ['見積もりが無い', () => { quote.down = true; }],
+    ['見積もりが請求額を超えた', () => { quote.maxFeePerGas = 10n ** 15n; }],
+  ])('お店の負担で%sとき: 着金の額が分からないので、控え・履歴・集計に書かず、取引の番号だけを出す', async (_name, before) => {
+    await reopen({ form: 'pay', self: true }, before);
     await recheckable();
+    await settle();
     expect(await payAgain()).toBe(1);
     expect(page()).toContain(OP_FIRST.txHash);
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(receipts() ?? '').not.toContain(OP_FIRST.txHash);
-    expect(history() ?? '').not.toContain(OP_FIRST.txHash);
+    expect(saved(receipts())).toEqual([]);
+    expect(saved(history())).toEqual([]);
     expect(logged()).toEqual([]);
+    expect(page()).not.toContain('エラー');
+  });
+
+  it('見積もりの無いまま確かめ直してまだ分からなくても、見積もりが取れた後に確定すれば記録する', async () => {
+    await reopen({ form: 'pay', self: true }, () => { quote.down = true; });
+    await recheckable();
+    landed.clear();
+    bundlerDown = true;
+    fireEvent.click(payButton());
+    for (let i = 0; i < 7; i += 1) { await tick(5_000); await realWait(1); }
+    await recheckable();
+    bundlerDown = false;
+    quote.down = false;
+    land(OP_FIRST, 100n);
+    await tick(60_000);
+    await settle();
+    expect(await payAgain()).toBe(1);
+    expect(logged()).toEqual(['success']);
+    expect(saved(history())).toMatchObject([{ txHash: OP_FIRST.txHash }]);
+  });
+
+  it('確かめ直した支払いが失敗 (revert) だったら、見積もりの失敗ではなく、その結果を伝える', async () => {
+    await reopen({ form: 'pay', gas: 'customer' }, () => { quote.down = true; reverted = true; });
+    await recheckable();
+    await payAgain();
+    expect(permitRequests).toHaveLength(1);
+    expect(page()).toContain(messages.PaymentForm.errorReverted);
+    expect(page()).not.toContain('ガス代見積の取得に失敗');
+  });
+
+  it('前に始めた別チェーン払いの続きは、記録があっても止めない', async () => {
+    await reopen({ form: 'pay', gas: 'customer' }, () => { crossChain.locked = true; });
+    await until(() => page().includes(CHECKING));
+    expect(crossChain.disabled).toBe(false);
   });
 
   it('同じ画面での押し直しは、見積もりが動いた後でも、送ったときの額を記録する', async () => {

@@ -22,7 +22,7 @@ export function useCircleRecheck(
   payment: BatchPaymentParams | null,
   busy: boolean,
 ): 'none' | 'reading' | 'found' {
-  const [result, setResult] = useState<{ content: string; found: boolean }>();
+  const [result, setResult] = useState<{ content: string; turn: number; found: boolean }>();
   const latest = useRef(payment);
   latest.current = payment;
   const present = !!payment && !!sender && hasCirclePending(chainId, sender);
@@ -48,7 +48,7 @@ export function useCircleRecheck(
     void import('@/lib/circleRecheck')
       .then(({ hasUnsettledCirclePayment }) => {
         const found = hasUnsettledCirclePayment(chainId, sender, latest.current!);
-        if (live) setResult({ content, found });
+        if (live) setResult({ content, turn, found });
       })
       // 読めないときは前の答えのまま (無いとは言えない)。支払い自体は、送る前の確認が別に止める。
       .catch(() => {});
@@ -57,6 +57,11 @@ export function useCircleRecheck(
     };
   }, [busy, present, sender, chainId, content, turn]);
 
-  if (result?.content === content) return result.found && present !== false ? 'found' : 'none';
+  if (present === false) return 'none';
+  if (result?.content === content) {
+    if (result.found) return 'found';
+    // 読み直しのきっかけの後は、前の「無い」を使わない (「ある」は読み終わるまで使う)。
+    if (result.turn === turn) return 'none';
+  }
   return present ? 'reading' : 'none';
 }
