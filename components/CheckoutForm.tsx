@@ -1100,7 +1100,8 @@ export function CheckoutForm({ params }: { params: CheckoutParams }) {
         circlePermitAmount,
         gasMode: effectiveGas,
         // 番号があれば番号で見分ける (リンクを出し直して明細の書き方が変わっても、同じ注文のまま)。
-        // お客様負担で番号が無いときは、単価の書き方 (99 と 99.00) の違いで別の会計にしない。
+        // お客様負担で番号も注文リンクも無いときは、単価の書き方 (99 と 99.00) の違いで別の会計にしない。お店負担の値は変えない
+        // (変えると、前の版で送った確認待ちの支払いと一致しなくなる)。
         billRef: params.orderId ?? orderLinkKey ?? (effectiveGas === 'merchant' ? checkoutContextKey : checkoutIntentContextFingerprint({
           params: { ...params, items: params.items.map((item) => ({ ...item, price: parseUnits(item.price, deployment.decimals).toString() })) },
           chainId: deployment.chainId,
