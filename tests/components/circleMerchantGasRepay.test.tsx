@@ -574,6 +574,7 @@ describe('Pay: 結果の分からない支払いを、読み込み直した後�
   ])('%s端末でも、前の支払いの結果を受け取れる', async (_name, bill, before) => {
     await reopen(bill, before);
     await recheckable();
+    for (const text of [messages.PaymentForm.expiredTitle, messages.PaymentForm.btnExpired]) expect(page()).not.toContain(text);
     expect(await payAgain()).toBe(1);
     expect(permitRequests).toHaveLength(1);
     expect(page()).toContain(OP_FIRST.txHash);
