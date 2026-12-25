@@ -528,10 +528,13 @@ function PaymentDetails({ params }: { params: PayParams }) {
     splitBlocked,
     circleRecheckReady,
   });
-  // USDC ガスレスの結果 (成功か revert) を出している間は、新しく払うための案内 (見積もり・残高・着金の不足・期限) を並べない。
-  const circleResult = !isStandard && gasless.data?.provider === 'circle' ? gasless.data : undefined;
-  // 期限切れの案内 (QR の再発行を促す) は、前に送った支払いの結果が分からない間と、成功した後には出さない。
-  const showExpired = expired && circleRecord !== 'found' && !circleResult?.success;
+  // USDC ガスレスの結果を出している間は、新しく払うための案内を並べない (見積もりと着金の不足は成功と revert、残高と期限は成功だけ)。
+  // 失敗 (revert) の後に金額を打ち替えたら、新しい金額への案内を出す。
+  const circleResult = !isStandard && gasless.data?.provider === 'circle' && gasless.variables?.saleAmount === amountWei
+    ? gasless.data
+    : undefined;
+  // 期限切れの案内 (QR の再発行を促す) は、前に送った支払いを確かめ直せる間と、成功した後には出さない。
+  const showExpired = expired && !recheck && !circleResult?.success;
   // 額の分からないまま確定した (onSubmit の amountUnknown)。見積もりで動く額を、内訳に推測で出さない。
   const amountHidden = circleResult?.success && directAttemptSnapshotRef.current?.amountDisplay === '';
   const standardUnknownTxHash = standard.isFeeUnknown
@@ -1550,6 +1553,8 @@ function PaymentDetails({ params }: { params: PayParams }) {
             : t('btnSending')
           : recheck
           ? t('responseUnknownRetryButton')
+          : amountHidden
+          ? settledTitle
           : showExpired
             ? t('btnExpired')
             : splitBlocked

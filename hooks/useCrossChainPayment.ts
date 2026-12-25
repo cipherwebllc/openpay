@@ -87,7 +87,7 @@ export interface UseCrossChainPaymentArgs {
   feeReceiver: Address;
   enabled?: boolean;
   /** 同じ請求に同一チェーンで送った支払いの結果が分からない間は true。新しい送金だけを止め、既存の burn の続きは通す。
-   *  Arc 宛て (forward) は同一チェーンの USDC ガスレスの対象外で、これが立つことは無い。 */
+   *  Arc 宛て (forward) は同一チェーンの USDC ガスレスの対象外なので、見ない。 */
   newTransferBlocked?: boolean;
 }
 

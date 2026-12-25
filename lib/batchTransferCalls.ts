@@ -40,7 +40,7 @@ export type BatchPaymentParams = {
   paymentAttemptId?: string;
   // true なら、前に送った USDC ガスレスの支払いの結果を確かめるだけ。確かめる支払いが無くても、新しい支払いは始めない。
   recoverOnly?: boolean;
-  // true なら、着金の額が分からない (ガス代がお店の負担で、読み込み直した後に見積もりが無いまま確かめ直した)。推測の額を記録しない。
+  // true なら、着金の額が分からない (ガス代がお店の負担で、読み込み直した後に、見積もりが無いか請求額を超えたまま確かめ直した)。推測の額を記録しない。
   amountUnknown?: boolean;
 };
 

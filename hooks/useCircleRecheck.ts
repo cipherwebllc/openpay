@@ -6,6 +6,7 @@ import type { BatchPaymentParams } from '@/lib/batchTransferCalls';
 import { hasCirclePending, PENDING_KEY_PREFIX } from '@/lib/circlePendingPresence';
 
 const RETRY_MS = 5_000;
+const RECHECK_MS = 60_000;
 
 /**
  * いまの内容で前に送った USDC ガスレスの支払いの、結果が分からない記録がこの端末にあるか。読み込み直した後も分かる。
@@ -15,7 +16,7 @@ const RETRY_MS = 5_000;
  * - 'reading': 記録を読んでいる途中。まだ無いとは言えないので、別のチェーンからの支払いだけを止める。
  * - 'none': 無い。
  *
- * content は params の中身を表す文字列。payment が null なら調べない。busy は自分の試みの途中 (その間は前の答えのまま)。
+ * content は params の中身を表す文字列。payment が null なら調べない。busy は自分の試みの途中 (その間は読み直さない)。
  */
 export function useCircleRecheck(
   chainId: number,
@@ -51,7 +52,10 @@ export function useCircleRecheck(
     void import('@/lib/circleRecheck')
       .then(({ hasUnsettledCirclePayment }) => {
         const found = hasUnsettledCirclePayment(chainId, sender, latest.current!);
-        if (live) setResult({ content, turn, found });
+        if (!live) return;
+        setResult({ content, turn, found });
+        // 別のタブの記録は、最後の送信から 30 分で外れる。開いたままでも外れるように読み直す。
+        if (found) retry = setTimeout(() => setTurn((n) => n + 1), RECHECK_MS);
       })
       // 読めないときは「無い」と言わずに、少し後で読み直す (通信や storage が戻れば止めたままにしない)。
       .catch(() => {
@@ -67,7 +71,7 @@ export function useCircleRecheck(
   if (result?.content === content) {
     if (result.found) return 'found';
     // 読み直しのきっかけの後は、前の「無い」を使わない (「ある」は読み終わるまで使う)。
-    if (result.turn === turn) return 'none';
+    if (present && result.turn === turn) return 'none';
   }
   return 'reading';
 }

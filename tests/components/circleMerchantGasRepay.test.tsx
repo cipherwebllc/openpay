@@ -582,6 +582,23 @@ describe('Pay: 結果の分からない支払いを、読み込み直した後�
     for (const text of ['ガス代見積の取得に失敗', '残高が不足', messages.PaymentForm.expiredTitle, messages.PaymentForm.btnExpired]) expect(page()).not.toContain(text);
   });
 
+  it.each([
+    ['期限内', undefined, '支払う', false],
+    ['期限切れ', 1, messages.PaymentForm.btnExpired, true],
+  ])('確かめ直せない経路 (Circle 以外) では、欄だけを出し、ボタンは今までどおり (%s)', async (_name, exp, label, disabled) => {
+    await reopen({ form: 'pay', gas: 'customer', exp }, () => {
+      const now = vi.mocked(useSmartAccount)(usdcDep);
+      mockHook(useSmartAccount, { ...now, data: { ...now.data, provider: 'pimlico' } } as never);
+    });
+    await until(() => page().includes(CHECKING));
+    await settle();
+    expect(page()).not.toContain(RECHECK);
+    const button = screen.getAllByRole('button').find((b) => b.textContent?.includes(label)) as HTMLButtonElement;
+    expect(button.disabled).toBe(disabled);
+    expect(page().includes(messages.PaymentForm.expiredTitle)).toBe(disabled);
+    expect(crossChain.disabled).toBe(true);
+  });
+
   // 履歴に残るのは、受取先が自分の口座のときだけ (self)。
   const saved = (raw: string | null) => (raw ? JSON.parse(raw) : []) as Array<Record<string, unknown>>;
 
@@ -592,6 +609,11 @@ describe('Pay: 結果の分からない支払いを、読み込み直した後�
     expect(saved(receipts())).toMatchObject([{ txHash: OP_FIRST.txHash, totalAmount: '99' }]);
     expect(saved(history())).toMatchObject([{ txHash: OP_FIRST.txHash, merchantAmount: '99000000', saleAmount: '99000000' }]);
     expect(screen.queryByRole('dialog')).toBeNull();
+    // 後から見積もりが取れても、支払った額として出さない。
+    quote.down = false;
+    for (let i = 0; i < 14; i += 1) { await tick(5_000); await realWait(1); }
+    expect(page()).toContain(`${messages.PaymentForm.customerCustomerGas}—`);
+    expect(page()).not.toMatch(/を支払う|支払う \(/);
   });
 
   it.each<[string, () => void]>([
@@ -644,6 +666,17 @@ describe('Pay: 結果の分からない支払いを、読み込み直した後�
     expect(page()).not.toContain(CHECKING);
     expect(await payAgain()).toBe(2);
     expect(permitRequests).toHaveLength(2);
+  });
+
+  it('別のタブの記録は、開いたままでも、最後の送信から 30 分で外れる', async () => {
+    (await payUnconfirmed({ form: 'pay', gas: 'customer' })).unmount();
+    window.sessionStorage.clear();
+    await tick(29 * 60_000);
+    open({ form: 'pay', gas: 'customer' });
+    await until(() => page().includes(CHECKING));
+    for (let i = 0; i < 4; i += 1) { await tick(60_000); await realWait(20); }
+    await until(() => !page().includes(CHECKING));
+    expect(crossChain.disabled).toBe(false);
   });
 
   it('記録を読み終わる前に「支払う」を押しても、前の支払いを確かめるだけで、新しい署名を求めない', async () => {
