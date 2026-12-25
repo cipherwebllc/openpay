@@ -42,6 +42,7 @@ import {
 } from '@/lib/walletErrors';
 import { PaymentNothingToRecheckError } from '@/lib/nothingToRecheck';
 import {
+  billHashOf,
   buildTransferCalls,
   circlePaymentHash,
   type BatchPaymentParams,
@@ -119,6 +120,9 @@ type StoredBatchPaymentParams = {
   saleAmount?: string;
   networkFeeEquivalent?: string;
   extraRecipients?: Array<{ to: Address; amount: string }>;
+  // 請求の見出しの hash。無い記録 (この欄を足す前・見出しの無い支払い) もある。版 (schemaVersion) は上げない: 上げると、前の版の
+  // 画面がこの記録を読めず、確認待ちの支払いを見落とす。読むときに形は確かめない: 崩れていても記録ごと捨てない (再確認で確定できる)。
+  billHash?: Hex;
 };
 
 // 記録の形は intent の関所 (lib/smartAccount/pimlicoIntent.ts) と共有する。送信の控え (send) は第 10 回レビュー A-1 で
@@ -176,7 +180,8 @@ export class PimlicoPendingStoreUnavailableError extends Error {
   }
 }
 
-/** 保存から 7 日を過ぎた intent を、照合 (候補に receipt が無く、EntryPoint の nonce も未使用) で閉じた (c4)。
+/** 保存から 7 日を過ぎた intent を、照合 (候補に receipt が無く、EntryPoint の nonce も未使用) で閉じた (c4)。または、再確認を押した後に、
+ * その記録がもう片づいていた。
  * 支払いの失敗ではないので画面の error には出さない (フォームは通常の入力に戻り、新しい支払いができる)。
  * onError の payment log には残る。 */
 export class PimlicoIntentClosedError extends Error {
@@ -227,11 +232,13 @@ function fingerprintTransferCalls(
   );
 }
 
-// 支払いの内容 (calls) の fingerprint。確定がこの画面の支払いかの判定 (表示・通知・控え・履歴) だけに使う。calls を
+// 支払いの内容 (calls と請求の見出し) の fingerprint。確定がこの画面の支払いかの判定 (表示・通知・控え・履歴・払った記録) だけに使う。calls を
 // 組めない params (送金額 0) は mutationFn 自身が error にするので、ここでは帰属できないもの (null) として扱う。
-function attemptFingerprint(params: BatchPaymentParams): Hex | null {
+function attemptFingerprint(params: BatchPaymentParams): string | null {
+  // 見出しは JSON の形で並べる (無し = null と、文字列の "null" を分ける)。
+  const bill = JSON.stringify(billHashOf(params));
   try {
-    return fingerprintTransferCalls(buildTransferCalls(params));
+    return `${fingerprintTransferCalls(buildTransferCalls(params))}:${bill}`;
   } catch {
     return null;
   }
@@ -241,15 +248,17 @@ function attemptFingerprint(params: BatchPaymentParams): Hex | null {
 // 同じで、その内容と払った口座の組が tried にあれば、この画面の支払い。口座も見るのは、別の画面で送った、別の口座の同じ内容の
 // 支払いを取り違えないため。組を捨てないのは、A の結果が分からない間に B で試みて (失敗して) も、A の支払いをこの画面の支払いの
 // まま扱うため (捨てると、完了の表示・通知・履歴が別の支払いの扱いになる)。
-type Submitted = { last: Hex | null; tried: string[] };
+type Submitted = { last: string | null; tried: string[] };
 
-const attemptKey = (fingerprint: Hex | null, payer: Address | undefined) =>
+const attemptKey = (fingerprint: string | null, payer: Address | undefined) =>
   `${fingerprint}:${payer?.toLowerCase()}`;
 
 function serializeBatchPaymentParams(
   params: BatchPaymentParams,
 ): StoredBatchPaymentParams {
+  const billHash = billHashOf(params);
   return {
+    ...(billHash ? { billHash } : {}),
     tokenAddress: params.tokenAddress,
     merchant: params.merchant,
     merchantAmount: params.merchantAmount.toString(),
@@ -279,6 +288,7 @@ function deserializeBatchPaymentParams(
   params: StoredBatchPaymentParams,
 ): BatchPaymentParams {
   return {
+    ...(params.billHash === undefined ? {} : { billHash: params.billHash }),
     tokenAddress: params.tokenAddress,
     merchant: params.merchant,
     merchantAmount: BigInt(params.merchantAmount),
@@ -524,6 +534,8 @@ export function useBatchPayment(
     tokenAddress: deployment.address,
   });
   const pendingRef = useRef<LatchedPimlicoPending | null>(null);
+  // この画面で払おうとして、送金の中身は同じでも別の請求のものと分かった記録。この画面では結果を確かめるだけで、送り直さない。
+  const otherBillsRef = useRef<PimlicoPendingRecord[]>([]);
   const [unknownPending, setUnknownPending] =
     useState<LatchedPimlicoPending | null>(null);
   // pending store が読めないまま送信要求が来た状態 (fail-closed)。broadcast 済 UserOp の
@@ -722,7 +734,7 @@ export function useBatchPayment(
       // 開いている intent への入口 (ここ 1 か所・第 10 回レビュー A-1)。記録は部品の読み込みより先にラッチする (読み込みに
       // 失敗しても、別の支払い・通常決済を開けない)。内容 (calls) が記録と違えば、何も読まず・送らずに止める (別 payment intent
       // への再署名・broadcast を未解決 UserOp から遮断する)。照合・閉じる・送り直す・作り直すの判断は pimlicoIntent.ts の
-      // resolveOpenIntent だけが行う。bundle = 今の Pimlico の bundle (null = 今の account では送れない: Smart Account が無い・
+      // resolveOpenIntent だけが行う (otherBillsRef の記録には、送る手段を渡さない)。bundle = 今の Pimlico の bundle (null = 今の account では送れない: Smart Account が無い・
       // Circle の経路。照合 (読むだけ) は行う)。
       const openIntent = async (
         record: PimlicoPendingRecord,
@@ -730,7 +742,12 @@ export function useBatchPayment(
       ): Promise<BatchPaymentResult> => {
         holdRecord(record, true);
         const calls = buildTransferCalls(params);
-        if (fingerprintTransferCalls(calls) !== record.callFingerprint) {
+        // 送金の中身が同じでも、請求の見出しが違えば止める。何の波及を断つか: 別の請求の支払いの結果を、この請求の結果として
+        // 受け取ること。callFingerprint は送金の中身だけのまま (前の版の画面も、この記録を確かめられる)。
+        const otherBill = billHashOf(params) !== billHashOf(record.params);
+        const otherCalls = fingerprintTransferCalls(calls) !== record.callFingerprint;
+        if (otherBill && !otherCalls && !attemptRef.current.recheck && !params.recoverOnly) otherBillsRef.current.push(record);
+        if (otherCalls || otherBill) {
           throw new PimlicoResponseUnknownError({
             userOpHash: record.userOpHash,
             callFingerprint: record.callFingerprint,
@@ -748,7 +765,13 @@ export function useBatchPayment(
           });
         }
         const intent = await import('@/lib/smartAccount/pimlicoIntent');
-        const sendClient = bundle && intent.asSignedSendClient(bundle.smartAccountClient);
+        // この画面で別の請求と分かった記録は送り直さない (照合と receipt の待ちだけ)。何の波及を断つか: その請求の画面が閉じて払い直した支払いに、
+        // この画面が重ねて送ること。送り直しは、その請求の画面か、読み込み直した画面で行う。
+        // 作られた時刻も比べる (送り直し・作り直しでは変わらない): 同じ nonce で後から始めた、この画面自身の支払いは送り直せる。
+        const mayResend = !otherBillsRef.current.some(
+          (other) => other.createdAt === record.createdAt && isSameIntent(other, record),
+        );
+        const sendClient = bundle && mayResend ? intent.asSignedSendClient(bundle.smartAccountClient) : null;
         return intent.resolveOpenIntent(
           intentHost(bundle, bundle && sendClient ? senderOf(bundle, sendClient) : null),
           record,
@@ -791,6 +814,9 @@ export function useBatchPayment(
         setPendingStoreUnavailable(false);
         retained = read.kind === 'record' ? read.record : null;
       }
+      // 「同じ送信内容を再確認」の押下は、確かめる記録がもう無ければここで終える。何の波及を断つか: 押してから動き出すまでに記録が
+      // 片づいたとき、保存してあった内容で新しい支払いを始めること。
+      if (!retained && attemptRef.current.recheck) throw new PimlicoIntentClosedError();
       if (retained && clients.provider === 'circle') {
         // provider が切り替わっても、未解決の Pimlico UserOp から Circle の新規送信へ
         // 波及させない。Pimlico client が再び利用可能になるまで hash を保持する。照合 (読むだけ) は Pimlico の client が
@@ -1050,7 +1076,7 @@ export function useBatchPayment(
     // isUnknown を relayAmbiguous と同じ pending/unknown 表示へ束ねる。
     // storage 不能 (fail-closed) は isUnknown に混ぜない — broadcast 済 UserOp が在ると
     // 言い切れる状態ではなく、混ぜると通常決済まで封鎖してしまうため別 flag で返す。
-    // 期限を過ぎた intent を照合で閉じた (PimlicoIntentClosedError) のは失敗ではないので出さない。
+    // 記録を閉じた・もう片づいていた (PimlicoIntentClosedError) のは失敗ではないので出さない。
     error:
       activeUnknown ||
       pendingStoreUnavailable ||
