@@ -260,7 +260,7 @@ function standardPaymentOpen(gasless: {
     merchantUnderflow: false,
     expired: false,
     timeMeasured: true,
-    splitBlocked: false,
+    splitBlocked: false, circleRecheckReady: false,
   }).canSubmit;
 }
 

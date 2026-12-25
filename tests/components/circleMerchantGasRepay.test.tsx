@@ -24,6 +24,9 @@ import {
   type PendingRecord,
 } from '@/lib/circlePending';
 import { defaultDeploymentForSymbol } from '@/lib/tokens';
+import { logPaymentEvent } from '@/lib/paymentLog';
+import { HISTORY_STORAGE_KEY } from '@/lib/history/model';
+import { PAYER_RECEIPTS_STORAGE_KEY } from '@/lib/payerReceipt';
 
 vi.mock('@/hooks/useSmartAccount', () => ({
   useSmartAccount: vi.fn(),
@@ -32,12 +35,14 @@ vi.mock('wagmi', () => ({
   useAccount: vi.fn(),
   useWalletClient: vi.fn(() => ({ data: undefined })),
   usePublicClient: vi.fn(() => undefined),
-  useReadContract: vi.fn(() => ({ data: 1_000_000_000n, isLoading: false, error: null })),
+  useReadContract: vi.fn(() => ({ data: wallet.balance, isLoading: false, error: null })),
   useSwitchChain: vi.fn(() => ({ switchChain: vi.fn(), isPending: false })),
   useConnect: vi.fn(() => ({ connectors: [], connect: vi.fn(), isPending: false, error: null })),
   useDisconnect: vi.fn(() => ({ disconnect: vi.fn() })),
   useSignMessage: vi.fn(() => ({ signMessageAsync: vi.fn(), isPending: false })),
 }));
+const wallet = vi.hoisted(() => ({ balance: 1_000_000_000n }));
+const crossChain = vi.hoisted(() => ({ disabled: undefined as boolean | undefined }));
 const url = vi.hoisted(() => ({ q: '' }));
 vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(url.q),
@@ -45,16 +50,17 @@ vi.mock('next/navigation', () => ({
 }));
 vi.mock('@/lib/env', async (o) => { const a = await o<typeof import('@/lib/env')>(); return { ...a, env: { ...a.env, enableCirclePaymaster: true } }; });
 // 見積もりの更新では、元 (Pimlico の RPC) だけが偽物。useGasQuoteCircle (30 秒ごとの更新)・経路・金額・画面・useBatchPayment は本物。
-const quote = vi.hoisted(() => ({ calls: 0, maxFeePerGas: 1_000_000_000n, drift: 0n }));
+const quote = vi.hoisted(() => ({ calls: 0, maxFeePerGas: 1_000_000_000n, drift: 0n, down: false }));
 vi.mock('@/lib/pimlico', async (o) => ({ ...(await o<typeof import('@/lib/pimlico')>()), createPimlico: () => ({
-  getTokenQuotes: async () => [{ exchangeRate: 3_000_000_000n, postOpGas: 20_000n }],
+  getTokenQuotes: async () => { if (quote.down) throw new Error('quote unavailable'); return [{ exchangeRate: 3_000_000_000n, postOpGas: 20_000n }]; },
   getUserOperationGasPrice: async () => { quote.calls += 1; quote.maxFeePerGas += quote.drift; return { standard: { maxFeePerGas: quote.maxFeePerGas } }; } }) }));
 vi.mock('@/hooks/useStandardPayment', () => ({ useStandardPayment: () => ({ mutate: vi.fn(), retryFee: vi.fn(), retryReceipt: vi.fn(), phase: 'idle', isPending: false, isSuccess: false, isError: false, isFeeError: false, isMerchantError: false, isUnknown: false, error: null, isRestoring: false, hasActiveIntent: false, hasAttempt: false, restoredFromStorage: false, restoredAttempt: false }) }));
 vi.mock('@/hooks/useJpycEip3009Payment', () => ({ useJpycEip3009Payment: () => ({ data: undefined, error: null, isPending: false, mutate: vi.fn(), variables: undefined, recoveryState: null, isRestoring: false, hasActiveIntent: false }) }));
 vi.mock('@/hooks/useRelayHealth', () => ({ useRelayHealth: () => ({ degraded: false }) }));
 vi.mock('@/hooks/useGaslessUnsupportedWallet', () => ({ useGaslessUnsupportedWallet: () => false }));
-vi.mock('@/components/CrossChainHint', () => ({ CrossChainHint: () => null }));
+vi.mock('@/components/CrossChainHint', () => ({ CrossChainHint: (props: { executionDisabled?: boolean }) => { crossChain.disabled = props.executionDisabled; return null; } }));
 vi.mock('@/components/ConnectButton', () => ({ ConnectButton: () => null }));
+vi.mock('@/lib/paymentLog', async (o) => ({ ...(await o<typeof import('@/lib/paymentLog')>()), logPaymentEvent: vi.fn() }));
 vi.mock('@/lib/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
@@ -184,7 +190,9 @@ beforeEach(() => {
   lookupGates = new Map();
   lookups = [];
   bundlerDown = false;
-  Object.assign(quote, { calls: 0, maxFeePerGas: 1_000_000_000n, drift: 0n });
+  Object.assign(quote, { calls: 0, maxFeePerGas: 1_000_000_000n, drift: 0n, down: false });
+  wallet.balance = 1_000_000_000n;
+  crossChain.disabled = undefined;
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
 
   // chain の RPC。EntryPoint.getNonce(sender, key): 取り込まれた op の key は seq が 1 進んでいる。
@@ -279,15 +287,15 @@ const until = async (cond: () => boolean) => {
   for (let i = 0; i < 400 && !cond(); i += 1) { await tick(1); await realWait(5); }
   expect(cond()).toBe(true);
 };
-const payButton = () => screen.getAllByRole('button').find((b) => /支払う/.test(b.textContent ?? '')) as HTMLButtonElement;
+const payButton = () => screen.getAllByRole('button').find((b) => /支払う|同じ送信内容を再確認/.test(b.textContent ?? '')) as HTMLButtonElement;
 // 署名した送金の額 (受取人の順)。
 const signedAmounts = () =>
   vi.mocked(prepareAndSignCircleUserOp).mock.calls.map((c) => c[0].calls.map((call) => BigInt(`0x${call.data.slice(-64)}`)));
 
-type Bill = { form: 'pay' | 'checkout'; gas?: 'merchant' | 'customer'; amount?: string; split?: string; orderId?: string; item?: string; price?: string; receiptNo?: string; product?: string };
+type Bill = { form: 'pay' | 'checkout'; gas?: 'merchant' | 'customer'; amount?: string; split?: string; orderId?: string; item?: string; price?: string; receiptNo?: string; product?: string; exp?: number; mode?: 'standard' };
 
-function open({ form, gas = 'merchant', amount = '99', split, orderId, item = '商品', price = amount, receiptNo, product }: Bill) {
-  url.q = `to=${MERCHANT}&token=usdc&chain=base&amount=${amount}&gas=${gas}${split ? `&split=${split}` : ''}${receiptNo ? `&rcpt=${receiptNo}` : ''}${product ? `&pname=${product}` : ''}`;
+function open({ form, gas = 'merchant', amount = '99', split, orderId, item = '商品', price = amount, receiptNo, product, exp, mode }: Bill) {
+  url.q = `to=${MERCHANT}&token=usdc&chain=base&amount=${amount}&gas=${gas}${split ? `&split=${split}` : ''}${receiptNo ? `&rcpt=${receiptNo}` : ''}${product ? `&pname=${product}` : ''}${exp ? `&exp=${exp}` : ''}${mode ? `&mode=${mode}` : ''}`;
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false }, queries: { retry: false } } });
   return render(
     <NextIntlClientProvider locale="ja" messages={messages as never}>
@@ -510,5 +518,121 @@ describe('ガス代がお客様の負担の USDC: 請求の見分け方', () => 
     expect(await payAgain()).toBe(1);
     expect(permitRequests).toHaveLength(1);
     expect(records()).toMatchObject([{ status: 'confirmed', userOpHash: OP_FIRST.userOpHash }]);
+  });
+});
+
+describe('Pay: 結果の分からない支払いを、読み込み直した後に確かめ直す', () => {
+  const CHECKING = '送信結果を確認中';
+  const RECHECK = '同じ送信内容を再確認';
+  const page = () => document.body.textContent ?? '';
+  const history = () => window.localStorage.getItem(HISTORY_STORAGE_KEY);
+  const receipts = () => window.localStorage.getItem(PAYER_RECEIPTS_STORAGE_KEY);
+  const logged = () => vi.mocked(logPaymentEvent).mock.calls.map(([event]) => event.result);
+
+  /** 1 本目を送って結果の分からないまま離れ、開き直す。履歴・控え・記録の送信は、開き直した後の分だけを見る。 */
+  async function reopen(bill: Bill, before?: () => void) {
+    (await payUnconfirmed({ ...bill, mode: undefined, exp: undefined })).unmount();
+    window.localStorage.removeItem(HISTORY_STORAGE_KEY);
+    window.localStorage.removeItem(PAYER_RECEIPTS_STORAGE_KEY);
+    vi.mocked(logPaymentEvent).mockClear();
+    before?.();
+    return open(bill);
+  }
+  const recheckable = () => until(() => payButton()?.textContent === RECHECK && !payButton().disabled);
+
+  it('記録が無ければ、今までどおり「支払う」だけを出し、別のチェーンからの支払いも止めない', async () => {
+    open({ form: 'pay' });
+    await until(() => payButton()?.disabled === false);
+    expect(payButton().textContent).toContain('支払う');
+    expect(page()).not.toContain(CHECKING);
+    expect(crossChain.disabled).toBe(false);
+  });
+
+  it('確認中の欄を出し、別のチェーンからの支払いを止め、結果を受け取ったら欄を消す', async () => {
+    await reopen({ form: 'pay', gas: 'customer' });
+    expect(crossChain.disabled).toBe(true); // 記録を読み終わる前から止める
+    await recheckable();
+    expect(page()).toContain(CHECKING);
+    expect(crossChain.disabled).toBe(true);
+    expect(await payAgain()).toBe(1);
+    expect(permitRequests).toHaveLength(1);
+    expect(page()).toContain('決済完了');
+    expect(page()).not.toContain(CHECKING);
+  });
+
+  it.each<[string, Bill, () => void]>([
+    ['残高が足りない', { form: 'pay', gas: 'customer' }, () => { wallet.balance = 0n; }],
+    ['見積もりを取れない', { form: 'pay', gas: 'customer' }, () => { quote.down = true; }],
+    ['請求の期限が切れた', { form: 'pay', gas: 'customer', exp: 1 }, () => {}],
+  ])('%s端末でも、前の支払いの結果を受け取れる', async (_name, bill, before) => {
+    await reopen(bill, before);
+    await recheckable();
+    expect(await payAgain()).toBe(1);
+    expect(permitRequests).toHaveLength(1);
+    expect(page()).toContain(OP_FIRST.txHash);
+    expect(logged()).toEqual(['success']);
+  });
+
+  it('見積もりが無いとき・お客様の負担: 控えと履歴は請求額で残し、支払った額を出す大きな完了画面は出さない', async () => {
+    await reopen({ form: 'pay', gas: 'customer' }, () => { quote.down = true; });
+    await recheckable();
+    expect(await payAgain()).toBe(1);
+    expect(receipts()).toContain(OP_FIRST.txHash);
+    expect(receipts()).toContain('"99"');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('見積もりが無いとき・お店の負担: 着金の額が分からないので、控え・履歴・集計に書かず、取引の番号だけを出す', async () => {
+    await reopen({ form: 'pay' }, () => { quote.down = true; });
+    await recheckable();
+    expect(await payAgain()).toBe(1);
+    expect(page()).toContain(OP_FIRST.txHash);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(receipts() ?? '').not.toContain(OP_FIRST.txHash);
+    expect(history() ?? '').not.toContain(OP_FIRST.txHash);
+    expect(logged()).toEqual([]);
+  });
+
+  it('同じ画面での押し直しは、見積もりが動いた後でも、送ったときの額を記録する', async () => {
+    await payUnconfirmed({ form: 'pay' });
+    const [[sent]] = signedAmounts();
+    vi.mocked(logPaymentEvent).mockClear();
+    await recheckable();
+    expect(await payAgain()).toBe(1);
+    expect(vi.mocked(logPaymentEvent).mock.calls.map(([event]) => event.merchantAmount)).toEqual([`${sent}`]);
+  });
+
+  it('通常決済の QR でも、確認中と知らせて別のチェーンからの支払いを止める。通常決済のボタンは今までどおり', async () => {
+    await reopen({ form: 'pay', gas: 'customer', mode: 'standard' });
+    await until(() => page().includes(CHECKING));
+    expect(crossChain.disabled).toBe(true);
+    expect(payButton().textContent).toContain('支払う');
+    expect(payButton().disabled).toBe(false);
+  });
+
+  it('押す直前に記録が無くなっていたら、何も送らず「支払う」に戻る', async () => {
+    await reopen({ form: 'pay', gas: 'customer' });
+    await recheckable();
+    records().forEach((r) => window.localStorage.removeItem(PENDING_KEY_PREFIX + r.key));
+    fireEvent.click(payButton());
+    await until(() => /支払う/.test(payButton()?.textContent ?? ''));
+    expect(permitRequests).toHaveLength(1);
+    expect(page()).not.toContain(CHECKING);
+    expect(crossChain.disabled).toBe(false);
+    expect(logged()).toEqual([]);
+  });
+
+  it('別のタブが送った支払いを、開いたまま知る', async () => {
+    (await payUnconfirmed({ form: 'pay' })).unmount();
+    const saved = records().map((r) => [PENDING_KEY_PREFIX + r.key, JSON.stringify(r)] as const);
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    open({ form: 'pay' });
+    await until(() => payButton()?.disabled === false);
+    expect(page()).not.toContain(CHECKING);
+    saved.forEach(([key, value]) => window.localStorage.setItem(key, value));
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: saved[0][0] })); });
+    await recheckable();
+    expect(page()).toContain(CHECKING);
   });
 });

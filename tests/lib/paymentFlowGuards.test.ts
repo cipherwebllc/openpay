@@ -41,6 +41,7 @@ type Readiness = {
   standardReady: boolean;
   preview: boolean;
   splitBlocked: boolean;
+  circleRecheckReady: boolean;
 };
 type State = {
   standard?: HookState;
@@ -93,6 +94,7 @@ const READY: Readiness = {
   standardReady: true,
   preview: false,
   splitBlocked: false,
+  circleRecheckReady: false,
 };
 
 // R14 で 3 フォームの判定式は lib/paymentFlowGuards/{pay,checkout,tip}.ts へ式を変えずに移った
@@ -188,6 +190,7 @@ function buildInput(route: Route, state: State = {}) {
     timeMeasured: ready.timeMeasured,
     standardReady: ready.standardReady,
     splitBlocked: ready.splitBlocked,
+    circleRecheckReady: ready.circleRecheckReady,
   };
 }
 
@@ -469,5 +472,27 @@ describe('checkout closes order payments whose shop receipt is below the 1 JPYC 
       expect(result.orderBelowDustFloor).toBe(false);
       expect(result.paymentReady).toBe(false);
     });
+  });
+});
+
+// 前に送った USDC ガスレスの支払いを確かめ直す押下 (Pay)。緩めるのは、新しく払うときだけに要る条件。
+describe('pay: 確かめ直しの押下で緩める条件', () => {
+  const submit = readDeriveSubmit('pay');
+  const PAY_ONLY: Partial<Readiness>[] = [
+    { insufficientBalance: true }, { balanceLoading: true }, { quoteReady: false }, { merchantUnderflow: true },
+    { merchantReceives: 0n }, { expired: true, expiresAt: 1 },
+  ];
+  it.each(PAY_ONLY)('%o は、確かめ直しでは止めない', (ready) => {
+    expect(submit('circle', { ready }).canSubmit).toBe(false);
+    expect(submit('circle', { ready: { ...ready, circleRecheckReady: true } }).canSubmit).toBe(true);
+  });
+  const STILL: State[] = [
+    { ready: { isConnected: false } }, { ready: { wrongChain: true } }, { ready: { saData: undefined } },
+    { ready: { splitBlocked: true } }, { ready: { timeMeasured: false, expiresAt: 1 } },
+    { gasless: { isPending: true } }, { gasless: { data: { success: true } } }, { gasless: { isUnknown: true } },
+    { gasless: { pendingStoreUnavailable: true } }, { crossChainLocked: true }, { crossChainResult: {} },
+  ];
+  it.each(STILL)('%o は、確かめ直しでも止める', (state) => {
+    expect(submit('circle', { ...state, ready: { ...state.ready, circleRecheckReady: true } }).canSubmit).toBe(false);
   });
 });

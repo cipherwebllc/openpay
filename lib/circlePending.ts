@@ -44,9 +44,10 @@ import {
   type Address,
   type Hex,
 } from 'viem';
+import { PENDING_KEY_PREFIX } from './circlePendingPresence';
 import { logger } from './logger';
 
-export const PENDING_KEY_PREFIX = 'openpay.circle.pending.';
+export { PENDING_KEY_PREFIX };
 const PENDING_SCHEMA_VERSION = 1 as const;
 
 // sessionStorage に「進行中 attempt の attemptId」を紐付けるキー接頭辞。

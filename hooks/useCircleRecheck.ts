@@ -1,0 +1,62 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import type { Address } from 'viem';
+import type { BatchPaymentParams } from '@/lib/batchTransferCalls';
+import { hasCirclePending, PENDING_KEY_PREFIX } from '@/lib/circlePendingPresence';
+
+/**
+ * いまの内容で前に送った USDC ガスレスの支払いの、結果が分からない記録がこの端末にあるか。読み込み直した後も分かる。
+ * 支払いの経路・ウォレットの準備・見積もりは見ない (どの状態でも、送った支払いがあることは変わらない)。
+ *
+ * - 'found': ある。
+ * - 'reading': 記録を読んでいる途中。まだ無いとは言えないので、別のチェーンからの支払いだけを止める。
+ * - 'none': 無い。
+ *
+ * content は params の中身を表す文字列。payment が null なら調べない。busy は自分の試みの途中 (その間は前の答えのまま)。
+ */
+export function useCircleRecheck(
+  chainId: number,
+  sender: Address | undefined,
+  content: string,
+  payment: BatchPaymentParams | null,
+  busy: boolean,
+): 'none' | 'reading' | 'found' {
+  const [result, setResult] = useState<{ content: string; found: boolean }>();
+  const latest = useRef(payment);
+  latest.current = payment;
+  const present = !!payment && !!sender && hasCirclePending(chainId, sender);
+
+  // 別のタブが記録を書いた・消したとき、前面に戻ったとき (待つ間に確定・期限切れになりうる) に読み直す。
+  const [turn, setTurn] = useState(0);
+  useEffect(() => {
+    const reread = () => setTurn((n) => n + 1);
+    const onStorage = ({ key }: StorageEvent) => {
+      if (!key || key.startsWith(PENDING_KEY_PREFIX)) reread();
+    };
+    window.addEventListener('storage', onStorage);
+    document.addEventListener('visibilitychange', reread);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      document.removeEventListener('visibilitychange', reread);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (busy || !present || !sender) return;
+    let live = true;
+    void import('@/lib/circleRecheck')
+      .then(({ hasUnsettledCirclePayment }) => {
+        const found = hasUnsettledCirclePayment(chainId, sender, latest.current!);
+        if (live) setResult({ content, found });
+      })
+      // 読めないときは前の答えのまま (無いとは言えない)。支払い自体は、送る前の確認が別に止める。
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [busy, present, sender, chainId, content, turn]);
+
+  if (result?.content === content) return result.found && present !== false ? 'found' : 'none';
+  return present ? 'reading' : 'none';
+}
