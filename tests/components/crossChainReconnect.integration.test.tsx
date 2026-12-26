@@ -364,6 +364,21 @@ describe.each([
     expect(directButton().some((b) => !b.disabled)).toBe(true);
   });
 
+  it('Gateway の記録があれば、つなぎ直した直後も、走査が終わるまで直接の支払いを開かない', async () => {
+    // 同じ宛先への別の額の記録。走査が終われば、この請求とは関係ないと分かって開く。
+    saveResumeStateStrict({ account: FAN, kind: 'gateway', sourceChainId: polygonAmoy.id, destChainId: baseSepolia.id,
+      recipient: CREATOR, valueAtomic: 5_000_000n, feeAtomic: 0n },
+    { merchantAttestation: gatewayAttestation({ ...gatewaySpec, sourceDepositor: pad(FAN), sourceSigner: pad(FAN), destinationRecipient: pad(CREATOR) }) } as never);
+    const open = () => directButton().some((b) => !b.disabled);
+    const wallet = mount();
+    await waitFor(() => expect(open()).toBe(true), { timeout: 5000 });
+    await wallet.disconnect();
+    directOpen.length = 0;
+    await wallet.connect();
+    expect(directOpen).toEqual([false]);
+    expect(open()).toBe(true);
+  });
+
   it('何も送っていなければ、つなぎ直した後も今までどおり支払える (対照)', async () => {
     vi.mocked(executeCctpTransfer).mockResolvedValue(DONE as never);
     const wallet = mount();

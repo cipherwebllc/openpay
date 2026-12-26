@@ -37,8 +37,8 @@ export type TipGuardInput = SubmitReadinessInput & {
   preview: boolean;
   arcScannedScope: string;
   arcRecoveryScope: string;
-  // この請求の宛先・受取人に CCTP の中断記録がこのブラウザにある (lib/crossChain/cctpResumePresence)。
-  cctpResumeSaved: boolean;
+  // この請求の宛先・受取人に別チェーン払い (CCTP・Gateway) の中断記録がこのブラウザにある (lib/crossChain/resumePresence)。
+  resumeSaved: boolean;
   standardReady: boolean;
   // 前に送った USDC ガスレスのチップの記録があり、いま確かめ直せる (接続・チェーン・経路・口座の準備がそろっている)。
   circleRecheckReady: boolean;
@@ -60,7 +60,7 @@ export function deriveTipGuards({
   preview,
   arcScannedScope,
   arcRecoveryScope,
-  cctpResumeSaved,
+  resumeSaved,
   activeQuote,
   isConnected,
   wrongChain,
@@ -101,10 +101,10 @@ export function deriveTipGuards({
         ? relay.isPending
         : gasless.isPending || gaslessAmbiguous;
   const arcRecoveryScanning = params.token === 'usdc' && params.chain === 'arc' && !!address && !preview && arcScannedScope !== arcRecoveryScope;
-  // A-1: Arc 以外でも、CCTP の中断記録があれば子 (CrossChainHint) が走査して報告するまで直接送金を閉じる
+  // A-1: Arc 以外でも、別チェーン払いの中断記録があれば子 (CrossChainHint) が走査して報告するまで直接送金を閉じる
   // (Pay と同じ・報告は子が committed を立ててから届くので、ロックは外れずに crossChainLocked へ移る)。
-  const cctpRecoveryScanning = params.token === 'usdc' && params.chain !== 'arc' && !!address && !preview && cctpResumeSaved && arcScannedScope !== arcRecoveryScope;
-  const flowPending = directFlowPending || crossChainLocked || arcRecoveryScanning || cctpRecoveryScanning;
+  const recordScanning = params.token === 'usdc' && params.chain !== 'arc' && !!address && !preview && resumeSaved && arcScannedScope !== arcRecoveryScope;
+  const flowPending = directFlowPending || crossChainLocked || arcRecoveryScanning || recordScanning;
 
   // relay は gas quote / smart account 不要なので readiness 即満たす。circle は permitAmount を含む
   // activeQuote(circleQuote) 確定まで待つ (未算定で送信すると useBatchPayment が throw)。

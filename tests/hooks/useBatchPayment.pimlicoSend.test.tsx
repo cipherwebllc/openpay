@@ -250,7 +250,7 @@ function standardPaymentOpen(gasless: {
     address: undefined,
     arcScannedScope: '',
     arcRecoveryScope: '',
-    cctpResumeSaved: false,
+    resumeSaved: false,
     activeQuote: { data: undefined },
     isConnected: true,
     wrongChain: false,

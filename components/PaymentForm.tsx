@@ -114,7 +114,7 @@ import {
 import { appendPayerReceipt, buildPayerReceipt, payerReceiptSale } from '@/lib/payerReceipt';
 import { buildCheckoutLineItems } from '@/lib/checkoutLineItems';
 import type { BatchPaymentParams } from '@/lib/batchTransferCalls';
-import { hasSavedCctpResume } from '@/lib/crossChain/cctpResumePresence';
+import { hasSavedResume } from '@/lib/crossChain/resumePresence';
 import { useCrossChainSession } from '@/hooks/useCrossChainSession';
 import { RecoverFeeNotice } from './RecoverFeeNotice';
 
@@ -262,12 +262,12 @@ function PaymentDetails({ params }: { params: PayParams }) {
   const [crossChainLocked, setCrossChainLocked] = useState(false);
   const arcRecoveryScope = `${address}:${params.chain}:${params.to}:${amountStr}`;
   const [arcScannedScope, setArcScannedScope] = useState('');
-  // A-1: この請求の宛先・受取人に CCTP の中断記録があるか (同期で読む・遅延ロードの子より先に決まる)。
-  // あれば子の走査報告まで直接送金を閉じる (pay.ts の cctpRecoveryScanning)。hydration 中は address が
+  // A-1: この請求の宛先・受取人に別チェーン払いの中断記録があるか (同期で読む・遅延ロードの子より先に決まる)。
+  // あれば子の走査報告まで直接送金を閉じる (pay.ts の recordScanning)。hydration 中は address が
   // 未確定なので読まない (server と同じ false)。
-  const cctpResumeSaved = useMemo(
+  const resumeStored = useMemo(
     () => params.token === 'usdc' && !!address &&
-      hasSavedCctpResume({ account: address, destChainId: requiredChain.id, recipient: params.to }),
+      hasSavedResume({ account: address, destChainId: requiredChain.id, recipient: params.to }),
     [params.token, address, requiredChain.id, params.to],
   );
   const [crossChainResult, setCrossChainResult] = useState<ExecuteResult>();
@@ -490,6 +490,8 @@ function PaymentDetails({ params }: { params: PayParams }) {
   const circleRecheckReady =
     circleRecord === 'found' && !isStandard && !useRelay && !wrongChain && saData?.provider === 'circle';
 
+  // 額が無い間は支払えないので待たせない (待たせると、打ちはじめの「0」等で入力欄が閉じる)。
+  const resumeSaved = resumeStored && amountWei > 0n;
   // 再送封鎖・flow pending・送信可否は /pay 専用の policy (FX 期限を含む) に置く (R14・式は移動のみ)。
   const {
     relayAmbiguous,
@@ -517,7 +519,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
     address,
     arcScannedScope,
     arcRecoveryScope,
-    cctpResumeSaved,
+    resumeSaved,
     activeQuote,
     isConnected,
     wrongChain,
@@ -906,7 +908,11 @@ function PaymentDetails({ params }: { params: PayParams }) {
   );
   const onCrossChainExecutingChange = useCallback((executing: boolean) => {
     // 切断中の子は請求の記録を見られない。ここでロックを外すと、つなぎ直した直後の描画で直接の支払いが開く。
-    if (!address) return;
+    // 走査済みの印も消し、記録があれば、つなぎ直した子が走査して報告するまで待たせる。
+    if (!address) {
+      setArcScannedScope('');
+      return;
+    }
     setCrossChainLocked(executing);
     setArcScannedScope(arcRecoveryScope);
   }, [address, arcRecoveryScope]);

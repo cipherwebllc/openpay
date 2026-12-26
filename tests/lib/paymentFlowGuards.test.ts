@@ -53,9 +53,9 @@ type State = {
   crossChainResult?: object;
   orderAdmissionPending?: boolean;
   arcScannedScope?: string;
-  // A-1: 既定は Arc・CCTP の中断記録なし (既存の表の値を変えない)。
+  // A-1: 既定は Arc・別チェーン払いの中断記録なし (既存の表の値を変えない)。
   chain?: string;
-  cctpResumeSaved?: boolean;
+  resumeSaved?: boolean;
   // A-2: Checkout だけが読む (受注を OpenPay 自身の notify へ送る会計か)。既定は送らない (既存の表の値を変えない)。
   sendsOrderNotify?: boolean;
   ready?: Partial<Readiness>;
@@ -178,7 +178,7 @@ function buildInput(route: Route, state: State = {}) {
     preview: ready.preview,
     arcScannedScope: state.arcScannedScope ?? 'scanned',
     arcRecoveryScope: 'scanned',
-    cctpResumeSaved: state.cctpResumeSaved ?? false,
+    resumeSaved: state.resumeSaved ?? false,
     isConnected: ready.isConnected,
     wrongChain: ready.wrongChain,
     saData: ready.saData,
@@ -441,17 +441,17 @@ describe.each(['pay', 'checkout'] as const)('%s gaslessSettledElsewhere: a gasle
   });
 });
 
-// A-1: Arc 以外の USDC でも、CCTP の中断記録がこのブラウザにあれば、子 (CrossChainHint) が走査して
+// A-1: Arc 以外の USDC でも、別チェーン払いの中断記録がこのブラウザにあれば、子 (CrossChainHint) が走査して
 // 報告するまで直接送金を閉じる。記録が無い・子が報告済みなら従来どおり (Arc の待ちは上の表で固定)。
 // Checkout は CrossChainHint を持たないので対象外。
-describe.each(['pay', 'tip'] as const)('%s waits for the CCTP recovery scan when a resume record is saved', (policy) => {
+describe.each(['pay', 'tip'] as const)('%s waits for the cross-chain recovery scan when a resume record is saved', (policy) => {
   const derive = readDerivePaymentFlowGuards(policy);
   const submit = readDeriveSubmit(policy);
   const cases: { name: string; state: State; blocked: boolean }[] = [
-    { name: 'saved record, child not reported yet', state: { chain: 'polygon', cctpResumeSaved: true, arcScannedScope: 'unscanned' }, blocked: true },
-    { name: 'saved record, child reported for this scope', state: { chain: 'polygon', cctpResumeSaved: true }, blocked: false },
+    { name: 'saved record, child not reported yet', state: { chain: 'polygon', resumeSaved: true, arcScannedScope: 'unscanned' }, blocked: true },
+    { name: 'saved record, child reported for this scope', state: { chain: 'polygon', resumeSaved: true }, blocked: false },
     { name: 'no saved record, child not reported yet', state: { chain: 'polygon', arcScannedScope: 'unscanned' }, blocked: false },
-    { name: 'saved record in Tip preview', state: { chain: 'polygon', cctpResumeSaved: true, arcScannedScope: 'unscanned', ready: { preview: true } }, blocked: policy === 'pay' },
+    { name: 'saved record in Tip preview', state: { chain: 'polygon', resumeSaved: true, arcScannedScope: 'unscanned', ready: { preview: true } }, blocked: policy === 'pay' },
   ];
   describe.each(['standard', 'relay-free', 'pimlico'] as const)('%s', (route) => {
     it.each(cases)('$name', ({ state, blocked }) => {
