@@ -67,6 +67,8 @@ export interface CrossChainHintProps {
   executionDisabled?: boolean;
   /** 同じ請求に同一チェーンで送った支払いの結果が分からない間は true。新しい送金だけを止める (既存の送金の続きは通す)。 */
   newTransferBlocked?: boolean;
+  /** この画面の別チェーン払いが済んだ後は true。前に始めた送金の続きだけを出し、新しい送金は出さない。 */
+  paymentCompleted?: boolean;
   /** 実行中または不可逆境界到達後の親 Pay 排他状態を通知する。 */
   onExecutingChange?: (executing: boolean) => void;
   /** cross-chain 完了結果を親の成功 UI へ伝える。 */
@@ -89,6 +91,7 @@ export function CrossChainHint(props: CrossChainHintProps) {
     recipient: props.recipient,
     feeReceiver: props.feeReceiver,
     newTransferBlocked: props.newTransferBlocked,
+    paymentCompleted: props.paymentCompleted,
     enabled:
       !CROSS_CHAIN_DISABLED &&
       props.token === 'usdc' &&
@@ -127,9 +130,13 @@ export function CrossChainHint(props: CrossChainHintProps) {
   const showCctpBelowGateway = !!hook.gatewayRecovery && hook.gatewayRecovery.kind !== 'scanning' &&
     !!hook.gatewayReleasable && (hasCctpRecovery || !!hook.cctpRecoveryUnreadable) &&
     !CROSS_CHAIN_DISABLED && props.token === 'usdc' && props.enabled && props.requiredAtomic > 0n;
-  const pathOptions = useMemo(() => showCctpBelowGateway
-    ? hookPathOptions.filter((o) => !(o.kind === 'gateway' && o.recoveryOnly)) : hookPathOptions,
-  [showCctpBelowGateway, hookPathOptions]);
+  // 支払いが済んだのにこの部品が結果を持たない間 (Gateway は請求や口座が変わると結果を手放す) は、新しい送金を出さない。
+  const resumeOnly = !!props.paymentCompleted && !result;
+  const pathOptions = useMemo(() => showCctpBelowGateway || resumeOnly
+    ? hookPathOptions.filter((o) => o.kind === 'gateway' && o.recoveryOnly ? !showCctpBelowGateway
+      : !resumeOnly || (o.kind === 'cctp-v2' && (o.recoveryOnly || cctpRecoverySources.includes(o.sourceChainId))))
+    : hookPathOptions,
+  [showCctpBelowGateway, resumeOnly, hookPathOptions, cctpRecoverySources]);
   useEffect(() => {
     if (pathOptions.length === 0) {
       setSelectedKey(null);
@@ -219,12 +226,12 @@ export function CrossChainHint(props: CrossChainHintProps) {
   }
 
   const gatewayPanel = hook.gatewayRecovery && hook.gatewayRecovery.kind !== 'scanning' && <CrossChainGatewayRecoveryPanel
-    recovery={hook.gatewayRecovery} enabled={props.enabled} busy={isExecuting || !!props.executionDisabled}
+    recovery={hook.gatewayRecovery} enabled={props.enabled && !resumeOnly} busy={isExecuting || !!props.executionDisabled}
     onRecheck={(replacement, sourceChainId) => {
       if (props.executionDisabled || isExecuting) return;
       attemptedAtomicRef.current = props.requiredAtomic;
       props.onAttemptStart?.(props.requiredAtomic);
-      void hook.recheckGateway(replacement, sourceChainId, props.enabled);
+      void hook.recheckGateway(replacement, sourceChainId, props.enabled && !resumeOnly);
     }}
   />;
   // Persisted Gateway recovery remains reachable after flags, balances or routing change.
@@ -235,7 +242,7 @@ export function CrossChainHint(props: CrossChainHintProps) {
   // 通常の進捗表示 (forward_pending 等) を出し、パネルで chooser を覆わない (E2E で観測した混乱)。
   if (hook.pendingRecovery && !result && !isExecuting) return <div className="space-y-3">
     <CrossChainForwardPendingPanel
-      recovery={hook.pendingRecovery} quote={hook.recoveryQuote} busy={isExecuting}
+      recovery={hook.pendingRecovery} quote={resumeOnly ? undefined : hook.recoveryQuote} busy={isExecuting}
       disabled={props.executionDisabled}
       onRecheck={() => recheckForward()}
       onConsent={() => recheckForward(true)}
@@ -307,7 +314,7 @@ export function CrossChainHint(props: CrossChainHintProps) {
   }
 
   // balance fetch 中 (decision 未確定 = options も未) は loading hint。
-  if (!decision && hook.isFetchingBalances && !hasGatewayRecovery && !hasCctpRecovery) {
+  if (!resumeOnly && !decision && hook.isFetchingBalances && !hasGatewayRecovery && !hasCctpRecovery) {
     return (
       <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs text-slate-500">
         {t('balancesLoading')}

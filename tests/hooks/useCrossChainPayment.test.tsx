@@ -1048,6 +1048,36 @@ describe('A-1: CCTP recovery survives a source balance below the invoice', () =>
     expect(wallet.sendTransaction).not.toHaveBeenCalled();
   });
 
+  it('この画面の支払いが済んだ後は、二段確認をしても本送金の burn をやり直さない', async () => {
+    balancesOf(3_000_000n);
+    publicClientFor(84532).getTransactionReceipt.mockResolvedValue({ status: 'reverted', logs: [] });
+    const { result, rerender } = renderHook((props) => useCrossChainPayment(props), { wrapper, initialProps: { ...legacyArgs, paymentCompleted: false } });
+    await waitFor(() => expect(cctpOptions(result.current.pathOptions)).toHaveLength(1));
+    await waitFor(() => expect(result.current.cctpRecoveryScanning).toBe(false));
+    const option = result.current.pathOptions.find((o) => o.kind === 'cctp-v2')!;
+    await act(async () => {
+      await expect(result.current.executeOption(option)).rejects.toBeInstanceOf(CrossChainBurnUnresolvedError);
+    });
+    act(() => result.current.armManualReburn());
+    rerender({ ...legacyArgs, paymentCompleted: true });
+    await act(async () => {
+      await expect(result.current.executeOption(option)).rejects.toMatchObject({ name: 'CrossChainRecoveryBurnBlockedError', reason: 'payment-completed' });
+    });
+    expect(wallet.writeContract).not.toHaveBeenCalled();
+    expect(wallet.sendTransaction).not.toHaveBeenCalled();
+  });
+
+  it('この画面の支払いが済んだ後でも、送り終えた burn の続き (mint) は通す', async () => {
+    balancesOf(3_000_000n);
+    wallet.sendTransaction.mockResolvedValue(mintHash);
+    const { result } = renderHook(() => useCrossChainPayment({ ...legacyArgs, paymentCompleted: true }), { wrapper });
+    await waitFor(() => expect(cctpOptions(result.current.pathOptions)).toHaveLength(1));
+    await waitFor(() => expect(result.current.cctpRecoveryScanning).toBe(false));
+    await act(async () => { await result.current.executeOption(cctpOptions(result.current.pathOptions)[0]); });
+    expect(result.current.result).toMatchObject({ mintTxHash: mintHash });
+    expect(wallet.writeContract).not.toHaveBeenCalled();
+  });
+
   it('同一チェーンの支払いが未確定でも、送り終えた burn の続き (mint) は通す', async () => {
     balancesOf(3_000_000n);
     wallet.sendTransaction.mockResolvedValue(mintHash);
@@ -1572,6 +1602,29 @@ describe('前の送金の続きを押したときに、その記録がもう無�
     expect(result.current.error).toMatchObject({ name: 'CrossChainRecoveryBurnBlockedError', reason: 'record-missing' });
     expect(result.current.isCommitted).toBe(true);
     expect(result.current.recordMissing).toBe(true);
+  });
+
+  it('Arc 宛ても、この画面の支払いが済んだ後は新しい送金を始めない', async () => {
+    connection.chainId = 5042002;
+    const { result } = renderHook(() => useCrossChainPayment({ ...args, paymentCompleted: true }), { wrapper });
+    await waitFor(() => expect(result.current.pathOptions[0]?.acceptedQuote).toBeDefined());
+    await act(async () => { await expect(result.current.executeOption(result.current.pathOptions[0])).rejects.toThrow('unavailable'); });
+    expect(executeCctpTransfer).not.toHaveBeenCalled();
+  });
+
+  it('Arc の記録は、この画面の支払いが済んだ後も確かめられるが、新しい見積もりへの同意では送らない', async () => {
+    connection.chainId = 5042002;
+    saveResumeStateStrict(key, saved());
+    const replacement = { ...saved().forward!.acceptedQuote };
+    vi.mocked(executeCctpTransfer).mockRejectedValue(new CrossChainQuoteExpiredError(replacement));
+    const { result } = renderHook(() => useCrossChainPayment({ ...args, paymentCompleted: true }), { wrapper });
+    await waitFor(() => expect(result.current.pendingRecovery?.kind).toBe('pending'));
+    await act(async () => { await result.current.recheckForward(); });
+    expect(executeCctpTransfer).toHaveBeenCalledOnce();
+    expect(vi.mocked(executeCctpTransfer).mock.calls[0][0].forward).toMatchObject({ allowBurn: false });
+    expect(result.current.recoveryQuote).toEqual(replacement);
+    await act(async () => { await result.current.recheckForward(true); });
+    expect(executeCctpTransfer).toHaveBeenCalledOnce();
   });
 
   it('Arc の選択画面の続きも、記録が無ければ止める', async () => {
