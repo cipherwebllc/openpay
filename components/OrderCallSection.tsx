@@ -11,6 +11,7 @@ export function OrderCallSection({
   isLoading,
   isError,
   isPending,
+  failedId,
   onResolve,
   onNewCalls,
   hideWhenEmpty = false,
@@ -21,6 +22,8 @@ export function OrderCallSection({
   isLoading: boolean;
   isError: boolean;
   isPending: boolean;
+  /** 「対応した」を送れなかった呼び出し。未対応のままなので一覧は隠さず、その呼び出しに失敗を出す。 */
+  failedId?: string;
   onResolve: (id: string) => void;
   onNewCalls?: () => void;
   /** 呼び出しが無い (読み込み中を含む) ときは何も描かない (受注タブ: 何も起きていないのに黄色の枠を出さない)。
@@ -70,6 +73,12 @@ export function OrderCallSection({
                     {t('done')}
                   </button>
                 </div>
+                {call.id === failedId ? (
+                  <p role="alert" className="mt-2 text-xs text-red-700">
+                    <span className="sr-only">{t('table', { table: call.table })} </span>
+                    {t('resolveError')}
+                  </p>
+                ) : null}
               </li>
             );
           })}

@@ -376,8 +376,9 @@ export function OrderFulfillmentBoard({
             !callFeed.calls.isError
           }
           isLoading={callFeed.calls.isLoading}
-          isError={callFeed.calls.isError || callFeed.resolve.isError}
+          isError={callFeed.calls.isError}
           isPending={callFeed.resolve.isPending}
+          failedId={callFeed.failedId}
           onResolve={(id) => callFeed.resolve.mutate(id)}
           onNewCalls={() => {
             if (soundOnRef.current) playNewOrderChime();

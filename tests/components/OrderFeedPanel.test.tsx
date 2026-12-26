@@ -224,6 +224,36 @@ describe('OrderFeedPanel', () => {
     expect(call).toBeTruthy();
   });
 
+  it('「対応した」の送信に失敗しても呼び出しの一覧は残し、失敗した呼び出しだけに案内を出して、もう一度送れる', async () => {
+    envHold.enableOrderCall = true;
+    h.calls = ['8', '9'].map((table) => ({ id: `call-${table}`, handle: 'coffee', table, ts: Date.now() }));
+    const base = global.fetch;
+    const sent: unknown[] = [];
+    let fail = true;
+    global.fetch = vi.fn((url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method !== 'POST') return base(url, init);
+      sent.push([String(url), JSON.parse(String(init.body))]);
+      if (fail) return Promise.resolve(jsonRes({ ok: false, error: 'kv_error' }, 503));
+      h.calls = h.calls.slice(0, 1);
+      return base(url, init);
+    }) as unknown as typeof fetch;
+    render();
+    const done = () => within(screen.getByText('🔔 テーブル 9').closest('li')!).getByRole('button', { name: '対応した' });
+    await screen.findByText('🔔 テーブル 9');
+    fireEvent.click(done());
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('テーブル 9 操作を反映できませんでした。もう一度お試しください。');
+    expect(alert.closest('li')).toHaveTextContent('テーブル 9');
+    expect(screen.getByText('🔔 テーブル 8')).toBeInTheDocument();
+    expect(screen.queryByText('呼び出しを取得できませんでした。')).toBeNull();
+    fail = false;
+    fireEvent.click(done());
+    await waitFor(() => expect(screen.queryByText('🔔 テーブル 9')).toBeNull());
+    expect(sent).toEqual(Array(2).fill(['/api/order/calls', { id: 'call-9', done: true }]));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('🔔 テーブル 8')).toBeInTheDocument();
+  });
+
   it('customerMemo を申告ラベル付き amber 枠の plain text で表示', async () => {
     h.orders = [{ ...order, customerMemo: '<a href="https://evil.test">卵なし</a>' }];
     const { container } = render();

@@ -3525,7 +3525,8 @@
     "done": "Handled",
     "loading": "Loading…",
     "empty": "No active calls.",
-    "loadError": "Couldn't load calls."
+    "loadError": "Couldn't load calls.",
+    "resolveError": "Couldn't apply the change. Please try again."
   },
   "OrderRelay": {
     "openHeading": "Open orders",

@@ -81,6 +81,7 @@ vi.mock('@/hooks/useOrderFeed', () => ({
   },
 }));
 const callHold = vi.hoisted(() => ({
+  failedId: undefined as string | undefined,
   data: [] as Array<{ id: string; handle: string; table: string; ts: number }>,
 }));
 vi.mock('@/hooks/useOrderCalls', () => ({
@@ -92,7 +93,8 @@ vi.mock('@/hooks/useOrderCalls', () => ({
       isLoading: false,
       refetch: vi.fn(),
     },
-    resolve: { mutate: resolveCallSpy, isPending: false, isError: false },
+    resolve: { mutate: resolveCallSpy, isPending: false, isError: callHold.failedId !== undefined },
+    failedId: callHold.failedId,
   }),
 }));
 
@@ -147,6 +149,7 @@ beforeEach(() => {
   envHold.enableOrderPickup = false; // お渡し準備完了通知 flag 既定 OFF
   envHold.enableOrderCall = false;
   callHold.data = [];
+  callHold.failedId = undefined;
   resolveCallSpy.mockClear();
   tokenHold.stored = null;
   soundHold.enabled = false; // 新着アラート音 既定 OFF
@@ -201,6 +204,16 @@ describe('OrderFulfillmentBoard', () => {
     unmount();
     renderWithIntl(<OrderFulfillmentBoard mode="kitchen" />);
     expect(screen.queryByText('🔔 スタッフ呼び出し')).toBeNull();
+  });
+
+  it('「対応した」の送信に失敗しても、ホールの呼び出し一覧は残す', () => {
+    envHold.enableOrderCall = true;
+    callHold.data = ['12', '13'].map((table) => ({ id: `call-${table}`, handle: 'coffee', table, ts: Date.now() }));
+    callHold.failedId = 'call-13';
+    renderWithIntl(<OrderFulfillmentBoard mode="hall" />);
+    expect(screen.getByRole('alert').closest('li')).toContainElement(screen.getByText('🔔 テーブル 13'));
+    expect(screen.getByText('🔔 テーブル 12')).toBeInTheDocument();
+    expect(screen.queryByText('呼び出しを取得できませんでした。')).toBeNull();
   });
 
   it('呼び出しチャイムは初回 snapshot では鳴らさず、音ONの後続新規だけ鳴らす', () => {
