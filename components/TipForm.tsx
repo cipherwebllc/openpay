@@ -85,6 +85,7 @@ import {
 import { useOrigin } from '@/hooks/useOrigin';
 import type { ExecuteResult } from '@/hooks/useCrossChainPayment';
 import { hasSavedCctpResume } from '@/lib/crossChain/cctpResumePresence';
+import { useCrossChainSession } from '@/hooks/useCrossChainSession';
 import { formatTokenAmount } from '@/lib/format';
 import { appendPayerReceipt, buildPayerReceipt } from '@/lib/payerReceipt';
 import {
@@ -308,6 +309,7 @@ export function TipForm({
     [params.token, address, requiredChain.id, params.to],
   );
   const [crossChainResult, setCrossChainResult] = useState<ExecuteResult>();
+  const crossChainSession = useCrossChainSession(address);
 
   // recover: relay かつ forwarder 設定済 chain (gas 相当額を JPYC 回収・tip は customer 上乗せ固定)。
   // 未設定は free (OpenPay 負担)。relayGasEquiv は amountWei 確定後に算出する (CDX-3: 実スケジュール
@@ -625,9 +627,11 @@ export function TipForm({
     [amountStarted, deployment, address],
   );
   const onCrossChainExecutingChange = useCallback((executing: boolean) => {
+    // 切断中の子は請求の記録を見られない。ここでロックを外すと、つなぎ直した直後の描画で直接の支払いが開く。
+    if (!address) return;
     setCrossChainLocked(executing);
     setArcScannedScope(arcRecoveryScope);
-  }, [arcRecoveryScope]);
+  }, [address, arcRecoveryScope]);
   const onCrossChainSuccess = useCallback((result: ExecuteResult) => {
     setCrossChainResult(result);
     setCrossChainLocked(false);
@@ -1244,8 +1248,9 @@ export function TipForm({
             (token guard で early return)。PaymentForm と同型実装。 */}
         {/* Arc (standard) でも mount する: 他チェーン → Arc の forwarding (flag 連動・enabled で制御) と、
             burn 後の回復パネル (flag 非依存) のため。 */}
-        {!preview && params.token === 'usdc' && address && (
+        {!preview && params.token === 'usdc' && crossChainSession && (
           <CrossChainHint
+            key={crossChainSession}
             token={params.token}
             enabled={params.crossChain !== false}
             targetChainId={requiredChain.id}
@@ -1261,6 +1266,7 @@ export function TipForm({
             // 前に始めた別チェーン払いの続き (crossChainLocked) は通し、新しい送金は送金の直前で止める。
             newTransferBlocked={circlePaymentUnsettled || amountRecalled}
             executionDisabled={directFlowPending || directSettledNoRetry || ((circlePaymentUnsettled || amountRecalled) && !crossChainLocked)}
+            paymentCompleted={!!crossChainResult}
             onAttemptStart={onCrossChainAttemptStart}
             onExecutingChange={onCrossChainExecutingChange}
             onSuccess={onCrossChainSuccess}

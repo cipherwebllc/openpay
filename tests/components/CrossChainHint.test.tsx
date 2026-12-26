@@ -1420,6 +1420,32 @@ it.each([false, true])('newTransferBlocked は、送金の直前で止める hoo
   spy.mockRestore();
 });
 
+it.each([
+  [false, [], '選択したチェーンで支払う'],
+  [true, [], null],
+  [true, [84532], '続きから支払う'],
+] as const)('支払いが済んだ後 (%s) に出すのは、前に始めた送金の続きだけ (記録のある送金元=%j)', (paymentCompleted, sources, label) => {
+  const option = { key: 'cctp-v2-84532', kind: 'cctp-v2', sourceChainId: 84532, sourceDomain: 6, sourceBalanceAtomic: 5_000_000n,
+    serviceFeeAtomic: 0n, estimatedGasUnits: 200_000n, gasOnChainId: 84532, etaSeconds: 30 };
+  const other = { ...option, key: 'gateway-3', kind: 'gateway', sourceChainId: 421614, sourceDomain: 3 };
+  const spy = vi.spyOn(crossChainHook, 'useCrossChainPayment').mockReturnValue({
+    gatewayRecovery: undefined, pathOptions: sources.length ? [option, other] : [other, option], isExecuting: false, isCommitted: false,
+    isFetchingBalances: false, decision: { path: 'cctp-v2' }, cctpRecoverySources: sources,
+    isOptionResumable: () => sources.length > 0, continuationOf: () => 'sent',
+  } as never);
+  renderWithIntl(<CrossChainHint token="usdc" enabled targetChainId={80002} requiredAtomic={1_000_000n}
+    recipient="0x1111111111111111111111111111111111111111" feeReceiver="0x2222222222222222222222222222222222222222"
+    tokenAddress="0x3333333333333333333333333333333333333333" displayDecimals={6} directIsGasless={false}
+    paymentCompleted={paymentCompleted} />);
+  expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ paymentCompleted }));
+  if (label) expect(screen.getByRole('button', { name: label })).toBeEnabled();
+  else expect(screen.queryByRole('button')).toBeNull();
+  // 済んだ後は、続きの記録が無い送金元 (Gateway の新しい送金) を選択肢に残さない。
+  if (paymentCompleted) expect(screen.queryByText(/Gateway/)).toBeNull();
+  else expect(screen.getAllByText(/Gateway/).length).toBeGreaterThan(0);
+  spy.mockRestore();
+});
+
 it.each([false, true])('storage scans hold the parent lock without a warning on mount or amount change (enabled=%s)', (enabled) => {
   vi.spyOn(crossChainHook, 'useCrossChainPayment').mockReturnValue({
     gatewayRecovery: { kind: 'scanning' }, pathOptions: [], isExecuting: false, isCommitted: false,

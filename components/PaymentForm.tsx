@@ -115,6 +115,7 @@ import { appendPayerReceipt, buildPayerReceipt, payerReceiptSale } from '@/lib/p
 import { buildCheckoutLineItems } from '@/lib/checkoutLineItems';
 import type { BatchPaymentParams } from '@/lib/batchTransferCalls';
 import { hasSavedCctpResume } from '@/lib/crossChain/cctpResumePresence';
+import { useCrossChainSession } from '@/hooks/useCrossChainSession';
 import { RecoverFeeNotice } from './RecoverFeeNotice';
 
 type PaymentAttemptSnapshot = {
@@ -270,6 +271,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
     [params.token, address, requiredChain.id, params.to],
   );
   const [crossChainResult, setCrossChainResult] = useState<ExecuteResult>();
+  const crossChainSession = useCrossChainSession(address);
   const directAttemptSnapshotRef = useRef<PaymentAttemptSnapshot | null>(null);
   const undoAttemptRef = useAttemptUndo(relay, gasless);
   const crossChainAttemptSnapshotRef =
@@ -903,9 +905,11 @@ function PaymentDetails({ params }: { params: PayParams }) {
     [deployment, historyCtx, params.discount],
   );
   const onCrossChainExecutingChange = useCallback((executing: boolean) => {
+    // 切断中の子は請求の記録を見られない。ここでロックを外すと、つなぎ直した直後の描画で直接の支払いが開く。
+    if (!address) return;
     setCrossChainLocked(executing);
     setArcScannedScope(arcRecoveryScope);
-  }, [arcRecoveryScope]);
+  }, [address, arcRecoveryScope]);
   const onCrossChainSuccess = useCallback(
     (result: ExecuteResult) => {
       setCrossChainResult(result);
@@ -1496,8 +1500,9 @@ function PaymentDetails({ params }: { params: PayParams }) {
             mounting (hint 内部でも guard あり)。target chain で balance 不足
             だが他 chain / Gateway に balance がある時、代替 path を提示する。
             JPYC は Gateway / CCTP V2 非対応のため自動 skip。 */}
-        {params.token === 'usdc' && address && (
+        {params.token === 'usdc' && crossChainSession && (
           <CrossChainHint
+            key={crossChainSession}
             token={params.token}
             // この UI の期限目安超過時は代替 cross-chain 経路 (CrossChainHint 内の独自 Pay) も封じる。
             // これがないと main ボタンを block しても cross-chain chooser から支払えてしまう。
@@ -1519,6 +1524,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
             // 通常決済・relay の画面で確かめ直したガスレスの支払いが成功していたときも同じ。
             newTransferBlocked={circlePaymentUnsettled || gaslessSettledElsewhere}
             executionDisabled={directFlowPending || directSettledNoRetry || ((circlePaymentUnsettled || gaslessSettledElsewhere) && !crossChainLocked)}
+            paymentCompleted={!!crossChainResult}
             onAttemptStart={onCrossChainAttemptStart}
             onExecutingChange={onCrossChainExecutingChange}
             onSuccess={onCrossChainSuccess}
