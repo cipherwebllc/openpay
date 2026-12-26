@@ -23,9 +23,9 @@ const fetchSpy = vi.fn((_url: string, init?: RequestInit) =>
 );
 
 function makeClient() {
-  // retry 無効 = エラーを即座に surface (テストを速く・決定論的に)。
+  // retry 無効 = エラーを即座に surface (テストを速く・決定論的に)。店主の取得は自前の retry を持つので、待ち時間だけを縮める。
   return new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
+    defaultOptions: { queries: { retry: false, retryDelay: 1, gcTime: 0 }, mutations: { retry: false } },
   });
 }
 function wrap(qc: QueryClient) {
@@ -63,7 +63,7 @@ describe('useOrderFeed', () => {
     const { result } = renderHook(() => useOrderFeed('0xabc', true, 999_999), { wrapper: wrap(qc) });
     await waitFor(() => expect(result.current.feed.isSuccess).toBe(true));
     expect(result.current.feed.data).toEqual([ORDER]);
-    expect(fetchSpy).toHaveBeenCalledWith('/api/order/feed', undefined); // token 無し = init 無し
+    expect(fetchSpy).toHaveBeenCalledWith('/api/order/feed', { headers: { 'x-openpay-wallet': '0xabc' } }); // token 無し = 画面の本人を送る
   });
 
   it('未サインイン: query 無効で fetch しない (enabled=false)', async () => {
@@ -105,7 +105,7 @@ describe('useOrderFeed', () => {
     expect(postCall![0]).toBe('/api/order/feed');
     // 対象は txHash + 受付番号 + 保存時刻で指す (同じ txHash の注文が 2 件あっても取り違えない)。
     expect(JSON.parse((postCall![1] as RequestInit).body as string)).toEqual({ txHash: TX, orderId: 'A1', ts: 1, op });
-    // onSuccess → invalidateQueries → GET 再取得 (init 無しの呼び出し) が起きる。
+    // onSuccess → invalidateQueries → GET 再取得 (method 無しの呼び出し) が起きる。
     await waitFor(() =>
       expect(fetchSpy.mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === undefined)).toBe(
         true,

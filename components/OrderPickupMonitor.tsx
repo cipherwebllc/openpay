@@ -29,6 +29,7 @@ export function OrderPickupMonitor({ initialToken }: { initialToken?: string }) 
     signInCheck,
     signInLastKnown,
     refreshSession,
+    recheckSession,
   } = useSiweSession();
   // 未サインインが確定しているか (URL のトークンを保存してよいか)。isSignedIn は /me の取得とウォレットの
   // 復元が終わるまで false なので、決まる途中 ('resolving') と /me を取れなかったとき ('failed') は確定に
@@ -61,6 +62,7 @@ export function OrderPickupMonitor({ initialToken }: { initialToken?: string }) 
     isSignedIn,
     8_000,
     tokenMode ? token : null,
+    recheckSession,
   );
 
   // rotate/revoke 済み token は保存から破棄してサインイン要求へ戻す。KV 障害では破棄しない。

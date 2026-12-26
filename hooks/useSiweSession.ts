@@ -55,6 +55,7 @@ export function useSiweSession() {
   const { signMessageAsync } = useSignMessage();
   const qc = useQueryClient();
   const refreshSession = useCallback(() => qc.invalidateQueries({ queryKey: ME_KEY }), [qc]);
+  const recheckSession = useCallback(() => qc.invalidateQueries({ queryKey: ME_KEY }, { cancelRefetch: false }), [qc]);
 
   const me = useQuery({
     queryKey: ME_KEY,
@@ -174,6 +175,8 @@ export function useSiweSession() {
      * 結果は sessionAddress・isSignedIn・imageUpload に反映される。
      */
     refreshSession,
+    /** 同じ取り直しを、進行中の /me があれば待つだけにしたもの。繰り返し届く 401 (受注の polling) が、終わらない /me を取り消し続けない。 */
+    recheckSession,
     /** セッションは在るが接続中 wallet と別アドレス (要再ログイン)。 */
     mismatch: !!sessionAddress && !!address && !sameAddress,
     isLoading: me.isLoading,

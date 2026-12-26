@@ -16,6 +16,9 @@ const h = vi.hoisted(() => ({
   calls: [] as unknown[],
   isConnected: true,
   refreshSession: vi.fn(),
+  recheckSession: vi.fn(),
+  session: null as string | null, // サインイン中のまま本人が替わる
+  otherSession: null as string | null, // cookie の本人が接続中のウォレットと違う
 }));
 
 // サインインの入口 (SignInGate) は接続状態で出し分ける: 未接続 = 接続ボタン / 接続済み = サインインボタン。
@@ -29,8 +32,9 @@ vi.mock('@/components/ConnectButton', () => ({
 vi.mock('@/hooks/useSiweSession', () => ({
   useSiweSession: () => ({
     isSignedIn: h.isSignedIn,
-    sessionAddress: h.isSignedIn ? ADDR : null,
+    sessionAddress: h.isSignedIn ? (h.session ?? ADDR) : h.otherSession,
     refreshSession: h.refreshSession,
+    recheckSession: h.recheckSession,
     signIn: vi.fn(),
     isSigningIn: false,
     signInError: null,
@@ -77,6 +81,9 @@ vi.mock('@/lib/env', async (importOriginal) => {
   };
 });
 
+const recordSpy = vi.hoisted(() => vi.fn());
+vi.mock('@/hooks/useOrderFeedHistory', () => ({ useOrderFeedHistory: recordSpy }));
+
 import { OrderFeedPanel } from '@/components/OrderFeedPanel';
 
 const postSpy = vi.fn();
@@ -86,6 +93,10 @@ function jsonRes(body: unknown, status = 200) {
 }
 
 beforeEach(() => {
+  h.recheckSession.mockClear();
+  h.session = null;
+  h.otherSession = null;
+  recordSpy.mockClear();
   h.isSignedIn = true;
   h.isConnected = true;
   h.feedOk = true;
@@ -116,7 +127,8 @@ beforeEach(() => {
   }) as unknown as typeof fetch;
 });
 
-function render(qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+// 店主の取得は自前の retry を持つ (401 以外は 3 回) ので、待ち時間だけを縮める。
+function render(qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 1 } } })) {
   return renderWithIntl(
     <QueryClientProvider client={qc}>
       <OrderFeedPanel />
@@ -175,7 +187,7 @@ describe('OrderFeedPanel', () => {
 
   it('受注が無いときはモバイル注文への導線 (親が渡したときだけ)', async () => {
     const onOpenMobileOrder = vi.fn();
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 1 } } });
     renderWithIntl(
       <QueryClientProvider client={qc}>
         <OrderFeedPanel onOpenMobileOrder={onOpenMobileOrder} />
@@ -423,6 +435,81 @@ it('通常の送金で届いた注文のカードにだけ「品物はお客様�
   expect(screen.getAllByText('通常の送金で支払われた注文です。品物はお客様と確かめてから渡してください。')).toHaveLength(1);
   expect(note).not.toHaveAttribute('role', 'alert');
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+describe('サインイン中の本人が、別のタブなどで替わった', () => {
+  it('受注・呼び出しの取得と「対応済み」に、画面が見ている本人を付ける', async () => {
+    envHold.enableOrderCall = true;
+    h.orders = [order];
+    render();
+    fireEvent.click(await screen.findByRole('button', { name: /対応済み/ }));
+    await waitFor(() => expect(postSpy).toHaveBeenCalled());
+    const calls = vi.mocked(global.fetch).mock.calls.filter(([url]) => /\/api\/order\/(feed|calls)/.test(String(url)));
+    expect(new Set(calls.map(([url]) => String(url)))).toEqual(new Set(['/api/order/feed', '/api/order/calls']));
+    for (const [, init] of calls) expect(init?.headers).toMatchObject({ 'x-openpay-wallet': ADDR });
+    expect(h.recheckSession).not.toHaveBeenCalled();
+  });
+
+  it('取得が 401 なら、サインインの状態を取り直す (やり直しはしない)', async () => {
+    h.feedOk = false;
+    h.feedStatus = 401;
+    render();
+    await waitFor(() => expect(h.recheckSession).toHaveBeenCalledOnce());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    expect(h.recheckSession).toHaveBeenCalledOnce();
+  });
+
+  it('呼び出しの取得だけが 401 でも、サインインの状態を取り直す', async () => {
+    envHold.enableOrderCall = true;
+    const base = global.fetch;
+    global.fetch = vi.fn((url: RequestInfo | URL, init?: RequestInit) =>
+      String(url).includes('/api/order/calls') ? Promise.resolve(jsonRes({ ok: false, error: 'session_mismatch' }, 401)) : base(url, init),
+    ) as unknown as typeof fetch;
+    render();
+    await waitFor(() => expect(h.recheckSession).toHaveBeenCalledOnce());
+  });
+
+  it('通信が切れて待つ間に本人が替わっても、「対応済み」は押した本人の操作として送る', async () => {
+    h.orders = [order];
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 1 } } });
+    const ui = () => <QueryClientProvider client={qc}><OrderFeedPanel /></QueryClientProvider>;
+    const view = renderWithIntl(ui());
+    const done = await screen.findByRole('button', { name: /対応済み/ });
+    act(() => onlineManager.setOnline(false));
+    try {
+      fireEvent.click(done);
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+      h.session = `0x${'1'.repeat(40)}`;
+      view.rerender(ui());
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+      expect(postSpy).not.toHaveBeenCalled();
+    } finally {
+      act(() => onlineManager.setOnline(true));
+    }
+    await waitFor(() => expect(postSpy).toHaveBeenCalledOnce());
+    expect(postSpy.mock.calls[0][0].headers).toMatchObject({ 'x-openpay-wallet': ADDR });
+  });
+
+  it('「対応済み」が 401 なら、サインインの状態を取り直す', async () => {
+    h.orders = [order];
+    const base = global.fetch;
+    global.fetch = vi.fn((url: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === 'POST' ? Promise.resolve(jsonRes({ ok: false, error: 'session_mismatch' }, 401)) : base(url, init),
+    ) as unknown as typeof fetch;
+    render();
+    fireEvent.click(await screen.findByRole('button', { name: /対応済み/ }));
+    await waitFor(() => expect(h.recheckSession).toHaveBeenCalledOnce());
+  });
+
+  it('接続中のウォレットとサインイン中の本人が違う間は、残っている cache を取引履歴に渡さない', async () => {
+    const OTHER = `0x${'1'.repeat(40)}`;
+    h.isSignedIn = false;
+    h.otherSession = OTHER;
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 1 } } });
+    qc.setQueryData(['order-feed', OTHER], [order]);
+    render(qc);
+    expect(recordSpy).toHaveBeenLastCalledWith(undefined, OTHER, expect.any(Number));
+  });
 });
 
 describe('営業中の操作: 押した直後に別の店を選ぶ', () => {

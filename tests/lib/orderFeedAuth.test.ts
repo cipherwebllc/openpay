@@ -51,10 +51,10 @@ vi.mock('@/lib/siweSession', () => ({
 import { resolveOrderFeedMerchant } from '@/lib/orderFeedAuth';
 import { orderTokenKey, orderTokenRevKey } from '@/lib/orderToken';
 
-function req(token?: string): Request {
+function req(token?: string, wallet?: string): Request {
   return new Request('http://localhost/api/order/feed', {
     method: 'POST',
-    headers: token ? { 'x-order-token': token } : {},
+    headers: { ...(token ? { 'x-order-token': token } : {}), ...(wallet ? { 'x-openpay-wallet': wallet } : {}) },
   });
 }
 
@@ -154,5 +154,17 @@ describe('resolveOrderFeedMerchant', () => {
     const actor = await resolveOrderFeedMerchant(req(TOKEN));
 
     expect(actor).toEqual({ merchant: MERCHANT_CHECKSUM });
+  });
+
+  it('画面が見ている本人 (header) とサインイン中の本人が同じなら通す (大文字小文字は問わない)', async () => {
+    hold.session = { ok: true, address: MERCHANT_CHECKSUM };
+    expect(await resolveOrderFeedMerchant(req(undefined, MERCHANT_LOWER))).toEqual({ merchant: MERCHANT_CHECKSUM });
+  });
+
+  it('画面が見ている本人とサインイン中の本人が違えば、401 session_mismatch', async () => {
+    hold.session = { ok: true, address: MERCHANT_CHECKSUM };
+    const actor = (await resolveOrderFeedMerchant(req(undefined, `0x${'1'.repeat(40)}`))) as { response: NextResponse };
+    expect(actor.response.status).toBe(401);
+    expect(await actor.response.json()).toEqual({ ok: false, error: 'session_mismatch' });
   });
 });

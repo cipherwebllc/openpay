@@ -183,6 +183,21 @@ describe('useSiweSession', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 
+  it('recheckSession は進行中の /me を取り消さずに待つ (繰り返し呼んでも終わる)', async () => {
+    fetchSpy.mockResolvedValueOnce(jsonResponse(true, { ok: true, address: wallet.address }, 200));
+    const { result } = renderHook(() => useSiweSession(), { wrapper: wrapper(makeClient()) });
+    await waitFor(() => expect(result.current.isSignedIn).toBe(true));
+    let answer: (response: Response) => void = () => {};
+    fetchSpy.mockImplementation(() => new Promise<Response>((resolve) => { answer = resolve; }));
+    act(() => { void result.current.recheckSession(); });
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+    act(() => { void result.current.recheckSession(); void result.current.recheckSession(); });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    await act(async () => { answer(jsonResponse(true, { ok: true, address: '0x2222222222222222222222222222222222222222' }, 200)); });
+    await waitFor(() => expect(result.current.isSignedIn).toBe(false));
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
   it('画像: server が送らない (段階 off) ときはどれも false', async () => {
     fetchSpy.mockResolvedValue(jsonResponse(true, { ok: true, address: wallet.address }, 200));
     const client = makeClient();

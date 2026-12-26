@@ -10,12 +10,15 @@ const hold = vi.hoisted(() => ({
   enableOrderRelay: true,
   orders: [] as Array<{ fulfilled: boolean }>,
   ok: true,
+  status: 503,
+  recheckSession: vi.fn(),
 }));
 
 vi.mock('@/hooks/useSiweSession', () => ({
   useSiweSession: () => ({
     isSignedIn: hold.isSignedIn,
     sessionAddress: hold.isSignedIn ? '0x52d4901142e2B5680027da5EB47C86CB02a3cA81' : null,
+    recheckSession: hold.recheckSession,
   }),
 }));
 
@@ -36,7 +39,7 @@ import { OrdersTabBadge } from '@/components/OrdersTabBadge';
 
 const fetchSpy = vi.fn(async () => ({
   ok: hold.ok,
-  status: hold.ok ? 200 : 503,
+  status: hold.ok ? 200 : hold.status,
   json: async () =>
     hold.ok
       ? { ok: true, orders: hold.orders }
@@ -45,7 +48,7 @@ const fetchSpy = vi.fn(async () => ({
 
 function renderBadge() {
   const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: { queries: { retry: false, retryDelay: 1 } },
   });
   return render(
     <QueryClientProvider client={qc}>
@@ -59,12 +62,24 @@ beforeEach(() => {
   hold.enableOrderRelay = true;
   hold.orders = [];
   hold.ok = true;
+  hold.status = 503;
+  hold.recheckSession.mockClear();
   fetchSpy.mockClear();
   vi.stubGlobal('fetch', fetchSpy);
 });
 afterEach(() => vi.unstubAllGlobals());
 
 describe('OrdersTabBadge', () => {
+  it('401 なら件数を出さず、やり直さずにサインインの状態を取り直す', async () => {
+    hold.ok = false;
+    hold.status = 401;
+    renderBadge();
+    await waitFor(() => expect(hold.recheckSession).toHaveBeenCalledOnce());
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(fetchSpy).toHaveBeenCalledOnce();
+    expect(document.body.textContent).toBe('');
+  });
+
   it('サインイン済み + 未対応 N 件 → 数字のバッジを描画', async () => {
     hold.orders = [
       { fulfilled: false },

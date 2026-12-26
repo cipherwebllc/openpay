@@ -52,6 +52,7 @@ export function OrderFulfillmentBoard({
     signInCheck,
     signInLastKnown,
     refreshSession,
+    recheckSession,
   } = useSiweSession();
   // 未サインインが確定しているか (URL のトークンを保存してよいか)。isSignedIn は /me の取得とウォレットの
   // 復元が終わるまで false なので、決まる途中 ('resolving') と /me を取れなかったとき ('failed') は確定に
@@ -81,12 +82,13 @@ export function OrderFulfillmentBoard({
   // サインアウトして未サインインが確定すると、下の確認のカード / 失効の切り替えを通る。
   const tokenMode = env.enableOrderToken && Boolean(token) && !isSignedIn;
   // 稼働画面なので少し短めの 8s ポーリング。token があれば SIWE 不要でそのトークンの受注を読む。
-  const { feed, update } = useOrderFeed(sessionAddress, isSignedIn, 8_000, tokenMode ? token : null);
+  const { feed, update } = useOrderFeed(sessionAddress, isSignedIn, 8_000, tokenMode ? token : null, recheckSession);
   const callFeed = useOrderCalls(
     sessionAddress,
     isSignedIn,
     8_000,
     tokenMode ? token : null,
+    recheckSession,
   );
   // 失効トークン (rotate/revoke 済み) は feed が 401 invalid_token を返す → 保存を破棄し token モードを
   // 抜ける (サインイン要求へ)。失効リンクで 401 を繰り返さない。KV 障害 (503) では消さない (再試行で復帰)。

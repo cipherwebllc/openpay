@@ -40,12 +40,15 @@ vi.mock('@/hooks/useSiweSession', () => ({
   useSiweSession: () => ({
     isSignedIn: siwe.isSignedIn,
     sessionAddress: siwe.sessionAddress,
+    recheckSession: refreshSpy,
     signIn: siwe.signIn,
     isSigningIn: false,
     signInError: null,
   }),
 }));
 
+const refreshSpy = vi.hoisted(() => vi.fn());
+const sessionLostArg = vi.hoisted(() => ({ current: undefined as unknown }));
 const feedHold = vi.hoisted(() => ({
   data: [] as StoredOrder[],
   isLoading: false,
@@ -60,7 +63,9 @@ vi.mock('@/hooks/useOrderFeed', () => ({
     _isSignedIn: boolean,
     interval: number,
     token?: string | null,
+    onSessionLost?: unknown,
   ) => {
+    sessionLostArg.current = onSessionLost;
     feedHold.interval = interval;
     feedHold.token = token;
     return {
@@ -108,6 +113,11 @@ beforeEach(() => {
 });
 
 describe('OrderPickupMonitor', () => {
+  it('受注の 401 で、サインインの状態を取り直す (hook へ渡す)', () => {
+    renderWithIntl(<OrderPickupMonitor />);
+    expect(sessionLostArg.current).toBe(refreshSpy);
+  });
+
   it('ready 有無で準備中/呼出中へ振り分け、受付順/ready 順に受付番号だけを表示する', () => {
     feedHold.data = [
       order('WAIT02', { ts: 200 }),
