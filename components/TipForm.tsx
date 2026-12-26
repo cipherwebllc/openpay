@@ -1267,9 +1267,9 @@ export function TipForm({
             (token guard で early return)。PaymentForm と同型実装。 */}
         {/* Arc (standard) でも mount する: 他チェーン → Arc の forwarding (flag 連動・enabled で制御) と、
             burn 後の回復パネル (flag 非依存) のため。 */}
-        {!preview && params.token === 'usdc' && crossChainSession && (
+        {!preview && params.token === 'usdc' && crossChainSession.key && (
           <CrossChainHint
-            key={crossChainSession}
+            key={crossChainSession.key}
             token={params.token}
             enabled={params.crossChain !== false}
             targetChainId={requiredChain.id}
@@ -1290,6 +1290,8 @@ export function TipForm({
             onExecutingChange={onCrossChainExecutingChange}
             onRecordScanChange={onRecordScanChange}
             onSuccess={onCrossChainSuccess}
+            suspended={crossChainSession.suspended}
+            onRunningChange={crossChainSession.onRunningChange}
           />
         )}
       </section>

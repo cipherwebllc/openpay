@@ -92,6 +92,8 @@ export interface UseCrossChainPaymentArgs {
   newTransferBlocked?: boolean;
   /** この画面の別チェーン払いが済んだ後は true。本送金の新しい送金だけを止め、既存の送金の続きと利用料の分は通す (Arc 宛ても同じ)。 */
   paymentCompleted?: boolean;
+  /** 実行中に別の口座でつなぎ直している間は true。切断中と同じに扱い、次の口座の記録・残高を読まない。 */
+  suspended?: boolean;
   /** 実行を始める直前 (この請求の排他を取れた後) に呼ぶ。断った実行では呼ばない。 */
   onAttemptStart?: (amount: bigint) => void;
 }
@@ -240,7 +242,8 @@ function gatewayEntriesReleasable(
 export function useCrossChainPayment(
   args: UseCrossChainPaymentArgs,
 ): UseCrossChainPaymentReturn {
-  const { address: account } = useAccount();
+  const { address } = useAccount();
+  const account = args.suspended ? undefined : address;
   const { data: walletClient } = useWalletClient();
   // source client は選択経路の chain ごとに再利用し、wallet の宛先への切替に追従させない。
   // 残高取得と D4 の hash 採用は、それぞれ別の chain 指定 client を使う。
@@ -253,7 +256,7 @@ export function useCrossChainPayment(
   const executionRef = useRef(false);
   // 関所は実行の途中でも今の値を読む (押した後に分かった場合も、wallet に触れる前に止める)。
   const newTransferBlocked = useRef(false);
-  newTransferBlocked.current = args.newTransferBlocked === true;
+  if (!args.suspended) newTransferBlocked.current = args.newTransferBlocked === true; // 替わった先の口座の都合で、前の口座の実行を止めない
   const paymentCompleted = useRef(false);
   paymentCompleted.current = args.paymentCompleted === true;
   const [forwardQuotes, setForwardQuotes] = useState<Readonly<Record<number, AcceptedQuote>>>({});

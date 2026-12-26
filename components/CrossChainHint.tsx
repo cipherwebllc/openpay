@@ -75,6 +75,10 @@ export interface CrossChainHintProps {
   onRecordScanChange?: (scanning: boolean) => void;
   /** cross-chain 完了結果を親の成功 UI へ伝える。 */
   onSuccess?: (result: ExecuteResult) => void;
+  /** 実行中に別の口座でつなぎ直している間は true (useCrossChainSession)。親の支払いは、作り直した部品が走査して報告するまで塞ぐ。 */
+  suspended?: boolean;
+  /** 支払いの実行中だけ true (ロックは含めない)。onSuccess の後に false を伝える。 */
+  onRunningChange?: (running: boolean) => void;
   /** execute 開始時点の請求額を親に snapshot させる。 */
   onAttemptStart?: (amount: bigint) => void;
 }
@@ -84,7 +88,7 @@ const NO_SOURCES: readonly number[] = [];
 
 export function CrossChainHint(props: CrossChainHintProps) {
   const t = useTranslations('CrossChainHint');
-  const { onSuccess, onExecutingChange, onRecordScanChange } = props;
+  const { onSuccess, onExecutingChange, onRecordScanChange, onRunningChange, suspended = false } = props;
   // hook は常に呼ぶ (条件付きフック禁止)、enabled=false で react-query が skip。
   // CROSS_CHAIN_DISABLED env が ON のときは incident response として hook 全停止。
   const attemptedAtomicRef = useRef<bigint | null>(null);
@@ -95,6 +99,7 @@ export function CrossChainHint(props: CrossChainHintProps) {
     feeReceiver: props.feeReceiver,
     newTransferBlocked: props.newTransferBlocked,
     paymentCompleted: props.paymentCompleted,
+    suspended,
     onAttemptStart: (amount) => {
       attemptedAtomicRef.current = amount;
       props.onAttemptStart?.(amount);
@@ -185,9 +190,13 @@ export function CrossChainHint(props: CrossChainHintProps) {
     // A-1: CCTP の保存記録の走査中も塞ぐ (走査完了と committed は同じ描画で立つので、外れる瞬間を作らない)。
     const locked = isExecuting || isCommitted || (!!hook.pendingRecovery && hook.pendingRecovery.kind !== 'scanning');
     const scanning = hook.pendingRecovery?.kind === 'scanning' || hook.gatewayRecovery?.kind === 'scanning' || !!hook.cctpRecoveryScanning;
-    onExecutingChange?.(result ? false : locked || scanning);
-    onRecordScanChange?.(!result && !locked && scanning);
-  }, [isCommitted, isExecuting, result, onExecutingChange, onRecordScanChange, hook.pendingRecovery, hook.gatewayRecovery, hook.cctpRecoveryScanning]);
+    onExecutingChange?.(suspended || (!result && (locked || scanning)));
+    // suspended の間は、次の口座の記録をまだ調べていないので、調べ終わったとは伝えない。
+    if (!suspended) onRecordScanChange?.(!result && !locked && scanning);
+  }, [suspended, isCommitted, isExecuting, result, onExecutingChange, onRecordScanChange, hook.pendingRecovery, hook.gatewayRecovery, hook.cctpRecoveryScanning]);
+
+  // 親は false を受けてこの部品を作り直すことがあるので、結果を伝える上の effect より後に置く。
+  useEffect(() => { onRunningChange?.(isExecuting); }, [isExecuting, onRunningChange]);
 
   useEffect(() => {
     if (error) {
