@@ -1462,3 +1462,26 @@ it.each([false, true])('storage scans hold the parent lock without a warning on 
   expect(h.container).toBeEmptyDOMElement();
   expect(onExecutingChange).toHaveBeenLastCalledWith(true);
 });
+
+it.each([
+  ['CCTP の記録を調べている間', { cctpRecoveryScanning: true }, true, true],
+  ['Gateway の記録を調べている間', { gatewayRecovery: { kind: 'scanning' } }, true, true],
+  ['Arc の記録を調べている間', { pendingRecovery: { kind: 'scanning' } }, true, true],
+  ['Arc の送金の確認待ち', { pendingRecovery: { kind: 'pending', sourceChainId: 80002 } }, true, false],
+  ['Arc の記録を読めないとき', { pendingRecovery: { kind: 'unreadable', sourceChainId: 80002 } }, true, false],
+  ['調べている間に送金の証拠があるとき', { cctpRecoveryScanning: true, isCommitted: true }, true, false],
+  ['調べている間に実行中のとき', { cctpRecoveryScanning: true, isExecuting: true }, true, false],
+  ['何もないとき', {}, false, false],
+] as const)('%s: ロックと、その理由が記録の確認だけかを親に伝える', (_name, state, locked, scanning) => {
+  const spy = vi.spyOn(crossChainHook, 'useCrossChainPayment').mockImplementation(() => ({
+    pathOptions: [], isExecuting: false, isCommitted: false, isFetchingBalances: false, ...state }) as never);
+  const onExecutingChange = vi.fn();
+  const onRecordScanChange = vi.fn();
+  renderWithIntl(<CrossChainHint token="usdc" enabled targetChainId={80002} requiredAtomic={1_000_000n}
+    recipient="0x1111111111111111111111111111111111111111" feeReceiver="0x2222222222222222222222222222222222222222"
+    tokenAddress="0x3333333333333333333333333333333333333333" displayDecimals={6} directIsGasless={false}
+    onExecutingChange={onExecutingChange} onRecordScanChange={onRecordScanChange} />);
+  expect(onExecutingChange).toHaveBeenLastCalledWith(locked);
+  expect(onRecordScanChange).toHaveBeenLastCalledWith(scanning);
+  spy.mockRestore();
+});

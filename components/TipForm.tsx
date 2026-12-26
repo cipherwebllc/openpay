@@ -36,6 +36,8 @@ const TipStandardEngine = dynamic(
 );
 const SignReassurance = dynamic(
   () => import('./SignReassurance').then((m) => m.SignReassurance),
+  // 額が入って初めて出る。loading が無いと、読み込む間フォーム全体が隠れ、額の欄のフォーカスが外れて入力が途切れる。
+  { loading: () => null },
 );
 // 記録があるときだけ読み込む。読めなくても、額を選んでおかないだけで、チップは送れる。
 const TipAmountRecall = safeDynamic('TipAmountRecall', () => import('./TipAmountRecall').then((m) => m.TipAmountRecall));
@@ -299,6 +301,13 @@ export function TipForm({
   // PayPay 風 大型成功 overlay (dismiss するまで全画面)
   const [overlayDismissed, setOverlayDismissed] = useState(false);
   const [crossChainLocked, setCrossChainLocked] = useState(false);
+  const [recordScan, setRecordScan] = useState(false);
+  // 別チェーン払いの記録の最初の確認が終わった口座 (切断すると空に戻る)。
+  const [scannedAccount, setScannedAccount] = useState<string>();
+  const onRecordScanChange = useCallback((scanning: boolean) => {
+    setRecordScan(scanning);
+    if (!scanning) setScannedAccount(address);
+  }, [address]);
   // PaymentForm と同型: Arc の回復 scan (CrossChainHint の mount 時) が終わるまで直接送信を待たせる。
   const arcRecoveryScope = `${address}:${params.chain}:${params.to}:${amountWei}`;
   const [arcScannedScope, setArcScannedScope] = useState('');
@@ -467,7 +476,10 @@ export function TipForm({
   // (hooks/useJpycEip3009Payment の retryRelay)。断られた後は送信の途中ではないので、flowPending だけでは欄が開いていた。
   // /pay の額の欄と同じ考え方 (送り直せるのが同じ内容だけの間は入力を閉じる)。再試行のボタンを出す条件と同じ値で閉じ、
   // 成功・失敗で保持が外れると (relay.error が 429 でなくなると) 戻る。
-  const inputsLocked = flowPending || relayIpRateLimited !== null;
+  // 記録を調べている間だけのロックでは、額の欄を閉じない (支払うボタンは閉じたまま)。閉じると 1 文字打つたびにフォーカスが外れる。
+  // ただし、最初の確認が終わるまでは額のボタンを閉じ、欄も自分で打っている間のほかは閉じる。先に額を替えると、その額の中断を見つけられない。
+  const firstScanPending = flowPending && scannedAccount !== address;
+  const inputsLocked = directFlowPending || (crossChainLocked && !recordScan) || (firstScanPending && !customSelected) || relayIpRateLimited !== null;
 
   // 決済結果を mode 中立に正規化 (relay は txHash のみ・blockNumber/userOpHash 無し)。
   const directFlowSuccess = isStandard
@@ -625,6 +637,7 @@ export function TipForm({
         deployment,
       );
       setCrossChainLocked(true);
+      setRecordScan(false);
     },
     [amountStarted, deployment, address],
   );
@@ -984,7 +997,7 @@ export function TipForm({
                   amountTouched();
                   selectPreset(preset.amount);
                 }}
-                disabled={inputsLocked}
+                disabled={inputsLocked || firstScanPending}
                 className={`rounded-xl border ${
                   preset.label ? 'px-2 py-2' : 'px-2 py-3'
                 } text-center text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
@@ -1230,7 +1243,7 @@ export function TipForm({
 
         {/* 別チェーン払いの中断の走査 (下の hint・いまの額で探す) が終わってから調べる。先に額を替えると、中断を見つけられない。 */}
         {amountPick === '' && circleReady && address &&
-          arcScannedScope === arcRecoveryScope && !inputsLocked && !settledNoRetry &&
+          arcScannedScope === arcRecoveryScope && !flowPending && !inputsLocked && !settledNoRetry &&
           hasCirclePending(deployment.chainId, address) && (
           <TipAmountRecall
             key={recallScope}
@@ -1275,6 +1288,7 @@ export function TipForm({
             paymentCompleted={!!crossChainResult}
             onAttemptStart={onCrossChainAttemptStart}
             onExecutingChange={onCrossChainExecutingChange}
+            onRecordScanChange={onRecordScanChange}
             onSuccess={onCrossChainSuccess}
           />
         )}

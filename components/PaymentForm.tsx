@@ -35,8 +35,11 @@ const CrossChainHint = dynamic(
 const PayEmptyLanding = dynamic(
   () => import('./PayEmptyLanding').then((m) => m.PayEmptyLanding),
 );
+const loadSignReassurance = () => import('./SignReassurance').then((m) => m.SignReassurance);
 const SignReassurance = dynamic(
-  () => import('./SignReassurance').then((m) => m.SignReassurance),
+  loadSignReassurance,
+  // 額が入って初めて出る。loading が無いと、読み込む間フォーム全体が隠れ、額の欄のフォーカスが外れて入力が途切れる。
+  { loading: () => null },
 );
 import { useAttemptUndo } from '@/hooks/useAttemptUndo';
 import { useCircleRecheck } from '@/hooks/useCircleRecheck';
@@ -260,6 +263,9 @@ function PaymentDetails({ params }: { params: PayParams }) {
   // 成功時の大型 overlay (PayPay 風) を 1 度ユーザが閉じたら以降は inline panel のみ
   const [overlayDismissed, setOverlayDismissed] = useState(false);
   const [crossChainLocked, setCrossChainLocked] = useState(false);
+  const [recordScan, setRecordScan] = useState(false);
+  // 額を打ち終えて「支払う」を押すまでに説明を出せるよう、額が入る前に読んでおく (失敗しても、出すときに読み直す)。
+  useEffect(() => { void loadSignReassurance().catch(() => undefined); }, []);
   const arcRecoveryScope = `${address}:${params.chain}:${params.to}:${amountStr}`;
   const [arcScannedScope, setArcScannedScope] = useState('');
   // A-1: この請求の宛先・受取人に別チェーン払いの中断記録があるか (同期で読む・遅延ロードの子より先に決まる)。
@@ -903,6 +909,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
         historyCtx: attemptHistoryCtx,
       };
       setCrossChainLocked(true);
+      setRecordScan(false);
     },
     [deployment, historyCtx, params.discount],
   );
@@ -1221,11 +1228,12 @@ function PaymentDetails({ params }: { params: PayParams }) {
             </>
           ) : (
             <div className="mt-2">
+              {/* 記録を調べている間だけのロックでは閉じない (支払うボタンは閉じたまま)。閉じると 1 文字打つたびに入力が途切れる。 */}
               <input
                 type="text"
                 inputMode="decimal"
                 value={inputAmount}
-                disabled={flowPending || settledNoRetry}
+                disabled={directFlowPending || (crossChainLocked && !recordScan) || settledNoRetry}
                 onChange={(e) =>
                   setInputAmount(e.target.value.replace(/[^\d.]/g, ''))
                 }
@@ -1533,6 +1541,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
             paymentCompleted={!!crossChainResult}
             onAttemptStart={onCrossChainAttemptStart}
             onExecutingChange={onCrossChainExecutingChange}
+            onRecordScanChange={setRecordScan}
             onSuccess={onCrossChainSuccess}
           />
         )}

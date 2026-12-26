@@ -71,6 +71,8 @@ export interface CrossChainHintProps {
   paymentCompleted?: boolean;
   /** 実行中または不可逆境界到達後の親 Pay 排他状態を通知する。 */
   onExecutingChange?: (executing: boolean) => void;
+  /** onExecutingChange(true) の理由が、いまの額の記録を調べている間だけなら true (親は支払いを止めたまま、額の欄は閉じない)。 */
+  onRecordScanChange?: (scanning: boolean) => void;
   /** cross-chain 完了結果を親の成功 UI へ伝える。 */
   onSuccess?: (result: ExecuteResult) => void;
   /** execute 開始時点の請求額を親に snapshot させる。 */
@@ -82,7 +84,7 @@ const NO_SOURCES: readonly number[] = [];
 
 export function CrossChainHint(props: CrossChainHintProps) {
   const t = useTranslations('CrossChainHint');
-  const { onSuccess, onExecutingChange } = props;
+  const { onSuccess, onExecutingChange, onRecordScanChange } = props;
   // hook は常に呼ぶ (条件付きフック禁止)、enabled=false で react-query が skip。
   // CROSS_CHAIN_DISABLED env が ON のときは incident response として hook 全停止。
   const hook = useCrossChainPayment({
@@ -177,8 +179,11 @@ export function CrossChainHint(props: CrossChainHintProps) {
     // 成功は onSuccess 側の settled lock に引き継ぐ。失敗時は不可逆境界前だけ false に
     // 戻し、burn / attestation 後は親の通常 Pay を同一 mount 中ずっと封鎖する。
     // A-1: CCTP の保存記録の走査中も塞ぐ (走査完了と committed は同じ描画で立つので、外れる瞬間を作らない)。
-    onExecutingChange?.(result ? false : isExecuting || isCommitted || !!hook.pendingRecovery || hook.gatewayRecovery?.kind === 'scanning' || !!hook.cctpRecoveryScanning);
-  }, [isCommitted, isExecuting, result, onExecutingChange, hook.pendingRecovery, hook.gatewayRecovery, hook.cctpRecoveryScanning]);
+    const locked = isExecuting || isCommitted || (!!hook.pendingRecovery && hook.pendingRecovery.kind !== 'scanning');
+    const scanning = hook.pendingRecovery?.kind === 'scanning' || hook.gatewayRecovery?.kind === 'scanning' || !!hook.cctpRecoveryScanning;
+    onExecutingChange?.(result ? false : locked || scanning);
+    onRecordScanChange?.(!result && !locked && scanning);
+  }, [isCommitted, isExecuting, result, onExecutingChange, onRecordScanChange, hook.pendingRecovery, hook.gatewayRecovery, hook.cctpRecoveryScanning]);
 
   useEffect(() => {
     if (error) {
