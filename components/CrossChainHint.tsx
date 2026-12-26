@@ -87,6 +87,7 @@ export function CrossChainHint(props: CrossChainHintProps) {
   const { onSuccess, onExecutingChange, onRecordScanChange } = props;
   // hook は常に呼ぶ (条件付きフック禁止)、enabled=false で react-query が skip。
   // CROSS_CHAIN_DISABLED env が ON のときは incident response として hook 全停止。
+  const attemptedAtomicRef = useRef<bigint | null>(null);
   const hook = useCrossChainPayment({
     targetChainId: props.targetChainId,
     requiredAtomic: props.requiredAtomic,
@@ -94,6 +95,10 @@ export function CrossChainHint(props: CrossChainHintProps) {
     feeReceiver: props.feeReceiver,
     newTransferBlocked: props.newTransferBlocked,
     paymentCompleted: props.paymentCompleted,
+    onAttemptStart: (amount) => {
+      attemptedAtomicRef.current = amount;
+      props.onAttemptStart?.(amount);
+    },
     enabled:
       !CROSS_CHAIN_DISABLED &&
       props.token === 'usdc' &&
@@ -109,7 +114,6 @@ export function CrossChainHint(props: CrossChainHintProps) {
     result,
     error,
   } = hook;
-  const attemptedAtomicRef = useRef<bigint | null>(null);
   const successNotifiedHashRef = useRef<string | null>(null);
   // user 選択 state。default = options[0] (auto-best、enumerator は direct →
   // gateway → cctp-v2 / balance 降順で sort 済)。options 変化に追従するため
@@ -207,35 +211,31 @@ export function CrossChainHint(props: CrossChainHintProps) {
 
   function recheckForward(consent = false) {
     if (props.executionDisabled || isExecuting) return;
-    attemptedAtomicRef.current = props.requiredAtomic;
-    props.onAttemptStart?.(props.requiredAtomic);
     void hook.recheckForward(consent);
   }
 
   // 前の送金の続きを押したが、その記録がもう無かった (hook が送金せずに止め、親の支払いも塞いでいる)。この後に残高が減って
   // 選択肢が消えても理由が残るよう、ほかの表示より先に出す。
-  if (hook.recordMissing && !isExecuting && !result) {
-    return (
-      <div role="alert" className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm">
-        <p className="font-semibold text-amber-900">{t('recordMissingTitle')}</p>
-        <p className="text-xs text-amber-800">{t('recordMissingBody')}</p>
-        <button
-          type="button"
-          onClick={() => window.location.reload()}
-          className="min-h-11 w-full rounded-lg border border-amber-400 bg-white px-3 py-2 text-xs font-semibold text-amber-900"
-        >
-          {t('recordMissingReload')}
-        </button>
-      </div>
-    );
-  }
+  // 別の画面で進んでいて断ったとき (inOtherWindow) も同じ形で出す。
+  const stoppedNotice = (hook.recordMissing || hook.inOtherWindow) && !isExecuting ? (
+    <div role="alert" className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm">
+      <p className="font-semibold text-amber-900">{t(hook.recordMissing ? 'recordMissingTitle' : 'otherWindowTitle')}</p>
+      <p className="text-xs text-amber-800">{t(hook.recordMissing ? 'recordMissingBody' : 'otherWindowBody')}</p>
+      <button
+        type="button"
+        onClick={() => window.location.reload()}
+        className="min-h-11 w-full rounded-lg border border-amber-400 bg-white px-3 py-2 text-xs font-semibold text-amber-900"
+      >
+        {t('recordMissingReload')}
+      </button>
+    </div>
+  ) : null;
+  if (stoppedNotice && !result) return stoppedNotice;
 
   const gatewayPanel = hook.gatewayRecovery && hook.gatewayRecovery.kind !== 'scanning' && <CrossChainGatewayRecoveryPanel
     recovery={hook.gatewayRecovery} enabled={props.enabled && !resumeOnly} busy={isExecuting || !!props.executionDisabled}
     onRecheck={(replacement, sourceChainId) => {
       if (props.executionDisabled || isExecuting) return;
-      attemptedAtomicRef.current = props.requiredAtomic;
-      props.onAttemptStart?.(props.requiredAtomic);
       void hook.recheckGateway(replacement, sourceChainId, props.enabled && !resumeOnly);
     }}
   />;
@@ -292,7 +292,8 @@ export function CrossChainHint(props: CrossChainHintProps) {
   if (result) {
     const explorer = blockExplorerUrl(result.destChainId);
     return (
-      <div className="space-y-3"><SuccessPanel
+      // Gateway の利用料や hash の再確認が残っている成功では、その再確認を断った理由も出す。
+      <div className="space-y-3">{hook.inOtherWindow && stoppedNotice}<SuccessPanel
         bridge={result.path}
         recipient={props.recipient}
         valueAtomic={attemptedAtomicRef.current ?? props.requiredAtomic}
@@ -305,7 +306,7 @@ export function CrossChainHint(props: CrossChainHintProps) {
         feeUnresolved={
           result.path === 'cctp-v2' ? result.feeBurnUnresolved !== undefined : result.feeUnresolved
         }
-      />{result.path === 'gateway' && (result.feeUnresolved || !result.mintTxHash) && gatewayPanel}</div>
+      />{result.path === 'gateway' && (result.feeUnresolved || !result.mintTxHash) && !hook.inOtherWindow && gatewayPanel}</div>
     );
   }
 
@@ -350,8 +351,6 @@ export function CrossChainHint(props: CrossChainHintProps) {
       // ここでは何もしない (= no-op、panel 残る)。
       return;
     }
-    attemptedAtomicRef.current = props.requiredAtomic;
-    props.onAttemptStart?.(props.requiredAtomic);
     try {
       // 会計ログ (KV) は useCrossChainPayment の onMerchantMint が merchant mint 確定時
       // (fee mint より前) に発火する。fee mint 失敗でも merchant 着金を取りこぼさず、売上総額
@@ -365,8 +364,6 @@ export function CrossChainHint(props: CrossChainHintProps) {
 
   async function onContinueUnresolved(withoutNewBurn = false) {
     if (props.executionDisabled) return;
-    attemptedAtomicRef.current = props.requiredAtomic;
-    props.onAttemptStart?.(props.requiredAtomic);
     try {
       await hook.continueUnresolved(withoutNewBurn);
     } catch {
