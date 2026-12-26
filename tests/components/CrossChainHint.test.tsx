@@ -1485,3 +1485,37 @@ it.each([
   expect(onRecordScanChange).toHaveBeenLastCalledWith(scanning);
   spy.mockRestore();
 });
+
+it('別の画面で進んでいて断ったら、送金していないことと読み込み直しを案内し、支払いの操作を出さない', () => {
+  const spy = vi.spyOn(crossChainHook, 'useCrossChainPayment').mockImplementation(() => ({
+    pathOptions: [], isExecuting: false, isCommitted: true, isFetchingBalances: false, inOtherWindow: true }) as never);
+  const onExecutingChange = vi.fn();
+  renderWithIntl(<CrossChainHint token="usdc" enabled targetChainId={80002} requiredAtomic={1_000_000n}
+    recipient="0x1111111111111111111111111111111111111111" feeReceiver="0x2222222222222222222222222222222222222222"
+    tokenAddress="0x3333333333333333333333333333333333333333" displayDecimals={6} directIsGasless={false}
+    onExecutingChange={onExecutingChange} />);
+  expect(screen.getByRole('alert')).toHaveTextContent('この支払いは、別の画面で進んでいるようです');
+  expect(screen.getByRole('alert')).toHaveTextContent('今回の操作では送金していません。別の画面とウォレットの履歴で、');
+  expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['読み込み直す']);
+  expect(onExecutingChange).toHaveBeenLastCalledWith(true);
+  spy.mockRestore();
+});
+
+it('成功した後の Gateway の再確認を断ったら、成功の表示に案内を添え、再確認のボタンは出さない', async () => {
+  const recovery = { kind: 'pending', key: { sourceChainId: 84532, destChainId: 80002 }, state: {} };
+  const hook = { pathOptions: [], isExecuting: false, isCommitted: true, isFetchingBalances: false, gatewayRecovery: recovery,
+    result: { path: 'gateway', settlement: 'hashless', sourceChainId: 84532, destChainId: 80002, transferSpecHash: `0x${'cc'.repeat(32)}` } };
+  const ui = () => <CrossChainHint token="usdc" enabled targetChainId={80002} requiredAtomic={1_000_000n}
+    recipient="0x1111111111111111111111111111111111111111" feeReceiver="0x2222222222222222222222222222222222222222"
+    tokenAddress="0x3333333333333333333333333333333333333333" displayDecimals={6} directIsGasless={false} />;
+  const spy = vi.spyOn(crossChainHook, 'useCrossChainPayment').mockImplementation(() => hook as never);
+  const view = renderWithIntl(ui());
+  expect(screen.getByText(/着金しました/)).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: '送金状態を再確認' })).toBeInTheDocument();
+  spy.mockImplementation(() => ({ ...hook, inOtherWindow: true }) as never);
+  view.rerender(ui());
+  expect(screen.getByText(/着金しました/)).toBeInTheDocument();
+  expect(screen.getByText('この支払いは、別の画面で進んでいるようです')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '送金状態を再確認' })).toBeNull();
+  spy.mockRestore();
+});

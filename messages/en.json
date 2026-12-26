@@ -2113,6 +2113,8 @@
     "errorStorageBlocked": "We could not save the payment record in this browser, so the transfer was cancelled to prevent a double payment. Turn off private mode or try another browser.",
     "recordMissingTitle": "Your previous transfer may have been completed in another window",
     "recordMissingBody": "Nothing was sent this time. Before paying again, check your wallet history for the previous transfer. Reload the page to continue.",
+    "otherWindowTitle": "This payment seems to be in progress in another window",
+    "otherWindowBody": "No USDC was sent this time. Check the result in the other window and in your wallet history. If no other window is open, reload this page, or close this tab and open it again.",
     "recordMissingReload": "Reload",
     "errorRecoveryBurnBlocked": "This action did not send a new transfer. Check your earlier transaction and the USDC balance on the source chain, then try again.",
     "cctpRecordUnreadable": "We can't confirm the record of an earlier payment, so new transfers from this screen are paused to prevent a double payment. Allow this browser to save site data, then press \"Check the record again\" or reload the page. If you already paid, or aren't sure, don't pay again. Contact the shop, and include the transaction ID (Tx Hash) if you have it.",

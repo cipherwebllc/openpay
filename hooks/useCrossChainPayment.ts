@@ -52,6 +52,7 @@ import {
   type PathOption,
 } from '@/lib/crossChain/pathEnumerator';
 import { domainForChainId } from '@/lib/crossChain/config';
+import { withInvoiceLock } from '@/lib/crossChain/invoiceLock';
 import type { CircleDomain, CrossChainTarget } from '@/lib/crossChain/types';
 import { computeCrossChainFeeSplit } from '@/lib/crossChain/feeSplit';
 import {
@@ -91,6 +92,8 @@ export interface UseCrossChainPaymentArgs {
   newTransferBlocked?: boolean;
   /** この画面の別チェーン払いが済んだ後は true。本送金の新しい送金だけを止め、既存の送金の続きと利用料の分は通す (Arc 宛ても同じ)。 */
   paymentCompleted?: boolean;
+  /** 実行を始める直前 (この請求の排他を取れた後) に呼ぶ。断った実行では呼ばない。 */
+  onAttemptStart?: (amount: bigint) => void;
 }
 
 export type ExecuteResult =
@@ -156,6 +159,8 @@ export interface UseCrossChainPaymentReturn {
   continuationOf: (option: PathOption) => Continuation;
   /** この請求で、続きとして始めた操作の記録がもう無く、送金せずに止めた (読み込み直すまで支払いを塞ぐ)。 */
   recordMissing: boolean;
+  /** この請求が別の画面で進んでいて、送金せずに止めたか。読み込み直すまで残る。 */
+  inOtherWindow: boolean;
   /** 指定 option に中断再開可能な保存 state があるか (再 Pay で続きから再開可)。 */
   isOptionResumable: (option: PathOption) => boolean;
   /** A1: 前回 burn の状態を自動判定できず money-path を止めた状態。UI が専用パネルを出す。
@@ -218,15 +223,17 @@ function cctpRecoveryOption(target: CrossChainTarget, requiredAtomic: bigint): P
 
 // A-1: Gateway の記録が、この mount で確かめて解除できると分かっているか (safeExecuteOption の
 // allReleasable と同じ条件・あちらは変えずに、関所と UI の判断だけがこれを使う)。
+const sameGatewayAuthorization = (a: GatewayResumeState, b: GatewayResumeState) =>
+  activeGatewayAttempt(a.merchant)?.transferSpecHash === activeGatewayAttempt(b.merchant)?.transferSpecHash &&
+  activeGatewayAttempt(a.fee)?.transferSpecHash === activeGatewayAttempt(b.fee)?.transferSpecHash;
+
 function gatewayEntriesReleasable(
   entries: readonly { key: ResumeSessionKey; state: GatewayResumeState }[],
   checked: ReadonlyMap<number, GatewayResumeState>,
 ): boolean {
   return entries.every((e) => {
     const c = checked.get(e.key.sourceChainId);
-    return !!c && gatewayCanRelease(c) && gatewayCanRelease(e.state) &&
-      activeGatewayAttempt(c.merchant)?.transferSpecHash === activeGatewayAttempt(e.state.merchant)?.transferSpecHash &&
-      activeGatewayAttempt(c.fee)?.transferSpecHash === activeGatewayAttempt(e.state.fee)?.transferSpecHash;
+    return !!c && gatewayCanRelease(c) && gatewayCanRelease(e.state) && sameGatewayAuthorization(c, e.state);
   });
 }
 
@@ -270,6 +277,34 @@ export function useCrossChainPayment(
   // 続きの記録が消えていて止めた請求 (markRecordMissing)。Gateway の走査・再確認の解除に外されないよう、独立に持つ。
   const [recordMissingScopes, setRecordMissingScopes] = useState<readonly string[]>([]);
   const recordMissing = recordMissingScopes.includes(recoveryScope);
+  // 別の画面で進んでいて断った請求。相手が終わった直後に、記録の消えた古い画面から新しく送らせないよう、読み込み直すまで塞ぐ。
+  const [otherWindowScopes, setOtherWindowScopes] = useState<readonly string[]>([]);
+  const inOtherWindow = otherWindowScopes.includes(recoveryScope);
+  const markOtherWindow = useCallback(() => {
+    setOtherWindowScopes((scopes) => scopes.includes(recoveryScope) ? scopes : [...scopes, recoveryScope]);
+  }, [recoveryScope]);
+  const attemptStart = useRef(args.onAttemptStart);
+  attemptStart.current = args.onAttemptStart;
+  // 送金に進みうる入口は、すべてここを通す。二重押しと親の支払いは同期で塞ぎ、記録の読み取り・表示の reset・実行は排他の中でだけ行う。
+  // 呼び出し側は、先に executionRef を見て実行中なら呼ばない。断ったときは undefined (前の結果・エラー・同意には触れない)。
+  const runExclusive = useCallback(async <T,>(run: () => Promise<T>, verifyOnly = false): Promise<{ value: T } | undefined> => {
+    if (inOtherWindow) return undefined;
+    const announceStart = attemptStart.current; // 控えは、押した時点の請求の内容で作る
+    executionRef.current = true;
+    if (!verifyOnly) setIsExecuting(true);
+    try {
+      const outcome = await withInvoiceLock(recoveryScope, () => {
+        if (!verifyOnly) announceStart?.(args.requiredAtomic);
+        return run();
+      });
+      if (outcome.acquired) return outcome;
+      markOtherWindow();
+      return undefined;
+    } finally {
+      executionRef.current = false;
+      if (!verifyOnly) setIsExecuting(false);
+    }
+  }, [recoveryScope, inOtherWindow, markOtherWindow, args.requiredAtomic]);
   const [result, setResult] = useState<ExecuteResult | undefined>();
   const [error, setError] = useState<Error | undefined>();
   // 未確定の案内と二段確認の同意は、それが出た請求 (口座・宛先・金額) にだけ効かせる。
@@ -408,22 +443,11 @@ export function useCrossChainPayment(
   const cctpRecoverySources = useMemo(() => cctpRecoveryTargets.map((t) => t.chainId), [cctpRecoveryTargets]);
   const cctpBlocksNewTransfer = cctpRecoverySources.length > 0 || cctpUnreadableSources.length > 0;
 
-  // A-1: 新しく価値を送る操作の関所 (1 か所)。CCTP の決定表が burn を返した後の approve / burn と、Gateway の
-  // 新しい認可 / 置き換えの署名は、どちらも executor が wallet に触れる直前にここを呼ぶ (表は PR 本文)。
-  // 何の波及を断つ防御か: 別の送金元・別の経路に「送ったかもしれない」記録が残ったまま新しい送金を始めると、
-  // その記録の送金が届いていた場合に二重払いになる。今回の操作の対象の確認 (例: B の未送金) では、別の記録
-  // (例: 読めない A) から送っていないことは証明できない。保存は同期で読めるので、呼ばれた時点の状態で決める。
-  // 既存の burn の続き (adopt / mint) と、決定表が burn と判定したその送金元自身の記録は通す。
-  const assertNoUnresolvedRecovery = useCallback((attempt: {
-    kind: 'cctp-v2' | 'gateway'; sourceChainId: number; recoveryOnly?: boolean; slot: BurnSlot; row?: number;
-  }) => {
+  // 関所のうち、保存した記録を見る部分。burn の印を書く直前にも同じ検査を通す (commitBurnIntent)。
+  const assertNoOtherRecord = useCallback((attempt: { kind: 'cctp-v2' | 'gateway'; sourceChainId: number; slot: BurnSlot; row?: number }) => {
     const block = (reason: NewTransferBlockReason): never => {
       throw new CrossChainRecoveryBurnBlockedError({ slot: attempt.slot, row: attempt.row, sourceChainId: attempt.sourceChainId, reason });
     };
-    if (newTransferBlocked.current) block('same-chain-unsettled');
-    if (paymentCompleted.current && attempt.slot === 'merchant') block('payment-completed');
-    // 回復専用の選択肢は残高検査を経ていないので、新しい burn は始めない。
-    if (attempt.recoveryOnly) block('recovery-only');
     for (const target of BUYER_SOURCE_TARGETS) {
       if (target.chainId === args.targetChainId) continue;
       const key = sessionKeyFor('cctp-v2', target.chainId);
@@ -443,6 +467,25 @@ export function useCrossChainPayment(
       if (!gatewayEntriesReleasable(entries, gatewayChecked.current)) block('gateway-unresolved');
     }
   }, [args.targetChainId, sessionKeyFor, forwardOnly]);
+
+  // A-1: 新しく価値を送る操作の関所 (1 か所)。CCTP の決定表が burn を返した後の approve / burn と、Gateway の
+  // 新しい認可 / 置き換えの署名は、どちらも executor が wallet に触れる直前にここを呼ぶ (表は PR 本文)。
+  // 何の波及を断つ防御か: 別の送金元・別の経路に「送ったかもしれない」記録が残ったまま新しい送金を始めると、
+  // その記録の送金が届いていた場合に二重払いになる。今回の操作の対象の確認 (例: B の未送金) では、別の記録
+  // (例: 読めない A) から送っていないことは証明できない。保存は同期で読めるので、呼ばれた時点の状態で決める。
+  // 既存の burn の続き (adopt / mint) と、決定表が burn と判定したその送金元自身の記録は通す。
+  const assertNoUnresolvedRecovery = useCallback((attempt: {
+    kind: 'cctp-v2' | 'gateway'; sourceChainId: number; recoveryOnly?: boolean; slot: BurnSlot; row?: number;
+  }) => {
+    const block = (reason: NewTransferBlockReason): never => {
+      throw new CrossChainRecoveryBurnBlockedError({ slot: attempt.slot, row: attempt.row, sourceChainId: attempt.sourceChainId, reason });
+    };
+    if (newTransferBlocked.current) block('same-chain-unsettled');
+    if (paymentCompleted.current && attempt.slot === 'merchant') block('payment-completed');
+    // 回復専用の選択肢は残高検査を経ていないので、新しい burn は始めない。
+    if (attempt.recoveryOnly) block('recovery-only');
+    assertNoOtherRecord(attempt);
+  }, [assertNoOtherRecord]);
 
   const pathOptions = useMemo<PathOption[]>(() => {
     if (args.requiredAtomic <= 0n) return [];
@@ -675,10 +718,56 @@ export function useCrossChainPayment(
       const continued = core.continuation ? readContinuation(core.kind, core.sourceChainId, core.continuation) : undefined;
       const recovered = continued ? { kind: 'present' as const, state: continued } : core.kind === 'gateway' ? loadGatewayResumeState(sessionKey) : forwardOnly ? loadResumeStateDiscriminated(sessionKey) : undefined;
       if (recovered?.kind === 'unreadable') throw recovered.error;
+      const loaded = forwardOnly || core.kind === 'gateway' ? undefined : (continued ?? loadResumeState(sessionKey)) as CctpResumeState | undefined;
       let latestState: ResumeState = (forwardOnly || core.kind === 'gateway')
         ? { ...(recovered?.kind === 'present' ? recovered.state : {}) }
-        : { ...(continued ?? loadResumeState(sessionKey) ?? {}) };
+        : { ...loaded };
+      // 排他を使えないブラウザの最低線: 送金の一歩手前で保存した記録を読み直し、実行中に別の画面が進めた跡があれば止める。
+      // 読み直しと保存は一体ではないので、ほぼ同時に進んだ 2 つまでは止められない (それを止めるのは Web Locks)。
+      // 相手が終わると記録は消えるので、止めた請求は読み込み直すまで塞ぐ (残った approve の記録から送り直させない)。
+      const stopIfOtherWindow = (check: () => void) => {
+        try {
+          check();
+        } catch (e) {
+          // 記録を読めなかったときも同じに扱う (見えない間に相手が終えて記録が消えると、後からは確かめられない)。
+          markOtherWindow();
+          throw e;
+        }
+      };
+      let recordStored = core.kind === 'cctp-v2' && (loaded !== undefined || recovered?.kind === 'present');
+      const assertOwnRecord = () => {
+        const entry = readResumeStateForScan(sessionKey);
+        if (entry.kind === 'unreadable') throw new ResumeStoreReadError();
+        const stored = entry.kind === 'present' ? entry.state as CctpResumeState : undefined;
+        const known = latestState as CctpResumeState;
+        // 知らない印・hash がある = 別の画面が書いた。あったはずの記録が無い = 別の画面で完了した。
+        const changed = stored ? (['burnIntent', 'burnTxHash', 'mintTxHash', 'feeBurnIntent', 'feeBurnTxHash', 'feeMintTxHash'] as const)
+          .some((field) => stored[field] !== undefined && JSON.stringify(stored[field]) !== JSON.stringify(known[field])) : recordStored;
+        if (changed) throw new CrossChainRecoveryBurnBlockedError({ slot: 'merchant', sourceChainId: core.sourceChainId, reason: stored ? 'cctp-record' : 'record-missing' });
+      };
+      const otherGateways = gatewayEntries.filter((e) => e.key.sourceChainId !== core.sourceChainId);
+      // ほかの送金元の記録が、この画面に出しているものと違えば (増えた・消えた・認可が替わった・読めない)、別の画面が進めたと見て止める。
+      const assertOtherGatewaysUnchanged = () => {
+        const scan = scanGatewayResumeStates(sessionKey);
+        const stored = scan.kind === 'ok' ? scan.entries.filter((e) => e.key.sourceChainId !== core.sourceChainId) : undefined;
+        const unchanged = stored?.length === otherGateways.length && stored.every((e) =>
+          otherGateways.some((shown) => shown.key.sourceChainId === e.key.sourceChainId && sameGatewayAuthorization(shown.state, e.state)));
+        if (!unchanged) throw new CrossChainRecoveryBurnBlockedError({ slot: 'merchant', sourceChainId: core.sourceChainId, reason: 'gateway-unresolved' });
+      };
+      if (core.kind === 'gateway') stopIfOtherWindow(assertOtherGatewaysUnchanged);
       const onStep = (s: ResumeState, beforeSigning?: GatewayResumeState, beforeRequest?: GatewayRequestGuard) => {
+        // approve の記録 (まだ送っていない) で、別の画面の送金の記録を消さない。
+        if (core.kind === 'cctp-v2' && 'approveTxHash' in s && s.approveTxHash !== (latestState as CctpResumeState).approveTxHash) {
+          stopIfOtherWindow(() => {
+            assertNoOtherRecord({ kind: 'cctp-v2', sourceChainId: core.sourceChainId, slot: 'merchant' });
+            assertOwnRecord();
+          });
+        }
+        // Gateway の署名の直前。自分の送金元の記録は、下の保存 (beforeSigning) が照合する。
+        if (core.kind === 'gateway' && beforeSigning) stopIfOtherWindow(() => {
+          assertNoOtherRecord({ kind: 'gateway', sourceChainId: core.sourceChainId, slot: 'merchant' });
+          assertOtherGatewaysUnchanged();
+        });
         latestState = forwardOnly ? { ...latestState, ...s,
           forward: { ...(latestState as CctpResumeState).forward!, ...(s as CctpResumeState).forward! } } : s;
         // D4a: 親子 UI の同一 mount 排他は storage 成否より先に確定する。CCTP は
@@ -711,17 +800,18 @@ export function useCrossChainPayment(
             if (gatewayState.completion === 'confirming') setGatewayReceiptRevision((v) => v + 1);
             gatewayChecked.current.set(core.sourceChainId, gatewayState);
             const outstanding = gatewayHasOutstanding(gatewayState);
-            const others = gatewayEntries.filter((e) => e.key.sourceChainId !== core.sourceChainId);
             setGatewayRecovery(outstanding ? { kind: 'pending', key: sessionKey, state: gatewayState }
-              : others.length ? { kind: 'pending', ...others[0] } : undefined);
-            setGatewayEntries([...others, ...(outstanding ? [{ key: sessionKey, state: gatewayState }] : [])]);
+              : otherGateways.length ? { kind: 'pending', ...otherGateways[0] } : undefined);
+            setGatewayEntries([...otherGateways, ...(outstanding ? [{ key: sessionKey, state: gatewayState }] : [])]);
             // Every source must be freshly releasable before another path can pay this invoice.
-            setIsCommitted(!gatewayCanRelease(gatewayState) || others.some((e) => {
-              const checked = gatewayChecked.current.get(e.key.sourceChainId);
-              return !checked || !gatewayCanRelease(checked);
-            }));
+            setIsCommitted(!gatewayCanRelease(gatewayState) || !gatewayEntriesReleasable(otherGateways, gatewayChecked.current));
+            // この送金元を解除できても、ほかの送金元が変わっていたら、親の支払いも新しい署名もさせない。
+            if (gatewayCanRelease(gatewayState)) stopIfOtherWindow(assertOtherGatewaysUnchanged);
           }
-        } else saveResumeState(sessionKey, s);
+        } else {
+          saveResumeState(sessionKey, s);
+          recordStored ||= readResumeStateForScan(sessionKey).kind === 'present';
+        }
       };
 
       // A1: burn-intent marker の fail-closed 永続化。read-back まで確認できた場合だけ
@@ -731,6 +821,10 @@ export function useCrossChainPayment(
       //   fail-closed なので「書けた ⇒ 送る ⇒ 塞ぐ」で一貫する (書けなければ burn しないので
       //   塞ぐ必要もなく、親の通常決済を使わせる方が正しい)。
       const commitBurnIntent = (marker: BurnIntentMarker, slot: BurnSlot, metadata?: { forward: NonNullable<CctpResumeState['forward']> }) => {
+        stopIfOtherWindow(() => {
+          assertNoOtherRecord({ kind: 'cctp-v2', sourceChainId: core.sourceChainId, slot });
+          assertOwnRecord();
+        });
         const next: CctpResumeState = {
           ...(latestState as CctpResumeState),
           ...metadata,
@@ -740,6 +834,7 @@ export function useCrossChainPayment(
         };
         saveResumeStateStrict(sessionKey, next); // 失敗は throw → burn しない
         latestState = next;
+        recordStored = true;
         setIsCommitted(true);
       };
 
@@ -783,8 +878,7 @@ export function useCrossChainPayment(
         const gatewayArgs: ExecuteGatewayTransferArgs = {
           replacement: core.replacement,
           newPayment: core.newPayment,
-          recheckOnly: gatewayScan?.kind === 'ok' && gatewayScan.entries.some((e) => e.key.sourceChainId !== core.sourceChainId &&
-            (!gatewayChecked.current.has(e.key.sourceChainId) || !gatewayCanRelease(gatewayChecked.current.get(e.key.sourceChainId)!))),
+          recheckOnly: !gatewayEntriesReleasable(otherGateways, gatewayChecked.current),
           walletClient,
           sourcePublicClient,
           destPublicClient,
@@ -813,7 +907,7 @@ export function useCrossChainPayment(
         return result;
       }
       // cctp-v2
-      const resume = forwardOnly ? latestState as CctpResumeState : (continued as CctpResumeState | undefined) ?? loadResumeState<CctpResumeState>(sessionKey);
+      const resume = forwardOnly ? latestState as CctpResumeState : loaded;
       // marker (送るつもり) だけでも不可逆境界の一歩手前なので、親フォームの直接決済・
       // 別チェーン決済を塞ぐ (hash が残っていない中断からの復元も含めて排他する)。
       if (resume?.burnTxHash || resume?.burnIntent) setIsCommitted(true);
@@ -863,6 +957,8 @@ export function useCrossChainPayment(
       scanGateway,
       scanRecovery,
       assertNoUnresolvedRecovery,
+      assertNoOtherRecord,
+      markOtherWindow,
       readContinuation,
       recoveryScope,
       account,
@@ -880,7 +976,7 @@ export function useCrossChainPayment(
     async (option: PathOption, continuation?: Continuation): Promise<ExecuteResult | null> => {
       if (forwardOnly) {
         // state reset 前に認可/排他を確認し、競合クリックで committed が解除されるのを防ぐ。
-        if (paymentCompleted.current || executionRef.current || pendingRecovery || scanRecovery() || !enabled || CROSS_CHAIN_DISABLED || !isArcCrossChainEnabled() ||
+        if (paymentCompleted.current || pendingRecovery || scanRecovery() || !enabled || CROSS_CHAIN_DISABLED || !isArcCrossChainEnabled() ||
             !pathOptions.includes(option) || option.kind !== 'cctp-v2' || option.disabledReason || !option.acceptedQuote) throw new Error('Forward option unavailable');
         assertForwardQuoteBinding(option.acceptedQuote, { sourceChainId: option.sourceChainId,
           sourceDomain: option.sourceDomain, destChainId: args.targetChainId, destDomain: 26,
@@ -965,44 +1061,44 @@ export function useCrossChainPayment(
   const safeExecuteOption = useCallback(
     async (option: PathOption, requested?: Continuation) => {
       if (executionRef.current) throw new Error('Execution already running');
-      try {
-        // 送った証拠があった送金元 (回復専用の選択肢は残高検査も経ていない) は、押したボタンに関係なく続きとして扱う。
-        // ほかの検査と state reset より前に確かめ、実行に使う state は runCore が同じ関数で読む。
-        const continuation = option.kind === 'cctp-v2' && !forwardOnly && (option.recoveryOnly ||
-          cctpRecoverySources.includes(option.sourceChainId) || burnUnresolved?.sourceChainId === option.sourceChainId) && requested !== 'adopted' ? 'sent' : requested;
-        if (continuation && option.kind !== 'direct') readContinuation(option.kind, option.sourceChainId, continuation);
-        const scope = sessionKeyFor('gateway', 0);
-        const scan = scope && !forwardOnly ? scanGatewayResumeStates(scope) : undefined;
-        if (scan?.kind === 'unreadable') throw new Error('Gateway recovery pending');
-        const entries = scan?.kind === 'ok' ? scan.entries : [];
-        const allReleasable = entries.every((e) => {
-          const checked = gatewayChecked.current.get(e.key.sourceChainId);
-          return checked && gatewayCanRelease(checked) && gatewayCanRelease(e.state) &&
-            activeGatewayAttempt(checked.merchant)?.transferSpecHash === activeGatewayAttempt(e.state.merchant)?.transferSpecHash &&
-            activeGatewayAttempt(checked.fee)?.transferSpecHash === activeGatewayAttempt(e.state.fee)?.transferSpecHash;
-        });
-        const existingGateway = option.kind === 'gateway' && entries.some((e) => e.key.sourceChainId === option.sourceChainId);
-        if (!allReleasable && !existingGateway) throw new Error('Gateway recovery pending');
-        const execution = executeOption(option, continuation);
-        executionRef.current = true;
-        return await execution;
-      } catch (e) {
-        if (e instanceof CrossChainQuoteExpiredError) setQuoteRevision((v) => v + 1);
-        captureBurnUnresolved(e);
-        setError(e instanceof Error ? e : new Error(String(e)));
-        setIsExecuting(false);
-        throw e;
-      } finally {
-        executionRef.current = false;
-        // 実行中に請求が変わっていたら、前の請求の走査結果で上書きしない (新しい請求は、変わったときに走査済み)。
-        const current = latestScope.current === recoveryScope;
-        if (current && forwardOnly) scanRecovery();
-        // A-1: 同じ mount で burn 後に失敗し、その後の残高再取得で選択肢が消えても再開へ届くよう、
-        // 実行のたびに保存済み CCTP 記録を読み直す (読むだけで実行・ロックには触れない)。
-        if (current && !forwardOnly) scanCctpRecovery();
-      }
+      const outcome = await runExclusive(async () => {
+        try {
+          // 送った証拠があった送金元 (回復専用の選択肢は残高検査も経ていない) は、押したボタンに関係なく続きとして扱う。
+          // ほかの検査と state reset より前に確かめ、実行に使う state は runCore が同じ関数で読む。
+          const continuation = option.kind === 'cctp-v2' && !forwardOnly && (option.recoveryOnly ||
+            cctpRecoverySources.includes(option.sourceChainId) || burnUnresolved?.sourceChainId === option.sourceChainId) && requested !== 'adopted' ? 'sent' : requested;
+          if (continuation && option.kind !== 'direct') readContinuation(option.kind, option.sourceChainId, continuation);
+          const scope = sessionKeyFor('gateway', 0);
+          const scan = scope && !forwardOnly ? scanGatewayResumeStates(scope) : undefined;
+          if (scan?.kind === 'unreadable') throw new Error('Gateway recovery pending');
+          const entries = scan?.kind === 'ok' ? scan.entries : [];
+          const allReleasable = entries.every((e) => {
+            const checked = gatewayChecked.current.get(e.key.sourceChainId);
+            return checked && gatewayCanRelease(checked) && gatewayCanRelease(e.state) &&
+              activeGatewayAttempt(checked.merchant)?.transferSpecHash === activeGatewayAttempt(e.state.merchant)?.transferSpecHash &&
+              activeGatewayAttempt(checked.fee)?.transferSpecHash === activeGatewayAttempt(e.state.fee)?.transferSpecHash;
+          });
+          const existingGateway = option.kind === 'gateway' && entries.some((e) => e.key.sourceChainId === option.sourceChainId);
+          if (!allReleasable && !existingGateway) throw new Error('Gateway recovery pending');
+          return await executeOption(option, continuation);
+        } catch (e) {
+          if (e instanceof CrossChainQuoteExpiredError) setQuoteRevision((v) => v + 1);
+          captureBurnUnresolved(e);
+          setError(e instanceof Error ? e : new Error(String(e)));
+          setIsExecuting(false);
+          throw e;
+        } finally {
+          // 実行中に請求が変わっていたら、前の請求の走査結果で上書きしない (新しい請求は、変わったときに走査済み)。
+          const current = latestScope.current === recoveryScope;
+          if (current && forwardOnly) scanRecovery();
+          // A-1: 同じ mount で burn 後に失敗し、その後の残高再取得で選択肢が消えても再開へ届くよう、
+          // 実行のたびに保存済み CCTP 記録を読み直す (読むだけで実行・ロックには触れない)。
+          if (current && !forwardOnly) scanCctpRecovery();
+        }
+      });
+      return outcome ? outcome.value : null;
     },
-    [executeOption, captureBurnUnresolved, forwardOnly, scanRecovery, scanCctpRecovery, sessionKeyFor,
+    [runExclusive, executeOption, captureBurnUnresolved, forwardOnly, scanRecovery, scanCctpRecovery, sessionKeyFor,
       cctpRecoverySources, burnUnresolved, readContinuation, recoveryScope],
   );
 
@@ -1086,86 +1182,79 @@ export function useCrossChainPayment(
   // 確かめている間は、同じ画面の「続きから支払う」等と並行させない (先に始まった実行は、後から取り消せない)。
   const adoptBurnTxHash = useCallback(async (input: string): Promise<AdoptBurnTxHashResult> => {
     if (executionRef.current) return { ok: false, reason: 'unavailable' };
-    executionRef.current = true;
-    try {
-      return await verifyAndAdopt(input);
-    } finally {
-      executionRef.current = false;
-    }
-  }, [verifyAndAdopt]);
+    const outcome = await runExclusive(() => verifyAndAdopt(input), true);
+    return outcome ? outcome.value : { ok: false, reason: 'unavailable' };
+  }, [verifyAndAdopt, runExclusive]);
 
   const recheckForward = useCallback(async (consent = false) => {
     // 支払いが済んだ後は、確かめるだけにする (同意しても新しい burn はしない)。
     if (consent && paymentCompleted.current) return;
     if (executionRef.current || pendingRecovery?.kind !== 'pending' || !pendingRecovery.state?.forward || !pendingRecovery.sourceChainId) return;
-    const sourceDomain = domainForChainId(pendingRecovery.sourceChainId)!;
+    const { sourceChainId } = pendingRecovery;
+    const sourceDomain = domainForChainId(sourceChainId)!;
     const savedQuote = pendingRecovery.state.forward.acceptedQuote;
     // 再確認は probe-only。probe が burn を返した場合だけ新 quote を提示して二度目の同意を待つ。
     const quote = consent ? recoveryQuote : savedQuote;
     if (!quote) return;
-    executionRef.current = true;
-    setIsExecuting(true);
-    setError(undefined);
-    try {
-      const completed = await runCore({ kind: 'cctp-v2', continuation: 'record', sourceChainId: pendingRecovery.sourceChainId,
-        sourceDomain, destDomain: 26, forward: { acceptedQuote: quote, allowBurn: consent } });
-      setResult(completed);
-      setRecoveryQuote(undefined);
-    } catch (e) {
-      if (e instanceof CrossChainQuoteExpiredError && latestScope.current === recoveryScope) setRecoveryQuote(e.replacementQuote);
-      captureBurnUnresolved(e);
-      setError(e instanceof Error ? e : new Error(String(e)));
-    } finally {
-      executionRef.current = false;
-      setIsExecuting(false);
-      if (latestScope.current === recoveryScope) scanRecovery();
-    }
-  }, [pendingRecovery, recoveryQuote, runCore, captureBurnUnresolved, scanRecovery, recoveryScope]);
+    await runExclusive(async () => {
+      try {
+        setError(undefined);
+        const completed = await runCore({ kind: 'cctp-v2', continuation: 'record', sourceChainId,
+          sourceDomain, destDomain: 26, forward: { acceptedQuote: quote, allowBurn: consent } });
+        setResult(completed);
+        setRecoveryQuote(undefined);
+      } catch (e) {
+        if (e instanceof CrossChainQuoteExpiredError && latestScope.current === recoveryScope) setRecoveryQuote(e.replacementQuote);
+        captureBurnUnresolved(e);
+        setError(e instanceof Error ? e : new Error(String(e)));
+      } finally {
+        setIsExecuting(false);
+        if (latestScope.current === recoveryScope) scanRecovery();
+      }
+    });
+  }, [runExclusive, pendingRecovery, recoveryQuote, runCore, captureBurnUnresolved, scanRecovery, recoveryScope]);
 
   const recheckGateway = useCallback(async (replacement?: GatewayReplacement, sourceChainId?: number, invoicePayable = false) => {
     // An expired/disabled invoice may recover its authorization, but cannot issue a new one at the stale amount.
     if (replacement && !invoicePayable) return;
     if (executionRef.current) return;
-    const scope = sessionKeyFor('gateway', 0);
-    const scan = scope ? scanGatewayResumeStates(scope) : undefined;
-    // 押した欄の送金の記録がもう無ければ、別の送金元の確認や通常の支払いに替えずに止める。
-    const shownKey = gatewayRecovery?.key && { ...gatewayRecovery.key, sourceChainId: sourceChainId ?? gatewayRecovery.key.sourceChainId };
-    if (shownKey && loadGatewayResumeState(shownKey).kind === 'absent') {
-      setError(markRecordMissing(shownKey.sourceChainId));
-      scanGateway();
-      return;
-    }
-    if (scan?.kind !== 'ok' || !scan.entries.length) { scanGateway(); return; }
-    const selected = shownKey ? scan.entries.find((e) => e.key.sourceChainId === shownKey.sourceChainId) : scan.entries[0];
-    // 表示していない送金元の記録が増えていたら、先に全部を表示する (確かめていない記録を残したままロックを外さない)。
-    const unseen = scan.entries.some((e) => !gatewayEntries.some((shown) => shown.key.sourceChainId === e.key.sourceChainId));
-    if ((shownKey && !selected) || unseen) { scanGateway(); return; }
-    const current = selected ? { kind: 'pending' as const, ...selected } : gatewayRecovery?.kind === 'pending' ? gatewayRecovery : scanGateway();
-    if (current?.kind !== 'pending' || !current.key) return;
-    const sourceDomain = domainForChainId(current.key.sourceChainId);
-    const destDomain = domainForChainId(current.key.destChainId);
-    if (sourceDomain === undefined || destDomain === undefined) return;
-    executionRef.current = true;
-    setIsExecuting(true);
-    setError(undefined);
-    try {
-      if (current.state?.completion === 'confirming') {
-        if (!destPublicClient) return;
-        const state = await reconcileGatewayReceipt(destPublicClient, current.key.destChainId, current.state);
-        saveGatewayResumeStateStrict(current.key, state, current.state);
-        if (state.completion === 'settled') archiveGatewayResumeState(current.key, state);
+    await runExclusive(async () => {
+      const scope = sessionKeyFor('gateway', 0);
+      const scan = scope ? scanGatewayResumeStates(scope) : undefined;
+      // 押した欄の送金の記録がもう無ければ、別の送金元の確認や通常の支払いに替えずに止める。
+      const shownKey = gatewayRecovery?.key && { ...gatewayRecovery.key, sourceChainId: sourceChainId ?? gatewayRecovery.key.sourceChainId };
+      if (shownKey && loadGatewayResumeState(shownKey).kind === 'absent') {
+        setError(markRecordMissing(shownKey.sourceChainId));
         scanGateway();
-        return; // This invoice already reported its own receipt; recheck is never another onSuccess.
+        return;
       }
-      const completed = await runCore({ kind: 'gateway', continuation: 'record', sourceChainId: current.key.sourceChainId, sourceDomain, destDomain, replacement });
-      setResult(completed);
-    } catch (e) {
-      setError(e instanceof Error ? e : new Error(String(e)));
-    } finally {
-      executionRef.current = false;
-      setIsExecuting(false);
-    }
-  }, [gatewayRecovery, gatewayEntries, scanGateway, runCore, sessionKeyFor, destPublicClient, markRecordMissing]);
+      if (scan?.kind !== 'ok' || !scan.entries.length) { scanGateway(); return; }
+      const selected = shownKey ? scan.entries.find((e) => e.key.sourceChainId === shownKey.sourceChainId) : scan.entries[0];
+      // 表示していない送金元の記録が増えていたら、先に全部を表示する (確かめていない記録を残したままロックを外さない)。
+      const unseen = scan.entries.some((e) => !gatewayEntries.some((shown) => shown.key.sourceChainId === e.key.sourceChainId));
+      if ((shownKey && !selected) || unseen) { scanGateway(); return; }
+      const current = selected ? { kind: 'pending' as const, ...selected } : gatewayRecovery?.kind === 'pending' ? gatewayRecovery : scanGateway();
+      if (current?.kind !== 'pending' || !current.key) return;
+      const sourceDomain = domainForChainId(current.key.sourceChainId);
+      const destDomain = domainForChainId(current.key.destChainId);
+      if (sourceDomain === undefined || destDomain === undefined) return;
+      setError(undefined);
+      try {
+        if (current.state?.completion === 'confirming') {
+          if (!destPublicClient) return;
+          const state = await reconcileGatewayReceipt(destPublicClient, current.key.destChainId, current.state);
+          saveGatewayResumeStateStrict(current.key, state, current.state);
+          if (state.completion === 'settled') archiveGatewayResumeState(current.key, state);
+          scanGateway();
+          return; // This invoice already reported its own receipt; recheck is never another onSuccess.
+        }
+        const completed = await runCore({ kind: 'gateway', continuation: 'record', sourceChainId: current.key.sourceChainId, sourceDomain, destDomain, replacement });
+        setResult(completed);
+      } catch (e) {
+        setError(e instanceof Error ? e : new Error(String(e)));
+      }
+    });
+  }, [runExclusive, gatewayRecovery, gatewayEntries, scanGateway, runCore, sessionKeyFor, destPublicClient, markRecordMissing]);
 
   // manual パネルの二段確認完了。次の実行だけ、曖昧な状態からの再 burn を許可する。
   const armManualReburn = useCallback(() => {
@@ -1211,7 +1300,7 @@ export function useCrossChainPayment(
     progress,
     isExecuting,
     // A-1: ロックの理由の OR (それぞれ独立に立て外しされる・上の scanCctpRecovery の説明)。
-    isCommitted: isCommitted || recordMissing || cctpRecoverySources.length > 0 || cctpUnreadableSources.length > 0,
+    isCommitted: isCommitted || recordMissing || inOtherWindow || cctpRecoverySources.length > 0 || cctpUnreadableSources.length > 0,
     cctpRecoveryScanning: !forwardOnly && !!account && args.requiredAtomic > 0n && cctpScannedScope !== recoveryScope,
     cctpRecoveryUnreadable: cctpUnreadableSources.length > 0,
     cctpRecoverySources,
@@ -1225,6 +1314,7 @@ export function useCrossChainPayment(
     balancesError: balancesQuery.error as Error | null,
     executeOption: safeExecuteOption,
     recordMissing,
+    inOtherWindow,
     continueUnresolved,
     continuationOf,
     isOptionResumable,
