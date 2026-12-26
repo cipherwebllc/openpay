@@ -124,7 +124,8 @@ export interface UseCrossChainPaymentReturn {
   progress: CrossChainProgress | undefined;
   isExecuting: boolean;
   /** merchant 送金が不可逆境界を越えたか。同一 mount 中の親 UI 排他用。
-   *  A-1: 既存の理由 (この mount の実行・Gateway・D9) と、保存済みの CCTP の証拠・読めない CCTP の記録の OR。 */
+   *  A-1: 既存の理由 (この mount の実行・Gateway・D9) と、保存済みの CCTP の証拠・読めない CCTP の記録・
+   *  続きの記録が消えていて止めたこと (recordMissing) の OR。 */
   isCommitted: boolean;
   /** A-1: 保存済み CCTP 記録の走査がこの請求でまだ終わっていない (親の直接払いを閉じたままにする)。 */
   cctpRecoveryScanning: boolean;
@@ -145,8 +146,14 @@ export interface UseCrossChainPaymentReturn {
   balancesError: Error | null;
   /** Chooser で user が選択した PathOption で実行。
    *  direct option は何もせず null (caller の既存 path に委譲)、cross-chain
-   *  option (gateway / cctp-v2) のみ実行する。 */
-  executeOption: (option: PathOption) => Promise<ExecuteResult | null>;
+   *  option (gateway / cctp-v2) のみ実行する。continuation = 前の送金の続きとして押した (記録が残っているときだけ進める)。 */
+  executeOption: (option: PathOption, continuation?: Continuation) => Promise<ExecuteResult | null>;
+  /** 未確定になった送金 (burnUnresolved) の続きを、chooser の選択に関係なく、その送金元で進める。 */
+  continueUnresolved: (withoutNewBurn?: boolean) => Promise<void>;
+  /** 「続きから支払う」を出すときに読み、押したときに executeOption へ渡す。 */
+  continuationOf: (option: PathOption) => Continuation;
+  /** この請求で、続きとして始めた操作の記録がもう無く、送金せずに止めた (読み込み直すまで支払いを塞ぐ)。 */
+  recordMissing: boolean;
   /** 指定 option に中断再開可能な保存 state があるか (再 Pay で続きから再開可)。 */
   isOptionResumable: (option: PathOption) => boolean;
   /** A1: 前回 burn の状態を自動判定できず money-path を止めた状態。UI が専用パネルを出す。
@@ -191,6 +198,20 @@ function hasCommittedEvidence(s: ResumeState | undefined): boolean {
     ('burnIntent' in s && !!s.burnIntent) ||
     ('merchantAttestation' in s && !!s.merchantAttestation)
   );
+}
+
+// 前の送金の続きとして始めた操作が、保存した記録に何を求めるか。
+// 'sent' = 送った (または送る直前の) 証拠 / 'adopted' = 'sent' に加えて、新しい burn はしない (確かめた hash の続き・選んでいない送金元の再確認) /
+// 'record' = 記録があること (approve だけの中断など・Gateway)。
+export type Continuation = 'sent' | 'adopted' | 'record';
+
+function cctpRecoveryOption(target: CrossChainTarget, requiredAtomic: bigint): PathOption {
+  return {
+    key: `cctp-v2-${target.chainId}`, kind: 'cctp-v2', recoveryOnly: true,
+    sourceChainId: target.chainId, sourceDomain: target.domain,
+    sourceBalanceAtomic: 0n, serviceFeeAtomic: computeCctpFastFee(requiredAtomic),
+    estimatedGasUnits: 200_000n, gasOnChainId: target.chainId, etaSeconds: 30,
+  };
 }
 
 // A-1: Gateway の記録が、この mount で確かめて解除できると分かっているか (safeExecuteOption の
@@ -242,15 +263,25 @@ export function useCrossChainPayment(
   const [progress, setProgress] = useState<CrossChainProgress | undefined>();
   const [isExecuting, setIsExecuting] = useState(false);
   const [isCommitted, setIsCommitted] = useState(false);
+  // 続きの記録が消えていて止めた請求 (markRecordMissing)。Gateway の走査・再確認の解除に外されないよう、独立に持つ。
+  const [recordMissingScopes, setRecordMissingScopes] = useState<readonly string[]>([]);
+  const recordMissing = recordMissingScopes.includes(recoveryScope);
   const [result, setResult] = useState<ExecuteResult | undefined>();
   const [error, setError] = useState<Error | undefined>();
-  const [burnUnresolved, setBurnUnresolved] = useState<
-    BurnUnresolvedInfo | undefined
-  >();
+  // 未確定の案内と二段確認の同意は、それが出た請求 (口座・宛先・金額) にだけ効かせる。
+  const [unresolved, setUnresolved] = useState<{ scope: string; info: BurnUnresolvedInfo } | undefined>();
+  const burnUnresolved = unresolved?.scope === recoveryScope ? unresolved.info : undefined;
+  const latestScope = useRef(recoveryScope);
+  useEffect(() => {
+    latestScope.current = recoveryScope;
+    return () => { latestScope.current = ''; };
+  }, [recoveryScope]);
   // 二段確認は「次の 1 回の実行」にだけ効かせる (押しっぱなしで常時 auto 再 burn に
   // ならないよう、実行開始時に消費する)。render を跨いで即時に読みたいので ref。
-  const manualReburnArmedRef = useRef(false);
-  const [isManualReburnArmed, setIsManualReburnArmed] = useState(false);
+  const manualReburnArmedRef = useRef<string | undefined>(undefined);
+  const [manualReburnArmed, setManualReburnArmed] = useState<string | undefined>();
+  const manualReburnTarget = burnUnresolved ? `${recoveryScope}:${burnUnresolved.sourceChainId}` : undefined;
+  const isManualReburnArmed = manualReburnTarget !== undefined && manualReburnArmed === manualReburnTarget;
 
   // D4: 未確定 slot の送金元 chain の read client (hash 貼付け検証に使う)。burnUnresolved が
   // 無い間は現接続 chain の client (= 未使用)。
@@ -428,12 +459,7 @@ export function useCrossChainPayment(
     // 同じ source を出しているときは既存の選択肢をそのまま使い、何も足さない (既存経路は不変)。
     const cctpRecoveryOptions: PathOption[] = cctpRecoveryTargets
       .filter((target) => !options.some((o) => o.key === `cctp-v2-${target.chainId}`))
-      .map<PathOption>((target) => ({
-        key: `cctp-v2-${target.chainId}`, kind: 'cctp-v2', recoveryOnly: true,
-        sourceChainId: target.chainId, sourceDomain: target.domain,
-        sourceBalanceAtomic: 0n, serviceFeeAtomic: computeCctpFastFee(args.requiredAtomic),
-        estimatedGasUnits: 200_000n, gasOnChainId: target.chainId, etaSeconds: 30,
-      }));
+      .map((target) => cctpRecoveryOption(target, args.requiredAtomic));
     return [...recoveryOptions, ...cctpRecoveryOptions, ...options.filter((o) => !recoveryOptions.some((r) => r.key === o.key))];
   }, [balancesQuery.data, args.requiredAtomic, args.targetChainId, forwardQuotes,
     forwardOnly, account, result, gatewayEntries, cctpRecoveryTargets]);
@@ -545,6 +571,7 @@ export function useCrossChainPayment(
         kind: 'gateway';
         replacement?: GatewayReplacement;
         newPayment?: boolean;
+        continuation?: Continuation;
         sourceChainId: number;
         sourceDomain: CircleDomain;
         destDomain: CircleDomain;
@@ -554,10 +581,29 @@ export function useCrossChainPayment(
         forward?: ExecuteCctpTransferArgs['forward'];
         /** A-1: 回復専用の選択肢からの実行。executor は判定が burn なら approve の前で止める。 */
         recoveryOnly?: boolean;
+        continuation?: Continuation;
         sourceChainId: number;
         sourceDomain: CircleDomain;
         destDomain: CircleDomain;
       };
+
+  // 前の送金の続きとして始めた操作 (「続きから支払う」・確認待ちの再確認・tx hash の採用・Arc / Gateway の再確認) なのに、その
+  // 記録がもう無い。記録は送金が完了すると消える (別のタブで完了した場合を含む) ので、そのまま進めると新しい送金になる。送金せずに
+  // 止め、読み込み直すまでこの請求の支払いを塞ぐ (前の送金の結果を確かめる前に払わせない)。
+  const markRecordMissing = useCallback((sourceChainId: number) => {
+    setRecordMissingScopes((scopes) => scopes.includes(recoveryScope) ? scopes : [...scopes, recoveryScope]);
+    // 既に立っている isCommitted は外さない。どの請求のロックかを区別しないので、読み込み直すまで残すほうに倒す。
+    return new CrossChainRecoveryBurnBlockedError({ slot: 'merchant', sourceChainId, reason: 'record-missing' });
+  }, [recoveryScope]);
+  // 続きの記録を読む。「なし」と「読めない」を初回の送金に化けさせず、読めた state をそのまま実行に使わせる。
+  const readContinuation = useCallback((kind: 'gateway' | 'cctp-v2', sourceChainId: number, continuation: Continuation): ResumeState => {
+    const key = sessionKeyFor(kind, sourceChainId);
+    if (!key) throw new Error('wallet not connected');
+    const entry = kind === 'gateway' ? loadGatewayResumeState(key) : forwardOnly ? loadResumeStateDiscriminated(key) : readResumeStateForScan(key);
+    if (entry.kind === 'unreadable') throw new ResumeStoreReadError();
+    if (entry.kind === 'absent' || (continuation !== 'record' && !hasCommittedEvidence(entry.state))) throw markRecordMissing(sourceChainId);
+    return entry.state;
+  }, [sessionKeyFor, forwardOnly, markRecordMissing]);
 
   const runCore = useCallback(
     async (core: ExecuteCoreArgs): Promise<ExecuteResult> => {
@@ -621,11 +667,12 @@ export function useCrossChainPayment(
       // scan 後の storage 障害を「記録なし→新 burn」へ波及させない。forward は判別読取を維持。
       const gatewayScan = core.kind === 'gateway' ? scanGatewayResumeStates(sessionKey) : undefined;
       if (gatewayScan?.kind === 'unreadable') throw gatewayScan.error;
-      const recovered = core.kind === 'gateway' ? loadGatewayResumeState(sessionKey) : forwardOnly ? loadResumeStateDiscriminated(sessionKey) : undefined;
+      const continued = core.continuation ? readContinuation(core.kind, core.sourceChainId, core.continuation) : undefined;
+      const recovered = continued ? { kind: 'present' as const, state: continued } : core.kind === 'gateway' ? loadGatewayResumeState(sessionKey) : forwardOnly ? loadResumeStateDiscriminated(sessionKey) : undefined;
       if (recovered?.kind === 'unreadable') throw recovered.error;
       let latestState: ResumeState = (forwardOnly || core.kind === 'gateway')
         ? { ...(recovered?.kind === 'present' ? recovered.state : {}) }
-        : { ...(loadResumeState(sessionKey) ?? {}) };
+        : { ...(continued ?? loadResumeState(sessionKey) ?? {}) };
       const onStep = (s: ResumeState, beforeSigning?: GatewayResumeState, beforeRequest?: GatewayRequestGuard) => {
         latestState = forwardOnly ? { ...latestState, ...s,
           forward: { ...(latestState as CctpResumeState).forward!, ...(s as CctpResumeState).forward! } } : s;
@@ -645,7 +692,7 @@ export function useCrossChainPayment(
         // 既存の legacy CCTP step 記録の best-effort 方針は維持する。
         if (forwardOnly) {
           saveResumeStateStrict(sessionKey, latestState);
-          setRecovery({ kind: 'pending', sourceChainId: core.sourceChainId, state: latestState as CctpResumeState });
+          if (latestScope.current === recoveryScope) setRecovery({ kind: 'pending', sourceChainId: core.sourceChainId, state: latestState as CctpResumeState });
         } else if (core.kind === 'gateway') {
           gatewayOwnsCommit.current = true;
           const gatewayState = s as GatewayResumeState;
@@ -761,15 +808,15 @@ export function useCrossChainPayment(
         return result;
       }
       // cctp-v2
-      const resume = forwardOnly ? latestState as CctpResumeState : loadResumeState<CctpResumeState>(sessionKey);
+      const resume = forwardOnly ? latestState as CctpResumeState : (continued as CctpResumeState | undefined) ?? loadResumeState<CctpResumeState>(sessionKey);
       // marker (送るつもり) だけでも不可逆境界の一歩手前なので、親フォームの直接決済・
       // 別チェーン決済を塞ぐ (hash が残っていない中断からの復元も含めて排他する)。
       if (resume?.burnTxHash || resume?.burnIntent) setIsCommitted(true);
       // 二段確認は 1 回の実行で消費する (arm したまま放置しても次回以降に効かない)。
-      const allowManualReburn = manualReburnArmedRef.current;
+      const allowManualReburn = manualReburnArmedRef.current === `${recoveryScope}:${core.sourceChainId}`;
       if (!forwardOnly || core.forward?.allowBurn !== false) {
-        manualReburnArmedRef.current = false;
-        setIsManualReburnArmed(false);
+        manualReburnArmedRef.current = undefined;
+        setManualReburnArmed(undefined);
       }
       const cctpArgs: ExecuteCctpTransferArgs = {
         forward: core.forward,
@@ -796,11 +843,13 @@ export function useCrossChainPayment(
         allowAutoReburn: CROSS_CHAIN_BURN_AUTORESUME,
         // A-1: 新しい burn の直前の関所 (Arc の forward は executor の入口で別の経路へ分かれ、ここは通らない)。
         assertNewBurnAllowed: (info) => assertNoUnresolvedRecovery({
-          kind: 'cctp-v2', sourceChainId: core.sourceChainId, recoveryOnly: core.recoveryOnly, ...info }),
+          kind: 'cctp-v2', sourceChainId: core.sourceChainId,
+          // 'adopted' の続きも、本送金の新しい burn はしない (利用料の分は従来どおり)。
+          recoveryOnly: core.recoveryOnly || (core.continuation === 'adopted' && info.slot === 'merchant'), ...info }),
       };
       const result = await executeCctpTransfer(cctpArgs);
       if (!forwardOnly || (latestState as CctpResumeState).forward?.state === 'verified') clearResumeState(sessionKey);
-      if (forwardOnly) scanRecovery();
+      if (forwardOnly && latestScope.current === recoveryScope) scanRecovery();
       return result;
     },
     [
@@ -809,6 +858,8 @@ export function useCrossChainPayment(
       scanGateway,
       scanRecovery,
       assertNoUnresolvedRecovery,
+      readContinuation,
+      recoveryScope,
       account,
       args.recipient,
       args.requiredAtomic,
@@ -821,7 +872,7 @@ export function useCrossChainPayment(
   );
 
   const executeOption = useCallback(
-    async (option: PathOption): Promise<ExecuteResult | null> => {
+    async (option: PathOption, continuation?: Continuation): Promise<ExecuteResult | null> => {
       if (forwardOnly) {
         // state reset 前に認可/排他を確認し、競合クリックで committed が解除されるのを防ぐ。
         if (executionRef.current || pendingRecovery || scanRecovery() || !enabled || CROSS_CHAIN_DISABLED || !isArcCrossChainEnabled() ||
@@ -845,14 +896,6 @@ export function useCrossChainPayment(
         const key = sessionKeyFor('cctp-v2', option.sourceChainId);
         if (key && readResumeStateForScan(key).kind === 'unreadable') throw new ResumeStoreReadError();
       }
-      if (option.kind === 'cctp-v2' && option.recoveryOnly) {
-        // A-1: 回復専用の選択肢は残高検査を経ていない。merchant の burn hash か marker が無いと
-        // executor は決定表の「初回 burn」に進むので、保存が消えていたら (別タブで完了・削除等)
-        // state reset より前に止め、新しい burn に化けさせない (Gateway の recoveryOnly と同じ扱い)。
-        const key = sessionKeyFor('cctp-v2', option.sourceChainId);
-        const saved = key ? loadResumeState<CctpResumeState>(key) : undefined;
-        if (!saved?.burnTxHash && !saved?.burnIntent) throw new Error('CCTP recovery state unavailable');
-      }
       setError(undefined);
       setResult(undefined);
       setProgress(undefined);
@@ -861,7 +904,7 @@ export function useCrossChainPayment(
       // 反映されず wait パネルが出っぱなしで「続きから支払う」が押せない、(b) 新しいエラーが
       // `error && !burnUnresolved` の条件で隠れる。Chooser 経路 (executeOption) は本 UI の
       // 既定の実行経路なので、ここが抜けているとパネルが実質デッドロックになる。
-      setBurnUnresolved(undefined);
+      setUnresolved(undefined);
 
       // direct option は既存 path (useBatchPayment / useStandardPayment) に委譲。
       // user-selected であっても本 hook は touch しない。
@@ -882,6 +925,7 @@ export function useCrossChainPayment(
         ...(option.kind === 'gateway' ? { newPayment: true } : {}),
         ...(forwardOnly ? { forward: { acceptedQuote: option.acceptedQuote! } } : {}),
         ...(option.kind === 'cctp-v2' && option.recoveryOnly ? { recoveryOnly: true } : {}),
+        ...(continuation ? { continuation } : {}),
         sourceChainId: option.sourceChainId,
         sourceDomain: option.sourceDomain,
         destDomain: destDomainResolved,
@@ -898,10 +942,10 @@ export function useCrossChainPayment(
     if (!(e instanceof CrossChainBurnUnresolvedError)) {
       // D2: 別種のエラーになったなら前回の未確定パネルは畳む。残すと UI 側の
       // `error && !burnUnresolved` でエラーが表示されず、買い手に無言で失敗する。
-      setBurnUnresolved(undefined);
+      setUnresolved(undefined);
       return;
     }
-    setBurnUnresolved({
+    setUnresolved({ scope: recoveryScope, info: {
       kind: e.kind,
       slot: e.slot,
       row: e.row,
@@ -909,14 +953,19 @@ export function useCrossChainPayment(
       sourceChainId: e.sourceChainId,
       depositor: e.depositor,
       burnTxHash: e.burnTxHash,
-    });
-  }, []);
+    } });
+  }, [recoveryScope]);
 
   // 内部 throw を error state に取り込み rethrow (UI 側の catch と実行中表示の解除用)。
   const safeExecuteOption = useCallback(
-    async (option: PathOption) => {
+    async (option: PathOption, requested?: Continuation) => {
       if (executionRef.current) throw new Error('Execution already running');
       try {
+        // 送った証拠があった送金元 (回復専用の選択肢は残高検査も経ていない) は、押したボタンに関係なく続きとして扱う。
+        // ほかの検査と state reset より前に確かめ、実行に使う state は runCore が同じ関数で読む。
+        const continuation = option.kind === 'cctp-v2' && !forwardOnly && (option.recoveryOnly ||
+          cctpRecoverySources.includes(option.sourceChainId) || burnUnresolved?.sourceChainId === option.sourceChainId) && requested !== 'adopted' ? 'sent' : requested;
+        if (continuation && option.kind !== 'direct') readContinuation(option.kind, option.sourceChainId, continuation);
         const scope = sessionKeyFor('gateway', 0);
         const scan = scope && !forwardOnly ? scanGatewayResumeStates(scope) : undefined;
         if (scan?.kind === 'unreadable') throw new Error('Gateway recovery pending');
@@ -929,7 +978,7 @@ export function useCrossChainPayment(
         });
         const existingGateway = option.kind === 'gateway' && entries.some((e) => e.key.sourceChainId === option.sourceChainId);
         if (!allReleasable && !existingGateway) throw new Error('Gateway recovery pending');
-        const execution = executeOption(option);
+        const execution = executeOption(option, continuation);
         executionRef.current = true;
         return await execution;
       } catch (e) {
@@ -940,21 +989,35 @@ export function useCrossChainPayment(
         throw e;
       } finally {
         executionRef.current = false;
-        if (forwardOnly) scanRecovery();
+        // 実行中に請求が変わっていたら、前の請求の走査結果で上書きしない (新しい請求は、変わったときに走査済み)。
+        const current = latestScope.current === recoveryScope;
+        if (current && forwardOnly) scanRecovery();
         // A-1: 同じ mount で burn 後に失敗し、その後の残高再取得で選択肢が消えても再開へ届くよう、
         // 実行のたびに保存済み CCTP 記録を読み直す (読むだけで実行・ロックには触れない)。
-        if (!forwardOnly) scanCctpRecovery();
+        if (current && !forwardOnly) scanCctpRecovery();
       }
     },
-    [executeOption, captureBurnUnresolved, forwardOnly, scanRecovery, scanCctpRecovery, sessionKeyFor],
+    [executeOption, captureBurnUnresolved, forwardOnly, scanRecovery, scanCctpRecovery, sessionKeyFor,
+      cctpRecoverySources, burnUnresolved, readContinuation, recoveryScope],
   );
+
+  // 確認待ちの再確認と tx hash の採用は、chooser でいま選ばれている送金元ではなく、未確定になった送金元の続きだけを進める。
+  const continueUnresolved = useCallback(async (withoutNewBurn = false) => {
+    const sourceChainId = burnUnresolved?.sourceChainId;
+    const target = BUYER_SOURCE_TARGETS.find((t) => t.chainId === sourceChainId);
+    if (!target) return;
+    // 直前の走査で記録を読めず選択肢が消えていても、記録があるか (読めるか) は safeExecuteOption が確かめる。
+    const option = pathOptions.find((o) => o.kind === 'cctp-v2' && o.sourceChainId === sourceChainId) ??
+      cctpRecoveryOption(target, args.requiredAtomic);
+    await safeExecuteOption(option, withoutNewBurn ? 'adopted' : 'sent');
+  }, [burnUnresolved, pathOptions, safeExecuteOption, args.requiredAtomic]);
 
   // D4: 買い手が explorer で見つけた burn の tx hash を貼って続きから再開する。
   // 「USDC は減っているが hash が resume state に残らなかった」(決定表 row 4 / 20 で
   // 再 burn も開かない状態) の唯一の自己救済経路。採否は人間の申告ではなく on-chain で決める
   // — receipt が success で、その log に marker と一致する DepositForBurn がある場合だけ
   // burnTxHash として採用する (掟 15)。一致しなければ state を一切変えない。
-  const adoptBurnTxHash = useCallback(
+  const verifyAndAdopt = useCallback(
     async (input: string): Promise<AdoptBurnTxHashResult> => {
       const info = burnUnresolved;
       if (!info) return { ok: false, reason: 'unavailable' };
@@ -964,6 +1027,12 @@ export function useCrossChainPayment(
       if (!key || !unresolvedSourceClient) {
         return { ok: false, reason: 'unavailable' };
       }
+      const missing = (): AdoptBurnTxHashResult => {
+        setUnresolved(undefined);
+        setError(markRecordMissing(info.sourceChainId));
+        return { ok: false, reason: 'unavailable' };
+      };
+      if (readResumeStateForScan(key).kind === 'absent') return missing();
       const state = loadResumeState<CctpResumeState>(key);
       const marker =
         info.slot === 'merchant' ? state?.burnIntent : state?.feeBurnIntent;
@@ -982,19 +1051,43 @@ export function useCrossChainPayment(
         return { ok: false, reason: 'unavailable' };
       }
       if (!verdict.ok) return { ok: false, reason: verdict.reason };
+      // 送金済みと確かめられたので、採用できてもできなくても、この送金への再送金の同意は取り消す。
+      if (manualReburnArmedRef.current === manualReburnTarget) manualReburnArmedRef.current = undefined;
+      setManualReburnArmed((armed) => armed === manualReburnTarget ? undefined : armed);
+      // 確かめている間に口座や請求が変わったら、前の請求の記録には触れず、続きも始めない。
+      if (latestScope.current !== recoveryScope) return { ok: false, reason: 'unavailable' };
+      // 確かめている間に別のタブで完了した記録を、書き戻して復活させない。
+      const latest = readResumeStateForScan(key);
+      if (latest.kind === 'unreadable') return { ok: false, reason: 'unavailable' };
+      if (latest.kind === 'absent' || JSON.stringify((latest.state as CctpResumeState)[info.slot === 'merchant' ? 'burnIntent' : 'feeBurnIntent']) !== JSON.stringify(marker)) return missing();
       // 採用も fail-closed で書く (書けなければ採用しない = 次回また同じ判定に戻るだけ)。
-      saveResumeStateStrict(key, {
-        ...state,
-        ...(info.slot === 'merchant'
-          ? { burnTxHash: hash }
-          : { feeBurnTxHash: hash }),
-      });
-      setBurnUnresolved(undefined);
+      // 別のタブが先に進めた分 (mint の hash など) を消さないよう、最新の記録に足す。この案内を出した後に違う hash が入ったり、その hash の mint まで進んだりしていたら、
+      // 確かめていない方で続けない (変えずに返す)。
+      const hashField = info.slot === 'merchant' ? 'burnTxHash' : 'feeBurnTxHash';
+      const latestState = latest.state as CctpResumeState;
+      // その hash の先まで進んだ証拠 (Arc の転送の nonce 等を含む)。別の burn と混ぜると、別の送金の結果で完了にしてしまう。
+      const { forward } = latestState;
+      const progressed = info.slot === 'merchant'
+        ? latestState.mintTxHash || forward?.sourceEvidence || forward?.nonce || forward?.candidateHash
+        : latestState.feeMintTxHash;
+      if (latestState[hashField] !== hash && (latestState[hashField] !== info.burnTxHash || progressed)) return { ok: false, reason: 'unavailable' };
+      saveResumeStateStrict(key, { ...latestState, [hashField]: hash });
+      setUnresolved(undefined);
       setError(undefined);
       return { ok: true };
     },
-    [burnUnresolved, sessionKeyFor, unresolvedSourceClient],
+    [burnUnresolved, sessionKeyFor, unresolvedSourceClient, markRecordMissing, recoveryScope, manualReburnTarget],
   );
+  // 確かめている間は、同じ画面の「続きから支払う」等と並行させない (先に始まった実行は、後から取り消せない)。
+  const adoptBurnTxHash = useCallback(async (input: string): Promise<AdoptBurnTxHashResult> => {
+    if (executionRef.current) return { ok: false, reason: 'unavailable' };
+    executionRef.current = true;
+    try {
+      return await verifyAndAdopt(input);
+    } finally {
+      executionRef.current = false;
+    }
+  }, [verifyAndAdopt]);
 
   const recheckForward = useCallback(async (consent = false) => {
     if (executionRef.current || pendingRecovery?.kind !== 'pending' || !pendingRecovery.state?.forward || !pendingRecovery.sourceChainId) return;
@@ -1007,20 +1100,20 @@ export function useCrossChainPayment(
     setIsExecuting(true);
     setError(undefined);
     try {
-      const completed = await runCore({ kind: 'cctp-v2', sourceChainId: pendingRecovery.sourceChainId,
+      const completed = await runCore({ kind: 'cctp-v2', continuation: 'record', sourceChainId: pendingRecovery.sourceChainId,
         sourceDomain, destDomain: 26, forward: { acceptedQuote: quote, allowBurn: consent } });
       setResult(completed);
       setRecoveryQuote(undefined);
     } catch (e) {
-      if (e instanceof CrossChainQuoteExpiredError) setRecoveryQuote(e.replacementQuote);
+      if (e instanceof CrossChainQuoteExpiredError && latestScope.current === recoveryScope) setRecoveryQuote(e.replacementQuote);
       captureBurnUnresolved(e);
       setError(e instanceof Error ? e : new Error(String(e)));
     } finally {
       executionRef.current = false;
       setIsExecuting(false);
-      scanRecovery();
+      if (latestScope.current === recoveryScope) scanRecovery();
     }
-  }, [pendingRecovery, recoveryQuote, runCore, captureBurnUnresolved, scanRecovery]);
+  }, [pendingRecovery, recoveryQuote, runCore, captureBurnUnresolved, scanRecovery, recoveryScope]);
 
   const recheckGateway = useCallback(async (replacement?: GatewayReplacement, sourceChainId?: number, invoicePayable = false) => {
     // An expired/disabled invoice may recover its authorization, but cannot issue a new one at the stale amount.
@@ -1028,8 +1121,18 @@ export function useCrossChainPayment(
     if (executionRef.current) return;
     const scope = sessionKeyFor('gateway', 0);
     const scan = scope ? scanGatewayResumeStates(scope) : undefined;
+    // 押した欄の送金の記録がもう無ければ、別の送金元の確認や通常の支払いに替えずに止める。
+    const shownKey = gatewayRecovery?.key && { ...gatewayRecovery.key, sourceChainId: sourceChainId ?? gatewayRecovery.key.sourceChainId };
+    if (shownKey && loadGatewayResumeState(shownKey).kind === 'absent') {
+      setError(markRecordMissing(shownKey.sourceChainId));
+      scanGateway();
+      return;
+    }
     if (scan?.kind !== 'ok' || !scan.entries.length) { scanGateway(); return; }
-    const selected = scan.entries.find((e) => e.key.sourceChainId === sourceChainId) ?? scan.entries[0];
+    const selected = shownKey ? scan.entries.find((e) => e.key.sourceChainId === shownKey.sourceChainId) : scan.entries[0];
+    // 表示していない送金元の記録が増えていたら、先に全部を表示する (確かめていない記録を残したままロックを外さない)。
+    const unseen = scan.entries.some((e) => !gatewayEntries.some((shown) => shown.key.sourceChainId === e.key.sourceChainId));
+    if ((shownKey && !selected) || unseen) { scanGateway(); return; }
     const current = selected ? { kind: 'pending' as const, ...selected } : gatewayRecovery?.kind === 'pending' ? gatewayRecovery : scanGateway();
     if (current?.kind !== 'pending' || !current.key) return;
     const sourceDomain = domainForChainId(current.key.sourceChainId);
@@ -1047,7 +1150,7 @@ export function useCrossChainPayment(
         scanGateway();
         return; // This invoice already reported its own receipt; recheck is never another onSuccess.
       }
-      const completed = await runCore({ kind: 'gateway', sourceChainId: current.key.sourceChainId, sourceDomain, destDomain, replacement });
+      const completed = await runCore({ kind: 'gateway', continuation: 'record', sourceChainId: current.key.sourceChainId, sourceDomain, destDomain, replacement });
       setResult(completed);
     } catch (e) {
       setError(e instanceof Error ? e : new Error(String(e)));
@@ -1055,13 +1158,13 @@ export function useCrossChainPayment(
       executionRef.current = false;
       setIsExecuting(false);
     }
-  }, [gatewayRecovery, scanGateway, runCore, sessionKeyFor, destPublicClient]);
+  }, [gatewayRecovery, gatewayEntries, scanGateway, runCore, sessionKeyFor, destPublicClient, markRecordMissing]);
 
   // manual パネルの二段確認完了。次の実行だけ、曖昧な状態からの再 burn を許可する。
   const armManualReburn = useCallback(() => {
-    manualReburnArmedRef.current = true;
-    setIsManualReburnArmed(true);
-  }, []);
+    manualReburnArmedRef.current = manualReburnTarget;
+    setManualReburnArmed(manualReburnTarget);
+  }, [manualReburnTarget]);
 
   // 指定 option (cross-chain) に保存済みの中断 state があるか。runCore と同じ
   // session key で localStorage を確認する。UI が「続きから再開」を案内するため。
@@ -1073,6 +1176,13 @@ export function useCrossChainPayment(
     },
     [sessionKeyFor],
   );
+
+  // 「続きから支払う」と出した時点の記録の種類。押したときに同じだけの記録が残っていることを求める (safeExecuteOption)。
+  const continuationOf = useCallback((option: PathOption): Continuation => {
+    const key = option.kind === 'cctp-v2' ? sessionKeyFor(option.kind, option.sourceChainId) : undefined;
+    const entry = key ? readResumeStateForScan(key) : undefined;
+    return entry?.kind === 'present' && hasCommittedEvidence(entry.state) ? 'sent' : 'record';
+  }, [sessionKeyFor]);
 
   return {
     gatewayRecovery: !forwardOnly && account && args.requiredAtomic > 0n && gatewayScannedScope !== recoveryScope
@@ -1094,7 +1204,7 @@ export function useCrossChainPayment(
     progress,
     isExecuting,
     // A-1: ロックの理由の OR (それぞれ独立に立て外しされる・上の scanCctpRecovery の説明)。
-    isCommitted: isCommitted || cctpRecoverySources.length > 0 || cctpUnreadableSources.length > 0,
+    isCommitted: isCommitted || recordMissing || cctpRecoverySources.length > 0 || cctpUnreadableSources.length > 0,
     cctpRecoveryScanning: !forwardOnly && !!account && args.requiredAtomic > 0n && cctpScannedScope !== recoveryScope,
     cctpRecoveryUnreadable: cctpUnreadableSources.length > 0,
     cctpRecoverySources,
@@ -1107,6 +1217,9 @@ export function useCrossChainPayment(
     isFetchingBalances: balancesQuery.isFetching,
     balancesError: balancesQuery.error as Error | null,
     executeOption: safeExecuteOption,
+    recordMissing,
+    continueUnresolved,
+    continuationOf,
     isOptionResumable,
     burnUnresolved,
     armManualReburn,

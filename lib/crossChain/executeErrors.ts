@@ -53,8 +53,9 @@ export class CrossChainBurnUnresolvedError extends Error {
  *  いない回復専用の選択肢を理由に止めた。wallet に触れる前に止め、保存記録は残す (親のロックも外れない)。
  *  reason: recovery-only = 回復専用の選択肢で決定表が burn を返した / cctp-record = 別の送金元に burn の
  *  証拠がある / cctp-unreadable = CCTP の記録が読めない / gateway-unresolved = Gateway の記録が未解決 /
- *  same-chain-unsettled = 同じ請求に同一チェーンで送った支払いの結果が分からない (親フォームが知らせる)。 */
-export type NewTransferBlockReason = 'recovery-only' | 'cctp-record' | 'cctp-unreadable' | 'gateway-unresolved' | 'same-chain-unsettled';
+ *  same-chain-unsettled = 同じ請求に同一チェーンで送った支払いの結果が分からない (親フォームが知らせる) /
+ *  record-missing = 前の送金の続きとして始めた操作なのに、その記録がもう無い。 */
+export type NewTransferBlockReason = 'recovery-only' | 'cctp-record' | 'cctp-unreadable' | 'gateway-unresolved' | 'same-chain-unsettled' | 'record-missing';
 export class CrossChainRecoveryBurnBlockedError extends Error {
   readonly slot: BurnSlot;
   /** CCTP の決定表の行 (Gateway の認可では無い)。 */
@@ -64,7 +65,7 @@ export class CrossChainRecoveryBurnBlockedError extends Error {
 
   constructor(args: { slot: BurnSlot; row?: number; sourceChainId: number; reason: NewTransferBlockReason }) {
     super(
-      `cross-chain execute: 未解決の記録があるため新しい送金をしません ` +
+      `cross-chain execute: ${args.reason === 'record-missing' ? '続きの記録が無い' : '未解決の記録がある'}ため新しい送金をしません ` +
         `(${args.reason}, ${args.slot}, source ${args.sourceChainId}${args.row === undefined ? '' : `, row ${args.row}`})`,
     );
     this.name = 'CrossChainRecoveryBurnBlockedError';

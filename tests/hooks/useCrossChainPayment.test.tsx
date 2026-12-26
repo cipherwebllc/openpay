@@ -1,8 +1,8 @@
 import { gatewayAttestation, gatewaySpec } from '../fixtures/gateway';
 import { pad } from 'viem';
-import { act, renderHook, waitFor, screen } from '@testing-library/react';
+import { act, configure, fireEvent, renderHook, waitFor, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { createPublicClient, type Address, type Hex } from 'viem';
 import { useCrossChainPayment } from '@/hooks/useCrossChainPayment';
@@ -847,7 +847,7 @@ describe('A-1: CCTP recovery survives a source balance below the invoice', () =>
     localStorage.clear();
 
     await act(async () => {
-      await expect(result.current.executeOption(option)).rejects.toThrow('CCTP recovery state unavailable');
+      await expect(result.current.executeOption(option)).rejects.toMatchObject({ name: 'CrossChainRecoveryBurnBlockedError', reason: 'record-missing' });
     });
 
     expect(executeCctpTransfer).not.toHaveBeenCalled();
@@ -1198,8 +1198,10 @@ describe('A-1: Gateway and CCTP lock reasons are independent', () => {
     } finally {
       if (original) Object.defineProperty(window, 'localStorage', original);
     }
-    // storage が戻った後の Gateway の再確認は、Gateway の理由だけを外す。
+    // storage が戻った後の Gateway の再確認は、Gateway の理由だけを外す (1 回目は、読めるようになった記録を表示する)。
     await act(async () => { await h.result.current.recheckGateway(); });
+    await act(async () => { await h.result.current.recheckGateway(); });
+    expect(h.result.current.gatewayReleasable).toBe(true);
     expect(h.result.current.isCommitted).toBe(true);
     expect(wallet.signTypedData).not.toHaveBeenCalled();
     expect(wallet.sendTransaction).not.toHaveBeenCalled();
@@ -1346,5 +1348,670 @@ describe('A-1: a fresh Gateway authorization also passes the checkpoint', () => 
     expect(wallet.sendTransaction).not.toHaveBeenCalled();
     expect(requestAttestation).not.toHaveBeenCalled();
     expect(switchChainAsync).not.toHaveBeenCalled();
+  });
+});
+
+describe('前の送金の続きを押したときに、その記録がもう無い (別のタブで完了した等)', () => {
+  const legacyArgs = { ...args, targetChainId: 80002 };
+  const legacyKey: ResumeSessionKey = { ...key, destChainId: 80002 };
+  const burnHash = `0x${'bc'.repeat(32)}` as Hex;
+  const TITLE = '前の送金は、別の画面で完了した可能性があります';
+  const locked = vi.fn();
+  let lockedBefore = 0;
+  const press = (button: HTMLElement) => { lockedBefore = locked.mock.calls.length; fireEvent.click(button); };
+  const balancesOf = (balance: bigint) => vi.mocked(readAllCrossChainBalances).mockResolvedValue({
+    wallet: [{ target: { chainId: 84532, domain: 6, isTestnet: true, role: 'merchant-and-buyer' }, balance, status: 'ok' }],
+    gateway: { status: 'ok', perDomain: new Map(), total: 0n }, gatewayReadyDomains: new Set(),
+  } as never);
+  const mount = (over = {}) => renderWithIntl(wrapper({ children: <CrossChainHint {...legacyArgs} token="usdc" enabled
+    tokenAddress={account} displayDecimals={6} directIsGasless={false} onExecutingChange={locked} {...over} /> }));
+  // どの test も、残高は請求額に足りている (= 回復専用ではない通常の選択肢で押される)。
+  const expectStopped = async () => {
+    expect(await screen.findByText(TITLE)).toBeInTheDocument();
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['読み込み直す']);
+    // 押した後に、親のロックが一瞬も外れない。
+    expect(locked.mock.calls.slice(lockedBefore).every(([v]) => v === true)).toBe(true);
+    expect(locked).toHaveBeenLastCalledWith(true);
+    expect(switchChainAsync).not.toHaveBeenCalled();
+    expect(wallet.writeContract).not.toHaveBeenCalled();
+    expect(wallet.sendTransaction).not.toHaveBeenCalled();
+    expect(wallet.signTypedData).not.toHaveBeenCalled();
+  };
+  const waitMarker = () => ({ ...saved().burnIntent!, amount: '1000000', destinationDomain: 7, block: '1200', at: Date.now() });
+  const saveWaitRecord = () => {
+    saveResumeStateStrict(legacyKey, { burnTxHash: burnHash, burnIntent: waitMarker() });
+    const source = publicClientFor(84532);
+    source.getTransactionReceipt.mockRejectedValue(Object.assign(new Error('not mined'), { name: 'TransactionReceiptNotFoundError' }));
+    source.getTransactionCount.mockImplementation((async ({ blockTag }: { blockTag: string }) => blockTag === 'pending' ? 2 : 1) as never);
+  };
+  const openWaitPanel = async () => {
+    saveWaitRecord();
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '続きから支払う' }));
+    return screen.findByRole('button', { name: 'もう一度確認する' }, { timeout: 5000 });
+  };
+
+  beforeEach(async () => {
+    connection.chainId = 80002;
+    const actual = await vi.importActual<typeof import('@/lib/crossChain/execute')>('@/lib/crossChain/execute');
+    vi.mocked(executeCctpTransfer).mockImplementation(actual.executeCctpTransfer);
+    vi.mocked(pollIrisAttestation).mockResolvedValue({ status: 'complete', message: '0x1234', attestation: '0x5678' });
+    wallet.writeContract.mockResolvedValue(hash);
+    wallet.sendTransaction.mockResolvedValue(burnHash);
+    balancesOf(3_000_000n);
+  });
+
+  it('「続きから支払う」は送金せず、理由を出して親の支払いも塞ぐ (残高が減って選択肢が消えても残る)', async () => {
+    saveResumeStateStrict(legacyKey, { approveTxHash: hash, burnTxHash: burnHash });
+    mount();
+    const resume = await screen.findByRole('button', { name: '続きから支払う' });
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+    localStorage.clear();
+    press(resume);
+    await expectStopped();
+    balancesOf(0n);
+    await act(async () => { await qc.refetchQueries(); });
+    await expectStopped();
+  });
+
+  it('確認待ちの「もう一度確認する」も同じ', async () => {
+    const retry = await openWaitPanel();
+    localStorage.clear();
+    press(retry);
+    await expectStopped();
+  });
+
+  it('「もう一度確認する」は、chooser で別の送金元を選んでいても、未確定になった送金元の続きとして扱う', async () => {
+    vi.mocked(readAllCrossChainBalances).mockResolvedValue({
+      wallet: [84532, 421614].map((chainId) => ({ target: { chainId, domain: chainId === 84532 ? 6 : 3, isTestnet: true, role: 'merchant-and-buyer' }, balance: 3_000_000n, status: 'ok' })),
+      gateway: { status: 'ok', perDomain: new Map(), total: 0n }, gatewayReadyDomains: new Set(),
+    } as never);
+    saveResumeStateStrict(legacyKey, { burnTxHash: burnHash });
+    vi.mocked(executeCctpTransfer).mockRejectedValue(new CrossChainBurnUnresolvedError({ kind: 'wait', slot: 'merchant', detail: 'x', row: 5,
+      reburnable: false, sourceChainId: 84532, depositor: account, burnTxHash: burnHash }));
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '続きから支払う' }));
+    const retry = await screen.findByRole('button', { name: 'もう一度確認する' }, { timeout: 5000 });
+    fireEvent.click(screen.getByRole('button', { name: /Arbitrum/ }));
+    // 記録がある間は、選んだ送金元ではなく、未確定になった送金元を確かめ直す。
+    fireEvent.click(retry);
+    await waitFor(() => expect(executeCctpTransfer).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(executeCctpTransfer).mock.calls[1][0].sourceChainId).toBe(84532);
+    const again = await screen.findByRole('button', { name: 'もう一度確認する' });
+    localStorage.clear();
+    press(again);
+    await expectStopped();
+    expect(executeCctpTransfer).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['記録が消えた', () => localStorage.clear()],
+    ['別の試みの approve だけの記録に替わった', () => { localStorage.clear(); saveResumeStateStrict(legacyKey, { approveTxHash: hash }); }],
+  ])('開いた後に別のタブで始まった送金の「続きから支払う」も、%sら止める', async (_label, change) => {
+    const view = mount();
+    await screen.findByRole('button', { name: '選択したチェーンで支払う' });
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+    saveResumeStateStrict(legacyKey, { approveTxHash: hash, burnTxHash: burnHash });
+    view.rerender(wrapper({ children: <CrossChainHint {...legacyArgs} token="usdc" enabled tokenAddress={account}
+      displayDecimals={6} directIsGasless onExecutingChange={locked} /> }));
+    const resume = await screen.findByRole('button', { name: '続きから支払う' });
+    change();
+    press(resume);
+    await expectStopped();
+  });
+
+  it('approve だけで中断した続きは、記録が残っていれば進める', async () => {
+    saveResumeStateStrict(legacyKey, { approveTxHash: hash });
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '続きから支払う' }));
+    await waitFor(() => expect(wallet.sendTransaction).toHaveBeenCalled());
+    expect(screen.queryByText(TITLE)).toBeNull();
+  });
+
+  it('続きの記録を実行の直前だけ読めなければ、初回の送金に進めずに止め、理由を出す', async () => {
+    saveResumeStateStrict(legacyKey, { approveTxHash: hash, burnTxHash: burnHash });
+    mount();
+    const resume = await screen.findByRole('button', { name: '続きから支払う' });
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+    const store = await import('@/lib/crossChain/resumeStore');
+    const real = store.readResumeStateForScan;
+    let reads = 0;
+    vi.spyOn(store, 'readResumeStateForScan').mockImplementation((k) => { reads += 1; return reads === 3 ? { kind: 'unreadable' } : real(k); });
+    // 1 = 押した直後の確認 (safeExecuteOption) / 2 = state reset の前の既存の検査 / 3 = 実行に使う state
+    fireEvent.click(resume);
+    expect(await screen.findByText(/今回の操作では新しい送金をしていません/)).toBeInTheDocument();
+    expect(executeCctpTransfer).not.toHaveBeenCalled();
+    expect(wallet.sendTransaction).not.toHaveBeenCalled();
+    expect(locked).toHaveBeenLastCalledWith(true);
+  });
+
+  it('残高が足りない回復専用の「続きから支払う」も、同じ案内を出す', async () => {
+    balancesOf(500_000n);
+    saveResumeStateStrict(legacyKey, { approveTxHash: hash, burnTxHash: burnHash });
+    mount();
+    const resume = await screen.findByRole('button', { name: '続きから支払う' });
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+    localStorage.clear();
+    press(resume);
+    await expectStopped();
+  });
+
+  it.each(['採用の前', '確かめている間'])('tx hash の採用: %sに記録が消えたら、書き戻さずに止める', async (when) => {
+    saveWaitRecord();
+    const { result } = renderHook(() => useCrossChainPayment(legacyArgs), { wrapper });
+    await waitFor(() => expect(result.current.pathOptions.some((o) => o.kind === 'cctp-v2')).toBe(true));
+    await act(async () => { await result.current.executeOption(result.current.pathOptions.find((o) => o.kind === 'cctp-v2')!, 'sent').catch(() => {}); });
+    expect(result.current.burnUnresolved?.sourceChainId).toBe(84532);
+    const verify = vi.spyOn(await import('@/lib/crossChain/burnMarker'), 'verifyBurnTxHash')
+      .mockImplementation(async () => { localStorage.clear(); return { ok: true } as never; });
+    if (when === '採用の前') localStorage.clear();
+    await act(async () => { expect(await result.current.adoptBurnTxHash(burnHash)).toEqual({ ok: false, reason: 'unavailable' }); });
+    expect(verify).toHaveBeenCalledTimes(when === '採用の前' ? 0 : 1);
+    expect(loadResumeState(legacyKey)).toBeUndefined();
+    expect(result.current.recordMissing).toBe(true);
+  });
+
+  it('案内を出すのはその請求だけ。同じ請求に戻れば、止めたままにする', async () => {
+    saveResumeStateStrict(legacyKey, { approveTxHash: hash, burnTxHash: burnHash });
+    const { result, rerender } = renderHook((p: { amount: bigint }) => useCrossChainPayment({ ...legacyArgs, requiredAtomic: p.amount }), { wrapper, initialProps: { amount: 1_000_000n } });
+    await waitFor(() => expect(result.current.cctpRecoverySources).toEqual([84532]));
+    await waitFor(() => expect(result.current.pathOptions.length).toBeGreaterThan(0));
+    localStorage.clear();
+    await act(async () => { await result.current.executeOption(result.current.pathOptions[0], 'sent').catch(() => {}); });
+    expect(result.current.recordMissing).toBe(true);
+    rerender({ amount: 2_000_000n });
+    expect(result.current.recordMissing).toBe(false);
+    rerender({ amount: 1_000_000n });
+    expect(result.current.recordMissing).toBe(true);
+  });
+
+  it.each(['両方とも進めて、mint の前で止まった', '両方とも開いただけ'])('ある請求の記録が消えて止めても、別の請求で送った分のロックは外さない (%s)', async (when) => {
+    vi.mocked(pollIrisAttestation).mockRejectedValue(new Error('timeout'));
+    const shop1 = recipient as Hex;
+    const shop2 = `0x${'44'.repeat(20)}` as Hex;
+    const keys = [legacyKey, { ...legacyKey, recipient: shop2 }];
+    for (const k of keys) saveResumeStateStrict(k, { approveTxHash: hash, burnTxHash: burnHash });
+    const { result, rerender } = renderHook((p: { to: Hex }) => useCrossChainPayment({ ...legacyArgs, recipient: p.to }), { wrapper, initialProps: { to: shop1 } });
+    const ready = () => waitFor(() => {
+      expect(result.current.cctpRecoveryScanning).toBe(false);
+      expect(result.current.pathOptions.some((o) => o.kind === 'cctp-v2')).toBe(true);
+    });
+    const resume = () => act(async () => {
+      await expect(result.current.executeOption(result.current.pathOptions.find((o) => o.kind === 'cctp-v2')!, 'sent')).rejects.toThrow();
+    });
+    vi.mocked(pollIrisAttestation).mockClear();
+    for (const to of [shop1, shop2]) {
+      rerender({ to });
+      await ready();
+      if (when.includes('進めて')) await resume();
+      expect(result.current.isCommitted).toBe(true);
+    }
+    expect(pollIrisAttestation).toHaveBeenCalledTimes(when.includes('進めて') ? 2 : 0);
+    expect(result.current.result).toBeUndefined();
+    for (const k of keys) expect(loadResumeState<CctpResumeState>(k)?.burnTxHash).toBe(burnHash);
+    const [pressed, kept] = when.includes('進めて') ? [shop2, shop1] : [shop1, shop2];
+    rerender({ to: pressed });
+    await ready();
+    localStorage.clear();
+    await resume();
+    expect(result.current.recordMissing).toBe(true);
+    rerender({ to: kept });
+    await waitFor(() => expect(result.current.cctpRecoveryScanning).toBe(false));
+    expect(result.current.recordMissing).toBe(false);
+    expect(result.current.isCommitted).toBe(true);
+  });
+
+  it('Arc の再確認も、executor を呼ばずに同じ理由で止める', async () => {
+    connection.chainId = 5042002;
+    saveResumeStateStrict(key, saved());
+    const { result } = renderHook(() => useCrossChainPayment(args), { wrapper });
+    await waitFor(() => expect(result.current.pendingRecovery?.kind).toBe('pending'));
+    localStorage.clear();
+    await act(async () => { await result.current.recheckForward(); });
+    expect(executeCctpTransfer).not.toHaveBeenCalled();
+    expect(result.current.error).toMatchObject({ name: 'CrossChainRecoveryBurnBlockedError', reason: 'record-missing' });
+    expect(result.current.isCommitted).toBe(true);
+    expect(result.current.recordMissing).toBe(true);
+  });
+
+  it('Arc の選択画面の続きも、記録が無ければ止める', async () => {
+    connection.chainId = 5042002;
+    const { result } = renderHook(() => useCrossChainPayment(args), { wrapper });
+    await waitFor(() => expect(result.current.pathOptions[0]?.acceptedQuote).toBeDefined());
+    await act(async () => {
+      await expect(result.current.executeOption(result.current.pathOptions[0], 'record')).rejects.toMatchObject({ reason: 'record-missing' });
+    });
+    expect(executeCctpTransfer).not.toHaveBeenCalled();
+  });
+
+  it('Gateway の再確認の途中で記録が片づいたら、新しい認可に進めずに止める', async () => {
+    vi.spyOn(env, 'enableGatewayCrossChain', 'get').mockReturnValue(true);
+    const gatewayKey: ResumeSessionKey = { ...legacyKey, kind: 'gateway' };
+    saveResumeStateStrict(gatewayKey, { merchantAttestation: gatewayAttestation({ ...gatewaySpec, sourceDepositor: pad(account), sourceSigner: pad(account), destinationRecipient: pad(recipient) }) });
+    const { result } = renderHook(() => useCrossChainPayment(legacyArgs), { wrapper });
+    await waitFor(() => expect(result.current.gatewayRecovery?.kind).toBe('pending'));
+    // 押した時点では残っていて、実行に使う読み取りまでに片づいた。
+    const store = await import('@/lib/crossChain/resumeStore');
+    vi.spyOn(store, 'loadGatewayResumeState').mockReturnValueOnce(store.loadGatewayResumeState(gatewayKey)).mockReturnValue({ kind: 'absent' });
+    await act(async () => { await result.current.recheckGateway(); });
+    expect(executeGatewayTransfer).not.toHaveBeenCalled();
+    expect(wallet.signTypedData).not.toHaveBeenCalled();
+    expect(result.current.recordMissing).toBe(true);
+  });
+
+  it.each([undefined, 84532])('Gateway の再確認を押したときに、その送金元の記録がもう無ければ、別の送金元を進めずに止める (送金元の指定=%s)', async (sourceChainId) => {
+    vi.spyOn(env, 'enableGatewayCrossChain', 'get').mockReturnValue(true);
+    const gatewayKey: ResumeSessionKey = { ...legacyKey, kind: 'gateway' };
+    const state = { merchantAttestation: gatewayAttestation({ ...gatewaySpec, sourceDepositor: pad(account), sourceSigner: pad(account), destinationRecipient: pad(recipient) }) };
+    saveResumeStateStrict(gatewayKey, state);
+    const { result } = renderHook(() => useCrossChainPayment(legacyArgs), { wrapper });
+    await waitFor(() => expect(result.current.gatewayRecovery?.kind).toBe('pending'));
+    localStorage.clear();
+    saveResumeStateStrict({ ...gatewayKey, sourceChainId: 421614 }, state);
+    await act(async () => { await result.current.recheckGateway(undefined, sourceChainId); });
+    expect(executeGatewayTransfer).not.toHaveBeenCalled();
+    expect(result.current.recordMissing).toBe(true);
+    expect(result.current.isCommitted).toBe(true);
+  });
+
+  it('実行中に請求が変わったら、前の請求の走査結果を新しい請求に混ぜない', async () => {
+    saveResumeStateStrict(legacyKey, { burnTxHash: burnHash });
+    let fail!: () => void;
+    vi.mocked(executeCctpTransfer).mockImplementation(() => new Promise((_resolve, reject) => { fail = () => reject(new Error('x')); }));
+    const { result, rerender } = renderHook((p: { amount: bigint }) => useCrossChainPayment({ ...legacyArgs, requiredAtomic: p.amount }), { wrapper, initialProps: { amount: 1_000_000n } });
+    await waitFor(() => expect(result.current.pathOptions.some((o) => o.kind === 'cctp-v2')).toBe(true));
+    let running!: Promise<unknown>;
+    act(() => { running = result.current.executeOption(result.current.pathOptions.find((o) => o.kind === 'cctp-v2')!, 'sent').catch(() => {}); });
+    rerender({ amount: 2_000_000n });
+    await act(async () => { fail(); await running; });
+    expect(result.current.cctpRecoverySources).toEqual([]);
+    expect(result.current.cctpRecoveryScanning).toBe(false);
+  });
+
+  it('未確定の送金の記録を走査で読めなかっただけなら、「消えた」とは扱わない', async () => {
+    balancesOf(500_000n);
+    saveWaitRecord();
+    const { result } = renderHook(() => useCrossChainPayment(legacyArgs), { wrapper });
+    await waitFor(() => expect(result.current.pathOptions.some((o) => o.kind === 'cctp-v2')).toBe(true));
+    await act(async () => { await result.current.executeOption(result.current.pathOptions.find((o) => o.kind === 'cctp-v2')!, 'sent').catch(() => {}); });
+    const spy = vi.spyOn(await import('@/lib/crossChain/resumeStore'), 'readResumeStateForScan').mockReturnValue({ kind: 'unreadable' });
+    act(() => result.current.recheckCctpRecords());
+    expect(result.current.pathOptions.some((o) => o.kind === 'cctp-v2')).toBe(false);
+    spy.mockRestore();
+    vi.mocked(executeCctpTransfer).mockReset().mockRejectedValue(new Error('stop'));
+    await act(async () => { await result.current.continueUnresolved().catch(() => {}); });
+    // 読めるようになっていれば、そのまま同じ送金元の続きを進める。
+    expect(vi.mocked(executeCctpTransfer).mock.calls.map(([a]) => a.sourceChainId)).toEqual([84532]);
+    expect(result.current.recordMissing).toBe(false);
+    expect(result.current.pathOptions.some((o) => o.kind === 'cctp-v2' && o.recoveryOnly)).toBe(true);
+  });
+
+  it('二段確認の同意は、それを出した請求の送金元にだけ効く', async () => {
+    const otherKey = { ...legacyKey, valueAtomic: 2_000_000n };
+    saveResumeStateStrict(legacyKey, { burnTxHash: burnHash });
+    saveResumeStateStrict(otherKey, { burnTxHash: burnHash });
+    vi.mocked(executeCctpTransfer).mockRejectedValue(new CrossChainBurnUnresolvedError({ kind: 'manual', slot: 'merchant', detail: 'x', row: 3,
+      reburnable: true, sourceChainId: 84532, depositor: account, burnTxHash: burnHash }));
+    const { result, rerender } = renderHook((p: { amount: bigint }) => useCrossChainPayment({ ...legacyArgs, requiredAtomic: p.amount }), { wrapper, initialProps: { amount: 1_000_000n } });
+    const run = async () => {
+      await waitFor(() => expect(result.current.pathOptions.some((o) => o.kind === 'cctp-v2')).toBe(true));
+      await act(async () => { await result.current.executeOption(result.current.pathOptions.find((o) => o.kind === 'cctp-v2')!, 'sent').catch(() => {}); });
+      return vi.mocked(executeCctpTransfer).mock.lastCall![0].allowManualReburn;
+    };
+    expect(await run()).toBe(false);
+    act(() => result.current.armManualReburn());
+    expect(result.current.isManualReburnArmed).toBe(true);
+    rerender({ amount: 2_000_000n });
+    expect(result.current.isManualReburnArmed).toBe(false);
+    expect(result.current.burnUnresolved).toBeUndefined();
+    expect(await run()).toBe(false);
+    // 同じ請求なら、同意した次の 1 回だけ効く。
+    act(() => result.current.armManualReburn());
+    expect(await run()).toBe(true);
+    expect(await run()).toBe(false);
+  });
+
+  it.each(['別のタブが同じ hash で mint まで進めた', '別のタブが違う hash を入れた', '別のタブが違う hash で mint まで進めた', '別のタブが転送の証拠 (nonce) を足した', '別のタブが転送の証拠 (sourceEvidence) を足した', '別のタブが転送の証拠 (candidateHash) を足した', '請求が変わった'])('tx hash を確かめている間に%s場合、記録を古い内容に戻さない', async (when) => {
+    saveWaitRecord();
+    const { result, rerender } = renderHook((p: { amount: bigint }) => useCrossChainPayment({ ...legacyArgs, requiredAtomic: p.amount }), { wrapper, initialProps: { amount: 1_000_000n } });
+    await waitFor(() => expect(result.current.pathOptions.some((o) => o.kind === 'cctp-v2')).toBe(true));
+    await act(async () => { await result.current.executeOption(result.current.pathOptions.find((o) => o.kind === 'cctp-v2')!, 'sent').catch(() => {}); });
+    const before = loadResumeState<CctpResumeState>(legacyKey)!;
+    const adoptedHash = `0x${'ee'.repeat(32)}` as Hex;
+    act(() => result.current.armManualReburn());
+    const evidence = /転送の証拠 \((.+)\)/.exec(when)?.[1];
+    const progressed = evidence ? { ...before, forward: { [evidence]: hash } as unknown as CctpResumeState['forward'] }
+      : { ...before, burnTxHash: when.includes('同じ hash') ? adoptedHash : hash, ...(when.includes('mint') ? { mintTxHash: hash } : {}) };
+    let finish!: () => void;
+    vi.spyOn(await import('@/lib/crossChain/burnMarker'), 'verifyBurnTxHash').mockImplementation(() => new Promise((resolve) => { finish = () => resolve({ ok: true } as never); }));
+    let adopted!: ReturnType<typeof result.current.adoptBurnTxHash>;
+    act(() => { adopted = result.current.adoptBurnTxHash(adoptedHash); });
+    if (when === '請求が変わった') rerender({ amount: 2_000_000n });
+    else saveResumeStateStrict(legacyKey, progressed);
+    await act(async () => { finish(); await adopted; });
+    if (when.includes('違う hash')) {
+      // 案内を出したときの記録と比べるので、同じ hash をもう一度貼っても上書きしない。
+      await act(async () => { const again = result.current.adoptBurnTxHash(adoptedHash); await Promise.resolve(); finish(); expect((await again).ok).toBe(false); });
+    }
+    expect((await adopted).ok).toBe(when.includes('同じ hash'));
+    expect(loadResumeState(legacyKey)).toEqual(when === '請求が変わった' ? before : progressed);
+    if (when === '請求が変わった') return;
+    // 送金済みと確かめた後は、採用できてもできなくても、前に出した再送金への同意を使わない。
+    vi.mocked(executeCctpTransfer).mockReset().mockRejectedValue(new Error('stop'));
+    await act(async () => { await result.current.executeOption(result.current.pathOptions.find((o) => o.kind === 'cctp-v2')!, 'sent').catch(() => {}); });
+    expect(executeCctpTransfer).toHaveBeenCalledOnce();
+    expect(vi.mocked(executeCctpTransfer).mock.calls[0][0]).toMatchObject({ allowManualReburn: false, resume: progressed });
+  });
+
+  it('採用した hash の続きは、残高が足りていても新しい burn をしない', async () => {
+    saveWaitRecord();
+    const { result } = renderHook(() => useCrossChainPayment(legacyArgs), { wrapper });
+    await waitFor(() => expect(result.current.pathOptions.some((o) => o.kind === 'cctp-v2' && !o.recoveryOnly)).toBe(true));
+    await act(async () => { await result.current.executeOption(result.current.pathOptions.find((o) => o.kind === 'cctp-v2')!, 'sent').catch(() => {}); });
+    vi.mocked(executeCctpTransfer).mockReset().mockRejectedValue(new Error('stop'));
+    await act(async () => { await result.current.continueUnresolved(true).catch(() => {}); });
+    const call = vi.mocked(executeCctpTransfer).mock.calls[0][0];
+    expect(call.sourceChainId).toBe(84532);
+    expect(() => call.assertNewBurnAllowed!({ slot: 'merchant', row: 18 })).toThrow(CrossChainRecoveryBurnBlockedError);
+    // 採用していない続きは、決定表が未送金と確かめたら従来どおり送り直せる。
+    await act(async () => { await result.current.executeOption(result.current.pathOptions.find((o) => o.kind === 'cctp-v2')!, 'sent').catch(() => {}); });
+    expect(() => vi.mocked(executeCctpTransfer).mock.lastCall![0].assertNewBurnAllowed!({ slot: 'merchant', row: 18 })).not.toThrow();
+  });
+
+  it('tx hash を確かめている間は、同じ画面の続きを並行して始めない。請求が変わっても、前の同意は取り消す', async () => {
+    saveWaitRecord();
+    const { result, rerender } = renderHook((p: { amount: bigint }) => useCrossChainPayment({ ...legacyArgs, requiredAtomic: p.amount }), { wrapper, initialProps: { amount: 1_000_000n } });
+    await waitFor(() => expect(result.current.pathOptions.some((o) => o.kind === 'cctp-v2')).toBe(true));
+    const option = () => result.current.pathOptions.find((o) => o.kind === 'cctp-v2')!;
+    await act(async () => { await result.current.executeOption(option(), 'sent').catch(() => {}); });
+    act(() => result.current.armManualReburn());
+    let finish!: () => void;
+    vi.spyOn(await import('@/lib/crossChain/burnMarker'), 'verifyBurnTxHash').mockImplementation(() => new Promise((resolve) => { finish = () => resolve({ ok: true } as never); }));
+    vi.mocked(executeCctpTransfer).mockReset();
+    let adopted!: Promise<unknown>;
+    act(() => { adopted = result.current.adoptBurnTxHash(`0x${'ee'.repeat(32)}`); });
+    await act(async () => { await expect(result.current.executeOption(option(), 'sent')).rejects.toThrow('already running'); });
+    expect(executeCctpTransfer).not.toHaveBeenCalled();
+    rerender({ amount: 2_000_000n });
+    await act(async () => { finish(); await adopted; });
+    rerender({ amount: 1_000_000n });
+    expect(result.current.burnUnresolved?.sourceChainId).toBe(84532);
+    expect(result.current.isManualReburnArmed).toBe(false);
+  });
+
+  it('Gateway の再確認を押したときに、表示していない送金元の記録が増えていたら、先に全部を表示してロックを保つ', async () => {
+    vi.spyOn(env, 'enableGatewayCrossChain', 'get').mockReturnValue(true);
+    const gatewayKey: ResumeSessionKey = { ...legacyKey, kind: 'gateway' };
+    const state = { merchantAttestation: gatewayAttestation({ ...gatewaySpec, sourceDepositor: pad(account), sourceSigner: pad(account), destinationRecipient: pad(recipient) }) };
+    saveResumeStateStrict(gatewayKey, state);
+    const { result } = renderHook(() => useCrossChainPayment(legacyArgs), { wrapper });
+    await waitFor(() => expect(result.current.gatewayRecovery?.kind).toBe('pending'));
+    saveResumeStateStrict({ ...gatewayKey, sourceChainId: 421614 }, state);
+    await act(async () => { await result.current.recheckGateway(); });
+    expect(executeGatewayTransfer).not.toHaveBeenCalled();
+    expect(result.current.gatewayRecovery?.entries).toHaveLength(2);
+    expect(result.current.isCommitted).toBe(true);
+  });
+
+  it('前の送金の記録が初めから無い、新しい支払いは止めない', async () => {
+    const { result } = renderHook(() => useCrossChainPayment(legacyArgs), { wrapper });
+    await waitFor(() => expect(result.current.pathOptions.some((o) => o.kind === 'cctp-v2')).toBe(true));
+    await act(async () => { await result.current.executeOption(result.current.pathOptions.find((o) => o.kind === 'cctp-v2')!); });
+    expect(wallet.sendTransaction).toHaveBeenCalledWith(expect.objectContaining({ chain: expect.objectContaining({ id: 84532 }) }));
+    expect(result.current.result).toMatchObject({ path: 'cctp-v2' });
+  });
+
+  const twoSources = () => vi.mocked(readAllCrossChainBalances).mockResolvedValue({
+    wallet: [84532, 421614].map((chainId) => ({ target: { chainId, domain: chainId === 84532 ? 6 : 3, isTestnet: true, role: 'merchant-and-buyer' }, balance: 3_000_000n, status: 'ok' })),
+    gateway: { status: 'ok', perDomain: new Map(), total: 0n }, gatewayReadyDomains: new Set(),
+  } as never);
+  const manualErr = () => new CrossChainBurnUnresolvedError({ kind: 'manual', slot: 'merchant', detail: 'x', row: 8,
+    reburnable: true, sourceChainId: 84532, depositor: account });
+
+  it('取引 ID の採用の後は、別の送金元を選んでいても、未確定の送金元の続きを進める', async () => {
+    twoSources();
+    saveResumeStateStrict(legacyKey, { burnIntent: waitMarker() });
+    vi.mocked(executeCctpTransfer).mockRejectedValueOnce(manualErr()).mockResolvedValue({ path: 'cctp-v2', approveTxHash: hash, burnTxHash: burnHash, mintTxHash: hash, destChainId: 80002 } as never);
+    vi.spyOn(await import('@/lib/crossChain/burnMarker'), 'verifyBurnTxHash').mockResolvedValue({ ok: true } as never);
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '続きから支払う' }));
+    const input = await screen.findByLabelText('送金済みの取引 ID (tx hash) を貼り付ける', {}, { timeout: 5000 });
+    fireEvent.click(screen.getByRole('button', { name: /Arbitrum/ }));
+    const adopted = `0x${'ee'.repeat(32)}`;
+    fireEvent.change(input, { target: { value: adopted } });
+    fireEvent.click(screen.getByRole('button', { name: 'この取引で続きから支払う' }));
+    await waitFor(() => expect(executeCctpTransfer).toHaveBeenCalledTimes(2));
+    const second = vi.mocked(executeCctpTransfer).mock.calls[1][0];
+    expect(second.sourceChainId).toBe(84532);
+    expect(second.resume?.burnTxHash).toBe(adopted);
+    expect(() => second.assertNewBurnAllowed!({ slot: 'merchant', row: 18 })).toThrow(CrossChainRecoveryBurnBlockedError);
+    expect(screen.queryByText(TITLE)).toBeNull();
+  });
+
+  it.each([['同じ送金元', undefined], ['別の送金元', /Arbitrum/]])('「もう一度確認する」が新しい burn まで進めるのは、その送金元を選んでいるときだけ: %s', async (label, other) => {
+    twoSources();
+    saveWaitRecord();
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '続きから支払う' }));
+    const retry = await screen.findByRole('button', { name: 'もう一度確認する' }, { timeout: 5000 });
+    if (other) fireEvent.click(screen.getByRole('button', { name: other }));
+    vi.mocked(executeCctpTransfer).mockClear();
+    fireEvent.click(retry);
+    await waitFor(() => expect(executeCctpTransfer).toHaveBeenCalledOnce());
+    const call = vi.mocked(executeCctpTransfer).mock.calls[0][0];
+    expect(call.sourceChainId).toBe(84532);
+    const guard = expect(() => call.assertNewBurnAllowed!({ slot: 'merchant', row: 12 }));
+    if (label === '同じ送金元') guard.not.toThrow(); else guard.toThrow(CrossChainRecoveryBurnBlockedError);
+  });
+
+  it('証拠があった送金元の通常の選択肢は、continuation なしで呼んでも続きとして扱う', async () => {
+    saveResumeStateStrict(legacyKey, { approveTxHash: hash, burnTxHash: burnHash });
+    const { result } = renderHook(() => useCrossChainPayment(legacyArgs), { wrapper });
+    await waitFor(() => expect(result.current.cctpRecoverySources).toEqual([84532]));
+    await waitFor(() => expect(result.current.pathOptions.some((o) => o.kind === 'cctp-v2' && !o.recoveryOnly)).toBe(true));
+    localStorage.clear();
+    await act(async () => {
+      await expect(result.current.executeOption(result.current.pathOptions.find((o) => o.kind === 'cctp-v2')!)).rejects.toMatchObject({ reason: 'record-missing' });
+    });
+    expect(wallet.writeContract).not.toHaveBeenCalled();
+    expect(result.current.recordMissing).toBe(true);
+  });
+
+  it('二段確認の同意は、別の送金元の実行には効かない', async () => {
+    twoSources();
+    saveResumeStateStrict(legacyKey, { burnIntent: waitMarker() });
+    vi.mocked(executeCctpTransfer).mockRejectedValue(manualErr());
+    const { result } = renderHook(() => useCrossChainPayment(legacyArgs), { wrapper });
+    await waitFor(() => expect(result.current.pathOptions.filter((o) => o.kind === 'cctp-v2').length).toBe(2));
+    const a = result.current.pathOptions.find((o) => o.sourceChainId === 84532)!;
+    await act(async () => { await result.current.executeOption(a, 'sent').catch(() => {}); });
+    act(() => result.current.armManualReburn());
+    const b = result.current.pathOptions.find((o) => o.sourceChainId === 421614)!;
+    await act(async () => { await result.current.executeOption(b).catch(() => {}); });
+    expect(vi.mocked(executeCctpTransfer).mock.lastCall![0].sourceChainId).toBe(421614);
+    expect(vi.mocked(executeCctpTransfer).mock.lastCall![0].allowManualReburn).toBe(false);
+  });
+
+  it('請求 A→B→A と戻り、A の記録が消えて選択肢も無いときの「もう一度確認する」は止める', async () => {
+    saveWaitRecord();
+    const { result, rerender } = renderHook((p: { amount: bigint }) => useCrossChainPayment({ ...legacyArgs, requiredAtomic: p.amount }), { wrapper, initialProps: { amount: 1_000_000n } });
+    await waitFor(() => expect(result.current.pathOptions.some((o) => o.kind === 'cctp-v2')).toBe(true));
+    await act(async () => { await result.current.executeOption(result.current.pathOptions.find((o) => o.kind === 'cctp-v2')!, 'sent').catch(() => {}); });
+    expect(result.current.burnUnresolved?.kind).toBe('wait');
+    rerender({ amount: 2_000_000n });
+    localStorage.clear();
+    balancesOf(0n);
+    await act(async () => { await qc.refetchQueries(); });
+    rerender({ amount: 1_000_000n });
+    await waitFor(() => expect(result.current.cctpRecoveryScanning).toBe(false));
+    expect(result.current.burnUnresolved?.kind).toBe('wait');
+    expect(result.current.pathOptions.some((o) => o.kind === 'cctp-v2')).toBe(false);
+    await act(async () => { await expect(result.current.continueUnresolved()).rejects.toMatchObject({ reason: 'record-missing' }); });
+    expect(result.current.recordMissing).toBe(true);
+    expect(result.current.burnUnresolved).toBeUndefined();
+    expect(result.current.isCommitted).toBe(true);
+    expect(wallet.sendTransaction).not.toHaveBeenCalled();
+  });
+
+  it('tx hash を確かめている間に別の試みの marker に替わったら、書き込まずに止める', async () => {
+    saveWaitRecord();
+    const { result } = renderHook(() => useCrossChainPayment(legacyArgs), { wrapper });
+    await waitFor(() => expect(result.current.pathOptions.some((o) => o.kind === 'cctp-v2')).toBe(true));
+    await act(async () => { await result.current.executeOption(result.current.pathOptions.find((o) => o.kind === 'cctp-v2')!, 'sent').catch(() => {}); });
+    const other = { burnIntent: { ...waitMarker(), block: '9999' } };
+    vi.spyOn(await import('@/lib/crossChain/burnMarker'), 'verifyBurnTxHash').mockImplementation(async () => { saveResumeStateStrict(legacyKey, other); return { ok: true } as never; });
+    await act(async () => { expect(await result.current.adoptBurnTxHash(`0x${'ee'.repeat(32)}`)).toEqual({ ok: false, reason: 'unavailable' }); });
+    expect(loadResumeState(legacyKey)).toEqual(other);
+    expect(result.current.recordMissing).toBe(true);
+  });
+
+  it('Arc の再確認で、記録が forwarding の形でなくなっていたら executor に渡さない', async () => {
+    connection.chainId = 5042002;
+    saveResumeStateStrict(key, saved());
+    const { result } = renderHook(() => useCrossChainPayment(args), { wrapper });
+    await waitFor(() => expect(result.current.pendingRecovery?.kind).toBe('pending'));
+    saveResumeStateStrict(key, { burnTxHash: hash });
+    await act(async () => { await result.current.recheckForward(); });
+    expect(executeCctpTransfer).not.toHaveBeenCalled();
+  });
+
+  it('親が実行を止めている間は「もう一度確認する」も進めない', async () => {
+    saveWaitRecord();
+    const view = mount();
+    fireEvent.click(await screen.findByRole('button', { name: '続きから支払う' }));
+    const retry = await screen.findByRole('button', { name: 'もう一度確認する' }, { timeout: 5000 });
+    const calls = vi.mocked(executeCctpTransfer).mock.calls.length;
+    view.rerender(wrapper({ children: <CrossChainHint {...legacyArgs} token="usdc" enabled tokenAddress={account}
+      displayDecimals={6} directIsGasless={false} onExecutingChange={locked} executionDisabled /> }));
+    fireEvent.click(retry);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(vi.mocked(executeCctpTransfer).mock.calls.length).toBe(calls);
+  });
+
+  it('StrictMode でも、実行後の読み直しと取引 ID の採用が止まらない', async () => {
+    // wrapper に <StrictMode> を置くだけでは effect が二重に走らないので、root ごと StrictMode にする。
+    configure({ reactStrictMode: true });
+    onTestFinished(() => configure({ reactStrictMode: false }));
+    // 記録なしで始め、実行の途中で marker だけが保存されてから失敗する
+    vi.mocked(executeCctpTransfer).mockImplementationOnce(async (a) => {
+      a.commitBurnIntent(waitMarker() as never, 'merchant');
+      a.onStep?.({ burnIntent: waitMarker() as never });
+      throw new CrossChainBurnUnresolvedError({ kind: 'manual', slot: 'merchant', detail: 'x', row: 8, reburnable: true, sourceChainId: 84532, depositor: account });
+    });
+    const { result } = renderHook(() => useCrossChainPayment(legacyArgs), { wrapper });
+    await waitFor(() => expect(result.current.pathOptions.some((o) => o.kind === 'cctp-v2')).toBe(true));
+    expect(result.current.cctpRecoverySources).toEqual([]);
+    await act(async () => { await result.current.executeOption(result.current.pathOptions.find((o) => o.kind === 'cctp-v2')!).catch(() => {}); });
+    // 実行後の読み直しが動いていれば、保存された証拠が見える
+    expect(result.current.cctpRecoverySources).toEqual([84532]);
+    expect(result.current.burnUnresolved?.kind).toBe('manual');
+    vi.spyOn(await import('@/lib/crossChain/burnMarker'), 'verifyBurnTxHash').mockResolvedValue({ ok: true } as never);
+    const adopted = `0x${'ee'.repeat(32)}` as Hex;
+    await act(async () => { expect(await result.current.adoptBurnTxHash(adopted)).toEqual({ ok: true }); });
+    expect(loadResumeState<CctpResumeState>(legacyKey)?.burnTxHash).toBe(adopted);
+  });
+
+  it('unmount の後に確かめ終わった取引 ID は、記録に書かない', async () => {
+    saveWaitRecord();
+    const { result, unmount } = renderHook(() => useCrossChainPayment(legacyArgs), { wrapper });
+    await waitFor(() => expect(result.current.pathOptions.some((o) => o.kind === 'cctp-v2')).toBe(true));
+    await act(async () => { await result.current.executeOption(result.current.pathOptions.find((o) => o.kind === 'cctp-v2')!, 'sent').catch(() => {}); });
+    const before = loadResumeState<CctpResumeState>(legacyKey)!;
+    let finish!: () => void;
+    vi.spyOn(await import('@/lib/crossChain/burnMarker'), 'verifyBurnTxHash').mockImplementation(() => new Promise((resolve) => { finish = () => resolve({ ok: true } as never); }));
+    let adopted!: ReturnType<typeof result.current.adoptBurnTxHash>;
+    act(() => { adopted = result.current.adoptBurnTxHash(`0x${'ee'.repeat(32)}`); });
+    unmount();
+    finish();
+    expect((await adopted).ok).toBe(false);
+    expect(loadResumeState(legacyKey)).toEqual(before);
+  });
+
+  it.each([
+    ['違う hash だけが入った (mint には進んでいない)', (before: CctpResumeState) => ({ ...before, burnTxHash: hash })],
+    ['案内と同じ hash のまま mint に進んだ', (before: CctpResumeState) => ({ ...before, mintTxHash: hash })],
+  ])('tx hash を確かめている間に%s場合も、採用しない', async (_label, change) => {
+    saveWaitRecord();
+    const { result } = renderHook(() => useCrossChainPayment(legacyArgs), { wrapper });
+    await waitFor(() => expect(result.current.pathOptions.some((o) => o.kind === 'cctp-v2')).toBe(true));
+    await act(async () => { await result.current.executeOption(result.current.pathOptions.find((o) => o.kind === 'cctp-v2')!, 'sent').catch(() => {}); });
+    const changed = change(loadResumeState<CctpResumeState>(legacyKey)!);
+    vi.spyOn(await import('@/lib/crossChain/burnMarker'), 'verifyBurnTxHash').mockImplementation(async () => { saveResumeStateStrict(legacyKey, changed); return { ok: true } as never; });
+    await act(async () => { expect(await result.current.adoptBurnTxHash(`0x${'ee'.repeat(32)}`)).toEqual({ ok: false, reason: 'unavailable' }); });
+    expect(loadResumeState(legacyKey)).toEqual(changed);
+    expect(result.current.recordMissing).toBe(false);
+  });
+
+  it('実行中は、取引 ID の採用を始めない', async () => {
+    saveWaitRecord();
+    const { result } = renderHook(() => useCrossChainPayment(legacyArgs), { wrapper });
+    await waitFor(() => expect(result.current.pathOptions.some((o) => o.kind === 'cctp-v2')).toBe(true));
+    const option = () => result.current.pathOptions.find((o) => o.kind === 'cctp-v2')!;
+    await act(async () => { await result.current.executeOption(option(), 'sent').catch(() => {}); });
+    const adopt = result.current.adoptBurnTxHash;
+    const verify = vi.spyOn(await import('@/lib/crossChain/burnMarker'), 'verifyBurnTxHash').mockResolvedValue({ ok: true } as never);
+    let fail!: () => void;
+    vi.mocked(executeCctpTransfer).mockReset().mockImplementation(() => new Promise((_r, reject) => { fail = () => reject(new Error('x')); }));
+    let running!: Promise<unknown>;
+    act(() => { running = result.current.executeOption(option(), 'sent').catch(() => {}); });
+    await act(async () => { expect(await adopt(`0x${'ee'.repeat(32)}`)).toEqual({ ok: false, reason: 'unavailable' }); });
+    expect(verify).not.toHaveBeenCalled();
+    await act(async () => { fail(); await running; });
+  });
+
+  describe('Arc: 実行中に請求が変わった', () => {
+    const arcArgs = (amount: bigint) => ({ ...args, requiredAtomic: amount });
+    beforeEach(() => { connection.chainId = 5042002; });
+
+    it('新しい支払いの途中の進捗 (onStep) を、新しい請求の回復パネルに書かない', async () => {
+      let step!: () => void; let fail!: () => void;
+      vi.mocked(executeCctpTransfer).mockReset().mockImplementation((a) => new Promise((_r, reject) => {
+        step = () => { a.commitBurnIntent(saved().burnIntent!, 'merchant', { forward: saved().forward! }); a.onStep?.(saved()); };
+        fail = () => reject(new Error('x'));
+      }));
+      const { result, rerender } = renderHook((p: { amount: bigint }) => useCrossChainPayment(arcArgs(p.amount)), { wrapper, initialProps: { amount: 1_000_000n } });
+      await waitFor(() => expect(result.current.pathOptions[0]?.acceptedQuote).toBeDefined());
+      let running!: Promise<unknown>;
+      act(() => { running = result.current.executeOption(result.current.pathOptions[0]).catch(() => {}); });
+      rerender({ amount: 2_000_000n });
+      await waitFor(() => expect(result.current.pendingRecovery).toBeUndefined());
+      await act(async () => { step(); fail(); await running; });
+      expect(result.current.pendingRecovery).toBeUndefined();
+      rerender({ amount: 1_000_000n });
+      await waitFor(() => expect(result.current.pendingRecovery?.kind).toBe('pending'));
+    });
+
+    it.each(['失敗', '見積の期限切れ'])('再確認が%sで終わっても、新しい請求の走査結果・見積を前の請求で上書きしない', async (how) => {
+      saveResumeStateStrict(key, saved());
+      let fail!: () => void;
+      vi.mocked(executeCctpTransfer).mockReset().mockImplementation(() => new Promise((_r, reject) => {
+        fail = () => reject(how === '失敗' ? new Error('x') : new CrossChainQuoteExpiredError(saved().forward!.acceptedQuote));
+      }));
+      const { result, rerender } = renderHook((p: { amount: bigint }) => useCrossChainPayment(arcArgs(p.amount)), { wrapper, initialProps: { amount: 1_000_000n } });
+      await waitFor(() => expect(result.current.pendingRecovery?.kind).toBe('pending'));
+      let running!: Promise<unknown>;
+      act(() => { running = result.current.recheckForward(); });
+      rerender({ amount: 2_000_000n });
+      await waitFor(() => expect(result.current.pendingRecovery).toBeUndefined());
+      await act(async () => { fail(); await running; });
+      expect(result.current.pendingRecovery).toBeUndefined();
+      expect(result.current.recoveryQuote).toBeUndefined();
+    });
+
+    it('再確認が完了で終わっても、新しい請求の走査結果を前の請求で上書きしない', async () => {
+      saveResumeStateStrict(key, saved());
+      let done!: () => void;
+      vi.mocked(executeCctpTransfer).mockReset().mockImplementation(() => new Promise((resolve) => {
+        done = () => resolve({ path: 'cctp-v2', burnTxHash: hash, mintTxHash: hash, destChainId: 5042002 } as never);
+      }));
+      const { result, rerender } = renderHook((p: { amount: bigint }) => useCrossChainPayment(arcArgs(p.amount)), { wrapper, initialProps: { amount: 1_000_000n } });
+      await waitFor(() => expect(result.current.pendingRecovery?.kind).toBe('pending'));
+      let running!: Promise<unknown>;
+      act(() => { running = result.current.recheckForward(); });
+      rerender({ amount: 2_000_000n });
+      await waitFor(() => expect(result.current.pendingRecovery).toBeUndefined());
+      await act(async () => { done(); await running; });
+      expect(result.current.pendingRecovery).toBeUndefined();
+    });
   });
 });

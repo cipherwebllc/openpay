@@ -15,7 +15,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { formatUnits, type Address } from 'viem';
 import { useTranslations } from 'next-intl';
-import { useCrossChainPayment } from '@/hooks/useCrossChainPayment';
+import { useCrossChainPayment, type Continuation } from '@/hooks/useCrossChainPayment';
 import type { ExecuteResult } from '@/hooks/useCrossChainPayment';
 import { CrossChainRecoveryBurnBlockedError, type CrossChainProgress } from '@/lib/crossChain/execute';
 import type { PathOption } from '@/lib/crossChain/pathEnumerator';
@@ -200,6 +200,24 @@ export function CrossChainHint(props: CrossChainHintProps) {
     void hook.recheckForward(consent);
   }
 
+  // 前の送金の続きを押したが、その記録がもう無かった (hook が送金せずに止め、親の支払いも塞いでいる)。この後に残高が減って
+  // 選択肢が消えても理由が残るよう、ほかの表示より先に出す。
+  if (hook.recordMissing && !isExecuting && !result) {
+    return (
+      <div role="alert" className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm">
+        <p className="font-semibold text-amber-900">{t('recordMissingTitle')}</p>
+        <p className="text-xs text-amber-800">{t('recordMissingBody')}</p>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="min-h-11 w-full rounded-lg border border-amber-400 bg-white px-3 py-2 text-xs font-semibold text-amber-900"
+        >
+          {t('recordMissingReload')}
+        </button>
+      </div>
+    );
+  }
+
   const gatewayPanel = hook.gatewayRecovery && hook.gatewayRecovery.kind !== 'scanning' && <CrossChainGatewayRecoveryPanel
     recovery={hook.gatewayRecovery} enabled={props.enabled} busy={isExecuting || !!props.executionDisabled}
     onRecheck={(replacement, sourceChainId) => {
@@ -307,7 +325,8 @@ export function CrossChainHint(props: CrossChainHintProps) {
   const hasCrossChain = pathOptions.some((o) => o.kind !== 'direct');
   if (!hasCrossChain) return null;
 
-  async function onPay() {
+  // continuation = 押したボタンが「続きから支払う」だった (hook は、その記録が残っているときだけ進める)。
+  async function onPay(continuation?: Continuation) {
     if (!selectedOption || props.executionDisabled) return;
     // direct option は既存 Pay button に委譲 (UX 上 chooser からも実行できる
     // 方が一貫性あるが、execute path が違う = useBatchPayment / useStandardPayment
@@ -326,9 +345,20 @@ export function CrossChainHint(props: CrossChainHintProps) {
       // (fee mint より前) に発火する。fee mint 失敗でも merchant 着金を取りこぼさず、売上総額
       // (saleAmount) / bridgeFeeMax / burnTxHash など v3 フィールドも含めて記録する。ここでは
       // 実行のみ (success panel は hook.result state が駆動)。
-      await hook.executeOption(selectedOption);
+      await hook.executeOption(selectedOption, continuation);
     } catch {
       // 実行エラーは hook.error に反映される (ここでは何もしない)。
+    }
+  }
+
+  async function onContinueUnresolved(withoutNewBurn = false) {
+    if (props.executionDisabled) return;
+    attemptedAtomicRef.current = props.requiredAtomic;
+    props.onAttemptStart?.(props.requiredAtomic);
+    try {
+      await hook.continueUnresolved(withoutNewBurn);
+    } catch {
+      // 実行エラーは hook.error に反映される (onPay と同じ)。
     }
   }
 
@@ -337,7 +367,7 @@ export function CrossChainHint(props: CrossChainHintProps) {
   // 実行しない (state も変えない)。
   async function onAdoptHash(hash: string) {
     const res = await hook.adoptBurnTxHash(hash);
-    if (res.ok) void onPay();
+    if (res.ok) void onContinueUnresolved(true);
     return res;
   }
 
@@ -350,6 +380,7 @@ export function CrossChainHint(props: CrossChainHintProps) {
     hook.isOptionResumable(selectedOption) &&
     // A-1: 記録が読めない送金元は「続きから」にしない (実行しても hook が止める・押せない状態で見せる)。
     !(selectedOption.kind === 'cctp-v2' && cctpUnreadableSources.includes(selectedOption.sourceChainId));
+  const continuation = resumable ? hook.continuationOf(selectedOption) : undefined;
   const burnUnresolved = hook.burnUnresolved;
   const payButtonDisabled =
     isExecuting ||
@@ -396,13 +427,16 @@ export function CrossChainHint(props: CrossChainHintProps) {
           armed={hook.isManualReburnArmed}
           onArm={hook.armManualReburn}
           onAdoptHash={onAdoptHash}
-          onRetry={() => void onPay()}
+          // 別の送金元や直接払いを選んでいる間は、確かめるだけにする (選んでいない送金元で新しい送金を始めない)。
+          onRetry={() => void onContinueUnresolved(
+            selectedOption?.kind !== 'cctp-v2' || selectedOption.sourceChainId !== burnUnresolved.sourceChainId,
+          )}
         />
       )}
       {!isDirectSelected && (
         <button
           type="button"
-          onClick={onPay}
+          onClick={() => void onPay(continuation)}
           disabled={payButtonDisabled}
           className="w-full rounded-lg bg-sky-600 px-3 py-2.5 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
         >
@@ -413,15 +447,15 @@ export function CrossChainHint(props: CrossChainHintProps) {
               : t('payWithSelected')}
         </button>
       )}
-      {/* A-1: 読めない記録での実行拒否は上の cctpUnreadableNotice が理由を出す (実行後の再走査で立つ)。 */}
-      {error && !burnUnresolved && !(error instanceof ResumeStoreReadError) && (
+      {/* A-1: 読めない記録での実行拒否は上の cctpUnreadableNotice が理由を出す (実行後の再走査で立つ)。再走査で読めたときはここで出す。 */}
+      {error && !burnUnresolved && !(error instanceof ResumeStoreReadError && hook.cctpRecoveryUnreadable) && (
         <p className="text-xs text-red-700">
           {t('errorPrefix')}:{' '}
           {error instanceof ResumeStoreWriteError
             ? // marker を書けない = 二重 burn を防げないので送金しなかった、という
               // 「安全側に倒した」旨を専用文言で伝える (生の例外文は買い手に無意味)。
               t('errorStorageBlocked')
-            : error instanceof CrossChainRecoveryBurnBlockedError
+            : error instanceof CrossChainRecoveryBurnBlockedError || error instanceof ResumeStoreReadError
               ? // A-1: 回復専用の選択肢で決定表が burn を返した (確かめられた事実ではない場合を含む)。
                 // 送金せず、記録とロックは残す。文言は「ここでは送金していない・前回の取引と残高を確かめる」だけ。
                 t('errorRecoveryBurnBlocked')
