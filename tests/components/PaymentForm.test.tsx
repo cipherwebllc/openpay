@@ -705,6 +705,55 @@ describe('PaymentForm — 接続状態によるボタン', () => {
     }
   });
 
+  it('別の額の中断の記録があっても、打った額を調べ終わる前から額の欄を閉じない', () => {
+    window.localStorage.clear();
+    saveResumeState({ account: CUSTOMER, kind: 'cctp-v2', sourceChainId: polygonAmoy.id, destChainId: baseSepolia.id,
+      recipient: MERCHANT, valueAtomic: 9_000_000n, feeAtomic: 0n }, { burnTxHash: `0x${'bc'.repeat(32)}` });
+    try {
+      setURL(`to=${MERCHANT}&token=usdc`);
+      setAccount({ connected: true, chainId: baseSepolia.id });
+      setBalance(20_000_000n);
+      setSmartAccount(true);
+      setGasQuote('ready', 0n);
+      render(<PaymentForm />);
+      const input = screen.getByPlaceholderText('10.00');
+      fireEvent.change(input, { target: { value: '2' } });
+      expect(input).toBeEnabled();
+      expect(screen.getByRole('button', { name: /送信中/ })).toBeDisabled();
+    } finally {
+      window.localStorage.clear();
+    }
+  });
+
+  it('別チェーン払いの記録を調べている間は、支払いだけを止めて額の欄は閉じず、送金が始まったら額の欄も閉じる', async () => {
+    window.localStorage.clear();
+    setURL(`to=${MERCHANT}&token=usdc`);
+    setAccount({ connected: true, chainId: baseSepolia.id });
+    setBalance(20_000_000n);
+    setSmartAccount(true);
+    setGasQuote('ready', 0n);
+    crossChainHintSpy.mockClear();
+    render(<PaymentForm />);
+    const input = screen.getByPlaceholderText('10.00');
+    fireEvent.change(input, { target: { value: '2' } });
+    await waitFor(() => expect(crossChainHintSpy).toHaveBeenCalled());
+    const hint = () => crossChainHintSpy.mock.calls.at(-1)![0] as {
+      onExecutingChange: (v: boolean) => void; onRecordScanChange: (v: boolean) => void; onAttemptStart: (amount: bigint) => void };
+    act(() => { hint().onExecutingChange(true); hint().onRecordScanChange(true); });
+    expect(input).toBeEnabled();
+    expect(screen.getByRole('button', { name: /送信中/ })).toBeDisabled();
+    // 送金の証拠が見つかった (送金を始めていなくても閉じる)。
+    act(() => { hint().onExecutingChange(true); hint().onRecordScanChange(false); });
+    expect(input).toBeDisabled();
+    // 額が変わって調べ直す間は開き、送金が始まったら閉じる。
+    act(() => { hint().onExecutingChange(true); hint().onRecordScanChange(true); });
+    expect(input).toBeEnabled();
+    act(() => hint().onAttemptStart(2_000_000n));
+    expect(input).toBeDisabled();
+    act(() => { hint().onExecutingChange(true); hint().onRecordScanChange(false); });
+    expect(input).toBeDisabled();
+  });
+
   it.each([
     ['残高の読み込み中は押せない', true],
     ['残高を読めなかったら押せる', false],

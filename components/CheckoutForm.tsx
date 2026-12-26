@@ -120,6 +120,8 @@ import { RecoverFeeNotice } from './RecoverFeeNotice';
 
 const SignReassurance = dynamic(
   () => import('./SignReassurance').then((m) => m.SignReassurance),
+  // loading が無いと、この部品を読み込む間、親の Suspense がフォーム全体を隠す。
+  { loading: () => null },
 );
 
 export function CheckoutForm({ params }: { params: CheckoutParams }) {

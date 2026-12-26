@@ -150,9 +150,9 @@ import { standardWalletRequestElsewhere } from '@/lib/standardPaymentOutstanding
 const CREATOR: Address = '0x2222222222222222222222222222222222222222';
 const FAN: Address = '0x9999999999999999999999999999999999999999';
 
-function setAccount(opts: { connected: boolean; chainId?: number }) {
+function setAccount(opts: { connected: boolean; chainId?: number; address?: Address }) {
   mockHook(useAccount, {
-    address: opts.connected ? FAN : undefined,
+    address: opts.connected ? opts.address ?? FAN : undefined,
     isConnected: opts.connected,
     chainId: opts.connected ? opts.chainId : undefined,
   });
@@ -640,6 +640,102 @@ describe('TipForm — 接続状態', () => {
       expect(screen.getByRole('button', { name: /送信中/ })).toBeDisabled();
       act(() => onExecutingChange(false));
       expect(screen.getByRole('button', { name: /1 USDC を送る/ })).not.toBeDisabled();
+    } finally {
+      crossChainHintReports.onMount = true;
+      window.localStorage.clear();
+    }
+  });
+
+  it('別チェーン払いの記録を調べている間は、支払いだけを止めて額の欄は閉じず、送金が始まったら額の欄も閉じる', async () => {
+    window.localStorage.clear();
+    setAccount({ connected: true, chainId: baseSepolia.id });
+    setBalance(20_000_000n);
+    setSmartAccount(true);
+    setGasQuote('ready', 0n);
+    crossChainHintSpy.mockClear();
+    render(<TipForm params={USDC_PARAMS} />);
+    const input = screen.getByRole('textbox', { name: /カスタム/ });
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: '2' } });
+    await waitFor(() => expect(crossChainHintSpy).toHaveBeenCalled());
+    const hint = () => crossChainHintSpy.mock.calls.at(-1)![0] as {
+      onExecutingChange: (v: boolean) => void; onRecordScanChange: (v: boolean) => void; onAttemptStart: (amount: bigint) => void };
+    act(() => { hint().onExecutingChange(true); hint().onRecordScanChange(true); });
+    expect(input).toBeEnabled();
+    expect(screen.getByRole('button', { name: /送信中/ })).toBeDisabled();
+    // 送金の証拠が見つかった (送金を始めていなくても閉じる)。
+    act(() => { hint().onExecutingChange(true); hint().onRecordScanChange(false); });
+    expect(input).toBeDisabled();
+    // 額が変わって調べ直す間は開き、送金が始まったら閉じる。
+    act(() => { hint().onExecutingChange(true); hint().onRecordScanChange(true); });
+    expect(input).toBeEnabled();
+    act(() => hint().onAttemptStart(2_000_000n));
+    expect(input).toBeDisabled();
+    act(() => { hint().onExecutingChange(true); hint().onRecordScanChange(false); });
+    expect(input).toBeDisabled();
+  });
+
+  it('カスタム額を打っている間につながったときは、別の額の記録があっても、最初の確認の前から額の欄を閉じない', async () => {
+    window.localStorage.clear();
+    saveResumeState({ account: FAN, kind: 'cctp-v2', sourceChainId: polygonAmoy.id, destChainId: baseSepolia.id,
+      recipient: CREATOR, valueAtomic: 9_000_000n, feeAtomic: 0n }, { burnTxHash: `0x${'bc'.repeat(32)}` });
+    crossChainHintReports.onMount = false;
+    try {
+      setAccount({ connected: false });
+      const view = render(<TipForm params={USDC_PARAMS} />);
+      const custom = screen.getByRole('textbox', { name: /カスタム/ });
+      fireEvent.focus(custom);
+      setAccount({ connected: true, chainId: baseSepolia.id });
+      setBalance(20_000_000n);
+      setSmartAccount(true);
+      setGasQuote('ready', 0n);
+      view.rerender(<TipForm params={USDC_PARAMS} />);
+      fireEvent.change(custom, { target: { value: '1' } });
+      expect(custom).toBeEnabled();
+      expect(screen.getByRole('button', { name: /^5/ })).toBeDisabled(); // 打った額の記録を確かめる前に、別の額へ替えさせない
+      expect(screen.getByRole('button', { name: /送信中/ })).toBeDisabled();
+    } finally {
+      crossChainHintReports.onMount = true;
+      window.localStorage.clear();
+    }
+  });
+
+  it('用意された額が選ばれている間は、その額の記録の最初の確認が終わるまで額のボタンと欄も閉じる', async () => {
+    window.localStorage.clear();
+    saveResumeState({ account: FAN, kind: 'cctp-v2', sourceChainId: polygonAmoy.id, destChainId: baseSepolia.id,
+      recipient: CREATOR, valueAtomic: 1_000_000n, feeAtomic: 0n }, { burnTxHash: `0x${'bc'.repeat(32)}` });
+    crossChainHintReports.onMount = false;
+    try {
+      setAccount({ connected: true, chainId: baseSepolia.id });
+      setBalance(20_000_000n);
+      setSmartAccount(true);
+      setGasQuote('ready', 0n);
+      crossChainHintSpy.mockClear();
+      const view = render(<TipForm params={USDC_PARAMS} />);
+      const custom = screen.getByRole('textbox', { name: /カスタム/ });
+      const preset = screen.getByRole('button', { name: /^5/ });
+      expect(custom).toBeDisabled();
+      expect(preset).toBeDisabled();
+      await waitFor(() => expect(crossChainHintSpy).toHaveBeenCalled());
+      const hint = crossChainHintSpy.mock.calls.at(-1)![0] as {
+        onExecutingChange: (v: boolean) => void; onRecordScanChange: (v: boolean) => void };
+      // 調べている途中・送金の証拠があったときは、閉じたまま。
+      for (const scanning of [true, false]) {
+        act(() => { hint.onExecutingChange(true); hint.onRecordScanChange(scanning); });
+        expect(custom).toBeDisabled();
+        expect(preset).toBeDisabled();
+      }
+      act(() => { hint.onExecutingChange(false); hint.onRecordScanChange(false); });
+      expect(custom).toBeEnabled();
+      expect(preset).toBeEnabled();
+      // 切断を挟まずに記録のある別の口座へ替えたら、その口座の最初の確認まで、もう一度閉じる。
+      const other: Address = `0x${'7'.repeat(40)}`;
+      saveResumeState({ account: other, kind: 'cctp-v2', sourceChainId: polygonAmoy.id, destChainId: baseSepolia.id,
+        recipient: CREATOR, valueAtomic: 1_000_000n, feeAtomic: 0n }, { burnTxHash: `0x${'bc'.repeat(32)}` });
+      setAccount({ connected: true, chainId: baseSepolia.id, address: other });
+      view.rerender(<TipForm params={USDC_PARAMS} />);
+      expect(custom).toBeDisabled();
+      expect(preset).toBeDisabled();
     } finally {
       crossChainHintReports.onMount = true;
       window.localStorage.clear();

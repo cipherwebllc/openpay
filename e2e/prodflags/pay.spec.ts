@@ -19,3 +19,18 @@ test.describe('/pay — production JPYC relay/recover', () => {
     });
   }
 });
+
+test('/pay without an amount: typing is not interrupted while the signing note is still loading', async ({ page }) => {
+  // The note mounts only once an amount exists. Keep its chunk pending while typing: it must not hide the form.
+  await page.route('**/_next/static/chunks/**', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await route.fallback();
+  });
+  await page.goto(`/en/pay?to=${TO}&token=jpyc&chain=polygon`);
+  const amount = page.getByPlaceholder('1000');
+  await amount.click();
+  await page.keyboard.type('1234', { delay: 80 });
+  await expect(amount).toHaveValue('1234');
+  await expect(amount).toBeFocused();
+  await expect(page.getByText(RECOVER_RECIPIENT, { exact: true })).toBeVisible();
+});
