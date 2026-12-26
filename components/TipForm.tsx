@@ -84,7 +84,7 @@ import {
 } from '@/lib/url';
 import { useOrigin } from '@/hooks/useOrigin';
 import type { ExecuteResult } from '@/hooks/useCrossChainPayment';
-import { hasSavedCctpResume } from '@/lib/crossChain/cctpResumePresence';
+import { hasSavedResume } from '@/lib/crossChain/resumePresence';
 import { useCrossChainSession } from '@/hooks/useCrossChainSession';
 import { formatTokenAmount } from '@/lib/format';
 import { appendPayerReceipt, buildPayerReceipt } from '@/lib/payerReceipt';
@@ -302,10 +302,10 @@ export function TipForm({
   // PaymentForm と同型: Arc の回復 scan (CrossChainHint の mount 時) が終わるまで直接送信を待たせる。
   const arcRecoveryScope = `${address}:${params.chain}:${params.to}:${amountWei}`;
   const [arcScannedScope, setArcScannedScope] = useState('');
-  // A-1: この宛先・受取人に CCTP の中断記録があれば、子の走査報告まで直接送信を待たせる (PaymentForm と同型)。
-  const cctpResumeSaved = useMemo(
+  // A-1: この宛先・受取人に別チェーン払いの中断記録があれば、子の走査報告まで直接送信を待たせる (PaymentForm と同型)。
+  const resumeStored = useMemo(
     () => params.token === 'usdc' && !!address &&
-      hasSavedCctpResume({ account: address, destChainId: requiredChain.id, recipient: params.to }),
+      hasSavedResume({ account: address, destChainId: requiredChain.id, recipient: params.to }),
     [params.token, address, requiredChain.id, params.to],
   );
   const [crossChainResult, setCrossChainResult] = useState<ExecuteResult>();
@@ -416,6 +416,8 @@ export function TipForm({
     selectPreset(presetAmounts[0]);
   }
 
+  // 額が無い間は支払えないので待たせない (待たせると、打ちはじめの「0」等で入力欄が閉じる)。
+  const resumeSaved = resumeStored && amountWei > 0n;
   // 再送封鎖・flow pending・送信可否は /tip 専用の policy (route 限定ロック・完了後の次のチップ) に置く
   // (R14・式は移動のみ)。
   const {
@@ -445,7 +447,7 @@ export function TipForm({
     preview,
     arcScannedScope,
     arcRecoveryScope,
-    cctpResumeSaved,
+    resumeSaved,
     activeQuote,
     isConnected,
     wrongChain,
@@ -628,7 +630,11 @@ export function TipForm({
   );
   const onCrossChainExecutingChange = useCallback((executing: boolean) => {
     // 切断中の子は請求の記録を見られない。ここでロックを外すと、つなぎ直した直後の描画で直接の支払いが開く。
-    if (!address) return;
+    // 走査済みの印も消し、記録があれば、つなぎ直した子が走査して報告するまで待たせる。
+    if (!address) {
+      setArcScannedScope('');
+      return;
+    }
     setCrossChainLocked(executing);
     setArcScannedScope(arcRecoveryScope);
   }, [address, arcRecoveryScope]);

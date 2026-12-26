@@ -35,8 +35,8 @@ export type PayGuardInput = SubmitReadinessInput & {
   address: string | undefined;
   arcScannedScope: string;
   arcRecoveryScope: string;
-  // この請求の宛先・受取人に CCTP の中断記録がこのブラウザにある (lib/crossChain/cctpResumePresence)。
-  cctpResumeSaved: boolean;
+  // この請求の宛先・受取人に別チェーン払い (CCTP・Gateway) の中断記録がこのブラウザにある (lib/crossChain/resumePresence)。
+  resumeSaved: boolean;
   merchantUnderflow: boolean;
   expired: boolean;
   timeMeasured: boolean;
@@ -58,7 +58,7 @@ export function derivePayGuards({
   address,
   arcScannedScope,
   arcRecoveryScope,
-  cctpResumeSaved,
+  resumeSaved,
   activeQuote,
   isConnected,
   wrongChain,
@@ -110,11 +110,11 @@ export function derivePayGuards({
         : gasless.isPending;
   // Arc の mount scan 完了前に直接送金が開始される波及を断つ (dynamic child の読込中も)。
   const arcRecoveryScanning = params.token === 'usdc' && params.chain === 'arc' && !!address && arcScannedScope !== arcRecoveryScope;
-  // A-1: Arc 以外でも、CCTP の中断記録があれば子 (CrossChainHint) が走査して報告するまで直接送金を閉じる。
+  // A-1: Arc 以外でも、別チェーン払いの中断記録があれば子 (CrossChainHint) が走査して報告するまで直接送金を閉じる。
   // 報告は子が committed を立ててから届く (走査中も true) ので、ロックは外れずに crossChainLocked へ移る。
   // arcScannedScope は Arc に限らず子の報告ごとに更新される (PaymentForm の onCrossChainExecutingChange)。
-  const cctpRecoveryScanning = params.token === 'usdc' && params.chain !== 'arc' && !!address && cctpResumeSaved && arcScannedScope !== arcRecoveryScope;
-  const flowPending = directFlowPending || crossChainLocked || arcRecoveryScanning || cctpRecoveryScanning;
+  const recordScanning = params.token === 'usdc' && params.chain !== 'arc' && !!address && resumeSaved && arcScannedScope !== arcRecoveryScope;
+  const flowPending = directFlowPending || crossChainLocked || arcRecoveryScanning || recordScanning;
   // relay は gas quote も smart account も不要なので readiness は常に満たす。
   const gasQuoteReady = isStandard || useRelay || activeQuote.data !== undefined;
   // 送金が確定 (または broadcast 済で確定しうる) 後の再送信を禁止。再送すると同一

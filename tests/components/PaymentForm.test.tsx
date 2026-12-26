@@ -651,10 +651,10 @@ describe('PaymentForm — 接続状態によるボタン', () => {
     expect(btn).not.toBeDisabled();
   });
 
-  it('A-1: CCTP の中断記録があれば、子 (CrossChainHint) の走査報告まで初回の描画から直接払いを閉じる', async () => {
+  it.each(['cctp-v2', 'gateway'] as const)('A-1: 別チェーン払いの中断記録 (%s) があれば、子 (CrossChainHint) の走査報告まで初回の描画から直接払いを閉じる', async (kind) => {
     window.localStorage.clear();
-    // 同じ宛先 (Base Sepolia)・受取人・account への CCTP 記録 (送金元・金額は問わない)。
-    saveResumeState({ account: CUSTOMER, kind: 'cctp-v2', sourceChainId: polygonAmoy.id, destChainId: baseSepolia.id,
+    // 同じ宛先 (Base Sepolia)・受取人・account への記録 (送金元・金額は問わない)。
+    saveResumeState({ account: CUSTOMER, kind, sourceChainId: polygonAmoy.id, destChainId: baseSepolia.id,
       recipient: MERCHANT, valueAtomic: 10_000_000n, feeAtomic: 0n }, { burnTxHash: `0x${'bc'.repeat(32)}` });
     try {
       setURL(`to=${MERCHANT}&token=usdc&amount=10`);
@@ -677,6 +677,29 @@ describe('PaymentForm — 接続状態によるボタン', () => {
       // 走査の結果この請求の記録ではなかった (別の金額等) と子が報告したら開く。
       act(() => onExecutingChange(false));
       expect(screen.getByRole('button', { name: /10 USDC を支払う/ })).not.toBeDisabled();
+    } finally {
+      window.localStorage.clear();
+    }
+  });
+
+  it('別チェーン払いの中断記録があっても、額が無い間は入力欄を閉じず、額が入ったら子の報告まで直接払いを閉じる', async () => {
+    window.localStorage.clear();
+    saveResumeState({ account: CUSTOMER, kind: 'gateway', sourceChainId: polygonAmoy.id, destChainId: baseSepolia.id,
+      recipient: MERCHANT, valueAtomic: 10_000_000n, feeAtomic: 0n }, { burnTxHash: `0x${'bc'.repeat(32)}` });
+    try {
+      setURL(`to=${MERCHANT}&token=usdc`);
+      setAccount({ connected: true, chainId: baseSepolia.id });
+      setBalance(20_000_000n);
+      setSmartAccount(true);
+      setGasQuote('ready', 0n);
+      render(<PaymentForm />);
+      const input = screen.getByPlaceholderText('10.00');
+      for (const value of ['0', '0.']) {
+        fireEvent.change(input, { target: { value } });
+        expect(input).toBeEnabled();
+      }
+      fireEvent.change(input, { target: { value: '0.5' } });
+      expect(screen.getByRole('button', { name: /送信中/ })).toBeDisabled();
     } finally {
       window.localStorage.clear();
     }
