@@ -77,7 +77,7 @@ export interface CrossChainHintProps {
   onSuccess?: (result: ExecuteResult) => void;
   /** 実行中に別の口座でつなぎ直している間は true (useCrossChainSession)。親の支払いは、作り直した部品が走査して報告するまで塞ぐ。 */
   suspended?: boolean;
-  /** 支払いの実行中だけ true (ロックは含めない)。onSuccess の後に false を伝える。 */
+  /** 支払いの実行中 (再確認も含む) だけ true (ロックは含めない)。onSuccess の後に false を伝える。 */
   onRunningChange?: (running: boolean) => void;
   /** execute 開始時点の請求額を親に snapshot させる。 */
   onAttemptStart?: (amount: bigint) => void;

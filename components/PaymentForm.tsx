@@ -447,6 +447,7 @@ function PaymentDetails({ params }: { params: PayParams }) {
     deployment,
     requiredChain,
     totalCustomerOutflow,
+    crossChainSession.running,
   );
 
   // ガスレスで送る中身。送るときと、前に送った支払いを探すときに同じものを使う (通常決済の経路でも、ガスレスで払った場合の中身)。

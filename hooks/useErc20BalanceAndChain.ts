@@ -28,6 +28,7 @@ export function useErc20BalanceAndChain(
   deployment: TokenDeployment,
   requiredChain: Chain,
   totalCustomerOutflow: bigint,
+  crossChainRunning = false,
 ): Erc20BalanceAndChain {
   const { address, isConnected, chainId } = useAccount();
 
@@ -67,7 +68,7 @@ export function useErc20BalanceAndChain(
   const insufficientBalance = isShort(balanceQuery.data);
 
   const wrongChain = isConnected && chainId !== requiredChain.id;
-  useAutoSwitchChain(requiredChain.id, wrongChain);
+  useAutoSwitchChain(requiredChain.id, wrongChain, crossChainRunning);
 
   return {
     balance: balanceQuery.data,
