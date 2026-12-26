@@ -55,7 +55,12 @@ export function useOrderCalls(
         },
         body: JSON.stringify({ id, done: true }),
       });
-      if (response.status === 401 && !token) onSessionLost?.();
+      if (response.status === 401) {
+        // 店員用リンクの失効は、一覧の取得が 401 になったときに画面が扱う。次の定期取得を待たずに確かめる。
+        // すでに取得中 (やり直しの途中) なら、中断せずにその結果を待つ。
+        if (token) void queryClient.invalidateQueries({ queryKey: orderCallsQueryKey(scope) }, { cancelRefetch: false });
+        else onSessionLost?.();
+      }
       const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
       if (!response.ok) {
         throw new Error(typeof json.error === 'string' ? json.error : `http_${response.status}`);
@@ -63,5 +68,7 @@ export function useOrderCalls(
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: orderCallsQueryKey(scope) }),
   });
-  return { calls, resolve };
+  // 最後の「対応した」を送れなかった呼び出しの id (送信中・成功の後は undefined)。
+  const failedId = resolve.isError ? resolve.variables : undefined;
+  return { calls, resolve, failedId };
 }

@@ -20,7 +20,7 @@ const TOKEN = 'a'.repeat(43);
 const status = { get: 200, post: 200 };
 const fetchSpy = vi.fn(async (_url: string, init?: RequestInit) => {
   const code = init?.method === 'POST' ? status.post : status.get;
-  const body = code === 200 ? { ok: true, orders: [], calls: [] } : { ok: false, error: code === 401 ? 'session_mismatch' : 'kv_error' };
+  const body = code === 200 ? { ok: true, orders: [], calls: [] } : { ok: false, error: code !== 401 ? 'kv_error' : new Headers(init?.headers).has('x-order-token') ? 'invalid_token' : 'session_mismatch' };
   return new Response(JSON.stringify(body), { status: code });
 });
 const onSessionLost = vi.fn();
@@ -36,7 +36,7 @@ function mount(kind: '受注' | '呼び出し', token: string | null) {
     const calls = useOrderCalls(session, kind === '呼び出し' && !token, 999_999, kind === '呼び出し' ? token : null, onSessionLost);
     return kind === '受注'
       ? { query: feed.feed, failed: feed.update.isError, write: () => feed.update.mutate({ txHash: `0x${'a'.repeat(64)}`, orderId: 'A1', ts: 1, op: { kind: 'fulfill', value: true } }) }
-      : { query: calls.calls, failed: calls.resolve.isError, write: () => calls.resolve.mutate('call-1') };
+      : { query: calls.calls, failed: calls.resolve.isError, failedId: calls.failedId, sent: calls.resolve.isSuccess, write: () => calls.resolve.mutate('call-1') };
   }, { wrapper, initialProps: { owner: OWNER } });
 }
 
@@ -127,4 +127,50 @@ describe.each(['受注', '呼び出し'] as const)('%s', (kind) => {
     }
     expect(onSessionLost).not.toHaveBeenCalled();
   });
+});
+
+it('店員用リンク: 「対応した」が 401 なら、次の定期取得を待たずに呼び出しを取り直す (失効は取得の 401 で扱う)', async () => {
+  status.post = 401;
+  const { result } = mount('呼び出し', TOKEN);
+  await waitFor(() => expect(result.current.query.isSuccess).toBe(true));
+  status.get = 401;
+  act(() => result.current.write());
+  await waitFor(() => expect(result.current.failed).toBe(true));
+  await waitFor(() => expect(result.current.query.isError).toBe(true));
+  await settle();
+  expect(result.current.failed).toBe(true);
+  expect(result.current.query.error).toMatchObject({ message: 'invalid_token', status: 401 });
+  expect(onSessionLost).not.toHaveBeenCalled();
+});
+
+it('店員用リンク: 取得の途中で「対応した」が 401 になっても、その取得を中断しない', async () => {
+  status.post = 401;
+  const { result } = mount('呼び出し', TOKEN);
+  await waitFor(() => expect(result.current.query.isSuccess).toBe(true));
+  const gets = () => fetchSpy.mock.calls.filter(([, init]) => init?.method !== 'POST').length;
+  let finish = (_: Response) => {};
+  fetchSpy.mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }));
+  act(() => { void result.current.query.refetch(); });
+  await waitFor(() => expect(gets()).toBe(2));
+  act(() => result.current.write());
+  await waitFor(() => expect(result.current.failed).toBe(true));
+  await settle();
+  expect(gets()).toBe(2);
+  await act(async () => finish(new Response(JSON.stringify({ ok: true, calls: [] }), { status: 200 })));
+});
+
+it('呼び出し: 送れなかった id を出すのは失敗した後だけ (送信中・成功の後は出さない)', async () => {
+  status.post = 503;
+  const { result } = mount('呼び出し', null);
+  await waitFor(() => expect(result.current.query.isSuccess).toBe(true));
+  act(() => result.current.write());
+  await waitFor(() => expect(result.current).toHaveProperty('failedId', 'call-1'));
+
+  let finish = (_: Response) => {};
+  fetchSpy.mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }));
+  act(() => result.current.write());
+  await waitFor(() => expect(result.current).toHaveProperty('failedId', undefined));
+  await act(async () => finish(new Response(JSON.stringify({ ok: true }), { status: 200 })));
+  await waitFor(() => expect(result.current).toHaveProperty('sent', true));
+  expect(result.current).toHaveProperty('failedId', undefined);
 });
