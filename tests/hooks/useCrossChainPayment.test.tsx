@@ -1048,6 +1048,29 @@ describe('A-1: CCTP recovery survives a source balance below the invoice', () =>
     expect(wallet.sendTransaction).not.toHaveBeenCalled();
   });
 
+  it('実行の途中で別の口座につなぎ直しても、その口座の未確定の支払いを理由に、前の口座の実行を止めない', async () => {
+    balancesOf(3_000_000n);
+    publicClientFor(84532).getTransactionReceipt.mockResolvedValue({ status: 'reverted', logs: [] });
+    const { result, rerender } = renderHook((props) => useCrossChainPayment(props), { wrapper, initialProps: { ...legacyArgs, newTransferBlocked: false, suspended: false } });
+    await waitFor(() => expect(cctpOptions(result.current.pathOptions)).toHaveLength(1));
+    await waitFor(() => expect(result.current.cctpRecoveryScanning).toBe(false));
+    const option = result.current.pathOptions.find((o) => o.kind === 'cctp-v2')!;
+    await act(async () => {
+      await expect(result.current.executeOption(option)).rejects.toBeInstanceOf(CrossChainBurnUnresolvedError);
+    });
+    act(() => result.current.armManualReburn());
+    // 前の送金を確かめている (送る前の) 途中で、別の口座につなぎ直す。
+    let answer!: () => void;
+    const receipt = publicClientFor(84532).getTransactionReceipt.mockReset().mockReturnValue(new Promise((resolve) => { answer = () => resolve({ status: 'reverted', logs: [] }); }));
+    let running!: Promise<unknown>;
+    act(() => { running = result.current.executeOption(option).catch(() => undefined); });
+    await waitFor(() => expect(receipt).toHaveBeenCalled());
+    rerender({ ...legacyArgs, newTransferBlocked: true, suspended: true });
+    expect(wallet.writeContract).not.toHaveBeenCalled();
+    await act(async () => { answer(); await running; });
+    expect(wallet.writeContract).toHaveBeenCalledOnce();
+  });
+
   it('この画面の支払いが済んだ後は、二段確認をしても本送金の burn をやり直さない', async () => {
     balancesOf(3_000_000n);
     publicClientFor(84532).getTransactionReceipt.mockResolvedValue({ status: 'reverted', logs: [] });

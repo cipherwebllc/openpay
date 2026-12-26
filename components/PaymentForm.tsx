@@ -1514,9 +1514,9 @@ function PaymentDetails({ params }: { params: PayParams }) {
             mounting (hint 内部でも guard あり)。target chain で balance 不足
             だが他 chain / Gateway に balance がある時、代替 path を提示する。
             JPYC は Gateway / CCTP V2 非対応のため自動 skip。 */}
-        {params.token === 'usdc' && crossChainSession && (
+        {params.token === 'usdc' && crossChainSession.key && (
           <CrossChainHint
-            key={crossChainSession}
+            key={crossChainSession.key}
             token={params.token}
             // この UI の期限目安超過時は代替 cross-chain 経路 (CrossChainHint 内の独自 Pay) も封じる。
             // これがないと main ボタンを block しても cross-chain chooser から支払えてしまう。
@@ -1543,6 +1543,8 @@ function PaymentDetails({ params }: { params: PayParams }) {
             onExecutingChange={onCrossChainExecutingChange}
             onRecordScanChange={setRecordScan}
             onSuccess={onCrossChainSuccess}
+            suspended={crossChainSession.suspended}
+            onRunningChange={crossChainSession.onRunningChange}
           />
         )}
       </section>
