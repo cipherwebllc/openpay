@@ -4,17 +4,16 @@
 // タブだけ開いているときは 60s、受注画面も開いているときは既存の短い interval で更新される。
 
 import { useQuery } from '@tanstack/react-query';
-import { fetchOrderFeed, orderFeedQueryKey } from '@/hooks/useOrderFeed';
+import { ownerOrderFeedQuery } from '@/hooks/useOrderFeed';
 import { useSiweSession } from '@/hooks/useSiweSession';
 import { env } from '@/lib/env';
 
 export function OrdersTabBadge() {
-  const { isSignedIn, sessionAddress } = useSiweSession();
+  const { isSignedIn, sessionAddress, recheckSession } = useSiweSession();
   const feed = useQuery({
-    queryKey: orderFeedQueryKey(sessionAddress),
+    ...ownerOrderFeedQuery(sessionAddress, recheckSession),
     enabled: env.enableOrderRelay && isSignedIn,
     refetchInterval: 60_000,
-    queryFn: () => fetchOrderFeed(),
   });
 
   // 掟13: 付帯表示の認証・flag・feed 障害をタブ本体へ波及させず、従来ラベルへ fail-quiet する。

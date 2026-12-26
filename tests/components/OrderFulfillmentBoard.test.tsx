@@ -53,12 +53,15 @@ vi.mock('@/hooks/useSiweSession', () => ({
   useSiweSession: () => ({
     isSignedIn: siwe.isSignedIn,
     sessionAddress: siwe.sessionAddress,
+    recheckSession: refreshSpy,
     signIn: vi.fn(),
     isSigningIn: false,
     signInError: null,
   }),
 }));
 
+const refreshSpy = vi.hoisted(() => vi.fn());
+const sessionLostArgs = vi.hoisted(() => ({ feed: undefined as unknown, calls: undefined as unknown }));
 const mutateSpy = vi.hoisted(() => vi.fn());
 const resolveCallSpy = vi.hoisted(() => vi.fn());
 const feedHold = vi.hoisted(() => ({
@@ -68,8 +71,9 @@ const feedHold = vi.hoisted(() => ({
   lastTokenArg: undefined as string | null | undefined, // board が useOrderFeed に渡した token 引数
 }));
 vi.mock('@/hooks/useOrderFeed', () => ({
-  useOrderFeed: (_addr: unknown, _signed: unknown, _ms: unknown, token: string | null | undefined) => {
+  useOrderFeed: (_addr: unknown, _signed: unknown, _ms: unknown, token: string | null | undefined, onSessionLost: unknown) => {
     feedHold.lastTokenArg = token;
+    sessionLostArgs.feed = onSessionLost;
     return {
       feed: { data: feedHold.data, isError: feedHold.isError, error: feedHold.error, isLoading: false, refetch: vi.fn() },
       update: { mutate: mutateSpy, isPending: false },
@@ -80,7 +84,7 @@ const callHold = vi.hoisted(() => ({
   data: [] as Array<{ id: string; handle: string; table: string; ts: number }>,
 }));
 vi.mock('@/hooks/useOrderCalls', () => ({
-  useOrderCalls: () => ({
+  useOrderCalls: (...args: unknown[]) => ((sessionLostArgs.calls = args[4]), {
     calls: {
       data: callHold.data,
       isError: false,
@@ -153,6 +157,11 @@ beforeEach(() => {
 });
 
 describe('OrderFulfillmentBoard', () => {
+  it('受注・呼び出しの 401 で、サインインの状態を取り直す (hook へ渡す)', () => {
+    renderWithIntl(<OrderFulfillmentBoard mode="kitchen" />);
+    expect(sessionLostArgs).toEqual({ feed: refreshSpy, calls: refreshSpy });
+  });
+
   it('未サインインはサインインを促す', () => {
     siwe.isSignedIn = false;
     renderWithIntl(<OrderFulfillmentBoard mode="kitchen" />);

@@ -2,7 +2,7 @@ import 'server-only';
 
 import { NextResponse } from 'next/server';
 import { getAddress, isAddress, type Address } from 'viem';
-import { requireSession } from '@/lib/siweSession';
+import { requireScreenSession } from '@/lib/net/screenWallet';
 import { env } from '@/lib/env';
 import { kvGet } from '@/lib/kv';
 import { logger } from '@/lib/logger';
@@ -44,7 +44,8 @@ export async function resolveOrderFeedMerchant(req: Request): Promise<OrderFeedA
       return { merchant };
     }
   }
-  const session = await requireSession();
+  // 画面が見ている本人 (header) と cookie の本人が違えば 401 session_mismatch (header の無い要求は照合しない)。
+  const session = await requireScreenSession(req);
   if (!session.ok) return { response: session.response };
   return { merchant: session.address };
 }

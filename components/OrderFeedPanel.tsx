@@ -15,13 +15,14 @@ import { formatUnits } from 'viem';
 import { groupAmountDigits } from '@/lib/amount';
 import { CheckCircle2, ChefHat, Clock, RefreshCw, RotateCcw, UtensilsCrossed } from 'lucide-react';
 import { env } from '@/lib/env';
-import { fetchOrderFeed, orderFeedQueryKey } from '@/hooks/useOrderFeed';
+import { orderFeedQueryKey, ownerOrderFeedQuery } from '@/hooks/useOrderFeed';
 import { useOrderCalls } from '@/hooks/useOrderCalls';
 import { useOrderFeedHistory } from '@/hooks/useOrderFeedHistory';
 import { useSiweSession } from '@/hooks/useSiweSession';
 import { SignInGate } from '@/components/SignInGate';
 import { ShopLivePanel } from '@/components/ShopLivePanel';
 import { OrderOperatorTokenPanel } from '@/components/OrderOperatorTokenPanel';
+import { screenWalletHeaders } from '@/lib/net/screenWalletHeader';
 import { txExplorerUrl } from '@/lib/chains';
 import { jpycChainLabel } from '@/lib/mobileOrder';
 import {
@@ -56,7 +57,7 @@ export function OrderFeedPanel({
   const tF = useTranslations('OrderFulfillment'); // 厨房/ホール導線ラベル
   const tLive = useTranslations('ShopLive'); // 営業中の操作 見出し
   const locale = useLocale();
-  const { isSignedIn, sessionAddress, refreshSession } = useSiweSession();
+  const { isSignedIn, sessionAddress, refreshSession, recheckSession } = useSiweSession();
   const qc = useQueryClient();
 
   // 営業中の操作 (ShopLivePanel) 用の所有 handle (公開済み店舗のみ)。enableShopLive のときだけ取得。
@@ -79,24 +80,27 @@ export function OrderFeedPanel({
   const feed = useQuery({
     // wallet 切替で前 wallet の cache を流用しないよう session address でスコープ。
     // enableOrderRelay OFF (営業中の操作 だけ shop-live で開いている) では受注フィードを引かない。
-    queryKey: orderFeedQueryKey(sessionAddress),
+    ...ownerOrderFeedQuery(sessionAddress, recheckSession),
     enabled: isSignedIn && env.enableOrderRelay,
     refetchInterval: 12_000, // ~12s ポーリング (serverless 親和・タブレット常時表示向け)
-    queryFn: () => fetchOrderFeed(),
   });
   // 届いた注文を、この端末の取引履歴に 1 行ずつ書く (画面には何も出さない・失敗しても受注の表示は変わらない)。
-  useOrderFeedHistory(feed.data, sessionAddress, feed.dataUpdatedAt);
-  const callFeed = useOrderCalls(sessionAddress, isSignedIn, 12_000);
+  // 接続中のウォレットとサインイン中の本人が違う間は書かない (取得を止めても、前に取れた cache は返る)。
+  useOrderFeedHistory(isSignedIn ? feed.data : undefined, sessionAddress, feed.dataUpdatedAt);
+  const callFeed = useOrderCalls(sessionAddress, isSignedIn, 12_000, null, recheckSession);
 
   // 対応済み = 削除でなくフラグ化。対象は txHash + 受付番号 + 保存時刻で指定 (orderFeedTarget)。受付番号だけでは短縮で
   // 衝突しうる。txHash だけでは、束ねられた取引の 2 件を取り違える。
   const fulfill = useMutation({
+    // 押した本人に固定する: 応答や復帰を待つ間に本人が替わっても、送る相手・反映先を替えず、前の失敗も持ち越さない。
+    mutationKey: orderFeedQueryKey(sessionAddress),
     mutationFn: async (vars: { txHash: string; orderId: string; ts: number; fulfilled: boolean }) => {
       const res = await fetch('/api/order/feed', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...screenWalletHeaders(sessionAddress) },
         body: JSON.stringify(vars),
       });
+      if (res.status === 401) recheckSession();
       if (!res.ok) throw new Error(`http_${res.status}`);
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: orderFeedQueryKey(sessionAddress) }),
