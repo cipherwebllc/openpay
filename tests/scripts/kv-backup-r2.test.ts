@@ -15,6 +15,12 @@ beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'kv-r2-test-')); fil
 afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 const response = (body: BodyInit | null = null, status = 200, etag = md5(payload), size = payload.length) => new Response(body, { status, headers: { ETag: `"${etag}"`, 'Content-Length': String(size) } });
 async function streamBytes(body: AsyncIterable<Buffer>) { const chunks = []; for await (const chunk of body) chunks.push(Buffer.from(chunk)); return Buffer.concat(chunks); }
+// PUT の本文を読み切ってから返す。読まずに返すと、client が開きかけの本文を捨てた後に afterEach がフォルダを消し、
+// 「ファイルが無い」が test の外の未処理エラーになって、全件が合格していても CI が落ちることがある。
+const drained = (reply: () => Response) => vi.fn(async (_url: string, init: { body?: AsyncIterable<Buffer> }) => {
+  if (init.body) await streamBytes(init.body);
+  return reply();
+});
 const list = (truncated: boolean, keys: string[], token = '') => new Response(`<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><IsTruncated>${truncated}</IsTruncated>${keys.map((key) => `<Contents><Key>${key}</Key><Size>123</Size></Contents>`).join('')}${token ? `<NextContinuationToken>${token}</NextContinuationToken>` : ''}</ListBucketResult>`);
 
 describe('R2 completed file transport', () => {
@@ -48,18 +54,18 @@ describe('R2 completed file transport', () => {
     await createR2Client({ env, fetch }).putObject(file, key);
     expect(new Set(streams).size).toBe(3);
     expect(bodies).toEqual([payload, payload, payload]);
-    const failed = vi.fn(async () => response(null, 500));
+    const failed = drained(() => response(null, 500));
     await expect(createR2Client({ env, fetch: failed }).putObject(file, key)).rejects.toMatchObject({ status: 500 });
     expect(failed).toHaveBeenCalledTimes(3);
   });
   it('rejects wrong PUT ETag, HEAD size/ETag mismatches, redirects and auth failures without retry', async () => {
-    await expect(createR2Client({ env, fetch: async () => response(null, 200, '0'.repeat(32)) }).putObject(file, key)).rejects.toThrow('etag_mismatch');
+    await expect(createR2Client({ env, fetch: drained(() => response(null, 200, '0'.repeat(32))) }).putObject(file, key)).rejects.toThrow('etag_mismatch');
     const digest = await fileDigest(file);
     for (const reply of [response(null, 200, md5(payload), 0), response(null, 200, '0'.repeat(32)), response(null, 200, 'multipart-2')]) {
       await expect(createR2Client({ env, fetch: async () => reply }).headObject(key, digest)).rejects.toThrow();
     }
     for (const status of [301, 307, 401, 403, 404]) {
-      const fetch = vi.fn(async () => response(null, status));
+      const fetch = drained(() => response(null, status));
       await expect(createR2Client({ env, fetch }).putObject(file, key)).rejects.toMatchObject({ status });
       expect(fetch).toHaveBeenCalledTimes(1);
     }
