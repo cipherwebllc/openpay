@@ -167,6 +167,7 @@
 | `metrics:<yyyy-mm>:<kind>` | string | 無期限 | 月次カウンタ | × |
 | `images:upload:global:<day>` | string | 2日 | 画像アップロードの全体上限 | × |
 | `creator-store:delivery:ticket:<address>` | string | 60秒 | 受取チケットの回数制限 | × |
-| `openpay:payments:log` | list | 35日 (20000件 trim) | 支払いの記録 (運営用の export API で使う) | × |
+| `openpay:payments:log` | list | 35日 (書き込みごとに延長・20000件 trim)・90日を過ぎた行は日次の cron が落とす | 支払いの記録 (運営用の export API で使う) | × |
+| `openpay:payments:log:<day>` | list | 400日 (付いていない鍵もありうる)・日次の cron が DEL | 2026-09-03〜09-23 に書いた同じ記録の控え。今は書かない | × |
 | `logpay:budget:<day>` | string | 2日 | 記録の日次予算 | × |
 | `logpay:budget-warn:<day>` | string | 2日 | 警告の 1 回化 | × |

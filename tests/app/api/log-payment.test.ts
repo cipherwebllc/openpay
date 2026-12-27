@@ -159,6 +159,8 @@ describe('POST /api/log/payment', () => {
     expect(kvLpush).toHaveBeenCalledTimes(1);
     const [key, value] = vi.mocked(kvLpush).mock.calls[0];
     expect(key).toBe('openpay:payments:log');
+    // 90 日の期限の処理 (lib/paymentLogRetention.ts) は、先頭の serverTs を文字のまま読む。
+    expect(value).toMatch(/^\{"serverTs":"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z",/);
     const entry = JSON.parse(value);
     expect(entry).toMatchObject({
       flow: 'batch',

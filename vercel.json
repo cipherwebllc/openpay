@@ -15,6 +15,10 @@
     {
       "path": "/api/cron/jpyc-activity",
       "schedule": "20 * * * *"
+    },
+    {
+      "path": "/api/cron/payment-log-retention",
+      "schedule": "40 18 * * *"
     }
   ],
   "regions": ["hnd1"],

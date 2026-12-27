@@ -27,6 +27,7 @@ export const runtime = 'nodejs';
 const MAX_BODY_BYTES = 5 * 1024;
 // 未認証 telemetry による共有 KV 枯渇が SIWE / relay / settle の書込へ波及するのを断つ。
 // 既存 list も次回の保存時に最新 20k 件へ trim。TTL は保存のたびに延長する (entry 単位ではない)。
+// entry 単位の 90 日の期限は日次の cron (lib/paymentLogRetention.ts) が持つ。
 const LIST_CAP = 20_000;
 const LIST_TTL_SEC = 35 * 24 * 60 * 60;
 const DAILY_WRITE_BUDGET = 5_000;

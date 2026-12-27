@@ -1906,19 +1906,23 @@ engineering を避ける。将来 incident で demand 確認後に対処する�
 
 #### C1 payment log: deploy 時の既存データ整理
 
-この変更は既存キーを移行・削除しない。`openpay:payments:log` は次の許可された保存が
+C1 の変更 (2026-09-23) 自体は既存キーを移行・削除しない。`openpay:payments:log` は次の許可された保存が
 成功した時点で最新 20,000 件に trim され、古い記録は失われる。残る oversized entry の
 内容は書き換えない。35 日 TTL は **最終書込からの key 単位**で、entry の年齢制限ではない。
-低流量では 90 日より古い entry が残りうるため、entry 単位の保持期限は別の retention 対応で扱う。
-旧日次キー `openpay:payments:log:YYYYMMDD` は書込が止まるだけで、既存の最大 400 日 TTL が残る
-(TTL 未設定のキーがあれば自然失効しない)。既に満杯だと次の LPUSH 自体が失敗し、trim にも進めない。
+entry 単位の 90 日の期限は、日次の cron `/api/cron/payment-log-retention` (18:40 UTC・`lib/paymentLogRetention.ts`) が古い側から落として守る。
+旧日次キー `openpay:payments:log:YYYYMMDD` (2026-09-03〜09-23 UTC) は、同じ cron が完全一致の名前で `DEL` する。既に満杯だと次の LPUSH 自体が失敗し、trim にも進めない。
 
-一度だけ行う operator 手順 (本番での削除・trim は対象一覧と記録喪失の **user 承認後**):
+cron が落とした記録は元に戻せない (バックアップの対象外)。export した生の記録も同じ 90 日の約束の対象なので、
+期限を過ぎて手元に残さない (長く要るのは stats の集計)。KV の失敗か時間切れで見終えられなければ 503 と
+`payment-log.retention-incomplete` (warn) で出て、次の日の実行が続きを行う。成功は `payment-log.retention` に件数だけを残す。
+KV のコマンド (§14.9c の数え方) は 1 日に控えの DEL 21 + 500 行ごとに 2 (上限の 20,000 行で約 82) + 消した行数。
+
+cron を待たずに行う場合の operator 手順 (本番での削除・trim は対象一覧と記録喪失の **user 承認後**):
 
 1. 認証済み KV 管理画面で `SCAN 0 MATCH openpay:payments:log:* COUNT 100` を実行し、返された
-   cursor で 0 に戻るまで続ける。名前が `^openpay:payments:log:[0-9]{8}$` に一致する旧日次キーだけを選ぶ。
+   cursor で 0 に戻るまで続ける。名前が `openpay:payments:log:20260903`〜`20260923` の旧日次キーだけを選ぶ。
 2. 各候補の `TYPE` / `LLEN` / `TTL` / `MEMORY USAGE` を確認し、削除予定一覧と容量を記録する。
-   保存が必要な記録は削除前に制限された保管先へ退避する。現行の `kv-backup` allowlist は payment log を含まない。
+   どれも 90 日を過ぎた記録なので、中身は退避せずに消す。現行の `kv-backup` allowlist は payment log を含まない。
 3. 承認された日次キーを完全名指定の `DEL` で削除する。wildcard 一括削除は使わず、legacy key や
    SIWE / relay / settle 台帳には触れない。これは telemetry の複製削除であり決済の取消ではない。
 4. legacy list 自体の緊急縮小も承認された場合だけ、`LTRIM openpay:payments:log 0 19999` と

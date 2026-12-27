@@ -12,6 +12,7 @@ import { redactLogText } from './telemetryRedaction';
 export const LOG_FEE_BREAKDOWN_VERSION = 1 as const;
 
 // export / stats が読む単一リスト。route で件数 cap と書込ごとの TTL refresh を適用する。
+// 90 日を過ぎた行は日次の cron が落とす (lib/paymentLogRetention.ts)。
 // 利用者の ipPrefix は保存しない。reader のない日次リストへの複製は廃止。
 export const PAYMENT_LOG_KV_KEY = 'openpay:payments:log';
 
