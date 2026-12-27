@@ -8,7 +8,7 @@
 // ゲートする (OFF の単体テストで QueryClient を要求しない)。設計: plans/swift-puzzling-sky.md。
 
 import { OrderBindingNotice } from '@/components/OrderBindingNotice';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslations, useLocale } from 'next-intl';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatUnits } from 'viem';
@@ -25,6 +25,7 @@ import { OrderOperatorTokenPanel } from '@/components/OrderOperatorTokenPanel';
 import { screenWalletHeaders } from '@/lib/net/screenWalletHeader';
 import { txExplorerUrl } from '@/lib/chains';
 import { jpycChainLabel } from '@/lib/mobileOrder';
+import { forgetLastLoaded } from '@/lib/orderOwnerRequest';
 import {
   declaredItemsTotalMinor,
   orderFeedTarget,
@@ -100,11 +101,24 @@ export function OrderFeedPanel({
         headers: { 'Content-Type': 'application/json', ...screenWalletHeaders(sessionAddress) },
         body: JSON.stringify(vars),
       });
-      if (res.status === 401) recheckSession();
+      if (res.status === 401) {
+        forgetLastLoaded(qc, sessionAddress);
+        recheckSession();
+      }
       if (!res.ok) throw new Error(`http_${res.status}`);
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: orderFeedQueryKey(sessionAddress) }),
   });
+
+  // 送れなかった操作の注文。別の端末の操作で望んだ状態になったら、失敗は解消したものとして忘れる (後で戻されても案内を出さない)。
+  const failed = fulfill.isError ? fulfill.variables : undefined;
+  const failedKey = failed && orderRowKey(failed);
+  const resolved =
+    !!failed && !!feed.data?.some((o) => orderRowKey(o) === failedKey && o.fulfilled === failed.fulfilled);
+  const { reset: forgetFailure } = fulfill;
+  useEffect(() => {
+    if (resolved) forgetFailure();
+  }, [resolved, forgetFailure]);
 
   const renderCard = (o: StoredOrder, done: boolean) => {
     const explorer = txExplorerUrl(o.chainId, o.txHash);
@@ -127,12 +141,13 @@ export function OrderFeedPanel({
       : null;
     const formattedDeclaredAmount =
       declaredAmount !== null ? groupAmountDigits(formatUnits(declaredAmount, JPYC_DECIMALS)) : null;
+    const isFailed = !resolved && failedKey === orderRowKey(o);
     return (
       <li
         key={orderRowKey(o)}
         className={`rounded-2xl border p-4 ${
           done
-            ? 'border-slate-200 bg-slate-50 opacity-70'
+            ? `border-slate-200 bg-slate-50 ${isFailed ? '' : 'opacity-70'}`
             : ageMin !== null && ageMin >= ELAPSED_LATE_MIN
               ? 'border-red-400 bg-red-50/60'
               : ageMin !== null && ageMin >= ELAPSED_WARN_MIN
@@ -253,6 +268,12 @@ export function OrderFeedPanel({
             )}
           </button>
         </div>
+        {isFailed ? (
+          <p role="alert" className="mt-2 text-xs text-red-700">
+            <span className="sr-only">#{o.orderId} </span>
+            {tF('updateError')}
+          </p>
+        ) : null}
       </li>
     );
   };
@@ -262,7 +283,10 @@ export function OrderFeedPanel({
   const done = orders.filter((o) => o.fulfilled);
 
   const calls = callFeed.calls.data ?? [];
-  const countReady = !feed.isLoading && !feed.isError;
+  // 取り直しに失敗し、前回取得した一覧を出している。
+  const feedStale = feed.isRefetchError;
+  // isLoading でなく isPending: 通信が切れて取得を始められない間も「まだ取れていない」とし、0 件と扱わない。
+  const countReady = !feed.isPending && (!feed.isError || feedStale);
   // 完了の流れの案内 (飲食は厨房→ホールで配膳済みにすると自動で対応済み)。
   const completionHint = env.enableOrderFulfillment ? t('completionHintRestaurant') : t('completionHintRetail');
 
@@ -346,9 +370,10 @@ export function OrderFeedPanel({
                 <OrderCallSection
                   calls={calls}
                   subject={sessionAddress}
-                  enabled={isSignedIn && !callFeed.calls.isLoading && !callFeed.calls.isError}
-                  isLoading={callFeed.calls.isLoading}
+                  enabled={isSignedIn && !callFeed.calls.isPending && !callFeed.calls.isError}
+                  isLoading={callFeed.calls.isPending}
                   isError={callFeed.calls.isError}
+                  isStale={callFeed.calls.isRefetchError}
                   isPending={callFeed.resolve.isPending}
                   failedId={callFeed.failedId}
                   onResolve={(id) => callFeed.resolve.mutate(id)}
@@ -359,14 +384,20 @@ export function OrderFeedPanel({
                 />
               ) : null}
 
-              {feed.isError ? (
+              {feedStale ? (
+                <p role="status" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                  {t('staleError')}
+                </p>
+              ) : null}
+              {feed.isError && !feedStale ? (
                 <p className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
                   {t('loadError')}
                 </p>
-              ) : feed.isLoading ? (
+              ) : feed.isPending ? (
                 <p className="text-center text-sm text-slate-500">{t('loading')}</p>
               ) : (
-                <>
+                // 前回の一覧を出している間は見るだけ (その間の別の端末の変更が見えないまま、上書きさせない)。
+                <fieldset disabled={feedStale} className="min-w-0 space-y-4">
                   {active.length === 0 ? (
                     <div className="rounded-2xl border border-dashed border-slate-300 px-4 py-8 text-center">
                       <p className="text-sm font-medium text-slate-600">{t('empty')}</p>
@@ -400,7 +431,7 @@ export function OrderFeedPanel({
                       <ul className="mt-3 grid gap-3 lg:grid-cols-2 lg:items-start">{done.map((o) => renderCard(o, true))}</ul>
                     </details>
                   )}
-                </>
+                </fieldset>
               )}
             </>
           )}

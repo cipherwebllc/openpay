@@ -82,7 +82,7 @@ vi.mock('@/hooks/useOrderFeed', () => ({
     return {
       feed: {
         data: state.data,
-        isLoading: state.isLoading ?? false,
+        isLoading: state.isLoading ?? false, isPending: state.isLoading ?? false,
         isError: state.isError ?? false,
         error: state.error ?? null,
         failureReason: state.failureReason ?? null,
@@ -94,7 +94,7 @@ vi.mock('@/hooks/useOrderFeed', () => ({
 }));
 vi.mock('@/hooks/useOrderCalls', () => ({
   useOrderCalls: () => ({
-    calls: { data: [], isError: false, error: null, failureReason: null, isLoading: false, refetch: vi.fn() },
+    calls: { data: [], isError: false, error: null, failureReason: null, isLoading: false, isPending: false, refetch: vi.fn() },
     resolve: { mutate: vi.fn(), isPending: false, isError: false },
   }),
 }));

@@ -34,6 +34,7 @@ function mount(kind: '受注' | '呼び出し', token: string | null) {
     const session = owner; // 店員用リンクのときも、cookie に残った本人は渡る (isSignedIn は false)
     const feed = useOrderFeed(session, kind === '受注' && !token, 999_999, kind === '受注' ? token : null, onSessionLost);
     const calls = useOrderCalls(session, kind === '呼び出し' && !token, 999_999, kind === '呼び出し' ? token : null, onSessionLost);
+    void [feed.feed.isError, calls.calls.isError]; // 画面と同じく描画の中で読む (読んだ欄の変化だけが描き直しになる)
     return kind === '受注'
       ? { query: feed.feed, failed: feed.update.isError, write: () => feed.update.mutate({ txHash: `0x${'a'.repeat(64)}`, orderId: 'A1', ts: 1, op: { kind: 'fulfill', value: true } }) }
       : { query: calls.calls, failed: calls.resolve.isError, failedId: calls.failedId, sent: calls.resolve.isSuccess, write: () => calls.resolve.mutate('call-1') };

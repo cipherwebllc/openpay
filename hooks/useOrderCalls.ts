@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { env } from '@/lib/env';
-import { asOwner, orderActorHeaders, retryUnlessSignedOut } from '@/lib/orderOwnerRequest';
+import { asOwner, forgetLastLoaded, forgetOnSignOut, orderActorHeaders, retryUnlessSignedOut } from '@/lib/orderOwnerRequest';
 import type { StoredCall } from '@/lib/orderRelay';
 
 export function orderCallsQueryKey(scope: string | null | undefined) {
@@ -37,9 +37,10 @@ export function useOrderCalls(
     enabled: env.enableOrderCall && (Boolean(token) || isSignedIn),
     refetchInterval: refetchMs,
     ...(token
-      ? { queryFn: () => fetchOrderCalls(token) }
+      ? { queryFn: ({ client }) => forgetOnSignOut(client, token, () => fetchOrderCalls(token)) }
       : {
-          queryFn: () => asOwner(() => fetchOrderCalls(undefined, sessionAddress), onSessionLost),
+          queryFn: ({ client }) =>
+            asOwner(() => forgetOnSignOut(client, sessionAddress, () => fetchOrderCalls(undefined, sessionAddress)), onSessionLost),
           retry: retryUnlessSignedOut,
         }),
   });
@@ -56,6 +57,7 @@ export function useOrderCalls(
         body: JSON.stringify({ id, done: true }),
       });
       if (response.status === 401) {
+        forgetLastLoaded(queryClient, scope);
         // 店員用リンクの失効は、一覧の取得が 401 になったときに画面が扱う。次の定期取得を待たずに確かめる。
         // すでに取得中 (やり直しの途中) なら、中断せずにその結果を待つ。
         if (token) void queryClient.invalidateQueries({ queryKey: orderCallsQueryKey(scope) }, { cancelRefetch: false });

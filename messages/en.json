@@ -3472,6 +3472,7 @@
     "refresh": "Refresh",
     "autoRefresh": "Auto-refreshes about every 8s",
     "loadError": "Couldn't load orders. Please try again shortly.",
+    "staleError": "Couldn't get the latest orders. Showing the last loaded list. We'll retry automatically.",
     "loading": "Loading…",
     "empty": "No open orders.",
     "allStationDone": "No pending orders.",
@@ -3528,6 +3529,7 @@
     "loading": "Loading…",
     "empty": "No active calls.",
     "loadError": "Couldn't load calls.",
+    "staleError": "Couldn't get the latest calls. Showing the last loaded list. We'll retry automatically.",
     "resolveError": "Couldn't apply the change. Please try again."
   },
   "OrderRelay": {
@@ -3544,6 +3546,7 @@
     "autoRefresh": "Auto-refreshes about every 12s",
     "refresh": "Refresh",
     "loadError": "Couldn't load orders. Please try again shortly.",
+    "staleError": "Couldn't get the latest orders. Showing the last loaded list. We'll retry automatically.",
     "loading": "Loading…",
     "empty": "No orders yet.",
     "claimedNote": "Items and table are customer-declared. The amount is verified on-chain (actual received).",
