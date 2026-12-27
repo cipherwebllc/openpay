@@ -3577,7 +3577,9 @@
     "rotate": "Reissue (revokes old)",
     "revoke": "Revoke",
     "shareWarning": "Anyone with this link can view and update orders. Use only on in-store devices, and reissue if it leaks.",
-    "loadError": "Couldn't load the token.",
+    "loading": "Loading…",
+    "loadError": "Couldn't check the staff links. Check your connection and reload.",
+    "reload": "Reload",
     "opError": "Operation failed. Please try again."
   },
   "ArcPayout": {
