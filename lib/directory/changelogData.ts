@@ -2949,6 +2949,145 @@ export const MANUAL_CHANGELOG: readonly ServiceChangeEvent[] = [
       'ネットスターズ公式サイトのお知らせで再確認: 前回 (2026-12-17) と同じ 2026-11-06〜12-15 の 8 件の見出しのままで、Stablecoin Pay の稼働日・手数料・対応チェーンの変更を伝えるものはない。',
     sourceUrl: 'https://www.netstars.co.jp/',
   },
+  // ── 第 24 回週次更新 (2026-12-27・収集窓 2026-12-20〜12-27) ──
+  {
+    // JPYC EX のお知らせ announce-0057 (作成日 2026/12/21・最終公開日 12/23 で、最初に公開した日は分からない)。date は公式 X の告知の日 (2026-12-22 15:35 JST)。
+    // 理由の記載はない。手数料・対応チェーン・上限の変更の記載はないので、エントリの事実は不変。
+    date: '2026-12-22',
+    collectedAt: '2026-12-27',
+    scopes: ['jpyc-services'],
+    slug: 'jpyc-ex',
+    changeType: 'updated',
+    changeCategory: 'update',
+    assets: ['JPYC'],
+    summary:
+      'JPYC EX announced maintenance over the year-end and New Year holidays, from 15:00 JST on 2026-12-29 to 9:00 JST on 2027-01-04. During the period, logging in, new issuance and redemption reservations, My Page, viewing transaction history, account opening and other features that need a login, such as identity verification, are unavailable. For reservations already made, deposits and transfers received during the maintenance are processed as usual, and JPYC already issued can still be moved on the blockchain. Customer support is closed from 2026-12-30 to 2027-01-03 and resumes on 2027-01-04. JPYC EX asks customers who want a new issuance or redemption reservation to make it before the maintenance starts. It was also announced in an official post on 2026-12-22: https://x.com/jpyc_official/status/2135262993076380010.',
+    summaryJa:
+      'JPYC EX が年末年始のシステムメンテナンスを告知。期間は 2026-12-29 15:00〜2027-01-04 9:00 で、ログイン・発行と償還の新規予約・マイページ・取引履歴の確認・新規口座開設と、本人確認などログインが必要な機能が利用不可。申し込み済みの予約への入金・入庫は期間中も通常どおり実行され、発行済みの JPYC は期間中もブロックチェーン上で移転できる。カスタマーサポートは 2026-12-30〜2027-01-03 が休業で、2027-01-04 から通常どおり対応する。新規の発行・償還の予約は、メンテナンスの開始前に済ませるよう案内している。2026-12-22 に公式 X でも告知: https://x.com/jpyc_official/status/2135262993076380010。',
+    sourceUrl: 'https://faq.jpyc.co.jp/s/article/announce-0057',
+  },
+  {
+    // 1SBC の公式サイトの提携のページ (2026-12-24 付・2026-12-27 に確認)。PR TIMES の配信は 12/25 10:00
+    // (https://prtimes.jp/main/html/rd/p/000000082.000025943.html) なので、date は先に出た公式ページの日 (Codex レビュー)。
+    date: '2026-12-24',
+    collectedAt: '2026-12-27',
+    scopes: ['stablecoin-payments'],
+    provider: '1SBC / JPYC',
+    changeType: 'added',
+    changeCategory: 'partnership',
+    assets: ['JPYC'],
+    summary:
+      'One Stop Business Center (1SBC), which runs virtual offices at 51 locations across Japan, and JPYC announced a business alliance to support entrepreneurs with JPYC (basic agreement signed on 2026-12-09). 1SBC members are scheduled to be able to pay their monthly fees in JPYC from around February 2027, with a discount for members who pay in JPYC. The start date, payment steps and discount terms will be announced later. 1SBC will also use JPYC internally for employee expense settlement and reimbursements, and the two companies will hold joint seminars on using JPYC. The press release was distributed on 2026-12-25: https://prtimes.jp/main/html/rd/p/000000082.000025943.html.',
+    summaryJa:
+      '全国 51 拠点でバーチャルオフィスを運営するワンストップビジネスセンター (1SBC) と JPYC 株式会社が、JPYC を活用した起業家支援の業務提携を発表 (基本合意書の締結は 2026-12-09)。1SBC の会員は 2027 年 2 月頃から月額利用料を JPYC で払えるようになる予定で、JPYC で払う会員向けの割引も行う。開始日・支払いの手順・割引の内容は後日案内する。1SBC の社内では従業員の経費精算・立替金の返金に JPYC を使い、JPYC の活用セミナーも両社で共同開催する。PR TIMES での配信は 2026-12-25: https://prtimes.jp/main/html/rd/p/000000082.000025943.html。',
+    sourceUrl: 'https://www.1sbc.com/partners/jpyc/',
+  },
+  {
+    // 合同会社暗号屋の公式 X (2026-12-25 14:19 JST・本文を fxtwitter API で確認)。一時的な停止なので、現況行の値は変わらない。
+    date: '2026-12-25',
+    collectedAt: '2026-12-27',
+    scopes: ['stablecoin-payments'],
+    provider: 'STBLpay (Angoya)',
+    changeType: 'updated',
+    changeCategory: 'update',
+    assets: ['JPYC'],
+    summary:
+      'Angoya said some STBLpay features will be unavailable from 15:00 JST on 2026-12-29 to 9:00 JST on 2027-01-04 because of the JPYC EX maintenance: adding to or withdrawing from the balance, payments when the balance is insufficient, and opening a JPYC EX account. Payments within the balance, and receipts and refunds by merchants, remain available. It asks customers to add to or withdraw from the balance before the period starts.',
+    summaryJa:
+      '合同会社暗号屋が、JPYC EX のメンテナンスのため、2026-12-29 15:00〜2027-01-04 9:00 はすてぶるペイの一部の機能を利用できないと告知。利用できないのは、残高の追加と引き出し・残高が不足している場合の決済・JPYC EX の口座開設。残高内での決済と、お店の受け取り・返金は利用できる。残高の追加と引き出しは、開始前に手続きするよう案内している。',
+    sourceUrl: 'https://x.com/ango_ya/status/2136331048598548843',
+  },
+  {
+    // SBI VC トレードのお知らせ (2026-12-25・同じ発表は PR TIMES https://prtimes.jp/main/html/rd/p/000000232.000059421.html)。
+    // 開始の前の発表なので、エントリの事実 (入出庫は未対応) は 2027-01-06 の開始を確かめてから直す。決済スコープには入れない (加盟店の
+    // 決済ではなく、取引所の入出庫)。昭和リースほかの実証は同じ日の別の発表だが、同じ JPYSC の話で、同じ日の jpysc の updated は
+    // 1 行だけ (dedupe の鍵) なので、この行にまとめる。その本文は PDF
+    // (https://corp.sbishinseibank.co.jp/ja/news/news/20261225a/main/01/link/261225_sl_tz_jpysc_j.pdf) で確かめた。Solana は引渡しを記録した
+    // NFT のチェーンなので chains に入れない。グループ内の法人間の売買で、加盟店の決済ではない。
+    date: '2026-12-25',
+    collectedAt: '2026-12-27',
+    scopes: ['jpyc-services'],
+    slug: 'jpysc',
+    changeType: 'updated',
+    changeCategory: 'update',
+    chains: ['ethereum'],
+    summary:
+      'SBI Holdings, SBI Shinsei Bank, SBI Shinsei Trust Bank, SBI VC Trade and Startale Group announced that JPYSC, until now limited to use inside SBI VC Trade accounts, will start circulating on a public blockchain on 2027-01-06. SBI VC Trade plans to open JPYSC deposits and withdrawals at around 16:00 JST that day, after its regular maintenance, for individual and corporate account holders. Ethereum is the only supported network (layer 2 networks and sidechains are not supported). There is no deposit or withdrawal fee and no limit of 1 million yen per transfer, and the maximum withdrawal is 999,999,999 JPYSC each time; every withdrawal is checked beforehand for risks such as those of the destination, withdrawals above a certain amount may not be completed on the day they are requested, and only one withdrawal request can be open at a time and in principle cannot be cancelled. The announcement follows the Cabinet decision on the fiscal 2027 tax reform outline on 2026-12-25. The issued balance, including lending, was 32.5 billion yen as of 2026-12-24. In a separate announcement on 2026-12-25 (https://www.sbigroup.co.jp/news/2026/1225_16817.html), Showa Leasing (a member of the SBI Shinsei Bank group), its consolidated subsidiary Tozai Boeki and SBI Solana Global reported a pilot of business-to-business settlement in JPYSC for a sale of used construction machinery. Tozai Boeki paid Showa Leasing in JPYSC, and Showa Leasing then transferred to Tozai Boeki NFTs on Solana that record the delivery of the machines. The process was completed on 2026-12-16 in an actual transaction covering three machines worth 13 million yen in total. JPYSC was moved by a method that does not involve withdrawals from SBI VC Trade; this operation was carried out for the pilot and is not a service SBI VC Trade generally offers. The transfer of the NFT alone does not complete a transfer of ownership or other legal rights.',
+    summaryJa:
+      'SBI ホールディングス・SBI 新生銀行・SBI 新生信託銀行・SBI VC トレード・Startale Group が、これまで SBI VC トレードの口座内に限られていた JPYSC の、パブリックチェーン上での流通を 2027-01-06 に始めると発表。SBI VC トレードは同日の定期メンテナンスの終了後 (16:00 頃の予定) から、口座を持つ個人・法人向けに JPYSC の入出庫を始める。対応ネットワークは Ethereum だけで、レイヤー 2 とサイドチェーンには対応しない。入出庫の手数料はかからない。1 回あたり 100 万円の上限はなく、1 回あたりの出庫数量の上限は 999,999,999 JPYSC。すべての出庫は送付の前に送付先のリスクなどを確認し、一定額を超える出庫は予約の当日中に完了しないことがある。出庫の予約は 1 件までで、原則として取り消せない。2026-12-25 に令和 9 年度税制改正の大綱が閣議決定されたことを受けたもの。発行残高 (レンディング残高を含む) は 2026-12-24 時点で 325 億円。2026-12-25 の別の発表 (https://www.sbigroup.co.jp/news/2026/1225_16817.html) で、昭和リース (SBI 新生銀行グループ)・その連結子会社のトーザイ貿易・SBI Solana Global が、中古建設機械の売買の代金を JPYSC で払う法人間決済の実証の結果を発表。トーザイ貿易が昭和リースに JPYSC で代金を払い、昭和リースが建設機械の引渡しを記録した Solana 上の NFT をトーザイ貿易に移転した。2026-12-16 に、建設機械 3 台・総額 1,300 万円の実取引で一連のプロセスを完了できることを確認。JPYSC の移転は、SBI VC トレードからの出庫を伴わない方法で行った (今回の実証のためのもので、SBI VC トレードが一般に提供するサービスではない)。NFT の移転だけで、所有権などの法的な権利の移転が完結するものではない。',
+    sourceUrl: 'https://www.sbivc.co.jp/newsview/antclunyhe',
+  },
+  // ── 第 24 回週次更新の verified (2026-12-27) ──
+  {
+    date: '2026-12-27',
+    collectedAt: '2026-12-27',
+    scopes: ['jpyc-services'],
+    slug: 'coincheck',
+    changeType: 'verified',
+    assets: ['USDC'],
+    summary:
+      'Re-verified the FSA register of Electronic Payment Instruments Exchange Service Providers: the published register checked on 2026-12-27 was still the version as of 2026-08-27 and listed two providers, SBI VC Trade (No. 00001) and Coincheck (No. 00002, USDC).',
+    summaryJa:
+      '金融庁の電子決済手段等取引業者登録一覧で再確認: 2026-12-27 に確認した公表の一覧は令和 8 年 8 月 27 日現在の版のままで、掲載は SBI VC トレード (第00001号) とコインチェック (第00002号・USDC) の 2 社。',
+    sourceUrl: 'https://www.fsa.go.jp/menkyo/menkyoj/denshikessaisyudan.pdf',
+  },
+  {
+    date: '2026-12-27',
+    collectedAt: '2026-12-27',
+    scopes: ['stablecoin-payments'],
+    provider: 'HashPort (Osaka Pref. subsidy)',
+    changeType: 'verified',
+    assets: ['JPYC', 'USDC'],
+    summary:
+      'Re-verified on the Osaka Prefecture page (last updated date still 2026-11-30; the notice dated 2026-11-30 for the Fintech Forum in OSAKA event on 2026-12-11 is unchanged, and nothing about the event has been added since) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified still 2026-11-11; the text was re-read on 2026-12-27): HashPort pilot schedule (an assumed one week or more between January and March 2027) unchanged.',
+    summaryJa:
+      '大阪府公式ページ (更新日は 2026-11-30 のまま。2026-12-11 のイベント「Fintech Forum in OSAKA」の告知 (11/30 付) はそのままで、イベントについての追記はない) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新は 2026-11-11 のまま・2026-12-27 に本文を読み直した) で再確認: HashPort の実証の予定 (2027 年 1〜3 月の間で 1 週間以上を想定) に変更なし。',
+    sourceUrl:
+      'https://www.pref.osaka.lg.jp/o020060/kikaku/osaka-kokusaikinyu/senkuteki_hojokin.html',
+  },
+  {
+    // 通天閣の実証は、今回の収集窓でもマイナウォレットの公式の発表が見つからないので書かない (第 21〜23 回と同じ)。
+    date: '2026-12-27',
+    collectedAt: '2026-12-27',
+    scopes: ['stablecoin-payments'],
+    provider: 'Mina Wallet / Sumitomo Mitsui Card (Osaka Pref. subsidy)',
+    changeType: 'verified',
+    assets: ['JPYC', 'USDC'],
+    summary:
+      'Re-verified on the Osaka Prefecture page (last updated date still 2026-11-30; the notice dated 2026-11-30 for the Fintech Forum in OSAKA event on 2026-12-11 is unchanged, and nothing about the event has been added since) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified still 2026-11-11; the text was re-read on 2026-12-27): Mina Wallet / Sumitomo Mitsui Card pilot schedule (around October 2026 to February 2027, a few days to about a month) unchanged.',
+    summaryJa:
+      '大阪府公式ページ (更新日は 2026-11-30 のまま。2026-12-11 のイベント「Fintech Forum in OSAKA」の告知 (11/30 付) はそのままで、イベントについての追記はない) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新は 2026-11-11 のまま・2026-12-27 に本文を読み直した) で再確認: マイナウォレット / 三井住友カードの実証の予定 (2026 年 10 月〜2027 年 2 月頃の間で数日〜1 か月程度) に変更なし。',
+    sourceUrl:
+      'https://www.pref.osaka.lg.jp/o020060/kikaku/osaka-kokusaikinyu/senkuteki_hojokin.html',
+  },
+  {
+    date: '2026-12-27',
+    collectedAt: '2026-12-27',
+    scopes: ['stablecoin-payments'],
+    provider: 'Mi&T (Osaka Pref. subsidy)',
+    changeType: 'verified',
+    assets: ['JPYC'],
+    summary:
+      'Re-verified on the Osaka Prefecture page (last updated date still 2026-11-30; the notice dated 2026-11-30 for the Fintech Forum in OSAKA event on 2026-12-11 is unchanged, and nothing about the event has been added since) and its award list (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf, last modified still 2026-11-11; the text was re-read on 2026-12-27): Mi&T pilot schedule unchanged (from 2026-11-16 to mid-March 2027 as listed in the section on started pilots on the page; the planned scale of about five shops in the award list); no new Mi&T release after 2026-11-11 on its PR TIMES list (https://prtimes.jp/main/html/searchrlp/company_id/187870).',
+    summaryJa:
+      '大阪府公式ページ (更新日は 2026-11-30 のまま。2026-12-11 のイベント「Fintech Forum in OSAKA」の告知 (11/30 付) はそのままで、イベントについての追記はない) と交付決定事業一覧 (https://www.pref.osaka.lg.jp/documents/132917/senkutekihozyokinichiran.pdf・最終更新は 2026-11-11 のまま・2026-12-27 に本文を読み直した) で再確認: Mi&T の実証の予定 (ページの実証開始の公表の欄で 2026-11-16〜2027 年 3 月中旬を予定・交付決定事業一覧の計画で 5 店舗程度) に変更なし。Mi&T の PR TIMES の一覧 (https://prtimes.jp/main/html/searchrlp/company_id/187870) に 2026-11-11 のあとの新しい発表はない。',
+    sourceUrl:
+      'https://www.pref.osaka.lg.jp/o020060/kikaku/osaka-kokusaikinyu/senkuteki_hojokin.html',
+  },
+  {
+    // トップページのお知らせ (最新 8 件) で確かめた。前回 (12/20) と同じ 8 件。
+    date: '2026-12-27',
+    collectedAt: '2026-12-27',
+    scopes: ['stablecoin-payments'],
+    provider: 'NetStars Stablecoin Pay',
+    changeType: 'verified',
+    assets: ['JPYC', 'USDT'],
+    summary:
+      'Re-verified on the news section of the NetStars website: the list still shows the same eight news headlines dated 2026-11-06 through 2026-12-15 as at the previous check on 2026-12-20, and none of them reports a change to the launch date, fees or supported chains of Stablecoin Pay.',
+    summaryJa:
+      'ネットスターズ公式サイトのお知らせで再確認: 前回 (2026-12-20) と同じ 2026-11-06〜12-15 の 8 件の見出しのままで、Stablecoin Pay の稼働日・手数料・対応チェーンの変更を伝えるものはない。',
+    sourceUrl: 'https://www.netstars.co.jp/',
+  },
 ];
 
 // ディレクトリ初期公開日。baseline の 'added' はこの固定日に立てる — entry.updatedAt 由来に
