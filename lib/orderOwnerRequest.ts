@@ -10,11 +10,11 @@ export function orderActorHeaders(token: string | null | undefined, wallet: stri
 
 const isSignedOutError = (error: unknown) => (error as { status?: number } | null)?.status === 401;
 
-/** 認証が切れた主体 (店員用リンクのトークン・受取アドレス) の、前回取得した受注と呼び出しを手元から消す。画面は取得に失敗しても
- *  前回の一覧を出し続ける (isRefetchError) ので、残しておくと、切れた後も出てしまう。 */
+/** 認証が切れた主体 (店員用リンクのトークン・受取アドレス) の、前回取得した受注と呼び出し (店主なら店員用リンクも) を手元から消す。画面は取得に失敗しても
+ *  前回の内容を出し続ける (isRefetchError) ので、残しておくと、切れた後も出てしまう。 */
 export function forgetLastLoaded(client: QueryClient, scope: string | null | undefined): void {
   const error = Object.assign(new Error('signed_out'), { status: 401 });
-  for (const name of ['order-feed', 'order-calls']) {
+  for (const name of ['order-feed', 'order-calls', 'order-token']) {
     const query = client.getQueryCache().find({ queryKey: [name, scope] });
     if (query?.state.data !== undefined) query.setState({ data: undefined, dataUpdatedAt: 0, status: 'error', error });
   }

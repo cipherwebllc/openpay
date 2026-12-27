@@ -17,6 +17,7 @@ const hold = vi.hoisted(() => ({
   store: {} as Record<string, string | null>,
   kvOk: true, // false で全 KV 操作を失敗させる
   failSetKey: null as string | null, // この key への kvSet だけ失敗させる (部分失敗テスト用)
+  beforeSet: null as ((key: string) => void) | null, // kvSet の直前に割り込む (別の端末の操作との競合)
 }));
 
 vi.mock('@/lib/env', async (importOriginal) => {
@@ -46,8 +47,10 @@ vi.mock('@/lib/kv', () => ({
         ? { ok: true, value: key in hold.store ? hold.store[key] : null }
         : { ok: false, reason: 'network_error' },
     ),
-  kvSet: (key: string, value: string) => {
+  kvSet: (key: string, value: string, opts: { nx?: boolean } = {}) => {
     if (!hold.kvOk || key === hold.failSetKey) return Promise.resolve({ ok: false, reason: 'network_error' });
+    if (hold.beforeSet) hold.beforeSet(key);
+    if (opts.nx && key in hold.store) return Promise.resolve({ ok: true, value: null });
     hold.store[key] = value;
     return Promise.resolve({ ok: true, value: 'OK' });
   },
@@ -74,6 +77,7 @@ beforeEach(() => {
   hold.store = {};
   hold.kvOk = true;
   hold.failSetKey = null;
+  hold.beforeSet = null;
   delSpy.mockClear();
 });
 
@@ -154,6 +158,50 @@ describe('POST /api/order/token (発行 / 再発行)', () => {
     // pointer は旧トークンのまま = 旧トークンは feed の現行一致検証を通る (= 失効していない・運用継続可)。
     expect(hold.store[orderTokenKey(SESSION)]).toBe(old);
     expect(hold.store[orderTokenRevKey(old)]).toBe(SESSION); // 旧 rev も健在
+  });
+});
+
+describe('POST /api/order/token?ifNone=1 (画面の「発行」: 既にあるトークンを替えない)', () => {
+  const issueReq = () => new Request('https://test.local/api/order/token?ifNone=1', { method: 'POST' });
+  const old = 'o'.repeat(43);
+
+  it('未発行なら発行する', async () => {
+    const res = await POST(issueReq());
+    const { token } = await res.json();
+    expect(isOrderTokenLike(token)).toBe(true);
+    expect(hold.store).toEqual({ [orderTokenKey(SESSION)]: token, [orderTokenRevKey(token)]: SESSION });
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+  });
+
+  it('発行済みなら、何も書かずにそのトークンを返す', async () => {
+    hold.beforeSet = (key) => { throw new Error(`書いた: ${key}`); };
+    hold.store = { [orderTokenKey(SESSION)]: old, [orderTokenRevKey(old)]: SESSION };
+    const res = await POST(issueReq());
+    expect(await res.json()).toEqual({ ok: true, token: old });
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(hold.store).toEqual({ [orderTokenKey(SESSION)]: old, [orderTokenRevKey(old)]: SESSION });
+  });
+
+  it('読んだ直後に別の端末が発行したら、そのトークンを替えずに返し、使わなかった rev を残さない', async () => {
+    hold.beforeSet = (key) => {
+      if (key === orderTokenKey(SESSION)) Object.assign(hold.store, { [key]: old, [orderTokenRevKey(old)]: SESSION });
+    };
+    expect(await (await POST(issueReq())).json()).toEqual({ ok: true, token: old });
+    expect(hold.store).toEqual({ [orderTokenKey(SESSION)]: old, [orderTokenRevKey(old)]: SESSION });
+  });
+
+  it('別の端末が先に発行し、すぐ取り消していたら 503 (未発行を発行の成功として返さない)', async () => {
+    hold.beforeSet = (key) => {
+      if (key !== orderTokenKey(SESSION)) return;
+      hold.store[key] = old;
+      delSpy.mockImplementationOnce(() => delete hold.store[key]); // 使わなかった rev を消す間に取り消された
+    };
+    expect((await POST(issueReq())).status).toBe(503);
+  });
+
+  it('KV 障害 → 503', async () => {
+    hold.kvOk = false;
+    expect((await POST(issueReq())).status).toBe(503);
   });
 });
 

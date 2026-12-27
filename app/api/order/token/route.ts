@@ -32,11 +32,16 @@ function kvError() {
   return NextResponse.json({ ok: false, error: 'kv_error' }, { status: 503 });
 }
 
-/** 現行トークンの再表示 (オーナーがリンクをいつでもコピーできるように)。未発行は token:null。 */
+// 受注トークン = 秘密。セッション固有かつ機密なので共有キャッシュに載せない。
+function tokenResponse(token: string | null) {
+  return NextResponse.json({ ok: true, token }, { headers: { 'Cache-Control': 'private, no-store' } });
+}
+
 function rateLimited(): NextResponse {
   return NextResponse.json({ ok: false, error: 'rate_limited' }, { status: 429, headers: { 'Retry-After': '60' } });
 }
 
+/** 現行トークンの再表示 (オーナーがリンクをいつでもコピーできるように)。未発行は token:null。 */
 export async function GET(req: Request): Promise<NextResponse> {
   if (!env.enableOrderToken) return notFound();
   const session = await requireScreenSession(req);
@@ -48,14 +53,13 @@ export async function GET(req: Request): Promise<NextResponse> {
     logger.warn('order.token.kv_error', { reason: res.reason, op: 'get' });
     return kvError();
   }
-  // 受注トークン = 秘密。セッション固有かつ機密なので共有キャッシュに載せない。
-  return NextResponse.json(
-    { ok: true, token: res.value },
-    { headers: { 'Cache-Control': 'private, no-store' } },
-  );
+  return tokenResponse(res.value);
 }
 
-/** 発行 / 再発行 (rotate)。旧トークンは現行一致検証で即失効する。新トークンを 1 度だけ返す。 */
+/**
+ * 発行 / 再発行 (rotate)。旧トークンは現行一致検証で即失効する。新トークンを 1 度だけ返す。
+ * ?ifNone=1 (画面の「発行」): 既にトークンがあれば替えずにそれを返す (別の端末で発行済みのリンクを失効させない)。
+ */
 export async function POST(req: Request): Promise<NextResponse> {
   if (!env.enableOrderToken) return notFound();
   const csrf = rejectCrossOriginWrite(req, { json: false });
@@ -73,6 +77,8 @@ export async function POST(req: Request): Promise<NextResponse> {
     logger.warn('order.token.kv_error', { reason: oldRes.reason, op: 'rotate_read' });
     return kvError();
   }
+  const ifNone = new URL(req.url).searchParams.get('ifNone') === '1';
+  if (ifNone && oldRes.value) return tokenResponse(oldRes.value);
 
   const token = randomBytes(ORDER_TOKEN_BYTES).toString('base64url');
   // lookup 用 (トークン→受取アドレス) を **先に**、pointer/再表示用 (受取アドレス→現行トークン) を後に書く。
@@ -84,17 +90,23 @@ export async function POST(req: Request): Promise<NextResponse> {
     logger.warn('order.token.kv_error', { reason: setRev.reason, op: 'rotate_setrev' });
     return kvError();
   }
-  const setKey = await kvSet(orderTokenKey(merchant), token);
+  const setKey = await kvSet(orderTokenKey(merchant), token, { nx: ifNone });
   if (!setKey.ok) {
     logger.warn('order.token.kv_error', { reason: setKey.reason, op: 'rotate_setkey' });
     return kvError();
+  }
+  if (setKey.value === null) {
+    // ifNone で、読んだ後に別の端末が先に発行した: そのトークンを替えずに返し、使わなかった rev は消す (best-effort)。
+    await kvDel(orderTokenRevKey(token));
+    const current = await kvGet(orderTokenKey(merchant));
+    return current.ok && current.value ? tokenResponse(current.value) : kvError();
   }
   // 旧 rev の掃除 (best-effort)。失敗しても旧トークンは feed の現行一致検証で弾かれるので安全。
   if (oldRes.value && oldRes.value !== token) {
     await kvDel(orderTokenRevKey(oldRes.value));
   }
   logger.info('order.token.rotated', { merchant });
-  return NextResponse.json({ ok: true, token });
+  return tokenResponse(token);
 }
 
 /** 取消 (revoke)。受取アドレスの現行トークンを消す → 以後どのトークンも feed で弾かれる。 */
