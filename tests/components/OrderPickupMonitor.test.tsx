@@ -50,8 +50,8 @@ vi.mock('@/hooks/useSiweSession', () => ({
 const refreshSpy = vi.hoisted(() => vi.fn());
 const sessionLostArg = vi.hoisted(() => ({ current: undefined as unknown }));
 const feedHold = vi.hoisted(() => ({
-  data: [] as StoredOrder[],
-  isLoading: false,
+  data: [] as StoredOrder[] | undefined,
+  isLoading: false, isPending: false,
   isError: false,
   error: null as Error | null,
   interval: 0,
@@ -71,8 +71,9 @@ vi.mock('@/hooks/useOrderFeed', () => ({
     return {
       feed: {
         data: feedHold.data,
-        isLoading: feedHold.isLoading,
+        isLoading: feedHold.isLoading, isPending: feedHold.isLoading,
         isError: feedHold.isError,
+        isRefetchError: feedHold.isError && feedHold.data !== undefined,
         error: feedHold.error,
       },
     };
@@ -185,6 +186,7 @@ describe('OrderPickupMonitor', () => {
 
     siwe.isSignedIn = true;
     siwe.sessionAddress = '0x52d4901142e2B5680027da5EB47C86CB02a3cA81';
+    feedHold.data = undefined; // 一度も取れていない
     feedHold.isError = true;
     feedHold.error = new Error('kv_error');
     view.rerender(<OrderPickupMonitor />);
@@ -222,5 +224,22 @@ describe('OrderPickupMonitor: 同じ txHash の注文が 2 件あるとき', () 
     } finally {
       errorSpy.mockRestore();
     }
+  });
+});
+
+describe('定期取得に失敗したとき', () => {
+  const STALE = '最新の受注を取得できていません。表示は前回取得したときの内容です。自動で取り直します。';
+
+  it('前回の番号を残して案内を出し、前回の取得が無ければ番号も案内も出さない', () => {
+    feedHold.data = [order('CALL01', { ready: true, readyAt: 1 })];
+    Object.assign(feedHold, { isError: true, error: new Error('kv_error') });
+    const { unmount } = renderWithIntl(<OrderPickupMonitor />);
+    expect(screen.getByText('CALL01')).toBeInTheDocument();
+    expect(screen.getByText(STALE)).toBeInTheDocument();
+    unmount();
+    feedHold.data = undefined;
+    renderWithIntl(<OrderPickupMonitor />);
+    expect(screen.queryByText('CALL01')).toBeNull();
+    expect(screen.queryByText(STALE)).toBeNull();
   });
 });

@@ -53,7 +53,7 @@ vi.mock('@/hooks/useOrderFeed', () => ({
     return {
       feed: {
         data: feedHold.byToken[token ?? 'siwe'],
-        isLoading: false,
+        isLoading: false, isPending: false,
         isError: false,
         error: null,
         failureReason: null,
@@ -65,7 +65,7 @@ vi.mock('@/hooks/useOrderFeed', () => ({
 }));
 vi.mock('@/hooks/useOrderCalls', () => ({
   useOrderCalls: () => ({
-    calls: { data: [], isError: false, error: null, failureReason: null, isLoading: false, refetch: vi.fn() },
+    calls: { data: [], isError: false, error: null, failureReason: null, isLoading: false, isPending: false, refetch: vi.fn() },
     resolve: { mutate: vi.fn(), isPending: false, isError: false },
   }),
 }));

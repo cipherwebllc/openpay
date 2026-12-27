@@ -115,7 +115,9 @@ const BUDGETS_KB = {
   //   表示の判定 = buildRecoverFeeDisplay の tooSmall と relay の上限 lib/gaslessRelayLimit.ts の比較・QrGenerator.gaslessFeeHint の文)。
   //   main の CI の表で 353 ちょうどだったので 354 に繰り上がった。上限の定数は lib/orderLink.ts から依存の無いモジュールに移して、
   //   注文リンクの生成を初回の JS に巻き込まない形にしてある (orderLink から読むと 357 だった)。
-  '/[locale]/create': 354,
+  // 2026-12-27 PR 1366: 354 → 355 (user 裁定)。受注を取り直せないときに前回の一覧を残す分で約 +0.2 kB (予算ちょうどだった)。受注タブの
+  //   画面は遅延読み込み済みで、増えたのはタブのバッジも使う受注の取得 (hooks/useOrderFeed.ts・lib/orderOwnerRequest.ts)。
+  '/[locale]/create': 355,
   // 2026-09-09 npm audit fix のベンダー増分 (/pay のコメント参照): [handle] 482 / checkout 448 kB。
   // 2026-10-10 F2: 実測 [handle] 459 / checkout 431 に各 +5。
   // 2026-11-11 F-10: 実測 [handle] 442 / checkout 427 に各 +5 (前は 464 / 436)。

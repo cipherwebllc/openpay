@@ -308,6 +308,117 @@ describe('OrderFeedPanel', () => {
     ).toBeInTheDocument();
   });
 
+  // 取得・送信の失敗。fail = 'post' は操作だけ、'all' は取得も失敗させる (status は応答の HTTP status)。
+  function failing() {
+    const ok = global.fetch;
+    const net = { fail: null as 'post' | 'all' | null, status: 503 };
+    global.fetch = (async (url: string, init?: RequestInit) =>
+      net.fail === 'all' || (net.fail === 'post' && init?.method === 'POST')
+        ? jsonRes({ ok: false, error: 'kv_error' }, net.status)
+        : ok(url, init)) as typeof fetch;
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 1 } } });
+    render(qc);
+    return { net, poll: () => act(async () => { await qc.refetchQueries(); }) };
+  }
+  const STALE_ORDERS = '最新の受注を取得できていません。表示は前回取得したときの内容です。自動で取り直します。';
+  const STALE_CALLS = '最新の呼び出しを取得できていません。表示は前回取得したときの内容です。自動で取り直します。';
+
+  it('定期取得に失敗しても、前回の受注・呼び出し・件数を残して案内を出し、次に取れたら案内を消す', async () => {
+    envHold.enableOrderCall = true;
+    h.orders = [order];
+    h.calls = [{ id: 'c1', handle: 'coffee', table: '12', ts: Date.now() }];
+    const { net, poll } = failing();
+    expect(await screen.findByText(/7K3Q/)).toBeInTheDocument();
+    expect(await screen.findByText('🔔 テーブル 12')).toBeInTheDocument();
+    expect(screen.queryByText(STALE_ORDERS)).toBeNull();
+    net.fail = 'all';
+    await poll();
+    expect(await screen.findByText(STALE_ORDERS)).toBeInTheDocument();
+    expect(await screen.findByText(STALE_CALLS)).toBeInTheDocument();
+    expect(screen.getByText(/7K3Q/)).toBeInTheDocument();
+    expect(screen.getByText('🔔 テーブル 12')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '未対応の注文' }).parentElement).toHaveTextContent('1 件');
+    // 前回の一覧は見るだけ。
+    expect(screen.getByRole('button', { name: '対応済みにする' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '対応した' })).toBeDisabled();
+    expect(screen.queryByText(/取得できませんでした/)).toBeNull();
+    net.fail = null;
+    await poll();
+    await waitFor(() => expect(screen.queryByText(STALE_ORDERS)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(STALE_CALLS)).toBeNull());
+    expect(screen.getByRole('button', { name: '対応済みにする' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '対応した' })).toBeEnabled();
+  });
+
+  it('呼び出しが 0 件でも、取り直しに失敗したことは出す', async () => {
+    envHold.enableOrderCall = true;
+    const { net, poll } = failing();
+    await screen.findByText('まだ受注はありません。');
+    net.fail = 'all';
+    await poll();
+    expect(await screen.findByText(STALE_CALLS)).toBeInTheDocument();
+  });
+
+  it('サインインが切れた (401) ときは、前回の一覧を残さない', async () => {
+    envHold.enableOrderCall = true;
+    h.orders = [order];
+    h.calls = [{ id: 'c1', handle: 'coffee', table: '12', ts: Date.now() }];
+    const { net, poll } = failing();
+    await screen.findByText(/7K3Q/);
+    await screen.findByText('🔔 テーブル 12');
+    Object.assign(net, { fail: 'all', status: 401 });
+    await poll();
+    await waitFor(() => expect(screen.queryByText(/7K3Q/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText('🔔 テーブル 12')).toBeNull());
+    // その後の取得が別の理由で失敗しても、切れた後の一覧は戻さない。取れたら戻す。
+    net.status = 503;
+    await poll();
+    expect(await screen.findByText('受注を取得できませんでした。時間をおいて再試行してください。')).toBeInTheDocument();
+    expect(screen.queryByText(/7K3Q/)).toBeNull();
+    expect(screen.queryByText('🔔 テーブル 12')).toBeNull();
+    expect(screen.queryByText(STALE_ORDERS)).toBeNull();
+    net.fail = null;
+    await poll();
+    expect(await screen.findByText(/7K3Q/)).toBeInTheDocument();
+  });
+
+  it('「対応済みにする」を送れなかったら、その注文にだけ案内を出し、送り直せたら消す', async () => {
+    h.orders = [order, { ...order, orderId: '8L4R', ts: order.ts + 1 }];
+    const { net, poll } = failing();
+    await screen.findByText(/7K3Q/);
+    const card = () => screen.getByText('受付番号 #7K3Q').closest('li')!;
+    net.fail = 'post';
+    fireEvent.click(within(card()).getByRole('button', { name: '対応済みにする' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('操作を反映できませんでした。もう一度お試しください。');
+    expect(card()).toContainElement(alert);
+    // 別の端末の操作で対応済みになったら、失敗の案内は残さない。
+    h.orders = [{ ...order, fulfilled: true }, h.orders[1]];
+    await poll();
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    // その端末が未対応に戻しても、解消した失敗の案内は戻らない。
+    h.orders = [order, h.orders[1]];
+    await poll();
+    await waitFor(() => expect(within(card()).getByRole('button', { name: '対応済みにする' })).toBeEnabled());
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('「未対応に戻す」を送れなかったときも案内を薄くせずに出し、送り直しが通ったら消す', async () => {
+    h.orders = [{ ...order, fulfilled: true }];
+    const { net } = failing();
+    const button = await screen.findByRole('button', { name: '未対応に戻す' });
+    expect(button.closest('li')).toHaveClass('opacity-70');
+    net.fail = 'post';
+    fireEvent.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent('操作を反映できませんでした。もう一度お試しください。');
+    expect(button.closest('li')).not.toHaveClass('opacity-70');
+    net.fail = null;
+    h.orders = [order];
+    fireEvent.click(screen.getByRole('button', { name: '未対応に戻す' }));
+    expect(await screen.findByRole('button', { name: '対応済みにする' })).toBeEnabled();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('受付番号 (受け渡し照合用) を表示', async () => {
     h.orders = [order];
     render();
@@ -499,6 +610,18 @@ describe('サインイン中の本人が、別のタブなどで替わった', (
     await waitFor(() => expect(h.recheckSession).toHaveBeenCalledOnce());
   });
 
+  it('通信が切れて受注を取りに行けない間は、0 件と出さずに読み込み中と出す', async () => {
+    act(() => onlineManager.setOnline(false));
+    try {
+      render();
+      expect(await screen.findByText('読み込み中…')).toBeInTheDocument();
+      expect(screen.queryByText('まだ受注はありません。')).toBeNull();
+    } finally {
+      act(() => onlineManager.setOnline(true));
+    }
+    expect(await screen.findByText('まだ受注はありません。')).toBeInTheDocument();
+  });
+
   it('通信が切れて待つ間に本人が替わっても、「対応済み」は押した本人の操作として送る', async () => {
     h.orders = [order];
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 1 } } });
@@ -529,6 +652,7 @@ describe('サインイン中の本人が、別のタブなどで替わった', (
     render();
     fireEvent.click(await screen.findByRole('button', { name: /対応済み/ }));
     await waitFor(() => expect(h.recheckSession).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.queryByText(/7K3Q/)).toBeNull()); // 前回の一覧も残さない
   });
 
   it('接続中のウォレットとサインイン中の本人が違う間は、残っている cache を取引履歴に渡さない', async () => {

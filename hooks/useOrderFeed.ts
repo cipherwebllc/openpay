@@ -5,8 +5,8 @@
 // read/write authz は server 側 (session.address === 受取アドレス)。マウントは呼出側が
 // env.enableOrderRelay / enableOrderFulfillment でゲートする (react-query Provider 前提)。
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { asOwner, orderActorHeaders, retryUnlessSignedOut } from '@/lib/orderOwnerRequest';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { asOwner, forgetLastLoaded, forgetOnSignOut, orderActorHeaders, retryUnlessSignedOut } from '@/lib/orderOwnerRequest';
 import type { OrderFeedOp, StoredOrder } from '@/lib/orderRelay';
 
 export function orderFeedQueryKey(scope: string | null | undefined) {
@@ -32,7 +32,8 @@ export async function fetchOrderFeed(token?: string, wallet?: string | null): Pr
 export function ownerOrderFeedQuery(sessionAddress: string | null | undefined, onSessionLost?: () => void) {
   return {
     queryKey: orderFeedQueryKey(sessionAddress),
-    queryFn: () => asOwner(() => fetchOrderFeed(undefined, sessionAddress), onSessionLost),
+    queryFn: ({ client }: { client: QueryClient }) =>
+      asOwner(() => forgetOnSignOut(client, sessionAddress, () => fetchOrderFeed(undefined, sessionAddress)), onSessionLost),
     retry: retryUnlessSignedOut,
   };
 }
@@ -51,7 +52,7 @@ export function useOrderFeed(
   const scope = token || sessionAddress;
   const feed = useQuery({
     ...(token
-      ? { queryKey: orderFeedQueryKey(token), queryFn: () => fetchOrderFeed(token) }
+      ? { queryKey: orderFeedQueryKey(token), queryFn: ({ client }: { client: QueryClient }) => forgetOnSignOut(client, token, () => fetchOrderFeed(token)) }
       : ownerOrderFeedQuery(sessionAddress, onSessionLost)),
     enabled: Boolean(token) || isSignedIn,
     refetchInterval: refetchMs,
@@ -66,6 +67,7 @@ export function useOrderFeed(
         headers: { 'Content-Type': 'application/json', ...orderActorHeaders(token, sessionAddress) },
         body: JSON.stringify(vars),
       });
+      if (res.status === 401) forgetLastLoaded(qc, scope);
       if (res.status === 401 && !token) onSessionLost?.();
       if (!res.ok) throw new Error(`http_${res.status}`);
     },

@@ -156,7 +156,7 @@ export function OrderFulfillmentBoard({
     (feed.data ?? []).map(orderRowKey),
     feedSubject,
     {
-      enabled: (isSignedIn || tokenMode) && !feed.isLoading && !feed.isError,
+      enabled: (isSignedIn || tokenMode) && !feed.isPending && !feed.isError,
       onNewOrders: () => {
         if (soundOnRef.current) playNewOrderChime();
       },
@@ -169,6 +169,8 @@ export function OrderFulfillmentBoard({
   //  - ホール: 「配膳済み」= **対応済み (fulfilled)**。全件を対象に fulfilled で active/done を分ける
   //    (配膳=客に提供=取引完了。受注ページの対応済みと同一・受注からも消える)。
   const all = feed.data ?? [];
+  // 取り直しに失敗し、前回取得した一覧を出している。
+  const feedStale = feed.isRefetchError;
   const orders = mode === 'kitchen' ? all.filter((o) => !o.fulfilled) : all;
   const isStationDone = (o: StoredOrder) =>
     mode === 'kitchen' ? o.kitchenDone === true : o.fulfilled;
@@ -251,7 +253,7 @@ export function OrderFulfillmentBoard({
         showMarkReady={showMarkReady}
         readyToServe={allCooked(o)} // 全品 調理済み (= 配膳準備OK・ホール)
         isPending={update.isPending}
-        isEditingTable={editKey === orderRowKey(o)}
+        isEditingTable={!feedStale && editKey === orderRowKey(o)} // 前回の一覧の間は、入力途中でなく取得済みの値を出す
         tableDraft={tableDraft}
         onToggleItem={(index, on) => toggleItem(o, index, on)}
         onSetStationDone={(value) => setStationDone(o, value)}
@@ -372,11 +374,12 @@ export function OrderFulfillmentBoard({
           subject={feedSubject}
           enabled={
             (isSignedIn || tokenMode) &&
-            !callFeed.calls.isLoading &&
+            !callFeed.calls.isPending &&
             !callFeed.calls.isError
           }
-          isLoading={callFeed.calls.isLoading}
+          isLoading={callFeed.calls.isPending}
           isError={callFeed.calls.isError}
+          isStale={callFeed.calls.isRefetchError}
           isPending={callFeed.resolve.isPending}
           failedId={callFeed.failedId}
           onResolve={(id) => callFeed.resolve.mutate(id)}
@@ -394,19 +397,25 @@ export function OrderFulfillmentBoard({
           {t('updateError')}
         </p>
       )}
+      {feedStale ? (
+        <p role="status" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          {t('staleError')}
+        </p>
+      ) : null}
 
-      {feed.isError ? (
+      {feed.isError && !feedStale ? (
         <p className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           {t('loadError')}
         </p>
-      ) : feed.isLoading ? (
+      ) : feed.isPending ? (
         <p className="text-center text-sm text-slate-500">{t('loading')}</p>
       ) : orders.length === 0 ? (
         <p className="rounded-2xl border border-dashed border-slate-300 px-4 py-10 text-center text-sm text-slate-500">
           {t('empty')}
         </p>
       ) : (
-        <>
+        // 前回の一覧を出している間は見るだけ (その間の別の端末の変更が見えないまま、上書きさせない)。
+        <fieldset disabled={feedStale} className="min-w-0 space-y-4">
           {mode === 'kitchen' && activeOrders.length > 0 && uncookedTotals.length > 0 ? (
             <div className="mb-3 rounded-xl border border-slate-200 bg-white px-3 py-2">
               <p className="mb-1.5 text-[11px] font-semibold text-slate-500">
@@ -445,7 +454,7 @@ export function OrderFulfillmentBoard({
               <ul className={`mt-3 ${CARD_GRID}`}>{doneOrders.map((o) => renderCard(o, true))}</ul>
             </details>
           )}
-        </>
+        </fieldset>
       )}
       <p className="text-[11px] text-slate-500">{t('claimedNote')}</p>
     </div>

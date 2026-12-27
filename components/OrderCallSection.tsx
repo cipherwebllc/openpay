@@ -10,6 +10,7 @@ export function OrderCallSection({
   enabled,
   isLoading,
   isError,
+  isStale = false,
   isPending,
   failedId,
   onResolve,
@@ -21,6 +22,8 @@ export function OrderCallSection({
   enabled: boolean;
   isLoading: boolean;
   isError: boolean;
+  /** 取り直しに失敗し、前回取得した一覧を出している (isRefetchError)。一覧の上に案内を出し、操作は止める。 */
+  isStale?: boolean;
   isPending: boolean;
   /** 「対応した」を送れなかった呼び出し。未対応のままなので一覧は隠さず、その呼び出しに失敗を出す。 */
   failedId?: string;
@@ -42,13 +45,15 @@ export function OrderCallSection({
   return (
     <section className="rounded-2xl border border-amber-300 bg-amber-50/60 p-3">
       <h2 className="text-sm font-bold text-amber-900">{t('heading')}</h2>
-      {isError ? (
+      {isStale ? <p role="status" className="mt-2 text-xs text-amber-800">{t('staleError')}</p> : null}
+      {isError && !isStale ? (
         <p className="mt-2 text-xs text-amber-800">{t('loadError')}</p>
       ) : isLoading ? (
         <p className="mt-2 text-xs text-amber-700">{t('loading')}</p>
       ) : calls.length === 0 ? (
         <p className="mt-2 text-xs text-amber-700">{t('empty')}</p>
       ) : (
+        <fieldset disabled={isStale} className="min-w-0">
         <ul className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {calls.map((call) => {
             const age = Math.max(0, Math.floor((Date.now() - call.ts) / 60_000));
@@ -83,6 +88,7 @@ export function OrderCallSection({
             );
           })}
         </ul>
+        </fieldset>
       )}
     </section>
   );

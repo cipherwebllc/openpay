@@ -10,6 +10,8 @@ import { useTranslations, useLocale } from 'next-intl';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy, KeyRound, RefreshCw, Trash2 } from 'lucide-react';
 import { env } from '@/lib/env';
+import { forgetLastLoaded } from '@/lib/orderOwnerRequest';
+import { isOrderTokenLike } from '@/lib/orderToken';
 import { screenWalletHeaders } from '@/lib/net/screenWalletHeader';
 
 export function OrderOperatorTokenPanel({
@@ -29,7 +31,10 @@ export function OrderOperatorTokenPanel({
   // 本人 (wallet) を付けて呼ぶ (server がサインイン中の本人と照合する)。
   const requestToken = async (method: 'GET' | 'POST' | 'DELETE', wallet: string | null | undefined) => {
     const res = await fetch('/api/order/token', { method, headers: screenWalletHeaders(wallet) });
-    if (res.status === 401) onSessionLost();
+    if (res.status === 401) {
+      forgetLastLoaded(qc, wallet);
+      onSessionLost();
+    }
     if (!res.ok) throw Object.assign(new Error(`http_${res.status}`), { status: res.status });
     return res;
   };
@@ -43,13 +48,21 @@ export function OrderOperatorTokenPanel({
     // 401 はやり直しても変わらない (やり直すたびに親の /me の取り直しも始めからになる)。ほかは TanStack Query の既定と同じ 3 回。
     retry: (count, error) => (error as { status?: number }).status !== 401 && count < 3,
   });
+  // 発行・再発行・取消で、前のリンクは使えなくなる。このタブで前のリンクの画面を開いていたときの一覧も残さない。前のトークンは
+  // 分からないこともある (取得に失敗している・操作の間に取り直した) ので、店員用リンクで取得した一覧を全部消す。
+  const dropOldLink = () => {
+    for (const { queryKey } of qc.getQueryCache().findAll()) {
+      if (isOrderTokenLike(queryKey[1])) forgetLastLoaded(qc, queryKey[1]);
+    }
+    return qc.invalidateQueries({ queryKey: key });
+  };
   const issue = useMutation({
     mutationFn: (wallet: string | null | undefined) => requestToken('POST', wallet),
-    onSuccess: () => qc.invalidateQueries({ queryKey: key }),
+    onSuccess: dropOldLink,
   });
   const revoke = useMutation({
     mutationFn: (wallet: string | null | undefined) => requestToken('DELETE', wallet),
-    onSuccess: () => qc.invalidateQueries({ queryKey: key }),
+    onSuccess: dropOldLink,
   });
 
   const token = tokenQ.data ?? null;

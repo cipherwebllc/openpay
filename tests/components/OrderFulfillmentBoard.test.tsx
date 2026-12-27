@@ -65,7 +65,7 @@ const sessionLostArgs = vi.hoisted(() => ({ feed: undefined as unknown, calls: u
 const mutateSpy = vi.hoisted(() => vi.fn());
 const resolveCallSpy = vi.hoisted(() => vi.fn());
 const feedHold = vi.hoisted(() => ({
-  data: [] as StoredOrder[],
+  data: [] as StoredOrder[] | undefined,
   isError: false,
   error: null as Error | null,
   lastTokenArg: undefined as string | null | undefined, // board が useOrderFeed に渡した token 引数
@@ -75,12 +75,14 @@ vi.mock('@/hooks/useOrderFeed', () => ({
     feedHold.lastTokenArg = token;
     sessionLostArgs.feed = onSessionLost;
     return {
-      feed: { data: feedHold.data, isError: feedHold.isError, error: feedHold.error, isLoading: false, refetch: vi.fn() },
+      feed: { data: feedHold.data, isError: feedHold.isError,
+      isRefetchError: feedHold.isError && feedHold.data !== undefined, error: feedHold.error, isLoading: false, isPending: false, refetch: vi.fn() },
       update: { mutate: mutateSpy, isPending: false },
     };
   },
 }));
 const callHold = vi.hoisted(() => ({
+  isError: false,
   failedId: undefined as string | undefined,
   data: [] as Array<{ id: string; handle: string; table: string; ts: number }>,
 }));
@@ -88,9 +90,10 @@ vi.mock('@/hooks/useOrderCalls', () => ({
   useOrderCalls: (...args: unknown[]) => ((sessionLostArgs.calls = args[4]), {
     calls: {
       data: callHold.data,
-      isError: false,
+      isError: callHold.isError,
+      isRefetchError: callHold.isError,
       error: null,
-      isLoading: false,
+      isLoading: false, isPending: false,
       refetch: vi.fn(),
     },
     resolve: { mutate: resolveCallSpy, isPending: false, isError: callHold.failedId !== undefined },
@@ -150,6 +153,7 @@ beforeEach(() => {
   envHold.enableOrderCall = false;
   callHold.data = [];
   callHold.failedId = undefined;
+  callHold.isError = false;
   resolveCallSpy.mockClear();
   tokenHold.stored = null;
   soundHold.enabled = false; // 新着アラート音 既定 OFF
@@ -884,5 +888,53 @@ describe.each([
     } finally {
       errorSpy.mockRestore();
     }
+  });
+});
+
+describe('定期取得に失敗したとき', () => {
+  const STALE = '最新の受注を取得できていません。表示は前回取得したときの内容です。自動で取り直します。';
+  const LOAD = '受注を取得できませんでした。時間をおいて再試行してください。';
+
+  it.each(['kitchen', 'hall'] as const)('%s: 前回の一覧を残して案内を出す', (mode) => {
+    Object.assign(feedHold, { isError: true, error: new Error('kv_error') });
+    renderWithIntl(<OrderFulfillmentBoard mode={mode} />);
+    expect(screen.getByText(STALE)).toBeInTheDocument();
+    expect(screen.queryByText(LOAD)).toBeNull();
+    expect(screen.getByText(/受付番号 #A1/)).toBeInTheDocument();
+    // 前回の一覧は見るだけ (進捗もテーブルの訂正も)。
+    const card = screen.getByText(/受付番号 #A1/).closest('li')!;
+    const buttons = within(card).getAllByRole('button');
+    expect(buttons.length).toBeGreaterThan(1);
+    buttons.forEach((b) => expect(b).toBeDisabled());
+    expect(within(card).getByRole('button', { name: /牛丼/ }).className).not.toMatch(/opacity-50/); // 品目は薄くしない
+  });
+
+  it('一度も取れていない (サインインが切れて前回の一覧を消した後も同じ) ときは、一覧を出さない', () => {
+    Object.assign(feedHold, { data: undefined, isError: true, error: new Error('kv_error') });
+    renderWithIntl(<OrderFulfillmentBoard mode="kitchen" />);
+    expect(screen.getByText(LOAD)).toBeInTheDocument();
+    expect(screen.queryByText(STALE)).toBeNull();
+  });
+
+  it('テーブルの訂正の途中なら、入力中の値でなく前回取得した値を出し、取れたら入力の続きに戻る', () => {
+    const { rerender } = renderWithIntl(<OrderFulfillmentBoard mode="hall" />);
+    fireEvent.click(screen.getByRole('button', { name: /T1/ }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'B2' } });
+    Object.assign(feedHold, { isError: true, error: new Error('kv_error') });
+    rerender(<OrderFulfillmentBoard mode="hall" />);
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.getByRole('button', { name: /T1/ })).toBeDisabled();
+    Object.assign(feedHold, { isError: false, error: null });
+    rerender(<OrderFulfillmentBoard mode="hall" />);
+    expect(screen.getByRole('textbox')).toHaveValue('B2');
+  });
+
+  it('ホールの呼び出しも、前回の一覧を残して案内を出す', () => {
+    envHold.enableOrderCall = true;
+    callHold.data = [{ id: 'call-1', handle: 'coffee', table: '12', ts: Date.now() }];
+    callHold.isError = true;
+    renderWithIntl(<OrderFulfillmentBoard mode="hall" />);
+    expect(screen.getByText('🔔 テーブル 12')).toBeInTheDocument();
+    expect(screen.getByText('最新の呼び出しを取得できていません。表示は前回取得したときの内容です。自動で取り直します。')).toBeInTheDocument();
   });
 });

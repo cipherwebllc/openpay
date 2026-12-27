@@ -57,8 +57,7 @@ const fetchSpy = vi.fn((_url: string, init?: RequestInit) => {
   return Promise.resolve({ ok: true, json: async () => ({ ok: true, token: fetchHold.token }) } as Response);
 });
 
-function renderPanel() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 }, mutations: { retry: false } } });
+function renderPanel(qc = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 }, mutations: { retry: false } } })) {
   return render(
     <QueryClientProvider client={qc}>
       <NextIntlClientProvider locale="ja" messages={messages}>
@@ -106,6 +105,43 @@ describe('OrderOperatorTokenPanel', () => {
     expect(screen.getByRole('button', { name: /取り消し/ })).toBeInTheDocument();
     const posted = fetchSpy.mock.calls.find((c) => (c[1] as RequestInit | undefined)?.method === 'POST');
     expect(posted).toBeTruthy();
+  });
+
+  it.each([['再発行', /再発行/], ['取消', /取り消し/]])('%s したら、前のリンクで取得した受注と呼び出しを手元から消す', async (_, name) => {
+    fetchHold.token = TOKEN;
+    const qc = new QueryClient();
+    for (const scope of [TOKEN, WALLET]) for (const kind of ['order-feed', 'order-calls']) qc.setQueryData([kind, scope], []);
+    renderPanel(qc);
+    await screen.findByLabelText('厨房');
+    fireEvent.click(screen.getByRole('button', { name }));
+    await waitFor(() => expect(qc.getQueryData(['order-feed', TOKEN])).toBeUndefined());
+    expect(qc.getQueryData(['order-calls', TOKEN])).toBeUndefined();
+    expect(qc.getQueryData(['order-feed', WALLET])).toEqual([]); // 店主自身の一覧はそのまま
+  });
+
+  it.each([[['order-feed', 'order-calls']], [['order-calls']]])('前のリンクを取得できていないまま発行しても、前のリンクの一覧を消す (手元に残るのが %s)', async (kinds) => {
+    fetchHold.getOk = false;
+    const qc = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
+    for (const kind of kinds) qc.setQueryData([kind, TOKEN], []);
+    renderPanel(qc);
+    const issue = await screen.findByRole('button', { name: /リンクを発行/ });
+    await waitFor(() => expect(issue).not.toBeDisabled());
+    fireEvent.click(issue);
+    await waitFor(() => expect(qc.getQueryData(['order-calls', TOKEN])).toBeUndefined());
+    expect(qc.getQueryData(['order-feed', TOKEN])).toBeUndefined();
+  });
+
+  it('店員用リンクの操作が 401 なら、押した本人の受注と呼び出しを手元から消す', async () => {
+    fetchHold.token = TOKEN;
+    Object.assign(fetchHold, { postOk: false, failStatus: 401 });
+    const qc = new QueryClient();
+    for (const kind of ['order-feed', 'order-calls']) qc.setQueryData([kind, WALLET], []);
+    renderPanel(qc);
+    await screen.findByLabelText('厨房');
+    expect(qc.getQueryData(['order-feed', WALLET])).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: /再発行/ }));
+    await waitFor(() => expect(qc.getQueryData(['order-feed', WALLET])).toBeUndefined());
+    expect(qc.getQueryData(['order-calls', WALLET])).toBeUndefined();
   });
 
   it('発行済みを再表示: 既存トークンのリンクを出す', async () => {

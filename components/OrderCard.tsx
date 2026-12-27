@@ -227,9 +227,10 @@ function OrderCardInner({
               <button
                 type="button"
                 onClick={() => onToggleItem(i, itemDone)}
+                // 前回の一覧を見るだけの間 (親の fieldset で押せない) は、品目を読めるよう薄くしない。
                 disabled={isPending}
                 aria-pressed={itemDone}
-                className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-sm transition disabled:opacity-50 ${cls}`}
+                className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-sm transition ${isPending ? 'opacity-50' : ''} ${cls}`}
               >
                 <span className="min-w-0 flex-1 truncate">
                   {it.name} × {it.qty}

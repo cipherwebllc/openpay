@@ -114,7 +114,8 @@ export function OrderPickupMonitor({ initialToken }: { initialToken?: string }) 
   // 確認待ちの間に保存済みのトークンが失効と分かった瞬間は、切り替えが終わるまで読み込みの表示にする。
   const switchPending = tokenMode && pendingToken !== null && signedOutShown;
 
-  if (feed.isError && !(switchPending && tokenExpired)) {
+  const feedStale = !switchPending && feed.isRefetchError;
+  if (feed.isError && !feedStale && !(switchPending && tokenExpired)) {
     return (
       <p className="rounded-2xl border border-amber-300 bg-amber-50 px-5 py-4 text-base text-amber-800">
         {tFulfillment('loadError')}
@@ -123,7 +124,7 @@ export function OrderPickupMonitor({ initialToken }: { initialToken?: string }) 
   }
 
   // 保存済みのトークンがまだ有効か (feed を読めるか) を確かめている間は、番号もカードも出さない。
-  if (feed.isLoading || (switchPending && (tokenExpired || feed.data === undefined))) {
+  if (feed.isPending || (switchPending && (tokenExpired || feed.data === undefined))) {
     return (
       <p className="py-16 text-center text-base text-slate-500">
         {tFulfillment('loading')}
@@ -153,6 +154,11 @@ export function OrderPickupMonitor({ initialToken }: { initialToken?: string }) 
         <h1 className="text-xl font-bold text-slate-900">{t('title')}</h1>
         <p className="mt-2 text-sm text-slate-500">{tFulfillment('autoRefresh')}</p>
       </header>
+      {feedStale ? (
+        <p role="status" className="rounded-2xl border border-amber-300 bg-amber-50 px-5 py-4 text-base text-amber-800">
+          {tFulfillment('staleError')}
+        </p>
+      ) : null}
 
       <div className="grid grid-cols-1 gap-5 md:grid-cols-3 md:gap-7">
         <section
