@@ -42,7 +42,7 @@ describe('external purchases (transparency §9)', () => {
 
   it('集計 (EXTERNAL_PURCHASES_AS_OF 時点) と表示文言が一致する', () => {
     const summary = externalPurchaseSummary();
-    expect(summary).toEqual({ buyers: 42, settlements: 136, first: '2026-07-19', last: '2026-12-18' });
+    expect(summary).toEqual({ buyers: 43, settlements: 139, first: '2026-07-19', last: '2026-12-22' });
     for (const locale of ['ja', 'en'] as const) {
       const c = transparencyContentFor(locale);
       expect(c.externalSummary).toContain(String(summary.buyers));
