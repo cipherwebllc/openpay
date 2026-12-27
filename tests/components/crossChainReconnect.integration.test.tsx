@@ -3,6 +3,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Profiler, useLayoutEffect } from 'react';
+import { flushSync } from 'react-dom';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithIntl } from '../_helpers/i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -281,6 +282,12 @@ describe.each([
         view.rerender(ui());
         await settle();
       },
+      redraw: () => view.rerender(ui()),
+      moveTo: async (chainId: number) => {
+        vi.mocked(useAccount).mockReturnValue({ address: FAN, isConnected: true, chainId } as never);
+        view.rerender(ui());
+        await settle();
+      },
     };
   }
 
@@ -326,6 +333,42 @@ describe.each([
   }
   // 親 (フォーム) の完了の表示。
   const parentDone = () => screen.queryAllByText(/^(決済が完了しました|応援ありがとうございます！|チップを送信しました)$/).length > 0;
+
+  it('支払い元のチェーンへ切り替わっても、実行中も失敗した後も、自動では受取チェーンへ戻さない', async () => {
+    const { wallet, fail } = await start();
+    const { switchChain } = vi.mocked(useSwitchChain)();
+    await wallet.moveTo(polygonAmoy.id);
+    expect(switchChain).not.toHaveBeenCalled();
+    await fail();
+    expect(payButton()).toBeEnabled();
+    expect(switchChain).not.toHaveBeenCalled();
+  });
+
+  it('押した直後に支払い元のチェーンへ切り替わっても、受取チェーンへ戻さない', async () => {
+    const wallet = mount();
+    const { switchChain } = vi.mocked(useSwitchChain)();
+    let moved = false;
+    let fail!: (e: Error) => void;
+    vi.mocked(executeCctpTransfer).mockImplementation((async () => {
+      await new Promise((r) => setTimeout(r)); // ウォレットの返事は、早くても次のタスクで届く
+      vi.mocked(useAccount).mockReturnValue({ address: FAN, isConnected: true, chainId: polygonAmoy.id } as never);
+      flushSync(() => wallet.redraw()); // act の終わりまで描画を遅らせず、切り替わった時点で描く
+      moved = true;
+      return new Promise((_, reject) => { fail = reject; });
+    }) as never);
+    await press(/選択したチェーンで支払う/);
+    await settle();
+    expect(moved).toBe(true);
+    expect(switchChain).not.toHaveBeenCalled();
+    await act(async () => { fail(new Error('User rejected')); });
+  });
+
+  it('別チェーン払いを始めていなければ、受取チェーンへ自動で切り替える (対照)', async () => {
+    const wallet = mount();
+    const { switchChain } = vi.mocked(useSwitchChain)();
+    await wallet.moveTo(polygonAmoy.id);
+    expect(switchChain).toHaveBeenCalledExactlyOnceWith({ chainId: baseSepolia.id });
+  });
 
   it('送金の途中で別の口座につなぎ、元の口座に戻しても、完了が届き、もう一度送れない', async () => {
     const { wallet, succeed } = await start();

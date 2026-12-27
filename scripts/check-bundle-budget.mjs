@@ -88,7 +88,8 @@ const BUDGETS_KB = {
   // 2026-12-25 PR 1349: /pay 409 → 410・/[handle] 448 → 449 (user 裁定)。読み込み直した後も、結果の分からない USDC の支払いを
   //   確かめ直せるようにした分 (hooks/useCircleRecheck.ts・PaymentForm の条件と表示)。main 412ea996 の手元の build から pay 約 +0.9 kB・
   //   [handle] 約 +0.1 kB (予算ちょうどだった)。重複した計算の統合と PayEmptyLanding の遅延を入れた後の値。
-  '/[locale]/pay': 410,
+  // 2026-12-27 PR 1365: /pay 410 → 411。別チェーン払いの実行中にウォレットのチェーンを自動で戻さない分で約 +0.04 kB (予算ちょうどだった)。
+  '/[locale]/pay': 411,
   // 2026-08-18 store USDC P2: /pay と同型の chunk 再分割 +1kB (tip から新規 USDC モジュール
   // への import 経路なしを grep で確認)。
   // 2026-08-17 store USDC P3: Terms 13 条追記 (messages 増) による再分割 +1kB (tip から

@@ -381,6 +381,7 @@ export function TipForm({
     deployment,
     requiredChain,
     totalCustomerOutflow,
+    crossChainSession.running,
   );
 
   // ガスレスで送る中身。送るときと、前に送ったチップを探すときに同じものを使う。

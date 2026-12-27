@@ -6,6 +6,7 @@ import { useRef, useState } from 'react';
 // 混ぜない。切断を挟まない口座の切り替えは今までどおり同じ部品のまま (実行中の結果を親へ届ける)。
 // ただし支払いの実行中は、途中で外すと成功が親に届かないので、終わるまで作り直さない。その間は suspended を返し (部品には切断中と
 // 同じに見せて、次の口座の記録に触れさせない)、終わったら作り直す。実行を始めた口座に戻れば、そのまま続ける。
+// running は、実行中にページがウォレットのチェーンを自動で戻さないためにも使う (useAutoSwitchChain)。
 export function useCrossChainSession(address: string | undefined) {
   const [running, onRunningChange] = useState(false);
   // owner = 部品の口座 (実行中は、始めたときの口座のまま)。last = 最後につないでいた口座。
@@ -23,5 +24,5 @@ export function useCrossChainSession(address: string | undefined) {
     }
   }
   s.connected = !!account;
-  return { key: s.owner ? `session-${s.count}` : undefined, suspended: !!account && s.replaced, onRunningChange };
+  return { key: s.owner ? `session-${s.count}` : undefined, suspended: !!account && s.replaced, running, onRunningChange };
 }
