@@ -1929,6 +1929,17 @@ cron を待たずに行う場合の operator 手順 (本番での削除・trim �
    `EXPIRE openpay:payments:log 3024000` を実施する。容量・LLEN・TTL を再確認し、次の正規ログの保存と
    認証付き stats / export の読み出しを確認する。deploy だけで容量が回復したとは判定しない。
 
+#### チップのメッセージの 180 日の期限
+
+受信箱 `tipmsg:<to>` の TTL は **最後の受信からの key 単位**なので、メッセージ単位の 180 日の期限は日次の cron
+`/api/cron/tip-message-retention` (18:50 UTC・`lib/tipMessageRetention.ts`) が守る。SCAN で受信箱を巡り、期限を過ぎた
+メッセージだけを消す (元に戻せない・バックアップの対象外)。消えるまでの最大 1 日ほども、受信箱の API は返さない。
+`NEXT_PUBLIC_ENABLE_TIP_MESSAGE` が OFF でも動く (受け付けを止めても、保存済みのメッセージの期限は変わらない)。
+見終えられなければ 503 と `tip-message.retention-incomplete` (warn)、成功は `tip-message.retention` に件数だけを残す。
+毎回最初から巡るので、503 が続くときは自然には追いつかない。KV の障害か、時間内に見終えられない数かを確かめ、後者なら同時に見る数
+(`TIP_MESSAGE_PRUNE_CONCURRENCY`) を上げる。メッセージの受け付けは 2026-07-29 より後なので、2027-01-25 より前に `dropped` が 0 でなければ異常として調べる。
+KV のコマンド (§14.9c の数え方) は 1 日に SCAN の回数 (目安は DB の全鍵 1,000 個ごとに 1) + 受信箱ごとに 2 + 消した数。
+
 ### §11.7 SIWE セッション cookie の `__Host-` 化 (2026-09-03 投入・一度だけ全員サインアウト)
 
 - 本番の SIWE セッション cookie 名を `op_sess` → **`__Host-op_sess`** に変更した

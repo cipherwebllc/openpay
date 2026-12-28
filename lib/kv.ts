@@ -412,6 +412,24 @@ export function kvExists(keys: readonly string[]): Promise<KvResult<number>> {
   return call(['EXISTS', ...keys], parseInteger);
 }
 
+// SCAN の応答 [次の cursor, 鍵の配列]。cursor は 64 bit なので文字列のまま持つ (数値にすると桁が落ちて、一巡できない)。
+const parseScanPage: ResultParser<{ cursor: string; keys: string[] }> = (value) => {
+  if (!Array.isArray(value) || value.length !== 2) return undefined;
+  const cursor: unknown = value[0];
+  const keys = parseStringArray(value[1]);
+  return keys && typeof cursor === 'string' && /^\d+$/.test(cursor) ? { value: { cursor, keys: keys.value } } : undefined;
+};
+
+// SCAN の 1 回ぶん。始まりは cursor '0'、返った cursor が '0' なら一巡した。count は見る鍵の数の目安で、
+// 当たりが 0 件の回も、同じ鍵が 2 度出ることもある。DB 全体を巡るので、利用者の要求の経路では使わない。
+export function kvScan(
+  cursor: string,
+  match: string,
+  count: number,
+): Promise<KvResult<{ cursor: string; keys: string[] }>> {
+  return call(['SCAN', cursor, 'MATCH', match, 'COUNT', String(count)], parseScanPage);
+}
+
 // キー削除 (idempotency claim の解放等)。削除数を返す (無ければ 0)。
 export function kvDel(key: string): Promise<KvResult<number>> {
   return call(['DEL', key], parseInteger);

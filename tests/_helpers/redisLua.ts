@@ -218,6 +218,8 @@ function normalizeIndex(index: number, length: number): number {
   return index < 0 ? Math.max(length + index, 0) : index;
 }
 
+const scanSnapshots = new WeakMap<FakeRedisStore, string[]>();
+
 // §1 のコマンド集合を fake store に対して実装する交換台。返り値は Redis が Lua へ渡す形。
 export function dispatchRedisCommand(
   store: FakeRedisStore,
@@ -295,6 +297,17 @@ export function dispatchRedisCommand(
         }
       }
       return count;
+    }
+    case 'SCAN': {
+      // cursor は、始めた時の鍵の一覧の中の位置 (途中で鍵が消えても、残りの鍵を飛ばさない)。末尾まで見たら '0'。MATCH は末尾の * だけ。Redis と同じく、当たりが 0 件の回もある。
+      const [at, matchOpt, pattern, countOpt, count] = args;
+      if (args.length !== 5 || matchOpt.toUpperCase() !== 'MATCH' || countOpt.toUpperCase() !== 'COUNT'
+        || !/^[^*?[\\]*\*$/.test(pattern) || !/^\d+$/.test(at) || !/^[1-9]\d*$/.test(count)) throw new Error('unsupported SCAN');
+      const keys = at === '0' ? store.keys().sort() : scanSnapshots.get(store) ?? [];
+      scanSnapshots.set(store, keys);
+      const next = Number(at) + Number(count);
+      const page = keys.slice(Number(at), next).filter((k) => k.startsWith(pattern.slice(0, -1)) && store.keys().includes(k));
+      return [next >= keys.length ? '0' : String(next), page] as unknown as RedisReply;
     }
     case 'DBSIZE':
       if (args.length) throw new Error('wrong number of arguments');

@@ -38,7 +38,7 @@
 | `meter:<yyyy-mm>:<merchant>` | list | 400日 (上限 1万件 trim) | 利用料計算の元になる中継額 | × |
 | `billing:merchants:<yyyy-mm>` | list | 400日 | その月に meter がある店の一覧 | × |
 | `billing:midx:<yyyy-mm>:<merchant>` | string | 400日 | 一覧の重複防止 | × |
-| `tipmsg:<to>` | list | 180日 (受信ごとに延長・200件) | 投げ銭に添えたメッセージ (受取人の受信箱) | × |
+| `tipmsg:<to>` | list | 180日 (受信ごとに延長・200件)・180日を過ぎた行は日次の cron が落とす | 投げ銭に添えたメッセージ (受取人の受信箱) | × |
 | `freee:tok:<wallet>` | string | 無期限 | freee の OAuth トークン (暗号化) | × |
 | `freee:meta:<wallet>` | string | 無期限 | 連携した事業所 | × |
 | `freee:map:<wallet>` | string | 無期限 | 勘定科目などの対応設定 | × |
