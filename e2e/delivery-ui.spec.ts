@@ -14,7 +14,7 @@ test.describe('protected delivery UI default OFF', () => {
     // Creator Store UI flag OFF の CI では /store/library 自体が 404 (main なし) なので body で待つ。
     await page.goto('/ja/store/library');
     await expect(page.locator('body')).toBeVisible();
-    await expect(page.getByRole('link', { name: '保護ダウンロードを開く', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'ダウンロード', exact: true })).toHaveCount(0);
     await expect(page.locator('a[href^="/api/store/delivery/"]')).toHaveCount(0);
   });
 

@@ -192,7 +192,9 @@ const BUDGETS_KB = {
   '/[locale]/privacy': 220, // 実測 215
   // 2026-11-18 新設 (server だけで描く・client は AppShell とフッターだけ)。PR の CI の表で 237 kB → 予算 242 (実測 + 5)。
   '/[locale]/sponsors': 242, // 実測 237
-  '/[locale]/store/library': 262, // 実測 257
+  // 2026-12-28 画面の作り直し (1 商品 1 行・その場で開く) で CI の実測 260 → 263。ログインの欄は遅延読み込みに分けた。
+  // 中身の表示は分けない (読み込みに失敗すると、読めている一覧まで巻き込む)。予算 264 (実測 + 1)。
+  '/[locale]/store/library': 264, // 実測 263
   '/[locale]/store/seller/[address]': 241, // 実測 236
   '/[locale]/terms': 220, // 実測 215
   '/[locale]/tokutei': 220, // 実測 215

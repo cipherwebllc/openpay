@@ -16,11 +16,14 @@ export function CreatorStoreLicenseNftState({ nft, entitled, basis, chainId, rec
   const txUrl = state === 'minted'
     ? licenseMintTxUrl(nft?.mintTxHash, chainId)
     : null;
+  // 権利を確かめられていないとき (null) と、今の保有が根拠のとき (holder) に、「購入記録で有効です」と言わない。
+  // 手放したときの説明は、行を開いた所に出ている。
+  const rights = entitled === null ? null : received ? 'holderRights' : basis === 'holder' ? null : 'purchaseRights';
   return (
-    <div className="mt-3 rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-sm text-indigo-950">
-      <p className="font-bold">{t('nftState', { state: t(`states.${state}`) })}</p>
-      {txUrl ? <a href={txUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center font-semibold underline underline-offset-2">{t('mintTransaction')}</a> : null}
-      <p className="mt-1 text-xs leading-relaxed">{t(received ? 'holderRights' : state === 'transferred' ? 'transferredRights' : 'purchaseRights')}</p>
+    <div className="mt-2 text-xs leading-relaxed text-slate-600">
+      <p className="font-medium text-slate-800">{t('nftState', { state: t(`states.${state}`) })}</p>
+      {txUrl ? <a href={txUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center font-medium text-brand underline-offset-2 hover:underline">{t('mintTransaction')}</a> : null}
+      {rights ? <p>{t(rights)}</p> : null}
     </div>
   );
 }

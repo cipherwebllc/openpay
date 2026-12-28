@@ -61,4 +61,12 @@ describe('SignInGate', () => {
       screen.getByText('サインインできませんでした。ウォレットで署名を承認して、もう一度お試しください。'),
     ).toBeInTheDocument();
   });
+
+  it('補足と失敗の文は、呼び出し側で替えられる (null の補足は出さない)', () => {
+    renderWithIntl(<SignInGate statement="s" cta="c" connectHint={null} />);
+    expect(screen.queryByText('接続すると、サインインできます。')).toBeNull();
+    h.isConnected = true; h.signInError = 'x';
+    renderWithIntl(<SignInGate statement="s" cta="c" errorText="ログインできませんでした。" />);
+    expect(screen.getByText('ログインできませんでした。')).toBeInTheDocument();
+  });
 });

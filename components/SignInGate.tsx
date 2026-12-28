@@ -14,6 +14,8 @@ export function SignInGate({
   statement,
   cta,
   prompt,
+  connectHint,
+  errorText,
   className = '',
 }: {
   /** 署名される SIWE メッセージの文面 (呼び出し側の i18n をそのまま)。 */
@@ -22,6 +24,10 @@ export function SignInGate({
   cta: string;
   /** 何のためにサインインするかの 1 行 (任意・見出しや説明が既にあれば省く)。 */
   prompt?: ReactNode;
+  /** 未接続のときの接続ボタンの下の 1 行 (既定は「接続すると、サインインできます。」・null で出さない)。 */
+  connectHint?: string | null;
+  /** 失敗の 1 行 (既定は共通の文)。画面の語を「ログイン」で揃えているページ用。 */
+  errorText?: string;
   className?: string;
 }) {
   const t = useTranslations('SignInGate');
@@ -52,7 +58,7 @@ export function SignInGate({
           >
             {isSigningIn ? t('signing') : cta}
           </button>
-          {signInError ? <p className="mt-2 text-xs text-red-600">{t('error')}</p> : null}
+          {signInError ? <p role="alert" className="mt-2 text-xs text-red-600">{errorText ?? t('error')}</p> : null}
         </>
       ) : (
         // 未接続では signIn が wallet_not_connected で失敗するだけなので、先に接続へ誘導する
@@ -71,7 +77,7 @@ export function SignInGate({
               >
                 {t('connect')}
               </button>
-              <p className="mt-2 text-xs text-slate-500">{t('connectFirst')}</p>
+              {connectHint === null ? null : <p className="mt-2 text-xs text-slate-500">{connectHint ?? t('connectFirst')}</p>}
             </>
           )}
         </div>
