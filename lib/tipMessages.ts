@@ -66,8 +66,17 @@ redis.call('EXPIRE', KEYS[1], ARGV[8])
 return 1
 `;
 
+const TIP_MESSAGE_INBOX_PREFIX = 'tipmsg:';
+/** 全部の受信箱の鍵に当たる SCAN の形 (日次の期限切れの削除・lib/tipMessageRetention.ts)。 */
+export const TIP_MESSAGE_INBOX_MATCH = `${TIP_MESSAGE_INBOX_PREFIX}0x*`;
+
 export function tipMessageInboxKey(to: Address | string): string {
-  return `tipmsg:${to.toLowerCase()}`;
+  return `${TIP_MESSAGE_INBOX_PREFIX}${to.toLowerCase()}`;
+}
+
+/** 保存期限 (180 日) の境目。受信の日時 (ts) がこれより前のメッセージは期限切れ (ちょうどは期限内)。 */
+export function tipMessageCutoffMs(nowMs: number): number {
+  return nowMs - TIP_MESSAGE_TTL_SEC * 1000;
 }
 
 /**
@@ -207,11 +216,13 @@ export async function listTipMessages(
     );
     if (!result.ok) return null;
     const ownerLower = owner.toLowerCase();
+    // 期限を過ぎてから日次の cron が消すまでの間 (最大 1 日ほど) も返さない。
+    const cutoff = tipMessageCutoffMs(Date.now());
     return (result.value ?? [])
       .map(parseStoredTipMessage)
       .filter(
         (item): item is StoredTipMessage =>
-          item !== null && item.to.toLowerCase() === ownerLower,
+          item !== null && item.to.toLowerCase() === ownerLower && item.ts >= cutoff,
       );
   } catch {
     // A read-side exception (KV helper internals, or a reply that is not the

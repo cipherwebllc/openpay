@@ -21,11 +21,13 @@ let store: FakeRedisStore;
 
 beforeEach(() => {
   store = createFakeRedisStore(1_790_000_000_000);
+  vi.useFakeTimers({ now: 1_790_000_000_000, toFake: ['Date'] }); // 受信箱は 180 日を過ぎたものを出さない
   vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://redis.example');
   vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'test-only');
   vi.stubGlobal('fetch', vi.fn(fakeUpstashFetch(store)));
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });

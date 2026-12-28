@@ -110,6 +110,7 @@ function stored(
 }
 
 beforeEach(() => {
+  vi.restoreAllMocks();
   kv.lists.clear();
   kv.ttls.clear();
   kv.evalSpy.mockClear();
@@ -328,6 +329,7 @@ describe('parse/listTipMessages: KV untrusted schema', () => {
   });
 
   it('不正 item と別 owner の item だけを個別 drop し、LRANGE の新しい順を保つ', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(3);
     const key = tipMessageInboxKey(TO);
     kv.lists.set(key, [
       JSON.stringify(stored({ message: 'new', ts: 3 })),
@@ -351,6 +353,15 @@ describe('parse/listTipMessages: KV untrusted schema', () => {
       0,
       TIP_MESSAGE_LIST_MAX - 1,
     );
+  });
+
+  it('180 日を過ぎたメッセージは、消える前でも出さない (ちょうど 180 日は出す)', async () => {
+    const now = 1_800_000_000_000;
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    const age = (ms: number, message: string) => JSON.stringify(stored({ message, ts: now - ms }));
+    const limit = 180 * 24 * 60 * 60 * 1000;
+    kv.lists.set(tipMessageInboxKey(TO), [age(0, 'new'), age(limit, 'edge'), age(limit + 1, 'expired')]);
+    expect((await listTipMessages(TO))!.map((m) => m.message)).toEqual(['new', 'edge']);
   });
 
   it('KV failure/throw は空配列と区別して null', async () => {
