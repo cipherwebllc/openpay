@@ -315,6 +315,14 @@ export function dispatchRedisCommand(
     case 'PTTL':
       if (args.length !== 1) throw new Error('wrong number of arguments');
       return store.getPttl(key);
+    case 'PEXPIREAT': {
+      if (args.length !== 2 || !/^\d+$/.test(args[1]) || !Number.isSafeInteger(Number(args[1]))) throw new Error('invalid expire time');
+      if (!store.keys().includes(key)) return 0;
+      // 過去の時刻なら、その場で消える。
+      if (Number(args[1]) <= store.now()) store.delete(key);
+      else store.setPttl(key, Number(args[1]) - store.now());
+      return 1;
+    }
     case 'PEXPIRE': {
       if (args.length !== 2 || !/^-?\d+$/.test(args[1]) || !Number.isSafeInteger(Number(args[1]))) throw new Error('invalid expire time');
       if (store.getPttl(key) === -2) return 0;

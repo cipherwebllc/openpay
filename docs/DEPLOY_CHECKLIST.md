@@ -1940,6 +1940,25 @@ cron を待たずに行う場合の operator 手順 (本番での削除・trim �
 (`TIP_MESSAGE_PRUNE_CONCURRENCY`) を上げる。メッセージの受け付けは 2026-07-29 より後なので、2027-01-25 より前に `dropped` が 0 でなければ異常として調べる。
 KV のコマンド (§14.9c の数え方) は 1 日に SCAN の回数 (目安は DB の全鍵 1,000 個ごとに 1) + 受信箱ごとに 2 + 消した数。
 
+#### x402 の決済記録の 400 日の期限
+
+`x402:settlement:<id>` は書くときに 400 日の TTL を付ける。TTL を付ける前に書いた記録には、日次の cron
+`/api/cron/settlement-retention` (19:00 UTC・`lib/x402/settlementRetention.ts`) が、id の一覧 `x402:settlements:index` を
+古い側から見て「`createdAt` から 400 日」の期限を付け、済んだ id を一覧から外す。一覧は今は書かないので、片づけば空振りになる。
+見終えられなければ 503 と `x402.settlement-retention-incomplete` (warn)、成功は `x402.settlement-retention` に件数だけを残す。
+
+KV のコマンド (§14.9c の数え方) は記録 1 件に 4 + 100 件ごとに 1。片づいた後は 1 日 1。
+
+**一覧に載っていない古い記録の確認 (1 回・一覧が空になったら、遅くとも 2027-07-31 まで)**: 昔の書き込みで一覧への追加だけが
+失敗した記録は、cron からは見えない。管理画面で `SCAN 0 MATCH x402:settlement:* COUNT 1000` を、返った cursor が 0 になるまで続け、
+見つかった鍵の `TTL` に -1 (期限なし) が無いことを確かめる。あれば `RPUSH x402:settlements:index <id>` (`<id>` = 鍵の末尾) で一覧に
+戻すと、次の日の cron が作成日から 400 日の期限を付ける。
+
+cron を外すのは、上の確認に加えて次を確かめてから:
+
+1. 期限を付ける前の版が書き込まない (切り戻していない・古いデプロイの処理が残っていない)。切り戻したら、入れ直した後に最初からやり直す。
+2. cron の **200** (`x402.settlement-retention`) が続き、`LLEN x402:settlements:index` が 0 (503 でも `dated` は 0 になりうるので、`dated` だけで決めない)。
+
 ### §11.7 SIWE セッション cookie の `__Host-` 化 (2026-09-03 投入・一度だけ全員サインアウト)
 
 - 本番の SIWE セッション cookie 名を `op_sess` → **`__Host-op_sess`** に変更した
@@ -2524,7 +2543,7 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
    続けて同じ本文に verify の `reservationToken` を足して `/api/facilitator/status` を呼び、
    `reservation:'matched'` と settle の tx が返ること・別の token では `'unmatched'` になることを確認。
    merchant = 表示額・`FEE_RECEIVER` = 手数料 (max(2,1%)) が同一 tx で着金。
-   `recordSettlement` が会計記録。
+   `recordSettlement` が会計記録 (`x402:settlement:<id>`・400 日で消える)。
 4. **receipt**: settle 応答の receipt を `/api/facilitator/verify-receipt` で検証 → `valid:true`・
    signer = `/supported` の receiptSigner。
 5. **first-party demo**: `scripts/x402-buyer-example.mjs` を `BUYER_PRIVATE_KEY=... RESOURCE_URL=https://open-pay.jp/api/paid/demo node ...`
@@ -3415,7 +3434,7 @@ Released は 3 の確認が終わったときに宣言する。
    | 受注 | `order:list:*`・`order:used:*`・`order:sv:*`・`order:agent*` | 戻せない。支払いはオンチェーンに残るので、お店に知らせる。厨房端末のトークン (`order:optoken:*`) は、お店に発行し直してもらう |
    | freee | `freee:*` | 連携は利用者にやり直してもらう。計上済みの印 (`freee:synced:*`) が戻せないときは、freee の側と突き合わせ、計上済みの取引の印を作り直すまで同期を再開しない |
    | 投げ銭のメッセージ・通知の購読 | `tipmsg:*`・`push:subs:*` | 戻せない。通知は登録し直してもらう |
-   | 運営の集計と記録 | `csvpass:revenue`・`pro:revenue`・`x402:settlement:*`・`x402:settlements:index`・`metrics:*`・`x402:funnel:*`・`openpay:payments:log` | 戻さなくても受付は再開できる。集計は切り替えた日から数え直しになるので、その日を控える |
+   | 運営の集計と記録 | `csvpass:revenue`・`pro:revenue`・`x402:settlement:*`・`metrics:*`・`x402:funnel:*`・`openpay:payments:log` | 戻さなくても受付は再開できる。集計は切り替えた日から数え直しになるので、その日を控える |
 
    rate limit・lock・ログインは戻さない。`order:used:*` のような完了の記録は lock ではないので、本体と一緒に扱う。
 3. **確かめる**: 戻した件数・持ち主・受取先と、確かめられなかったものの一覧を、二人目 (user) が確かめる。

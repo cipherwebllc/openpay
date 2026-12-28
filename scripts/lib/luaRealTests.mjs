@@ -35,6 +35,7 @@ export const LUA_REAL_TEST_FILES = [
   'tests/lib/shopLiveStore-lua.test.ts',
   'tests/lib/tipMessages-lua.test.ts',
   'tests/lib/tipMessageRetention-lua.test.ts',
+  'tests/lib/x402/settlementRetention-lua.test.ts',
   'tests/lib/x402/dualRailRelayArc-lua.test.ts',
   'tests/lib/x402/funnel-lua.test.ts',
   'tests/lib/agent/bindings.test.ts',
