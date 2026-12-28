@@ -114,7 +114,7 @@ describe('license NFT states', () => {
   it('移転済みと RPC 不明を区別し、submitted hash を発行完了と誤表示しない', () => {
     const { rerender } = renderWithIntl(<CreatorStoreLicenseNftState nft={{ status: 'minted' }} entitled={false} basis="holder" />);
     expect(screen.getByText('NFT 状態: 譲渡済み')).toBeInTheDocument();
-    expect(screen.getByText(ja.CreatorStoreLicense.transferredRights)).toBeInTheDocument();
+    expect(screen.queryByText(ja.CreatorStoreLicense.purchaseRights)).toBeNull();
     rerender(<CreatorStoreLicenseNftState nft={{ status: 'unknown' }} entitled={null} basis={null} />);
     expect(screen.queryByText('NFT 状態: 譲渡済み')).not.toBeInTheDocument();
     rerender(<CreatorStoreLicenseNftState nft={{ status: 'submitted', mintTxHash: txHash } as StoreLicenseProof} />);

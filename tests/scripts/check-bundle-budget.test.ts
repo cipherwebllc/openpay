@@ -52,7 +52,8 @@ const F11_PAGES: Array<[string, number]> = [
   ['/[locale]/privacy', 215],
   // 2026-11-18 /sponsors を新設 (PR の CI の表で 237 kB)。
   ['/[locale]/sponsors', 237],
-  ['/[locale]/store/library', 257],
+  // 2026-12-28 画面の作り直しで予算 262 → 264 (CI の実測 263・理由は scripts の注記)。見本の行は予算 - 5 の 259 にする。
+  ['/[locale]/store/library', 259],
   ['/[locale]/store/seller/[address]', 236],
   ['/[locale]/terms', 215],
   ['/[locale]/tokutei', 215],
@@ -151,7 +152,7 @@ ${PAY_ROW}
 ├ ● /[locale]/scan                                17.4 kB         370 kB
 ├ ● /[locale]/sponsors                             3.1 kB         237 kB
 ├ ● /[locale]/store                               5.38 kB         239 kB
-├ ● /[locale]/store/library                       15.9 kB         257 kB
+├ ● /[locale]/store/library                       15.9 kB         259 kB
 ├ ƒ /[locale]/store/seller/[address]              2.52 kB         236 kB
 ├ ● /[locale]/terms                               1.93 kB         215 kB
 ${TIP_ROW}

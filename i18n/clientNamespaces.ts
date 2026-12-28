@@ -409,6 +409,7 @@ export const ROUTE_CLIENT_NAMESPACES = {
     'LocaleSwitcher',
     'Nav',
     'News',
+    'SignInGate',
   ],
   'store': [
     'ConnectButton',
