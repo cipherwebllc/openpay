@@ -556,6 +556,7 @@ describe('lib/x402/registry store', () => {
     });
     expect(ok).toBe(true);
     expect(store.kv.has('x402:settlement:s1')).toBe(true);
+    // 期限と一覧は tests/lib/x402/settlementRetention-lua.test.ts。
   });
 });
 

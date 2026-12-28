@@ -103,8 +103,8 @@
 | `reverify:cursor` | string | 無期限 | 再検証の続き位置 | × |
 | `reverify:lock` | string | 300秒 | cron lock | × |
 | `x402:bazaar:<resourceId>` | string | 無期限 | 掲載の発見用メタ | × |
-| `x402:settlement:<id>` | string | 無期限 | facilitator の決済記録 | × |
-| `x402:settlements:index` | list | 無期限 (trim なし) | 決済記録の id 一覧 | × |
+| `x402:settlement:<id>` | string | 400日 (期限の無い古い記録には日次の cron が付ける) | facilitator の決済記録 | × |
+| `x402:settlements:index` | list | 無期限 (日次の cron が片づけると消える) | 期限を付ける前の決済記録の id 一覧。今は書かない | × |
 | `x402:settle:ledger:<yyyy-mm>` | list | 400日 (5000件 trim) | 決済台帳 | ○ |
 | `x402:settle:payer:<payer>` | list | 400日 (支払いごとに延長・201件) | 払い手の購入履歴 | ○ |
 | `x402:funnel:<day>` | hash | 180日 | 日次の集計 | × |

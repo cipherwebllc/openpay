@@ -7,8 +7,8 @@
 //   x402:resources:index          → list of resource id (discovery 列挙・公開中の掲載だけ)
 //   x402:resources:pending        → list of resource id (hidden の掲載・公開待ちとモデレーション・RESOURCES_PENDING のコメント)
 //   x402:merchant:<wallet>:resources → list of resource id (owner の一覧)
-//   x402:settlement:<id>          → JSON (1 settlement・会計用)
-//   x402:settlements:index        → list of settlement id
+//   x402:settlement:<id>          → JSON (1 settlement・会計用・400 日で消える)
+//   x402:settlements:index        → list of settlement id (今は書かない・lib/x402/settlementRetention.ts が片づける)
 //
 // resource は公開カタログ (誰でも GET /api/discovery で列挙)。登録は SIWE 認証で owner=接続ウォレット。
 
@@ -48,6 +48,9 @@ export function resourceKey(id: string): string {
 export function merchantResourcesKey(wallet: string): string {
   return `x402:merchant:${wallet.toLowerCase()}:resources`;
 }
+/** 決済記録の保存期間。公開の約束 (messages の Privacy.section4「最後の記録から 400 日間保管」) に合わせる。 */
+export const X402_SETTLEMENT_TTL_SEC = 400 * 24 * 60 * 60;
+
 export function settlementKey(id: string): string {
   return `x402:settlement:${id}`;
 }
@@ -774,8 +777,6 @@ export async function listActiveResources(): Promise<X402Resource[] | null> {
 
 // settle 成功の settlement を記録 (会計用)。fail-quiet (money-path を壊さない・bool を返す)。
 export async function recordSettlement(s: X402Settlement): Promise<boolean> {
-  const set = await kvSet(settlementKey(s.id), JSON.stringify(s));
-  if (!set.ok) return false;
-  await kvLpush(SETTLEMENTS_INDEX, s.id);
-  return true;
+  const set = await kvSet(settlementKey(s.id), JSON.stringify(s), { ttlSec: X402_SETTLEMENT_TTL_SEC });
+  return set.ok;
 }

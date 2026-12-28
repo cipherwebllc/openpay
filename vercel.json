@@ -23,6 +23,10 @@
     {
       "path": "/api/cron/tip-message-retention",
       "schedule": "50 18 * * *"
+    },
+    {
+      "path": "/api/cron/settlement-retention",
+      "schedule": "0 19 * * *"
     }
   ],
   "regions": ["hnd1"],
