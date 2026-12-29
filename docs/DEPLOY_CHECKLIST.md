@@ -2925,7 +2925,8 @@ Arc 非対応・自前の汎用 EIP-3009 facilitator は作らない)。設計 =
 - 買い手 = Gateway Wallet に deposit 済み USDC から払う (ガス不要・EOA 署名のみ)。売り手 = **Gateway 残高**
   (`X402_PAY_TO_ADDRESS`) に credit・on-chain はバッチ決済。`PAYMENT-RESPONSE.transaction` は Gateway の
   **transaction UUID** (tx hash ではない)。settle 台帳 (`usdc-vanilla`) は `network=eip155:5042` で Base と区別。
-- kill switch: flag を外して redeploy (402 から Arc accept が消えるだけ)。
+- kill switch: flag を外して redeploy。first-party と第三者の出品 (relay・§14.8b) の両方で Arc が止まる。relay は進行中の
+  settle も止まるので、先に §14.8b の 6 を読む。Base は変わらない。
 
 **go-live (点灯は user)**
 1. testnet E2E (§4 of plan): smoke wallet で Arc testnet USDC を Gateway Wallet に deposit →
@@ -2959,6 +2960,8 @@ Arc 非対応・自前の汎用 EIP-3009 facilitator は作らない)。設計 =
   `/v1/x402/settle` は `success:false, errorReason:'nonce_already_used'`。同一ヘッダをゲートへ再送 → 402
   (content は settle 失敗時に返さない = 解錠されない)。このため **Arc の claim TTL は署名の有効期間 (604900s)** に
   合わせ、別 resource への再利用を verify 前に 409 で止める (30 分では verify 通過 → content 生成 → settle 失敗の無駄打ちが残る)。
+  (9/17 時点の記録。claim を取るのは当時も今も Gateway の verify のあと・content の前。#929 からは 15 分で取り、settle の直前に
+  604900 秒へ延ばす。同じ支払いの再送は content の前に 402。)
 - バッチ決済: settle の数分後に売り手 `balance 0.002000 / pendingBatch 0` に遷移 (Arc testnet)。
 - ⚠️ ローカル `.env.local` の `X402_PRICE=$0.001` は Next の env 展開で `$0` が消え `.001` になる (503
   `unsupported USD price format`)。ローカル検証では `\$0.001` とエスケープする (Vercel の UI 設定は展開されない)。
@@ -2990,9 +2993,26 @@ PAYMENT-RESPONSE `{success:true, transaction:'904f72e8-f03d-4bd6-9df4-865e7b24d5
 - **ウォレットが別端末のとき**: この Mac で `HOST=0.0.0.0 node scripts/arc-gateway-buyer-smoke.mjs` → 別端末のブラウザで `http://<この Mac の IP>:4599`。
   http の LAN IP は secure context でなく `crypto.randomUUID` が無いためウォレットの署名要求が落ちる → ページ側で補完済み (9/17 実機で踏んだ)。
   引き出しは Gateway の withdraw (同一チェーン無料・クロスチェーン 0.005% + gas)。
+- **残高の確認** (`lib/x402/arcFunds.ts`・#1374): Gateway の verify が通ったあと、content / 出品者の上流を動かす前に、支払い者の
+  Gateway 残高 (`/v1/balances`) と処理中の金額を比べる。first-party と relay (§14.8b) で共通。ログに支払い者のアドレスは出ない。
+
+  | ログ | 意味 |
+  |---|---|
+  | `x402.vanilla.arc_funds_refused` (first-party) / `x402.dualrail.arc_funds_refused` (relay) | 断った 1 件。`reason` = `insufficient` (残高不足)・`in_use` (同じ支払いが処理中)・`unavailable` (残高を読めず 503) |
+  | `x402.dualrail.arc_settle_refused` | Gateway が settle を断った 1 件。`reason` は Gateway の理由 (一覧に無い理由は `other`) |
+  | `x402.arc.balance_unavailable` | 残高 API を読めない。その間、**Arc の新しい支払いは first-party も relay も 503** (settle の前なので課金なし)。応答は Gateway の障害と同じなので、このログで見分ける。確認を終えた支払いの settle と Base は止まらない |
+  | `x402.arc.funds_unavailable` | 処理中の金額を KV に書けない (`op: reserve`)・消せない (`op: release`)。残高の確認は続け、これだけでは支払いを止めない |
+
+  - `x402.arc.*` の 2 つは warn で、instance ごと・ログ名ごとに 60 秒に 1 回まで (`op` は最初の 1 回のもの)。
+  - relay で、確認のあとに出品者の上流が失敗して settle が来ないと、処理中の金額は確認の時点から 330 秒 (`ARC_FUNDS_TTL_SEC`) 残る。
+    その間、残高がぎりぎりの買い手が署名し直すと `insufficient_balance` になる (同じ署名は、処理中の印が切れるまで
+    `authorization_in_use`)。first-party は content が失敗したときに消す。
+  - この確認だけを切る flag は無い。Arc を止めるときは `ENABLE_X402_DUAL_RAIL_ARC` (relay だけ) か `ENABLE_X402_ARC_GATEWAY`
+    (first-party と relay の両方) を外して再デプロイする。残高 API の短い障害なら外さない (外すと進行中の settle も落ちる・§14.8b の 6)。
 - 決済の真実 = Gateway の settle 応答 (`success:true` + transaction UUID) + Gateway 残高。on-chain の
   Transfer では突合できない (バッチ・ネット決済)。
-- Gateway 障害: 5xx・判定 body を持たない 4xx・JSON 不正・timeout はすべて 503 (課金なし)。4xx を判定として
+- Gateway 障害: 5xx・判定 body を持たない 4xx・JSON 不正・timeout はすべて 503。**verify の 503 は課金なし。settle の 503 は
+  決済されたかもしれない**ので、買い直しを案内する前に、受取先の Gateway 残高 (`pendingBatch` を含む) が 1 件分増えたかを確かめる。4xx を判定として
   通すのは **否定判定 (`isValid:false` / `success:false`) だけ** (4xx の `{success:true}` は信じない)。Base 経路は独立に生きる。
 - KV 未設定/障害時の claim は fail-open (§14.6 と同じ)。Arc は Base と違い **on-chain nonce のバックストップが無い**
   (verify が使用済み nonce を通す) が、settle 失敗時は content を返さないため解錠はされない (無駄な content 生成のみ)。
@@ -3047,11 +3067,7 @@ CDP の鍵や facilitator を替える前に、**先に出品者に知らせて�
 
 第三者の出品 (`usdc.arc === true`) に Arc (Circle Gateway・v2 のみ) 面を出す go-live 手順。点灯は user。
 
-> **前提 (第 8 回レビュー・2026-10-30)**: Arc の使い回し防止の修正 2 本が merge されるまで、`ENABLE_X402_DUAL_RAIL_ARC` の点灯 (止めた後の再点灯を含む) と、出品の Arc オプトイン (`usdc.arc`) を増やすことをしない。
-> - **G-1** (`lib/x402/relayArcMarks.ts`): relay の Arc の検証済みマークを、verify を通った authorization の全項目に結び付ける。今は authorization を書き換えた settle でマークが外れ、出品者の上流処理を何度も動かせる。
-> - **B-1** (`lib/x402/vanillaGate.ts`): 一次側の Arc gate で、settle 済みの署名の再送に content を動かさない (今は同じ PAYMENT-SIGNATURE の再送で content が動き、settle は使用済みで 402 になる)。
->
-> 計画は `plans/full-review-2026-10-30.md` の PR-02 (G-1)・PR-03 (B-1)。merge したら PR 番号をここに書き、この前提を外す。点灯中の環境で merge までの間に止めるかは user が決める。
+> 点灯の前提にしていた使い回し防止の修正は、すべて merge 済み (#929・#937・#995)。
 
 1. `ENABLE_X402_ARC_GATEWAY` が ON であること (§14.8・first-party の Arc flag。relay の Arc 面もこれに従う)。
 2. `ENABLE_X402_DUAL_RAIL_ARC` (server-only) と `NEXT_PUBLIC_ENABLE_X402_DUAL_RAIL_ARC` (出品フォームの Arc 欄) を **同時に** ON。
@@ -3064,10 +3080,18 @@ CDP の鍵や facilitator を替える前に、**先に出品者に知らせて�
    - `public/llms.txt` (AI ストアの項・USDC 版有料 API の Arc の項)・料金ページ (`lib/pricing.ts`・定数は `DISCLOSED_DUAL_RAIL_USDC.arc*`)・お知らせ (新規 1 件と 9/17 のお知らせへの置き換え注記)・`/guide/sell`・出品フォームの注意・README・docs/API.md。
    - 対象外: LP (「売上はウォレットへ直接届く」「Arc は通常決済のみ」は店舗の QR・レジ・チップの説明で、faqA2 は「チェーンは QR 作成時に選び」の文脈。第三者の x402 出品に触れる項目も無い)・README / FEATURES 冒頭の箇条書き (店舗の決済の要約。Non-custodial 節で例外を書いた)・`/openapi.json` (第三者出品の支払い方法は operation に載らず、「Base のみ」と書いた箇所も無い)・/discovery のカード (第三者の Arc は出品者ごとで、カタログ JSON に出ない)。
 4. Circle Gateway の引き出し署名の制約 (ERC-1271 = コントラクトウォレットで引き出せるか) を一次資料で確認する。**確認結果 (2026-10-20・Circle の Gateway 文書と GatewayWallet のコード)**: Nanopayments の EOA 限定は買い手の支払い署名 (EIP-3009) だけにかかる。売り手のコントラクト payTo に入った残高は、`POST /v1/transfer` の `contractSigner: true` (ERC-1271)・`addDelegate` で EOA に委任・7 日の trustless withdrawal のいずれかで引き出せる見込みだが、実際に引き出した例は見つかっていない。標準の `GatewayClient.withdraw` は privateKey (EOA) が前提。→ 出品フォームと `/guide/sell` の注意は「EOA を推奨・コントラクトウォレットは Circle の別の手順が必要・実例は未確認」とした。公式の受取先 `0x52d4…cA81` は Base・Arc とも EOA (`eth_getCode` = `0x`)。
-5. 公式出品でオプトイン (`usdc.arc`) → Arc testnet / mainnet で実購入を確認 (402 の v2 accepts に Arc が並ぶ・200・Gateway 残高)。Base 側 (CDP Bazaar) 掲載の回帰も確認。あわせて **Gateway Wallet の残高が足りない買い手の verify が `isValid:false` になる**ことも確かめる (使い回し防止は同じ署名の再送だけを止めるので、残高不足のまま署名し直して上流を動かせないかは Gateway の verify が残高を見ることに依存する)。
+5. 公式出品でオプトイン (`usdc.arc`) して、次を確かめる。
+   - Arc testnet / mainnet で実購入 (402 の v2 accepts に Arc が並ぶ・200・Gateway 残高)。Base 側 (CDP Bazaar) 掲載の回帰も見る。
+   - Gateway の残高が足りない買い手の verify が `isValid:false` (`insufficient_balance`) になる。残高は Gateway の verify ではなく relay が確かめる (§14.8 の「残高の確認」)。
+     **2026-12-30 に本番で確認したのはこの項目だけ**: 残高 0 の新しいアドレスの署名を relay の verify に 1 回送り、200 `{"isValid":false,"invalidReason":"insufficient_balance"}`。ログは `x402.dualrail.arc_funds_refused` (reason `insufficient`) の 1 行で、`x402.arc.*_unavailable` は出ていない。
 6. kill switch: `ENABLE_X402_DUAL_RAIL_ARC` を外して再デプロイ。402 から第三者の Arc accept が消え、**進行中の Arc 支払いの settle も止まる** (pin 付きは 409・pin なしは 400 で、買い手は課金されない。その支払いで出品者サーバーが動かした上流は無駄になる)。Base 経路は不変。止める前に急ぐ必要がなければ、先に `NEXT_PUBLIC_ENABLE_X402_DUAL_RAIL_ARC` を外して新しいオプトインを止め、出品者のキャッシュ (支払いなし最長 30 分) が切れてから server flag を外すと、進行中の支払いを落とす数を減らせる。
-7. **KV 障害中は使い回し防止 (R4) が効かない (fail-open)**。障害時は Arc 面の売上リスクを許容するか、kill switch で止めるかを運用判断する。また、verify の時点で KV が落ちていて印が無いまま settle の時点で KV が戻った支払いは `authorization_not_verified` で 1 回だけ落ちる (買い手は課金されず、新しい署名で再試行できる。出品者の上流 1 回分は無駄になる)。
-8. 処理中の印は 15 分 (`ARC_PENDING_TTL_SEC`)。出品者サーバーの上流処理がこれを超えると settle が `authorization_not_verified` になる。relay や出品者サーバーの maxDuration を 15 分超に伸ばすときは、この値も合わせて見直す。
+7. **KV 障害中は使い回し防止 (R4) が効かない (fail-open)**。障害時は Arc 面の売上リスクを許容するか、kill switch で止めるかを運用判断する。
+   - 掲載も KV にあるので、KV をまったく読めない間は、relay は Base も Arc も 404 `resource_not_found` になる (掲載が消えたのではない)。
+   - verify の時点で印を書けず (ログ `x402.dualrail.arc_mark_unavailable`)、settle の時点で KV が戻っていた支払いは `authorization_not_verified` で断られる (買い手は課金されない。出品者の上流 1 回分は無駄になる)。settle だけを送り直しても通らないので、買い手の支払いを verify からやり直す。
+   - 印が無く、処理中の金額だけが KV に残ったときは、最長 330 秒、同じ署名のやり直しは `authorization_in_use` (ログは `arc_funds_refused` の `in_use`)、署名し直した支払いは残高がぎりぎりの買い手だけ `insufficient_balance` になる。待てば戻るので、KV は手で消さない。
+8. relay の Arc には期限が 2 つある。出品者サーバーの maxDuration や `x402-jpyc-gateway` の上限を伸ばすときは、両方を見直す。
+   - **処理中の印 = 15 分** (`ARC_PENDING_TTL_SEC`): 出品者の上流処理がこれを超えると、settle が `authorization_not_verified` になる。
+   - **処理中の金額 = 330 秒** (`ARC_FUNDS_TTL_SEC`): 残高との比較に入れる期限。`x402-jpyc-gateway` の 1 要求の上限 290 秒と settle の待ち 20 秒に余裕を足した値。settle が通るかどうかには関わらない。
 
 ### §14.8c Arc の売上を受け取るページ (`NEXT_PUBLIC_ENABLE_ARC_PAYOUT`) — go-live
 
