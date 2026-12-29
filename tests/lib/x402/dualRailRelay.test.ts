@@ -912,6 +912,8 @@ describe('dualRailRelay verify/settle', () => {
       'x402.dualrail.facilitator_rejected',
       expect.objectContaining({ action: 'settle', status: 400 }),
     );
+    // 形の合わない要求でも出るので、1 件目で通知する名前では記録しない。
+    expect(warn).not.toHaveBeenCalledWith('x402.dualrail.settle_unavailable', expect.anything());
   });
 
   async function rejectedReason(body: unknown): Promise<string> {
@@ -1053,7 +1055,7 @@ describe('dualRailRelay verify/settle', () => {
     expect(await res.json()).toEqual({ error: 'facilitator_unavailable' });
   });
 
-  it('CDP の settlement_pending (500) は、再送せず、ほかの 5xx と同じ 503 と記録のまま', async () => {
+  it('CDP の settlement_pending (500) は、再送せず、ほかの 5xx と同じ 503 で、取引を記録に残す', async () => {
     const warn = vi.spyOn(logger, 'warn');
     warn.mockClear();
     facilitatorReplies(500, { success: false, errorReason: 'settlement_pending', transaction: `0x${'ab'.repeat(32)}` });
@@ -1064,9 +1066,48 @@ describe('dualRailRelay verify/settle', () => {
     expect([res.status, await res.json()]).toEqual([503, { error: 'facilitator_unavailable' }]);
     expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls).toEqual([
-      ['x402.dualrail.facilitator_unavailable', { action: 'settle', resourceId: 'res-1', error: 'facilitator /settle HTTP 500' }],
+      ['x402.dualrail.settle_unavailable', {
+        action: 'settle', resourceId: 'res-1', error: 'facilitator /settle HTTP 500', transaction: `0x${'ab'.repeat(32)}`,
+      }],
     ]);
   });
+
+  const SENT_TX = `0x${'ab'.repeat(32)}`;
+  it.each<[string, () => Promise<Response>, number, unknown, string, string?]>([
+    ['時間切れ', () => Promise.reject(new Error('timeout')), 503, { error: 'facilitator_unavailable' }, 'timeout'],
+    ['5xx', () => Promise.resolve(Response.json({}, { status: 502 })), 503, { error: 'facilitator_unavailable' }, 'facilitator /settle HTTP 502'],
+    ['判定として届いた未確定', () => Promise.resolve(Response.json({ success: false, errorReason: 'settlement_pending' })), 200, { success: false, errorReason: 'settlement_pending' }, 'settlement_pending'],
+    ['未確定と取引', () => Promise.resolve(Response.json({ success: false, errorReason: 'settlement_pending', transaction: SENT_TX })), 200, { success: false, errorReason: 'settlement_pending', transaction: SENT_TX }, 'settlement_pending', SENT_TX],
+    ['判定の形でない 200', () => Promise.resolve(Response.json({ status: 'ok' })), 200, { status: 'ok' }, 'indeterminate settle judgment'],
+  ])('settle の結果が分からないとき (%s) は、verify の失敗と別の名前で記録する', async (_, reply, status, body, error, transaction?: string) => {
+    const warn = vi.spyOn(logger, 'warn');
+    warn.mockClear();
+    vi.mocked(globalThis.fetch).mockImplementation(reply);
+    const res = await handleDualRailRelay(
+      post('settle', { resourceId: 'res-1', paymentHeader: v1Header() }),
+      'settle',
+    );
+    expect([res.status, await res.json()]).toEqual([status, body]);
+    expect(warn.mock.calls).toEqual([
+      ['x402.dualrail.settle_unavailable', { action: 'settle', resourceId: 'res-1', error, ...(transaction ? { transaction } : {}) }],
+    ]);
+  });
+
+  it.each([
+    ['settle', { success: true, transaction: '0xtx' }],
+    ['settle', { success: false, errorReason: 'insufficient_funds' }],
+    ['verify', { isValid: true, payer: '0xabc' }],
+    ['verify', { isValid: false, invalidReason: 'insufficient_funds' }],
+  ] as const)(
+    '%s の判定が出たとき (%o) は、分からなかったとは記録しない',
+    async (action, judgment) => {
+      const warn = vi.spyOn(logger, 'warn');
+      warn.mockClear();
+      facilitatorReplies(200, judgment);
+      await handleDualRailRelay(post(action, { resourceId: 'res-1', paymentHeader: v1Header() }), action);
+      expect(warn).not.toHaveBeenCalled();
+    },
+  );
 
   it('v2 PAYMENT-SIGNATURE ヘッダも受理する (accepted は要件一式と一致)', async () => {
     // 出品者は requirements の v2Accept をそのまま 402 に載せ、購入者 client がそれを

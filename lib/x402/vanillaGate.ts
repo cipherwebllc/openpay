@@ -303,10 +303,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** x402 v2 仕様 §9 の、まだ終わっていない settle の理由 (送ったが、確定を見ていない)。`success:false` でも失敗ではない。 */
-const SETTLEMENT_PENDING = 'settlement_pending';
+export const SETTLEMENT_PENDING = 'settlement_pending';
 const TX_HASH_RE = /^0x[0-9a-fA-F]{64}$/;
 
-function txHashOrNull(value: unknown): string | null {
+export function txHashOrNull(value: unknown): string | null {
   return typeof value === 'string' && TX_HASH_RE.test(value) ? value : null;
 }
 
@@ -498,9 +498,9 @@ export class FacilitatorRejectedError extends Error {
 
 /**
  * settle が非 2xx で「送ったが、確定をまだ見ていない」(`settlement_pending` + 取引) と答えたときに投げる。
- * message は従来の `facilitator /settle HTTP 500` のまま (Error の派生なので、中継と hosted の応答とログは変わらない)。
+ * message は従来の `facilitator /settle HTTP 500` のまま (Error の派生なので、中継と hosted の応答は変わらない)。
  */
-class FacilitatorSettlementPendingError extends Error {
+export class FacilitatorSettlementPendingError extends Error {
   readonly transaction: string;
   /** 同じ要求をもう 1 回送ってよいか。CDP が、HTTP 500 のこの答えについてだけ案内している手順。 */
   readonly resendable: boolean;

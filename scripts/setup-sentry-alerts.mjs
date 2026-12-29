@@ -244,10 +244,15 @@ export const RULES = [
   {
     name: 'OpenPay: x402 USDC rail の settle 不達 (vanilla / dualrail)',
     description:
-      'USDC rail (Base=CDP・Arc=Circle Gateway) の settle が throw した (x402.vanilla.settle_unavailable: ' +
-      'broadcast 済みの可能性があり署名は再利用しない) / dual-rail の CDP 認証欠落 (x402.dualrail.misconfigured)。' +
-      '払ったかどうか分からない状態なので 1 件目で通知。',
-    eventTags: ['x402.vanilla.settle_unavailable', 'x402.dualrail.misconfigured'],
+      'USDC rail (Base=CDP・Arc=Circle Gateway) の settle の結果が分からない (応答なし・5xx・判定の形でない応答・未確定)。' +
+      '自社の有料 API = x402.vanilla.settle_unavailable、第三者の出品の中継 = x402.dualrail.settle_unavailable。' +
+      '払ったかどうか分からない状態なので 1 件目で通知 (確かめ方は DEPLOY_CHECKLIST §14.9d)。' +
+      'dual-rail の CDP 認証欠落 (x402.dualrail.misconfigured) も同じ。',
+    eventTags: [
+      'x402.vanilla.settle_unavailable',
+      'x402.dualrail.settle_unavailable',
+      'x402.dualrail.misconfigured',
+    ],
     threshold: 0,
     interval: '1h',
   },
