@@ -40,6 +40,21 @@ export type NewsItem = {
 // 表示順を強制しないが、可読性のため宣言時点でも新しい順に並べる。
 export const NEWS_ITEMS: readonly NewsItem[] = [
   {
+    // 2026-12-30 user 承認の文案。#1376 (openpay-x402-sdk 0.16.0 と貼り付け用コード) のお知らせ。npm の公開を確かめてから出す。
+    id: 'x402-sdk-settle-outcome-2026-12-30',
+    date: '2026-12-30',
+    category: 'notice',
+    title: {
+      ja: 'API の販売に使う SDK と貼り付け用コードを、新しくしました',
+      en: 'We updated the SDK and the paste-in code for selling APIs',
+    },
+    body: {
+      ja: 'AI ストアで API を売っている方へのお知らせです。決済の結果がすぐに分からなかったとき、買い手に払い直しを求めず、先に支払いを確かめるよう伝える形に変えました。openpay-x402-sdk は 0.16.0 に更新し、コードを貼り付けて使っている方は、AI ストアの自分の出品にある「スニペット」からコピーし直してください。',
+      en: 'This is for sellers who offer an API in the AI store. When the outcome of a payment is not known right away, the buyer is now told to check the payment first instead of being asked to pay again. Update openpay-x402-sdk to 0.16.0, or, if you pasted our code, copy it again from “Snippet” on your listing in the AI store.',
+    },
+    link: { href: '/discovery', labelJa: 'AI ストアを開く', labelEn: 'Open the AI store' },
+  },
+  {
     // 2026-12-06 user 承認の文案 (「文言 OK」)。「サイトに貼るカード」(出品の画面の商品一覧・販売中の商品ごと)。dwebxr.xyz/arts.html に貼り、
     // スマホと PC の表示と、押すと新しいタブで商品ページが開くことを確かめた範囲だけを書く。
     id: 'store-embed-card-2026-12-06',
