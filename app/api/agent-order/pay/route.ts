@@ -63,6 +63,7 @@ import { POST as verifyPayment } from '@/app/api/facilitator/verify/route';
 import { POST as settlePayment } from '@/app/api/facilitator/settle/route';
 import { POST as notifyOrder } from '@/app/api/order/notify/route';
 
+import { cloneForwardHeaders } from '@/lib/net/forwardHeaders';
 import { logger } from '@/lib/logger';
 import { resolveStandardFeeConfig } from '@/lib/order/orderFeeObligation';
 import { finalizeAgentOrder } from '@/lib/order/agentOrderFinalize';
@@ -105,17 +106,6 @@ function encodeJsonBase64(value: unknown): string {
 
 function decodePaymentHeader(raw: string): unknown {
   return JSON.parse(Buffer.from(raw, 'base64').toString('utf8')) as unknown;
-}
-
-// verify/settle へ渡す転送ヘッダ (レート制限の IP 判定用に元 IP を引き継ぐ・_shared と同形)。
-function cloneForwardHeaders(req: Request): Headers {
-  const h = new Headers({ 'content-type': 'application/json' });
-  // Cloudflare 配下では接続元 (x-vercel-forwarded-for) と cf-connecting-ip の両方が要る (lib/net/ipHash.ts)。
-  for (const name of ['x-forwarded-for', 'x-real-ip', 'x-vercel-forwarded-for', 'cf-connecting-ip']) {
-    const value = req.headers.get(name);
-    if (value) h.set(name, value);
-  }
-  return h;
 }
 
 // 正規順 (h, cart, table, pickupAt) の resource URL を組む。**受信した生 cart 文字列をそのまま echo**
