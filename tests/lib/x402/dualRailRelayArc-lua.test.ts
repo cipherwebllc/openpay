@@ -600,6 +600,15 @@ describe('used-signature marks (Arc only, real Lua)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it('logs a Gateway outage at verify under the verify name (no money moves)', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const { arc } = await requirements();
+    replies([500, { error: 'down' }]);
+    expect((await verify(signatureHeader(arc!.v2Accept))).status).toBe(503);
+    expect(warn.mock.calls.map(([event]) => event)).toEqual(['x402.dualrail.facilitator_unavailable']);
+    warn.mockRestore();
+  });
+
   it('logs a verdict of settlement_pending as an unknown outcome, and leaves the response as it is', async () => {
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     const { arc } = await requirements();

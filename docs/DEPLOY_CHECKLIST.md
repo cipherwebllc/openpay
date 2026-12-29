@@ -2822,11 +2822,11 @@ Base の CDP が「送ったが未確定」(HTTP 500 の `settlement_pending` + 
 **第三者の出品の中継 (`/api/x402/relay/settle`) の場合は `x402.dualrail.settle_unavailable`**。これも 1 件目で通知が来る。
 
 - 代金は買い手から出品者へ直接動くので、OpenPay からの返金はない。中身を渡すかどうかは出品者が決める。
-- ログにあるもの: `error`・`resourceId` (どの出品か)・Arc なら `rail`・未確定で取引が分かるときは `transaction`。送る前の失敗
+- ログにあるもの: `error`・`resourceId` (どの出品か)・Arc なら `rail`・未確定で取引 (`0x` + 64 桁) が分かるときは `transaction`。送る前の失敗
   (鍵の設定など) もここに入る。
 - やること: CDP / Circle の障害か鍵の問題 (`HTTP 401`) かを見分ける。出品者か買い手から連絡が来たら、上の「確かめ方」で支払いを確かめて
   伝える (宛先は、その出品の USDC の受取先)。
-- CDP が要求そのものを断った 4xx は `x402.dualrail.facilitator_rejected` で、通知しない (形の合わない要求でも出るため)。
+- Base で CDP が要求そのものを断った 4xx は `x402.dualrail.facilitator_rejected` で、通知しない (形の合わない要求でも出るため)。
 - verify の失敗 (お金は動かない) は `x402.dualrail.facilitator_unavailable` のままで、1 時間に 2 件を超えたら通知する。
 
 ### §14.9c Upstash の月間コマンド予算 (無料枠 50 万/月)

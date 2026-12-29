@@ -912,6 +912,8 @@ describe('dualRailRelay verify/settle', () => {
       'x402.dualrail.facilitator_rejected',
       expect.objectContaining({ action: 'settle', status: 400 }),
     );
+    // 形の合わない要求でも出るので、1 件目で通知する名前では記録しない。
+    expect(warn).not.toHaveBeenCalledWith('x402.dualrail.settle_unavailable', expect.anything());
   });
 
   async function rejectedReason(body: unknown): Promise<string> {
