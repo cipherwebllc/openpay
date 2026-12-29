@@ -27,7 +27,7 @@ const siwe = vi.hoisted(() => ({
   signIn: vi.fn(),
   isSigningIn: false,
   mismatch: false,
-  signInError: null as string | null,
+  signInError: null as Error | null,
 }));
 const envMock = vi.hoisted(() => ({ feeReceiverConfigured: true }));
 
@@ -95,6 +95,7 @@ beforeEach(() => {
 describe('CsvPassPaywall: サインインから支払い・確認まで', () => {
   it('FEE_RECEIVER 未設定なら準備中を出し、購入フローを一切描画しない', () => {
     envMock.feeReceiverConfigured = false;
+    sub.gasless = false; // 受取先が無ければガスレスも使えない (useJpycEntitlementPay)。
     render(<CsvPassPaywall />);
     expect(screen.getByText('misconfigured')).toBeInTheDocument();
     // 未設定の宛先へ送らせない。
@@ -115,22 +116,22 @@ describe('CsvPassPaywall: サインインから支払い・確認まで', () => 
 
   it('署名失敗時は signInError を表示する', () => {
     siwe.isSignedIn = false;
-    siwe.signInError = 'boom';
+    siwe.signInError = new Error('User rejected the request.');
     render(<CsvPassPaywall />);
     expect(screen.getByText('signInError')).toBeInTheDocument();
   });
 
   it.each([
-    { gasless: true, cta: 'payCtaGasless', gas: 'confirmGasGasless', note: /noteGasless/, hidden: ['confirmGas', 'payCta'], hiddenNote: /noteGasPaid/ },
-    { gasless: false, cta: 'payCta', gas: 'confirmGas', note: /noteGasPaid/, hidden: ['confirmGasGasless', 'payCtaGasless'], hiddenNote: /noteGasless/ },
-  ])('gasless=$gasless: 確認項目と合うガス代の説明を出し、確認してから $cta で start を呼ぶ', ({ gasless, cta, gas, note, hidden, hiddenNote }) => {
+    { gasless: true, cta: 'payCtaGasless', gas: 'confirmGasGasless', note: 'note noteGasless', hidden: ['confirmGas', 'payCta'] },
+    { gasless: false, cta: 'payCta', gas: 'confirmGas', note: 'note noteGasPaid', hidden: ['confirmGasGasless', 'payCtaGasless'] },
+  ])('gasless=$gasless: 確認項目と合うガス代の説明を出し、確認してから $cta で start を呼ぶ', ({ gasless, cta, gas, note, hidden }) => {
     sub.gasless = gasless;
     render(<CsvPassPaywall />);
     for (const key of ['confirmPrice', 'confirmNoAutoRenew', 'confirmNoRefund', 'confirmNoStacking', 'confirmOverpay', gas]) {
       expect(screen.getByText(key)).toBeInTheDocument();
     }
+    // 返金不可・自動更新なしの注記 (note) と、送り方に合うガス代の補足を並べて出す。
     expect(screen.getByText(note)).toBeInTheDocument();
-    expect(screen.queryByText(hiddenNote)).toBeNull();
 
     // 確認の前は支払いのボタンを出さない。
     expect(screen.queryByRole('button', { name: cta })).toBeNull();
@@ -179,11 +180,16 @@ describe('CsvPassPaywall: サインインから支払い・確認まで', () => 
     expect(sub.start).not.toHaveBeenCalled();
   });
 
-  it('通常の送金の失敗 (fallback ではない) は payError を表示する', () => {
+  // ガスレスの署名を断ったときは error が null のまま pay-error になる (useJpycEntitlementPay)。
+  it.each([
+    { label: 'ガスあり', gasless: false, error: new Error('insufficient_balance') },
+    { label: 'ガスレスの署名の拒否', gasless: true, error: null },
+  ])('通常の送金の失敗 ($label) は payError を表示する', ({ gasless, error }) => {
+    sub.gasless = gasless;
     const { rerender } = render(<CsvPassPaywall />);
     fireEvent.click(screen.getByRole('button', { name: 'reviewCta' }));
     sub.isPayError = true;
-    sub.error = new Error('insufficient_balance');
+    sub.error = error;
     rerender(<CsvPassPaywall />);
     expect(screen.getByText('payError')).toBeInTheDocument();
     expect(screen.queryByText('relayUnavailable')).toBeNull();

@@ -160,6 +160,7 @@ describe('useCsvPassSubscribe 耐久性 (リロード後の resume)', () => {
   it.each([
     { error: 'tx_reverted', status: 400, kept: false, label: '恒久的な失敗は pending を消す (無限に resume しない)' },
     { error: 'verify_unavailable', status: 503, kept: true, label: 'やり直せる失敗は pending を残す' },
+    { error: 'already_processed', status: 409, kept: true, label: '4xx でも、やり直せる失敗は pending を残す' },
   ])('$error → $label', async ({ error, status, kept }) => {
     savePending(WALLET);
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
