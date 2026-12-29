@@ -20,7 +20,10 @@ export type ThrottledWarnEvent =
   // /store の掲載一覧の KV の読み取り (lib/x402/storeIndex.ts・lib/x402/hostedStore/products.ts)。一覧の更新は 60 秒ごとの
   // 共有キャッシュの裏側で走るが、/store と /api/store/listings は巡回も受け、KV の障害の間は表示の数だけ出る。
   | 'store.index.list_failed'
-  | 'store.products.mget_failed';
+  | 'store.products.mget_failed'
+  // Arc の支払いの残高の確認 (lib/x402/arcFunds.ts)。KV か Circle の残高 API の障害の間は、Arc の支払いの数だけ出る。
+  | 'x402.arc.funds_unavailable'
+  | 'x402.arc.balance_unavailable';
 
 export const WARN_THROTTLE_INTERVAL_MS = 60_000;
 

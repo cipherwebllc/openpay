@@ -24,6 +24,7 @@
 import 'server-only';
 
 import { NextResponse } from 'next/server';
+import type { Address } from 'viem';
 import { env } from '@/lib/env';
 import { readJsonBodyCapped } from '@/lib/httpBodyCap';
 import { logger } from '@/lib/logger';
@@ -32,6 +33,7 @@ import { atomicToHuman, recordSettleLedgerAfterResponse } from '@/lib/x402/settl
 import { clientIp, hashIpBucket } from '@/lib/net/ipHash';
 import { checkIpRateLimit } from '@/lib/relay/relayGuards';
 import { warnThrottled } from '@/lib/warnThrottle';
+import { arcFundsClaim, holdArcFunds, releaseArcFunds, releaseSettledArcFunds } from './arcFunds';
 import { x402Config } from './config';
 import { getResource, type X402Resource } from './registry';
 import {
@@ -309,9 +311,29 @@ function usedReason(state: ArcMarkState | 'in_use'): string {
   return state === 'settled' ? 'authorization_already_used' : 'authorization_in_use';
 }
 
+// Gateway の settle の拒否理由 (Circle の仕様 gateway-nanopayments.yaml の errorReason)。ログに書いてよい語の一覧
+// (外部の応答をそのまま書くと、アドレスなどが混ざりうる)。応答には使わない。
+const GATEWAY_SETTLE_REASONS: ReadonlySet<string> = new Set([
+  'unsupported_scheme',
+  'unsupported_network',
+  'unsupported_asset',
+  'invalid_payload',
+  'address_mismatch',
+  'amount_mismatch',
+  'invalid_signature',
+  'authorization_not_yet_valid',
+  'authorization_expired',
+  'authorization_validity_too_short',
+  'self_transfer',
+  'insufficient_balance',
+  'nonce_already_used',
+  'unsupported_domain',
+  'wallet_not_found',
+]);
+
 /**
  * Arc 面の verify / settle。Circle Gateway へ中継し、使用済み署名の使い回しを KV の印で止める
- * (relayArcMarks.ts の冒頭コメントの状態遷移)。掲載メタは Gateway に送らない (Bazaar は CDP 専用)。
+ * (relayArcMarks.ts の冒頭コメントの状態遷移)。verify は、支払い者の残高も確かめてから印を置く (arcFunds.ts)。掲載メタは Gateway に送らない (Bazaar は CDP 専用)。
  * 印による拒否も facilitator の判定と同じ形 (200 + isValid/success:false) で返す。
  */
 async function relayArc(
@@ -328,6 +350,17 @@ async function relayArc(
     accept: toV2Accept(arcAccept),
   });
   if (!id) return jsonError(400, 'invalid_payment_payload');
+  // from / nonce の形は arcMarkIdentity が確かめている。
+  const { from, nonce } = (
+    body.paymentPayload.payload as { authorization: { from: Address; nonce: string } }
+  ).authorization;
+  const funds = arcFundsClaim({
+    network: arcAccept.network,
+    payer: from,
+    nonce,
+    amount: arcAccept.maxAmountRequired,
+    owner: ['relay', id.credential, id.binding],
+  });
 
   if (action === 'verify') {
     const before = await readArcMark(id);
@@ -375,8 +408,23 @@ async function relayArc(
 
   if (action === 'verify') {
     if (judgment.isValid === true) {
+      // 出品者に通す前に、支払い者の残高を確かめる (arcFunds.ts)。「処理中」の印を置く前に行う: 印があると settle に
+      // 進めるので、確認が終わるまで置かない。断った支払いは印が無いままで、入金や時間をおいたあとに同じ署名で再試行できる。
+      const held = await holdArcFunds(funds);
+      if (held.status !== 'ok') {
+        // logger.record: 残高の確認で断った支払いを本番で数えるため (断った verify 1 回に 1 行・支払い者は書かない)。
+        logger.record('x402.dualrail.arc_funds_refused', { resourceId: resource.id, reason: held.status });
+        if (held.status === 'unavailable') return jsonError(503, 'facilitator_unavailable');
+        return noStore(
+          NextResponse.json({
+            isValid: false,
+            invalidReason: held.status === 'in_use' ? usedReason('in_use') : 'insufficient_balance',
+          }),
+        );
+      }
       const claimed = await claimArcPending(id);
       if (claimed !== 'none' && claimed !== 'unavailable') {
+        await releaseArcFunds(funds, held.hold);
         return noStore(NextResponse.json({ isValid: false, invalidReason: usedReason(claimed) }));
       }
     }
@@ -384,7 +432,7 @@ async function relayArc(
   }
 
   if (judgment.success === true) {
-    await markArcSettled(id);
+    await Promise.all([markArcSettled(id), releaseSettledArcFunds(funds)]);
     const transaction =
       typeof judgment.transaction === 'string' ? judgment.transaction : null;
     logger.info('x402.dualrail.settled', { resourceId: resource.id, rail: 'arc-gateway', transaction });
@@ -416,10 +464,21 @@ async function relayArc(
   // nonce_already_used は Gateway が「使用済み」を明言した確定シグナル。消すと、決済済みの印の書き込みが
   // 一度落ちただけで再送 → verify 通過 → 上流実行 → 印削除… が回り続ける。
   if (judgment.errorReason === 'nonce_already_used') {
-    await markArcSettled(id);
+    await Promise.all([markArcSettled(id), releaseSettledArcFunds(funds)]);
   } else {
+    // 枠 → 印の順 (理由は arcFunds.ts の 3)。
+    await releaseSettledArcFunds(funds);
     await releaseArcSettling(id);
   }
+  // logger.record: 出品者の上流が動いたあとに決済が断られた理由を本番で追うため (断られた settle 1 回に 1 行・支払い者は
+  // 書かない)。
+  logger.record('x402.dualrail.arc_settle_refused', {
+    resourceId: resource.id,
+    reason:
+      typeof judgment.errorReason === 'string' && GATEWAY_SETTLE_REASONS.has(judgment.errorReason)
+        ? judgment.errorReason
+        : 'other',
+  });
   return noStore(NextResponse.json(judgment));
 }
 

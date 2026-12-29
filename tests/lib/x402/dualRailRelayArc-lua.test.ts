@@ -182,6 +182,11 @@ function replies(...bodies: Array<[number, unknown]>) {
   }
 }
 
+function ampleBalance(init?: RequestInit): Response {
+  const { sources } = JSON.parse(String(init?.body)) as { sources: [{ domain: number; depositor: string }] };
+  return Response.json({ token: 'USDC', balances: [{ ...sources[0], balance: '1000', pendingBatch: '0' }] });
+}
+
 function urlsCalled(): string[] {
   return fetchMock.mock.calls.map(([url]) => String(url));
 }
@@ -204,9 +209,12 @@ beforeEach(() => {
   vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'test-only');
   fetchMock.mockReset();
   ledger.record.mockReset();
-  vi.stubGlobal('fetch', vi.fn((url: string | URL | Request, init?: RequestInit) =>
-    String(url).startsWith('https://redis.example') ? upstash(url, init) : fetchMock(url, init),
-  ));
+  vi.stubGlobal('fetch', vi.fn((url: string | URL | Request, init?: RequestInit) => {
+    if (String(url).startsWith('https://redis.example')) return upstash(url, init);
+    // 残高の確認 (lib/x402/arcFunds.ts) には、いつも足りる残高を返す。残高の判定は arcFunds-lua.test.ts で確かめる。
+    if (String(url) === 'https://gateway.example/v1/balances') return Promise.resolve(ampleBalance(init));
+    return fetchMock(url, init);
+  }));
 });
 
 afterAll(closeRedisLuaEngine);

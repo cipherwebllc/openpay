@@ -119,8 +119,8 @@ export function vanillaResourceBinding(
 
 /**
  * facilitator body の paymentPayload (v1 命名) から payment identity を導出する。
- * 形が想定外 (nonce/from/署名を読めない) なら null — その場合 claim は行わず、判定は
- * 従来どおり facilitator に委ねる (既存の応答・順序を変えないため)。
+ * 形が想定外 (nonce/from/署名を読めない) なら null — その場合 claim は行わない。Base は判定を
+ * 従来どおり facilitator に委ね (既存の応答・順序を変えないため)、Arc は呼び出し側が断る。
  */
 export function vanillaPaymentIdentity(
   paymentPayload: unknown,
