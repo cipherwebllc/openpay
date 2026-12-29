@@ -3,10 +3,11 @@ import 'server-only';
 //
 // 別のゾーンの Worker の要求は、CF-Connecting-IP が Cloudflare の決めた 1 つの IP (下の定数) になる (Cloudflare の文書
 // 「CF-Connecting-IP in Worker subrequests」)。そのため IP ごとの回数の制限 (アプリの /64 の枠と Cloudflare の rule) を、
-// open-pay.jp を呼ぶ全部の Worker が分け合っている (Appfav Tools の依頼・2026-12-18 の裁定の 3)。ゾーンごとに数える前に、
-// 本番で次の 2 つを確かめるため、今はログに残すだけ (回数の制限は変えない):
-//   - Appfav Tools の Worker の要求に、CF-Worker: appfav.net が Vercel まで届くか。
-//   - Worker の側で CF-Worker を書いても、Cloudflare が本当のゾーンで置き換えるか (Appfav Tools の Worker で試す)。
+// open-pay.jp を呼ぶ全部の Worker が分け合う (Appfav Tools の依頼・2026-12-18 の裁定の 3。Cloudflare の rule は、出品者の
+// Worker の中継への要求だけ外してある = docs/DEPLOY_CHECKLIST.md §14.9c)。中継の verify / settle だけは、
+// ゾーンごとに数える (crossZoneWorkerZone・lib/x402/dualRailRelay.ts の rateLimit・#1299)。requirements はログに残すだけ。
+// 2026-12-18 に本番で確かめたこと: CF-Worker は Vercel まで届く。Worker が自分で書いた値は、Cloudflare が本当のゾーンで
+// 置き換える。
 import { logger } from '@/lib/logger';
 import { clientIp } from './ipHash';
 
@@ -46,7 +47,8 @@ export function crossZoneWorkerZone(req: Request): string | null {
 
 /**
  * 別のゾーンの Worker から来た要求の CF-Worker をログに残す (logger.record = 本番の log level でも落とさない)。
- * それ以外の要求では何もしない。ログの量は、この IP に掛かる Cloudflare の回数の制限 (全部の Worker で 10 秒に 50 回) で上が決まる。
+ * それ以外の要求では何もしない。ログの量の上は、この IP に掛かる Cloudflare の回数の制限 (全部の Worker で 10 秒に 50 回) で決まる
+ * (その制限から外した出品者の Worker の分は入らない = docs/DEPLOY_CHECKLIST.md §14.9c)。
  */
 export function logCrossZoneWorker(req: Request, route: string): void {
   const seen = observeCrossZoneWorker(req);
