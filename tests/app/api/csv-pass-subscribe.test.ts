@@ -4,7 +4,7 @@ import { NextResponse } from 'next/server';
 const JPYC = 10n ** 18n;
 // CSV パス価格 100 JPYC を block timestamp 起点で 24時間付与する route のテスト。
 // 検証 (feeVerify) と grant (csvPass) は境界モックし、route の分岐 (flag/503/202/400/replay/
-// cross-wallet/crash-retry 冪等) を実走で確認する (pro-subscribe.test と同型・engine 共有)。
+// cross-wallet/crash-retry 冪等) を実走で確認する。
 
 const SESSION_ADDR = '0x52d4901142e2B5680027da5EB47C86CB02a3cA81';
 const OTHER_ADDR = '0x1111111111111111111111111111111111111111';
@@ -252,7 +252,7 @@ describe('POST /api/csv-pass/subscribe', () => {
     );
   });
 
-  it('used-key 名前空間が csvpass:used: (pro と非共有)', async () => {
+  it('used-key 名前空間が csvpass:used:', async () => {
     await POST(req({ txHash: TXHASH, chainId: AMOY }));
     // 最初の kvSet は nx claim (usedKey)。csvpass:used: prefix を確認する。
     expect(kvSetSpy.mock.calls[0][0]).toBe(`csvpass:used:${AMOY}:${TXHASH.toLowerCase()}`);

@@ -34,7 +34,7 @@ export function WalletBadge() {
     signOutError,
     imageUploadSignIn,
   } = useSiweSession();
-  // SIWE ログインを必要とする機能 (freee 連携 / a1 OpenPay 利用料 / Pro 加入 / CSV パス購入 /
+  // SIWE ログインを必要とする機能 (freee 連携 / a1 OpenPay 利用料 / CSV パス購入 /
   // 着金プッシュ通知 / チップ質問 inbox) が有効なときだけログイン UI を出す。すべて OFF では
   // 「繋ぐ/切る」だけ表示し、無意味なログイン導線を出さない。⚠️ SIWE を要する flag をここに足し忘れるとヘッダーから
   // サインインできず該当機能が不到達になる (CsvPassPaywall・PushNotifyPanel で実際に起きた教訓。
@@ -42,7 +42,6 @@ export function WalletBadge() {
   const siweEnabled =
     env.enableFreeeSync ||
     env.enableUsageFee ||
-    env.enablePro ||
     env.enableCsvPass ||
     env.enablePushNotify ||
     env.enableTipMessage ||

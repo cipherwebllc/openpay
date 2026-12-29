@@ -1,10 +1,10 @@
 'use client';
 
-// 期限付き利用権 (Pro / CSV パス等) の汎用 client hook。接続 wallet から tier 額の JPYC を
+// 期限付き利用権 (今は CSV パスだけ) の汎用 client hook。接続 wallet から tier 額の JPYC を
 // FEE_RECEIVER へ送り → tx 確定 → config.endpoint で on-chain 検証 + 付与。検証失敗時は **再送金させず**
 // 同じ txHash で subscribe だけ再試行する (二重支払い防止)。設計: plans/csv-pass.md / csv-pass-v2.md。
-// useProSubscribe / useCsvPassSubscribe は本 hook の thin wrapper (priceWei/endpoint/pendingKey/
-// invalidateKey、CSV パスは relayEndpoint も差し替える)。
+// useCsvPassSubscribe は本 hook の thin wrapper (priceWei/endpoint/pendingKey/invalidateKey/
+// relayEndpoint を渡す)。
 //
 // 送金の 2 経路:
 //   (A) ガスありの直接 transfer (writeContract・既存)。店主が POL/ETH を持つ前提。startGasPaid()。
@@ -12,7 +12,7 @@
 //       与えられ、かつ env.enableJpycEip3009 && chainId ∈ EIP3009_RELAY_CHAINS && feeReceiverConfigured
 //       のときに **既定経路**。relay 未構成 (503) のときだけ (A) を fallback ボタンで提示する
 //       (自動フォールバックはしない・/pay と同方針)。
-//   relayEndpoint を渡さない (Pro 等) tier は (B) を一切実行せず従来挙動 (A のみ) を完全維持する。
+//   relayEndpoint を渡さない tier (今は無い) は (B) を一切実行しない (A のみ)。
 //
 // 状態遷移: idle → paying (署名/送金) → mining (relay 応答 / receipt 待ち) → subscribing (検証中)
 //   → success / pay-error (送金失敗) / subscribe-error (送金確定済・subscribe 失敗・再試行可)。
@@ -102,24 +102,23 @@ function isPendingGaslessSignature(o: unknown): o is PendingGaslessSignature {
 }
 
 export type JpycEntitlementPayConfig = {
-  /** tier 額 (JPYC minor units・例 proPriceWei / csvPassPriceWei)。FEE_RECEIVER へ送る額。 */
+  /** tier 額 (JPYC minor units・例 csvPassPriceWei)。FEE_RECEIVER へ送る額。 */
   priceWei: bigint;
-  /** subscribe API のエンドポイント (例 '/api/pro/subscribe' / '/api/csv-pass/subscribe')。 */
+  /** subscribe API のエンドポイント (例 '/api/csv-pass/subscribe')。 */
   endpoint: string;
   /** broadcast 時点で耐久化する localStorage key (tier 間で非共有)。 */
   pendingStorageKey: string;
-  /** 付与確定後に invalidate する react-query queryKey (例 ['pro'] / ['csvpass'])。 */
+  /** 付与確定後に invalidate する react-query queryKey (例 ['csvpass'])。 */
   invalidateKey: readonly unknown[];
   /**
    * ガスレス relay の endpoint (例 '/api/csv-pass/relay')。**与えた tier だけ** EIP-3009 署名→relay の
-   * ガスレス経路が有効になる。未指定 (Pro 等) は従来のガスあり writeContract 経路のみ (挙動完全維持)。
+   * ガスレス経路が有効になる。未指定はガスあり writeContract 経路のみ。
    */
   relayEndpoint?: string;
   /**
    * ガスレス署名関数。EIP-3009 transferWithAuthorization (to=FEE_RECEIVER・value=priceWei) を wallet で
    * 署名し relay POST 用 payload を返す (拒否/不能は null)。**wagmi の useWalletClient はこの callback の
-   * 提供側 (CsvPass wrapper) が呼ぶ** — engine 本体は wallet client を直接参照しない (relayEndpoint を渡さ
-   * ない Pro が wagmi useWalletClient mock 不在のテストでも壊れないようにするため・hard acceptance)。
+   * 提供側 (CsvPass wrapper) が呼ぶ** — engine 本体は wallet client を直接参照しない。
    * relayEndpoint とセットで渡す (片方だけでは gasless 経路は走らない)。
    */
   signGaslessAuthorization?: (args: {
@@ -188,7 +187,7 @@ export function useJpycEntitlementPay(
   const gaslessPayloadRef = useRef<GaslessSignResult | null>(null);
 
   // ガスレス可否 (lib/jpycGaslessProvider と同基準・/pay と同じ)。relayEndpoint + 署名 callback を渡した
-  // tier 限定 (両方そろって初めて gasless 経路を走る・Pro は未指定なので常にガスあり)。
+  // tier 限定 (両方そろって初めて gasless 経路を走る)。
   const gaslessAvailable =
     relayEndpoint !== undefined &&
     signGaslessAuthorization !== undefined &&
@@ -492,7 +491,7 @@ export function useJpycEntitlementPay(
     });
   }, [address, chainId, deployment.address, payWrite, subscribe, priceWei]);
 
-  // 既定の送金開始: ガスレス可ならガスレス、不可なら従来のガスあり。Pro 等 relayEndpoint 無しは常に gas-paid。
+  // 既定の送金開始: ガスレス可ならガスレス、不可なら従来のガスあり。relayEndpoint 無しは常に gas-paid。
   const start = useCallback(() => {
     if (gaslessAvailable) {
       void startGasless();
@@ -535,8 +534,8 @@ export function useJpycEntitlementPay(
     }
   }, [address, subscribeMutate, loadPending]);
 
-  // txHash 未解決の署名済 authorization も再マウント時に同一 payload で自動再 POST する。relay を
-  // 持たない Pro 等では storage を読まず、従来のガスあり経路へ一切影響させない。
+  // txHash 未解決の署名済 authorization も再マウント時に同一 payload で自動再 POST する。
+  // relayEndpoint が無ければ storage を読まない。
   useEffect(() => {
     if (
       relayEndpoint === undefined ||

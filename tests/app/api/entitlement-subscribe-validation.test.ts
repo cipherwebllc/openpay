@@ -13,7 +13,7 @@ const JPYC = 10n ** 18n;
 const SEVEN_DAYS_SEC = 7 * 86_400;
 const OTHER = '0x1111111111111111111111111111111111111111';
 
-// Exercise both real routes, the capped reader, payment engine and fee verifier.
+// Exercise the real route, the capped reader, payment engine and fee verifier.
 // Only authentication, RPC and persistence are mocked; no wallet or network is used.
 const h = vi.hoisted(() => ({
   enabled: true,
@@ -40,7 +40,6 @@ vi.mock('@/lib/env', async (importOriginal) => {
     env: {
       ...actual.env,
       feeReceiver: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
-      get enablePro() { return h.enabled; },
       get enableCsvPass() { return h.enabled; },
       get feeReceiverConfigured() { return h.configured; },
     },
@@ -60,18 +59,12 @@ vi.mock('@/lib/kv', () => ({
   kvDel: h.del,
   kvEval: h.eval,
 }));
-vi.mock('@/lib/proPlan', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@/lib/proPlan')>(),
-  grantPro: h.grant,
-}));
 vi.mock('@/lib/csvPass', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/csvPass')>(),
   grantCsvPass: h.grant,
 }));
-vi.mock('@/lib/proRevenue', () => ({ recordProRevenue: h.revenue }));
 vi.mock('@/lib/csvPassRevenue', () => ({ recordCsvPassRevenue: h.revenue }));
 
-import { POST as proPost } from '@/app/api/pro/subscribe/route';
 import { POST as csvPost } from '@/app/api/csv-pass/subscribe/route';
 
 function request(body = JSON.stringify({ txHash: TXHASH, chainId: CHAIN })) {
@@ -123,7 +116,6 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe.each([
-  { tier: 'pro', post: proPost, price: 500n * JPYC, grantMs: 30 * 86_400_000 },
   { tier: 'csvpass', post: csvPost, price: 100n * JPYC, grantMs: 86_400_000 },
 ])('$tier subscribe payment/body validation', ({ tier, post, price, grantMs }) => {
   beforeEach(() => { h.value = price; });

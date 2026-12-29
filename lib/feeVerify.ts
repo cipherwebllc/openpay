@@ -16,9 +16,9 @@ export type FeeTransferExpected = {
 
 export type FeeVerifyResult =
   // blockNumber は **on-chain 検証 (verifyJpycFeeOnChain) のみ** で埋まる (receipt から取得)。
-  // 純関数 verifyJpycFeeTransfer は logs しか持たないため常に undefined。Pro 加入 route は
+  // 純関数 verifyJpycFeeTransfer は logs しか持たないため常に undefined。CSV パスの購入 route は
   // この blockNumber → getBlock で支払い tx の block timestamp を引き、決定論的な付与満了
-  // (= blockTs + 30日) を算出する (now() を使わない・retry 冪等の核心)。
+  // (= blockTs + 24時間) を算出する (now() を使わない・retry 冪等の核心)。
   | { ok: true; value: bigint; blockNumber?: bigint }
   | {
       ok: false;
@@ -101,7 +101,7 @@ type ReceiptReader = {
   getTransactionReceipt: (a: { hash: Hex }) => Promise<{
     status: 'success' | 'reverted';
     logs: readonly FeeReceiptLog[];
-    // viem の receipt は blockNumber: bigint を含む。Pro 加入の決定論的付与で使う
+    // viem の receipt は blockNumber: bigint を含む。CSV パスの決定論的付与で使う
     // (block timestamp → targetExpiresAt)。billing/settle 経路はこの値を読まない (period 基準)。
     blockNumber?: bigint;
     // 受注リレーだけが standard の「tx sender 自身から merchant への直接 Transfer」を識別する。

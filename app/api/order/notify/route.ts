@@ -100,7 +100,7 @@ function declaredDiscountMinor(raw: unknown, decimals: number): bigint | null {
 }
 const FEE_RECONCILE_RETRY_MS = [0, 1_000, 4_000, 10_000] as const;
 
-// 既存 raw が残っているときだけ同じ位置へ置換し、Pro/CSV/billing と共有する fee tx の恒久
+// 既存 raw が残っているときだけ同じ位置へ置換し、CSV/billing と共有する fee tx の恒久
 // claim も同一 Redis transaction 内で確定する。受注ボードの同時 fulfill 更新を失わず、1 本の
 // fee tx が別注文・別商品へ波及する replay を断つ。list の位置と TTL は LPOS + LSET なので不変。
 const RECONCILE_FEE =

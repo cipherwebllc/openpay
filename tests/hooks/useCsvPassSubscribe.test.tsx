@@ -10,7 +10,6 @@ import type { ReactNode } from 'react';
 const WALLET = '0x000000000000000000000000000000000000aBcD';
 const CSVPASS_PENDING_KEY = 'openpay:csvpass:pendingTx';
 const CSVPASS_SIG_KEY = `${CSVPASS_PENDING_KEY}:sig`;
-const PRO_PENDING_KEY = 'openpay:pro:pendingTx';
 const TX = ('0x' + 'a'.repeat(64)) as `0x${string}`;
 const FEE_RECEIVER = '0x4284e651C3D8c9A439FedE00d2600032d5DB0Be7';
 const DEPLOYMENT_ADDRESS = '0xE7C3D8C9a439feDe00D2600032D5dB0Be71C3c29';
@@ -117,7 +116,6 @@ describe('useCsvPassSubscribe (wrapper config)', () => {
     });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    // CSV パス専用エンドポイントを叩く (Pro と非共有)。
     expect(fetchSpy.mock.calls[0][0]).toBe('/api/csv-pass/subscribe');
     const body = JSON.parse(
       (fetchSpy.mock.calls[0][1] as RequestInit).body as string,
@@ -125,20 +123,6 @@ describe('useCsvPassSubscribe (wrapper config)', () => {
     expect(body).toEqual({ txHash: TX, chainId: 137 });
     // 付与確定で csvpass の耐久記録は消える。
     expect(window.localStorage.getItem(CSVPASS_PENDING_KEY)).toBeNull();
-  });
-
-  it('Pro の pending key (openpay:pro:pendingTx) は claim しない (key 非共有)', async () => {
-    // Pro 用 key だけがある状態では csvpass wrapper は resume しない。
-    window.localStorage.setItem(
-      PRO_PENDING_KEY,
-      JSON.stringify({ txHash: TX, chainId: 137, wallet: WALLET }),
-    );
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    renderHook(() => useCsvPassSubscribe(deployment), { wrapper });
-    await new Promise((r) => setTimeout(r, 30));
-    expect(fetchSpy).not.toHaveBeenCalled();
-    // Pro 用 key はそのまま残す (csvpass は触らない)。
-    expect(window.localStorage.getItem(PRO_PENDING_KEY)).not.toBeNull();
   });
 });
 

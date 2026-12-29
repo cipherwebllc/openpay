@@ -537,20 +537,10 @@ export const env = {
     'NEXT_PUBLIC_ENABLE_AGENT_PURCHASES',
     process.env.NEXT_PUBLIC_ENABLE_AGENT_PURCHASES,
   ),
-  // OpenPay Pro (月額固定 ¥500=500 JPYC の前払いサブスク・ゲート対象 = CSV ダウンロードのみ) の
-  // 有効化フラグ (client 露出)。**既定 OFF**。OFF の間は /api/pro/* は 404・ProPaywall 非表示・
-  // CSV は無料のまま挙動完全不変。点灯 = '1'/'true' + ALPHA_ENTITLEMENT_BYPASS=0 + FEE_RECEIVER 設定済。
-  // per-tx の recover 手数料 (NEXT_PUBLIC_RECOVER_FEE_BPS) / a1 利用料とは別系統の収益で両立する。
-  // 設計: plans/pro-plan.md。'1' / 'true' で ON。
-  enablePro: parseBoolFlag(
-    'NEXT_PUBLIC_ENABLE_PRO',
-    process.env.NEXT_PUBLIC_ENABLE_PRO,
-  ),
   // CSV 24時間パス (都度 100 JPYC・ゲート対象 = 会計CSVダウンロードのみ) の有効化フラグ
   // (client 露出)。**既定 OFF**。OFF の間は /api/csv-pass/* は 404・CsvPassPaywall 非表示・
   // CSV は無料のまま挙動完全不変。点灯 = '1'/'true' + ALPHA_ENTITLEMENT_BYPASS=0 + FEE_RECEIVER 設定済。
-  // Pro (月額固定) とは別系統 (CSV ゲートは都度パスへ置換・Pro は温存して将来傘へ)・recover 手数料 /
-  // a1 利用料とも両立する。Pro ⊃ CSV (有効な pro:exp はパス無しでも CSV を解放)。設計: plans/csv-pass.md。
+  // recover 手数料 / a1 利用料と両立する。設計: plans/csv-pass.md。
   enableCsvPass: parseBoolFlag(
     'NEXT_PUBLIC_ENABLE_CSV_PASS',
     process.env.NEXT_PUBLIC_ENABLE_CSV_PASS,

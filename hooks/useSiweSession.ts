@@ -16,14 +16,13 @@ import type { Address } from 'viem';
 const ME_KEY = ['siwe', 'me'] as const;
 // nonce TTL (server: 10分) に合わせ message の有効期限も 10 分にする。
 const MESSAGE_TTL_MS = 10 * 60_000;
-// 認証状態が変わったら freee/entitlement/pro/csvpass/tip-messages のキャッシュも破棄する。
+// 認証状態が変わったら freee/entitlement/csvpass/tip-messages のキャッシュも破棄する。
 // これらは wallet 固有なので別 wallet へのログイン/ログアウト後に旧 wallet の
 // status/mapping/inbox を再利用させない。
 const AUTH_DEPENDENT_KEYS = [
   ME_KEY,
   ['freee'],
   ['entitlement'],
-  ['pro'],
   ['csvpass'],
   ['tip-messages'],
 ] as const;

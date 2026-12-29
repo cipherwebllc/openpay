@@ -57,9 +57,8 @@ function PushNotifySettings({ session }: { session: ReturnType<typeof useSiweSes
   const t = useTranslations('PushNotify');
   const locale = useLocale();
   const pushLocale = locale === 'en' ? 'en' : 'ja';
-  // signIn をパネル内蔵にする: ヘッダの SIWE ボタンは他 flag (freee/a1/Pro/CSV パス) 依存で
-  // 出ない構成があり、「サインインしてください」だけ出して導線が無い不到達 (CsvPassPaywall の
-  // 教訓と同型) になるため、ここで完結させる。文言は WalletBadge と同じ Nav.siweStatement。
+  // signIn をパネル内蔵にする: 「サインインしてください」だけ出して導線が無い不到達 (CsvPassPaywall の
+  // 教訓と同型) を避け、ここで完結させる (ヘッダの SIWE ボタンも enablePushNotify で出る)。文言は WalletBadge と同じ Nav.siweStatement。
   const { isSignedIn, sessionAddress, signIn, isSigningIn, refreshSession } = session;
   // 画面の本人。この部品は本人が替わるたびに作り直される (上の key)。
   const walletHeaders = screenWalletHeaders(sessionAddress);

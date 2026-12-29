@@ -8,10 +8,9 @@
 // どちらも tx 確定 → /api/csv-pass/subscribe で on-chain 検証 + 24時間付与。検証失敗時は **再送金させず**
 // 同じ txHash で subscribe だけ再試行する (二重支払い防止)。設計: plans/csv-pass-v2.md / csv-pass.md。
 //
-// 耐久性・状態遷移・resume・terminal/retryable 区別はすべて汎用 hook useJpycEntitlementPay に集約済
-// (Pro と共有)。本 hook は CSV パス tier の config (priceWei / endpoint / pendingKey / invalidateKey /
-// relayEndpoint / 署名 callback) を差し替える wrapper。pending localStorage key と invalidate queryKey
-// は Pro と非共有。
+// 耐久性・状態遷移・resume・terminal/retryable 区別はすべて汎用 hook useJpycEntitlementPay に集約済。
+// 本 hook は CSV パス tier の config (priceWei / endpoint / pendingKey / invalidateKey /
+// relayEndpoint / 署名 callback) を渡す wrapper。
 
 import { useCallback } from 'react';
 import { useWalletClient } from 'wagmi';

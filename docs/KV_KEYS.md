@@ -22,19 +22,15 @@
 | `shops:agent-delisted:meta` | hash | 無期限 | 除外の時刻・操作者・理由 | × |
 | `shops:agent-delisted:summary:<handle>` | string | 無期限 | 除外時点の要約 (復帰用) | × |
 | `csvpass:exp:<wallet>` | string | 可変 (利用期限まで) | 買った CSV パスの期限 (ms) | × |
-| `pro:exp:<wallet>` | string | 可変 (利用期限まで) | 買った Pro の期限 (ms) | × |
 | `fee:current:<wallet>` | string | 可変 (利用期限まで) | 利用料の支払い済み期限・最後の期間と tx | × |
 | `billing:paid:<merchant>:<period>` | string | 800日 | その月の利用料を払った txHash | × |
 | `billing:settled:<chainId>:<txHash>` | string | lock 120秒 → 結果 400日 | 利用料 tx の二重使用防止と結果 | ○ |
 | `payment:claimed:<chainId>:<txHash>` | string | 無期限 | 1 つの支払い tx をどの用途が使ったか。処理中 (`p:`) と確定 (`r:`) がある | ○ |
-| `pro:used:<chainId>:<txHash>` | string | lock 120秒 → 結果 400日 | 購入 tx の lock と付与結果 (再送への応答) | × |
 | `csvpass:used:<chainId>:<txHash>` | string | lock 120秒 → 結果 400日 | 購入 tx の lock と付与結果 (再送への応答) | × |
 | `billing:revenue` | list | 無期限 (件数上限 trim) | 運営の利用料の入金台帳 | × |
 | `billing:revenue:recorded:<chainId>:<txHash>` | string | 400日 | 台帳の二重記録防止 | × |
 | `csvpass:revenue` | list | 無期限 (件数上限 trim) | 販売の入金台帳 | × |
 | `csvpass:revenue:recorded:<chainId>:<txHash>` | string | 400日 | 台帳の二重記録防止 | × |
-| `pro:revenue` | list | 無期限 (件数上限 trim) | 販売の入金台帳 | × |
-| `pro:revenue:recorded:<chainId>:<txHash>` | string | 400日 | 台帳の二重記録防止 | × |
 | `meter:<yyyy-mm>:<merchant>` | list | 400日 (上限 1万件 trim) | 利用料計算の元になる中継額 | × |
 | `billing:merchants:<yyyy-mm>` | list | 400日 | その月に meter がある店の一覧 | × |
 | `billing:midx:<yyyy-mm>:<merchant>` | string | 400日 | 一覧の重複防止 | × |

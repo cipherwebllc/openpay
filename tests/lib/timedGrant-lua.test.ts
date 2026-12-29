@@ -1,5 +1,5 @@
 // @vitest-environment node
-// 期限付き利用権 (Pro / CSV パス) の原子 max-grant (GRANT_MAX_SCRIPT) を本物の Lua で実行する (第 7 回レビュー F10)。
+// 期限付き利用権 (CSV パス) の原子 max-grant (GRANT_MAX_SCRIPT) を本物の Lua で実行する (第 7 回レビュー F10)。
 // 支払い tx 起点の付与が「並行支払いで互いを上書きしない」「同じ tx の再適用は no-op」であることを、
 // lib/kv.ts の実装ごと fake Upstash に繋いで確かめる (これまでは kvEval の JS 模倣だけだった)。
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

@@ -109,7 +109,7 @@ const NOT_SEEN = new Set<string>([
   'relay:fee-avoid:<month>:<chainId>:<receiver>:count', 'relay:fee-avoid:<month>:<chainId>:<receiver>:avoided_cjpyc',
   'relay:fee-avoid:<month>:<chainId>:<receiver>:warned', 'relay:move:<month>:<chainId>:<dest>:<sender>',
   'relay:move:<month>:<chainId>:<dest>:senders', 'relay:move:<month>:<chainId>:<dest>:warned',
-  'csvpass:revenue:recorded:<chainId>:<txHash>', 'pro:revenue:recorded:<chainId>:<txHash>',
+  'csvpass:revenue:recorded:<chainId>:<txHash>',
   // 接頭辞の定数に、種類を渡してつなぐ。
   'store:license:repair:hold', 'store:license:repair:mint', 'store:license:repair:registration',
   'storehandoff:v1:nonce:<chainId>:<token>:<from>:<nonce>',
