@@ -9,6 +9,7 @@
 export type NewsIndexEntry = { id: string; date: string };
 
 export const NEWS_INDEX: readonly NewsIndexEntry[] = [
+  { id: 'x402-sdk-settle-outcome-2026-12-30', date: '2026-12-30' },
   { id: 'store-embed-card-2026-12-06', date: '2026-12-06' },
   { id: 'saify-wallet-2026-12-04', date: '2026-12-04' },
   { id: 'store-seller-identity-on-request-2026-12-04', date: '2026-12-04' },
