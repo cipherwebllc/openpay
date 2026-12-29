@@ -43,14 +43,19 @@ describe('PaymentSuccessOverlay', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('dismissed=true → payload があっても描画しない (1 度閉じた後)', () => {
-    const { container } = render(
+  it('dismissed=true → payload があっても描画しない (1 度閉じた後)', async () => {
+    const overlay = (dismissed: boolean) => (
       <PaymentSuccessOverlay
-        dismissed
+        dismissed={dismissed}
         payload={FULL_PAYLOAD}
         onDismiss={() => undefined}
-      />,
+      />
     );
+    const { container, rerender } = render(overlay(false));
+    // 遅延ロードの部品が一度出てから閉じる (読み込みの前に見ると、閉じていなくても何も出ていない)。
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    rerender(overlay(true));
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(container).toBeEmptyDOMElement();
   });
 
