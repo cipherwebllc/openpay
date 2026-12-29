@@ -5,7 +5,8 @@ import type { Address, Hex } from 'viem';
 import { kvEval, kvSet } from '@/lib/kv';
 
 // 予約が束縛するもの (これ以外は束縛しない・第 7 回レビュー B14 で明記):
-//   - key    = chainId / from / nonce (同じ authorization の並行 verify を 1 本に絞る)
+//   - key    = chainId / from / nonce (同じ authorization の予約は 1 つだけ。並行の verify は止めない: 予約を作れなかった
+//     verify も、別の resource の予約が前からあると読めたとき以外は、token なしで isValid:true を返す)
 //   - record = resource (別 resource への settle を拒む) ・ token (verify を通った本人の settle であること)
 // 金額・受取先・期限・fee は予約の仕事ではなく、settle 本体の EIP-712 署名検証と server 権威の fee 照合が守る。
 // かつて record に paymentHash (payload+requirements の SHA-256) を保存していたが、consume の Lua は

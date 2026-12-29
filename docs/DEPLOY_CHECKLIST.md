@@ -281,6 +281,17 @@ git push origin main
 
 Vercel Dashboard → Deployments → 直前の安定 deployment → "Promote to Production"
 
+### 4c. Skew Protection Threshold の設定のしかた (各節の「Threshold を設定する」)
+
+Threshold より前に作ったデプロイには、古い画面からの要求が振り分けられなくなる。設定の変更なので user の承認を得てから行う。
+
+- **dashboard** (Vercel の文書「Custom Skew Protection Threshold」の手順): Deployments → 境界にするデプロイ → Visit の近くのメニュー →
+  Skew Protection Threshold → Set。
+- **メニューに項目が無いとき** (2026-12-23 は無かった) は API: project の更新 (`PATCH /v9/projects/<project>`) に
+  `skewProtectionBoundaryAt` = 境界にするデプロイの作成時刻 (ミリ秒・deployment の `createdAt`) を渡す。
+- **確かめ方**: 送る前に、commit・`createdAt`・渡す値の 3 つを見比べる。応答に `skewProtectionBoundaryAt` があれば、その値も照合する。
+  Vercel の MCP の `get_project` には値が出ず (2026-12-30)、`updatedAt` が進んだだけでは、値が正しいことまでは分からない。
+
 ## 5. 既知の前提 (deploy 前に確認)
 
 - `NEXT_PUBLIC_NETWORK_ENV` = `mainnet` (Vercel production)
@@ -604,6 +615,10 @@ GitHub 上の alert は本節を根拠に dismiss してよい。
   移行は 2 PR (先に vitest 2 / 5 の両方で通る形へ test と CI の判定を直し、次に版を上げた)。
   ロールバックは版を上げた PR の revert (lockfile ごと戻る・`npm ci` で復元)。
   vitest 5 で変わった既定のうち `clearMocks` は vitest.config.ts に理由つきで明示してある。
+- **parse5 HIGH (GHSA-wp8c-jm64-5g84・`>=7.0.0 <8.1.1`)**: accepted (2026-12-30)。不正な文字の組み合わせを含む HTML の解析で例外が出て
+  プロセスが落ちる DoS。入っているのは jsdom 25.0.1 → parse5 7.3.0 だけで、jsdom は vitest の環境としてしか使わない。解析するのは
+  test が書いた HTML か、test の中でアプリが作った HTML で、外部入力は届かず、本番の依存 (`npm audit --omit=dev`) にも出ない。最悪でも手元か CI の test が
+  落ちるだけ。修正版は parse5 8.1.1 = jsdom の major の更新が要るので、jsdom を上げるときに一緒に解消する。
 - **js-yaml / fast-uri / @babel/core / postcss(root 直依存分)**: 2026-08-01 に
   semver 内で修正版へ更新済み (js-yaml 4.3.1 / fast-uri 3.1.5 / @babel/core 7.29.7 /
   postcss 8.5.25。next 内包 postcss は §7.2/7.9/7.10 の受容が継続)。
@@ -857,7 +872,7 @@ lint-staged@16.4.0 → picomatch@4.0.4、vite@7.3.7・vitest@5.0.3 → picomatch
 - サーバーやブラウザの処理で外部入力の glob パターンを picomatch / micromatch / anymatch に渡す変更、next-intl の extract の導入、
   next.config に `images.remotePatterns` / `localPatterns` を足す変更 (extglob を書かない・**その PR で即再評価**)
 
-### 7.19 MODERATE: `glob` (GHSA-qxr8-q827-836c・GHSA-c6wh-w8c3-cv3g)・修正版は依存の範囲の外 (2026-12-01・12-05 追記)
+### 7.19 MODERATE: `glob` (GHSA-qxr8-q827-836c)・修正版は依存の範囲の外 (2026-12-01)
 
 **Root advisory**:
 - [GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c): glob の `ignore` のパターンに、`pattern` には掛かる
@@ -888,6 +903,10 @@ glob の依存も minimatch 10 → 11・path-scurry 2 → 3 に変わる。外�
 - 10 系で glob>=14.0.6 を取れる版が出る、または @sentry/nextjs 11.11.0 以降 (bundler-plugins が glob ^14.0.3) へ移る → lockfile を更新し、
   `npm audit` で qxr8 が消えたら allowlist から外す
 - サーバーの処理で glob を使う変更、next.config に `sourcemaps.ignore` を足す変更 (**その PR で即再評価**)
+
+**✅ 解消 (2026-12-30): GHSA-c6wh-w8c3-cv3g** — advisory の範囲が 2026-12-21 に `>=14.0.0 <14.0.6` へ訂正され、入っている 13.0.7 は
+対象から外れた (版は変えていない)。`npm audit` で検出されないので、`scripts/audit-gate.mjs` の allowlist からも削除済。
+14.0.6 より前の 14 系に上げると再び当たる (CI の gate が止める)。以下は歴史的記録。
 
 **追記 (2026-12-05): [GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g) (CVE-2026-144291・MODERATE・glob <=14.0.5・修正版 14.0.6)**
 
@@ -1041,7 +1060,7 @@ universal-provider (sign-client は core 経由) だが、配布物 (dist) は e
 
 **Reassess triggers**:
 - @walletconnect (wagmi / @reown/appkit 経由) を上げた → es-toolkit の依存と取り込みの有無を確かめ直し、要らなければ override を外す
-- 依存の advisory に対応するときと §7.8 の再評価のとき → 取り込み済みの版を直接引く: `gh api "/advisories?ecosystem=npm&affects=es-toolkit@1.33.0"`
+- 依存の advisory に対応するときと §7.7a の再評価のとき → 取り込み済みの版を直接引く: `gh api "/advisories?ecosystem=npm&affects=es-toolkit@1.33.0"`
   (2026-12-23 の時点で有効なのは GHSA-mc5p だけ)。増えていたら、当たる関数が写しにあるかを sourcemap で見る
 - axios を fetch adapter で使う依存・コードを足す変更
 
@@ -1075,29 +1094,28 @@ allowlist 追加 / 削除は本 §7 の update と必ず同期させること (=
 | GHSA-mjw6-4jj6-33hc | stream-json | MODERATE | §7.13 |
 | GHSA-mrhx-c7xc-m3w5 | zod | HIGH | §7.15 |
 | GHSA-qxr8-q827-836c | glob | MODERATE | §7.19 |
-| GHSA-c6wh-w8c3-cv3g | glob | MODERATE | §7.19 |
 | GHSA-g3hv-75wg-m249 | minimatch | MODERATE | §7.16 |
 | GHSA-c859-jr93-m5j4 | minimatch | MODERATE | §7.21 |
 
 (§7.1 js-cookie / §7.4 ws〔GHSA-58qx〕/ §7.5 ws〔GHSA-96hv〕/ §7.6 otel core〔GHSA-8988〕/
 §7.8 sharp〔GHSA-f88m〕/ §7.16 glob〔GHSA-3g3m・2026-12-01〕は upstream fix 済、§7.18 picomatch〔GHSA-fc5q・2026-12-01〕は
-advisory の取り下げで、allowlist から削除済 = 上表は現行の実体。§7.20 ws〔GHSA-37g9・2026-12-02〕と
+advisory の取り下げ、§7.19 glob〔GHSA-c6wh・2026-12-30〕は advisory の範囲の訂正で、allowlist から削除済 = 上表は現行の実体。§7.20 ws〔GHSA-37g9・2026-12-02〕と
 §7.23 axios〔GHSA-6746〕・es-toolkit〔GHSA-mc5p〕(2026-12-23) は allowlist に入れずに override で修正版へ上げた。§7.15 zod〔GHSA-mrhx〕は allowlist にあったが上表から漏れていたので 2026-12-01 に足した。)
 
 (2026-05-22 から moderate も gate 対象に昇格、warning-only count threshold は廃止)
 
-実行例:
+実行例 (2026-12-30。件数は上表の行数と同じになる):
 ```bash
 $ node scripts/audit-gate.mjs
-audit-gate: MODERATE+ advisories detected: 4 (accepted: 4, unaccepted: 0, stale-allowlist: 0)
+audit-gate: MODERATE+ advisories detected: 14 (accepted: 14, unaccepted: 0, stale-allowlist: 0, uncollectable: 0)
 ...
 audit-gate: OK
 ```
 
-### 7.8 再評価手順
+### 7.7a 再評価手順
 
 ```bash
-# MODERATE+ advisory の root を全部列挙 (期待値: §7.1-7.4 の 4 件)
+# ルートの MODERATE+ advisory を全部列挙 (期待値: §7.7 の表と同じ集合)
 npm audit --omit=dev --json | python3 -c "
 import json, sys
 data = json.load(sys.stdin)
@@ -1112,13 +1130,7 @@ for name, info in data.get('vulnerabilities', {}).items():
                     print(f\"{via.get('severity'):>8}  {via.get('name'):20}  {u}\")"
 ```
 
-期待出力 (順不同):
-```
-    high  js-cookie             https://github.com/advisories/GHSA-qjx8-664m-686j
-moderate  postcss               https://github.com/advisories/GHSA-qx2v-qp2m-jg93
-moderate  uuid                  https://github.com/advisories/GHSA-w5hq-g745-h8pq
-moderate  ws                    https://github.com/advisories/GHSA-58qx-3vcg-4xpx
-```
+§7.7 の表の GHSA が順不同で出る (同じ GHSA が 2 行出ることはない)。配布用のパッケージ (`packages/x402-mcp`) の分は `scripts/audit-gate.mjs` が別に見る。
 
 **他の advisory が追加で出現したら deploy 前に本 §7 を update + allowlist 同期**。
 
@@ -2063,6 +2075,16 @@ on-chain 検証経路 (実 `getTransactionReceipt` → 実 JPYC `Transfer` log �
 
 - **外部レビュー (2026-11-18) P2-6 後から確定した JPYC の決済が、a1 のメーター (`lib/billingMeter.ts`) に記録されない**。`recordRelayedVolume` は `app/api/relay/jpyc/route.ts` の同期の応答が `success` のときだけ呼ばれ、`pending` の後にオンチェーンで確定した決済を足す経路が無い (月次の請求の基礎額が少なくなる)。今の本番の利用料は recover の per-tx (決済のたびに差し引く) で、メーターは使わない (a1 は「当面やらない」) ので影響はほぼ 0。a1 を点灯する前に、未確定の決済をサーバーの側で照合して、確定したものを txHash で冪等に記録する仕組みを入れる (利用者が画面を閉じた決済も数える。画面の status の照会のときだけ足すのでは取りこぼす)。
 
+- **第 11 回レビュー (2026-12-23) の、点灯する前に入れる直し**:
+  - CSV 24 時間パス・初回の中継の応答が JSON でない 5xx のとき、結果不明として署名を残す (`hooks/useJpycEntitlementPay.ts`)。
+    同じファイルの「既知の制約 (B-R5c)」の解決とまとめて直す。
+  - CSV 24 時間パス・`/api/csv-pass/subscribe` に、画面のウォレットとサインイン中の本人の照合を入れる (`lib/net/screenWallet.ts` の
+    `requireScreenSession`)。ヘッダの無い要求は照合しないので、画面 (`hooks/useJpycEntitlementPay.ts`) からも
+    `screenWalletHeaders` を送る。
+  - a1 利用料・KV の読み取りに失敗したら、請求 0 円や清算の成功と答えず 503 にする (`lib/billingMeter.ts` の `getMeteredEvents` を読む
+    `/api/billing/invoice`・`/api/billing/settle`)。
+  - a1 利用料・清算の途中の状態を、本人とチェーンごとに持つ (`components/OpenPayFeePanel.tsx`)。
+
 ### §12.8 relay の provider を Gelato に切り替える前に直すこと (外部レビュー P1-1・2026-11-18)
 
 本番の relay は self-host (`RELAYER_PRIVATE_KEY`・`.env.local.example` の注記)。self-host は送信の前に tx に署名して hash を確定し、送信後の曖昧な失敗を pending に倒す (`lib/relay/selfHostRelayer.ts`) ので、次の穴は無い。**`RELAYER_PRIVATE_KEY` を外して Gelato (`GELATO_SPONSOR_API_KEY`・rollback 用) に切り替える前に直す** (a1 が OFF で forwarder を設定したチェーンでは、鍵を外すと relay は 503 で止まる。この指摘が当たるのは、free relay に進む場合):
@@ -2470,6 +2492,13 @@ Polygon (mainnet) / Amoy (testnet)。
      置き換えの取引で確定したら unmatched)。replay・予約なし・予約 KV 障害・token なしでは書かない。書けなくても
      settle の応答と HTTP の状態は変えない
      (warn `x402.facilitator.settle_binding_unrecorded` / `relay.forwarder.submitted_hash_hook_failed`)。
+     そのため、予約を使った後に断られた settle (残高不足など) を同じ支払いと token でやり直すと、2 回目は replay になり、
+     成立しても `/status` は `unmatched` のまま。settle の応答で成功と分かれば影響は無く、結果が分からずに `/status` で確かめる
+     ときだけ、売り手は渡さない側に倒れる。避けるには、未送信が確定した拒否のときに限って、買い手が新しい authorization (新しい nonce) を
+     作り、verify からやり直す (同じ authorization に署名し直しても、同じ予約に当たる)。予約を使う前に返る 429
+     (`ip_rate_limited`) は、同じ支払いと token でそのままやり直せる。
+   - `/verify` は、使用済みの authorization にも `isValid:true` を返す (#272 の意図した動作)。使用済みかどうかは `/settle` が
+     確かめるので、売り手は verify だけで渡さず、settle の成功を待つ。
    - `/status` は本文に `reservationToken` があるときだけ `reservation: 'matched' | 'unmatched'` を足す。
      matched は、署名済みの本文から求めた支払いの記録がこの token のもので、記録した取引のレシート (hash が一致) が成功し、
      その中にこの nonce の Settled があるときだけ (`state:'settled'`・`txHash` は記録した取引)。それ以外
