@@ -243,8 +243,8 @@ describe('createDualGate USDC authorization claims (X7)', () => {
       if (outcome === 'requirements-mismatch') return Response.json({}, { status: 409 });
       return Response.json({ success: false, errorReason: 'insufficient_funds' });
     };
-    if (outcome === 'transport' || outcome === 'invalid-json') await expect(verified.settle()).rejects.toThrow();
-    else expect(await verified.settle()).toBeInstanceOf(Response);
+    const refused = outcome === 'rejected' || outcome === 'requirements-mismatch';
+    expect(await verified.settle()).toMatchObject({ status: refused ? 402 : 503 });
     await expect402(await gate.verify(request(1)), 'authorization_reserved');
     expect(calls.filter((url) => url.endsWith('/relay/verify'))).toHaveLength(1);
   });

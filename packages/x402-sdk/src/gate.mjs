@@ -1,5 +1,6 @@
 import { createAuthorizationClaims, jpycAuthorizationClaim } from './authorizationClaims.mjs';
 import { assertSellerPins, validateJpycListing } from './sellerPins.mjs';
+import { readSettleReply, settleOutcome, unresolvedSettlement } from './settlement.mjs';
 
 const DEFAULT_OPENPAY_ORIGIN = 'https://open-pay.jp';
 const ACCEPTS_CACHE_MS = 5 * 60_000;
@@ -61,13 +62,13 @@ export function createJpycGate({
     return acceptsCache;
   }
 
-  async function facilitator(
+  function facilitator(
     path,
     paymentPayload,
     paymentRequirements,
     reservationToken,
   ) {
-    const response = await fetchImpl(`${origin}/api/facilitator/${path}`, {
+    return fetchImpl(`${origin}/api/facilitator/${path}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -77,7 +78,6 @@ export function createJpycGate({
         ...(reservationToken === undefined ? {} : { reservationToken }),
       }),
     });
-    return response.json();
   }
 
   async function verify(request) {
@@ -101,11 +101,12 @@ export function createJpycGate({
 
     let verification;
     try {
-      verification = await facilitator(
+      const response = await facilitator(
         'verify',
         paymentPayload,
         paymentRequirements,
       );
+      verification = await response.json();
     } catch (error) {
       releaseAuthorization(claimed.claim);
       throw error;
@@ -127,19 +128,25 @@ export function createJpycGate({
 
     return {
       async settle() {
-        const settlement = await facilitator(
-          'settle',
-          paymentPayload,
-          paymentRequirements,
-          reservationToken,
+        const reply = await readSettleReply(() =>
+          facilitator(
+            'settle',
+            paymentPayload,
+            paymentRequirements,
+            reservationToken,
+          ),
         );
-        if (settlement.success !== true) {
+        const outcome = settleOutcome(reply);
+        if (outcome === 'settled') {
+          return { paymentResponseHeader: encodeBase64Json(reply.body) };
+        }
+        if (outcome === 'refused') {
           return json402(
             accepts,
-            settlement.errorReason || 'settlement_failed',
+            reply.body?.errorReason || 'settlement_failed',
           );
         }
-        return { paymentResponseHeader: encodeBase64Json(settlement) };
+        return unresolvedSettlement(outcome, reply.body, paymentRequirements.network);
       },
     };
   }
