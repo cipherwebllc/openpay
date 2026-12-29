@@ -21,6 +21,16 @@ const sub = vi.hoisted(() => ({
   error: null as Error | null,
 }));
 
+// SIWE と env は test ごとに差し替える。
+const siwe = vi.hoisted(() => ({
+  isSignedIn: true,
+  signIn: vi.fn(),
+  isSigningIn: false,
+  mismatch: false,
+  signInError: null as string | null,
+}));
+const envMock = vi.hoisted(() => ({ feeReceiverConfigured: true }));
+
 const wording = vi.hoisted(() => ({ locale: null as 'ja' | 'en' | null }));
 vi.mock('next-intl', async (importOriginal) => {
   const actual = await importOriginal<typeof import('next-intl')>();
@@ -39,19 +49,13 @@ vi.mock('wagmi', () => ({
   useSwitchChain: () => ({ switchChain: vi.fn(), isPending: false }),
 }));
 vi.mock('@/hooks/useSiweSession', () => ({
-  useSiweSession: () => ({
-    isSignedIn: true,
-    signIn: vi.fn(),
-    isSigningIn: false,
-    mismatch: false,
-    signInError: null,
-  }),
+  useSiweSession: () => siwe,
 }));
 vi.mock('@/hooks/useCsvPassSubscribe', () => ({
   useCsvPassSubscribe: () => sub,
 }));
 vi.mock('@/lib/env', () => ({
-  env: { feeReceiverConfigured: true },
+  env: envMock,
 }));
 vi.mock('@/lib/tokens', () => {
   const deployment = { chainId: 137, name: 'Polygon', address: '0x1' };
@@ -80,6 +84,110 @@ beforeEach(() => {
   sub.isSubscribeError = false;
   sub.expiresAt = null;
   sub.error = null;
+  siwe.isSignedIn = true;
+  siwe.signIn = vi.fn();
+  siwe.isSigningIn = false;
+  siwe.mismatch = false;
+  siwe.signInError = null;
+  envMock.feeReceiverConfigured = true;
+});
+
+describe('CsvPassPaywall: サインインから支払い・確認まで', () => {
+  it('FEE_RECEIVER 未設定なら準備中を出し、購入フローを一切描画しない', () => {
+    envMock.feeReceiverConfigured = false;
+    render(<CsvPassPaywall />);
+    expect(screen.getByText('misconfigured')).toBeInTheDocument();
+    // 未設定の宛先へ送らせない。
+    expect(screen.queryByText('confirmPrice')).toBeNull();
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('SIWE 未ログインならサインインのボタンだけを出し、押すと署名文言を渡して signIn を呼ぶ', () => {
+    siwe.isSignedIn = false;
+    siwe.signIn = vi.fn().mockResolvedValue(undefined);
+    render(<CsvPassPaywall />);
+    expect(screen.queryByText('confirmPrice')).toBeNull();
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'signIn' }));
+    expect(siwe.signIn).toHaveBeenCalledTimes(1);
+    expect(siwe.signIn).toHaveBeenCalledWith('signInStatement');
+  });
+
+  it('署名失敗時は signInError を表示する', () => {
+    siwe.isSignedIn = false;
+    siwe.signInError = 'boom';
+    render(<CsvPassPaywall />);
+    expect(screen.getByText('signInError')).toBeInTheDocument();
+  });
+
+  it.each([
+    { gasless: true, cta: 'payCtaGasless', gas: 'confirmGasGasless', note: /noteGasless/, hidden: ['confirmGas', 'payCta'], hiddenNote: /noteGasPaid/ },
+    { gasless: false, cta: 'payCta', gas: 'confirmGas', note: /noteGasPaid/, hidden: ['confirmGasGasless', 'payCtaGasless'], hiddenNote: /noteGasless/ },
+  ])('gasless=$gasless: 確認項目と合うガス代の説明を出し、確認してから $cta で start を呼ぶ', ({ gasless, cta, gas, note, hidden, hiddenNote }) => {
+    sub.gasless = gasless;
+    render(<CsvPassPaywall />);
+    for (const key of ['confirmPrice', 'confirmNoAutoRenew', 'confirmNoRefund', 'confirmNoStacking', 'confirmOverpay', gas]) {
+      expect(screen.getByText(key)).toBeInTheDocument();
+    }
+    expect(screen.getByText(note)).toBeInTheDocument();
+    expect(screen.queryByText(hiddenNote)).toBeNull();
+
+    // 確認の前は支払いのボタンを出さない。
+    expect(screen.queryByRole('button', { name: cta })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'reviewCta' }));
+    for (const key of hidden) expect(screen.queryByText(key)).toBeNull();
+    expect(sub.start).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: cta }));
+    expect(sub.start).toHaveBeenCalledTimes(1);
+    expect(sub.startGasPaid).not.toHaveBeenCalled();
+  });
+
+  it('支払い中・検証中は CTA を無効化しラベルを切り替える', () => {
+    const { rerender } = render(<CsvPassPaywall />);
+    fireEvent.click(screen.getByRole('button', { name: 'reviewCta' }));
+
+    sub.isPaying = true;
+    rerender(<CsvPassPaywall />);
+    expect(screen.getByRole('button', { name: 'paying' })).toBeDisabled();
+
+    sub.isPaying = false;
+    sub.isSubscribing = true;
+    rerender(<CsvPassPaywall />);
+    expect(screen.getByRole('button', { name: 'verifying' })).toBeDisabled();
+  });
+
+  it.each([
+    ['失効時刻あり', Date.UTC(2026, 5, 30), 'granted'],
+    ['失効時刻が不明', null, 'grantedNoDate'],
+  ] as const)('成功 (%s) は付与の表示だけにし、支払いのボタンを出さない', (_label, expiresAt, text) => {
+    sub.isSuccess = true;
+    sub.expiresAt = expiresAt;
+    render(<CsvPassPaywall />);
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('検証の失敗は再検証 (retrySubscribe) だけを出し、再送金のボタンを出さない', () => {
+    sub.isSubscribeError = true;
+    sub.error = new Error('verify_unavailable');
+    render(<CsvPassPaywall />);
+    expect(screen.getByText('verifyError')).toBeInTheDocument();
+    // 送金は確定済みなので、もう一度払わせない。
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'retryVerify' }));
+    expect(sub.retrySubscribe).toHaveBeenCalledTimes(1);
+    expect(sub.start).not.toHaveBeenCalled();
+  });
+
+  it('通常の送金の失敗 (fallback ではない) は payError を表示する', () => {
+    const { rerender } = render(<CsvPassPaywall />);
+    fireEvent.click(screen.getByRole('button', { name: 'reviewCta' }));
+    sub.isPayError = true;
+    sub.error = new Error('insufficient_balance');
+    rerender(<CsvPassPaywall />);
+    expect(screen.getByText('payError')).toBeInTheDocument();
+    expect(screen.queryByText('relayUnavailable')).toBeNull();
+  });
 });
 
 describe('CsvPassPaywall gas-paid fallback consent', () => {

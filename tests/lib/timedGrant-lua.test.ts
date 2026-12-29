@@ -39,6 +39,14 @@ describe('GRANT_MAX_SCRIPT (real Lua)', () => {
     expect(store.strings.get(KEY)).toBe(String(NOW + DAY));
   });
 
+  it('延長: 有効な期限の途中で長い target が来たら、期限と TTL を延ばす', async () => {
+    await grantTimedMax(KEY, NOW + DAY, NOW);
+    store.advance(3_600_000);
+    expect(await grantTimedMax(KEY, NOW + 2 * DAY, store.now())).toEqual({ ok: true, expiresAt: NOW + 2 * DAY });
+    expect(store.strings.get(KEY)).toBe(String(NOW + 2 * DAY));
+    expect(store.getTtl(KEY)).toBe(2 * 86_400 - 3_600);
+  });
+
   it('競合: 2 本の支払いが同時に付与しても、到着順によらず長い方の期限が残る', async () => {
     const results = await Promise.all([
       grantTimedMax(KEY, NOW + 30 * DAY, NOW),
