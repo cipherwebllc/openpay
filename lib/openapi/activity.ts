@@ -8,7 +8,7 @@ import {
 } from '@/lib/jpyc/liveResources';
 import { JPYC_ACTIVITY_PREVIEW_SCHEMA } from '@/lib/jpyc/liveSchema';
 import { usdcPaymentChains, usdcPaymentInfo } from '@/lib/openapi/payment';
-import { JPYC_LIVE_402 } from '@/lib/openapi/schema';
+import { JPYC_LIVE_402, SETTLEMENT_UNKNOWN_NOTE } from '@/lib/openapi/schema';
 
 const JPYC_ACTIVITY_400 = {
   description: 'Unknown or duplicate query key, unsupported chain, empty/invalid window, or missing chain with payment. No settlement.',
@@ -37,7 +37,7 @@ export const ACTIVITY_OPENAPI_PATHS = {
         '400': JPYC_ACTIVITY_400,
         '402': JPYC_LIVE_402,
         '503': {
-          description: 'data_incomplete: a required bucket is missing. data_unavailable: KV is unavailable, malformed or overflowed, or the data timestamp is over 60 seconds in the future. data_stale: the newest bucket timestamp is more than four hours old. No settlement in every case.',
+          description: `data_incomplete: a required bucket is missing. data_unavailable: KV is unavailable, malformed or overflowed, or the data timestamp is over 60 seconds in the future. data_stale: the newest bucket timestamp is more than four hours old. No settlement in these cases. ${SETTLEMENT_UNKNOWN_NOTE}`,
         },
       },
     },
@@ -66,7 +66,7 @@ export const ACTIVITY_OPENAPI_PATHS = {
         '404': { description: 'tx_not_found: receipt not mined or absent, or its block was confirmed to be reorged out of the canonical chain. no_jpyc_transfer: reverted or no JPYC Transfer logs. No settlement.' },
         '402': JPYC_LIVE_402,
         '503': {
-          description: 'RPC unavailable. No settlement.',
+          description: `RPC unavailable (rpc_unavailable), or the attestation signer is not configured (signer_unavailable). No settlement in these cases. ${SETTLEMENT_UNKNOWN_NOTE}`,
         },
       },
     },

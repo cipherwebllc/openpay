@@ -460,3 +460,21 @@ describe('/openapi.json × Arc rail', () => {
     for (const op of jpyc) expect(op['x-payment-chains'] ?? []).not.toContain('Arc');
   });
 });
+
+it('USDC の有料 API だけが、503 で「払われたかもしれない」ときの確かめ方を伝える', async () => {
+  const body = await doc();
+  const { SETTLEMENT_UNKNOWN_NOTE } = await import('@/lib/openapi/schema');
+  const shared = (body as unknown as { components: { responses: Record<string, { description: string }> } }).components.responses;
+  const told: string[] = [];
+  const usdc: string[] = [];
+  for (const [path, operations] of Object.entries(body.paths)) {
+    for (const operation of Object.values(operations)) {
+      const declared = (operation.responses as Record<string, { $ref?: string; description?: string }>)['503'];
+      const response = declared?.$ref ? shared[declared.$ref.split('/').pop()!] : declared;
+      if (response?.description?.includes(SETTLEMENT_UNKNOWN_NOTE)) told.push(path);
+      if ((operation['x-payment-chains'] as string[] | undefined)?.includes('Base')) usdc.push(path);
+    }
+  }
+  expect(usdc).toHaveLength(13);
+  expect(told).toEqual(usdc);
+});

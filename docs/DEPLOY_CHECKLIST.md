@@ -2790,12 +2790,34 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
 - 実装 = `lib/x402/funnel.ts`。`vanillaGate` の各出口で **応答返却後・no-throw** に `x402:funnel:<UTC 日>` (ハッシュ・TTL 180 日) の
   `<stage>|<rail>|<pathname>` を +1。stage = challenge / invalid_payload / verify_failed / conflict / content_error /
   settle_failed / facilitator_unavailable / settled。rail = none (支払い前) / base / arc-gateway。判定・順序・応答には関与しない。
+  settle の結果が分からないときは facilitator_unavailable に入る (settle_failed は、settle を断られたものと、
+  同じ署名の再送を content の前に断ったもの)。
 - リクエストごとの行は残さない (402 は巡回で大量に出る)。誰が・いくらで買ったかは settle 台帳 (`x402:settle:ledger:<月>`)。
 - 読み出し = `node scripts/x402-funnel-report.mjs [日数]` (本番 KV の URL/TOKEN を export・読み取りのみ)。
   ⚠️ challenge は検索クローラを含む = 買い手の数ではない。成立率は「支払いを試みた件数」を分母にする。
   2026-09-26 から challenge は抽出して記録 (Upstash の KV 予算。期待値は同じ): 9/26〜 **10 件に 1 件で 10 を足す**・2026-09-29 の変更の反映後は 50 件に 1 件で 50 を足す・2026-11-16 の変更の反映後は **200 件に 1 件で 200 を足す** (表示は 200 単位の概数・変更をまたぐ日は 50 と 200 が混ざる)。
   支払いを試みた後の段階 (invalid_payload 以降) は全件記録のまま。
 - 対象外 (今回): JPYC の first-party 経路・Store の閲覧〜購入。必要になったら同じ形で足す。
+
+### §14.9d 自社の USDC 有料 API で、決済の結果が分からないとき (`x402.vanilla.settle_unavailable`)
+
+Sentry に 1 件目で通知が来る。facilitator が時間内に答えない・5xx・判定の形でない応答・`settlement_pending` のどれか。
+**払われたかもしれない**。買い手には 503 と `settlement` (支払い者・nonce・宛先・額・期限・分かれば取引) を返し、中身は渡していない。
+Base の CDP が「送ったが未確定」(HTTP 500 の `settlement_pending` + 取引) と答えたときだけ、同じ要求を 1 回だけ再送する。成功すれば
+中身を渡し、このログは出ない (再送した回数は、通知の対象でない `x402.vanilla.settle_resent` で数えられる)。
+
+- **ログにあるもの**: `error` (理由)・`resource`・`rail`・`transaction` (分かるときだけ)。支払い者は記録していない。
+- **確かめ方**: Base は `transaction` か、買い手が知らせた payer と nonce で USDC の `authorizationState`。Arc は
+  `GET https://gateway-api.circle.com/v1/x402/transfers?from=<payer>&nonce=<nonce>` (認証なし)。
+  `authorizationState` の `true` は「使われた」か「取り消された」なので、払われたとは限らない。
+- **買い手から連絡が来たら** (info@cipher-web.com・応答の文に書いてある): 返金するか中身を渡す前に、次の 2 つを確かめる。
+  1. 支払いが確定している。Base は確定した (finalized) 取引に、その payer と nonce の `AuthorizationUsed` と、payer から自社の
+     受取先への USDC の `Transfer` があり、額が合う。Arc は Circle の応答の支払い者・宛先・額が合い、`status` が `completed`。
+  2. 中身も返金もまだ渡していない。settle 台帳 (`x402:settle:ledger:<月>`) に同じ取引の行があれば、中身は渡している (買い手が
+     同じ署名をもう一度送り、そちらが成功したとき)。台帳は記録の失敗や件数の上限で欠けることがあるので、行が無いだけでは
+     決めず、過去の返金の記録も見る。
+  どちらかを確かめられないうちは、返金も受け渡しもしない。
+- 同じ署名のヘッダを再送されても 2 回は課金されない (nonce は 1 回しか使えない)。ただし応答は 402 になることがある (1 回目が失敗した意味ではない)。
 
 ### §14.9c Upstash の月間コマンド予算 (無料枠 50 万/月)
 

@@ -1053,6 +1053,21 @@ describe('dualRailRelay verify/settle', () => {
     expect(await res.json()).toEqual({ error: 'facilitator_unavailable' });
   });
 
+  it('CDP の settlement_pending (500) は、再送せず、ほかの 5xx と同じ 503 と記録のまま', async () => {
+    const warn = vi.spyOn(logger, 'warn');
+    warn.mockClear();
+    facilitatorReplies(500, { success: false, errorReason: 'settlement_pending', transaction: `0x${'ab'.repeat(32)}` });
+    const res = await handleDualRailRelay(
+      post('settle', { resourceId: 'res-1', paymentHeader: v1Header() }),
+      'settle',
+    );
+    expect([res.status, await res.json()]).toEqual([503, { error: 'facilitator_unavailable' }]);
+    expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls).toEqual([
+      ['x402.dualrail.facilitator_unavailable', { action: 'settle', resourceId: 'res-1', error: 'facilitator /settle HTTP 500' }],
+    ]);
+  });
+
   it('v2 PAYMENT-SIGNATURE ヘッダも受理する (accepted は要件一式と一致)', async () => {
     // 出品者は requirements の v2Accept をそのまま 402 に載せ、購入者 client がそれを
     // accepted に写して支払う — その round-trip を再現する。

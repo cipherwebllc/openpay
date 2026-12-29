@@ -111,37 +111,39 @@ const PROFILES: Profile[] = [
 // schema を足したので、facilitator を含む構成 (late-mutation を含む 11 個) を再採取 (差分はその property だけ)。
 // facilitator を含まない 6 個は、足したあとも旧 hash のまま通ることを確かめた。
 // 出品の登録と一覧の 401 に session_mismatch を足したので、同じ 11 個を再採取 (差分はその応答だけ・facilitator を含まない構成は変わらない)。
+// 2026-12-30: 自社の USDC 有料 API の 503 の説明 (決済の結果が分からないときの settlement の読み方) を直したので再採取
+// (差分は、USDC の API 13 件の 503 と、そのうち 6 件が指す共通応答 UsdcUnavailable の新設だけ)。
 const EXPECTED_SHA256: Record<string, string> = {
   'all-on':
-    'bbadea76bfb9acfc3c26051241bd91b66fe9832e4aee9ce7990121104a66fc61',
+    'a92afea2bf4e2d51b144b1616ba971d209182830c0786fd68fb215e74c7d30f6',
   'all-on+arc':
-    '15a3d1686df5f102fd18410f743cc54c86c11e683170bca18a350d1c101c4627',
+    'e377fcb7d97a47875d435bf57c56c0aafa22703946275e169288cdafb7d58d5c',
   'all-on+mainnet':
-    'd9cc724f386932d4cb5ce1874a83df9f22aa144a8ddeb792f082ff335cd0cbce',
+    'edc8ff884d38b832dcabb7b930c5742b880f6ffe9d63ca9f8e4d47236256d478',
   'all-on+mainnet+avalanche+ethereum':
-    'e5ea8f741079ac3030977b7e6e8ff725aba428b121eb9b26a9e9e53b88429eec',
+    'fa53216ef05f9d7dcaa8697451e405efc8810413854038e0d7dcfd35f6593263',
   'all-on+fee':
-    '7c98aea3098606981a2501bc885dd8809381b88a0048b652e54d917b29d4b53e',
+    'f8aafa0872b7607b0cbbc92e64126c3993f9934e0a92696761e031fe02427349',
   'all-on+default-hello-price':
-    'c2277da521e81d2e7b1e87d0a2ba4d288bab4d11ab991c85b110570b085ba06c',
+    '9397cb4b9a98bc58a1347092c06d2fa1b178f9a2486237bf8cf365e43c70a0b9',
   'all-on+invalid-hello-price-unlisted':
-    '21cb117aed3ec92b9121bcc773232bba73d15f8d31a211a30e1e86a6f9f57e24',
+    'b39638bacefce24733190e9ef901fd8cbd089a098b45016ea5d819b93063c979',
   'directory-only':
-    '260370e3b9694d51ec16e4325c85ab1b7ab04f415ed9513f54d94f57de0f9c3d',
+    '4f73eb8c66ced9e88ad07a95c5377cc133cc2a9c4882b790b184355f62d54f88',
   'facilitator-only':
-    '85388625699e4e6ed4f54af7b66ed84bc5477ee1298b8c4a9258187953351b77',
+    '340f9f316cd313157b9ab7e54cfb7f51a18d5b6acd80ce818b406cbb46ab4fe5',
   'facilitator+shops':
-    '45da39e443401ed2c7c3c1646a7049781cd4b9c33820eebebe0688452c414d87',
+    '772443109da0fafd4e5ce83e209c5c96ae46a6dcca22f8578e9ea70c2a2521e7',
   'directory+facilitator':
-    '61840691d7a4fcfe36f93398ae0b7c0700d374d8d890a595c0ba995e8b0ecad2',
+    'ef2770be68c197351a6895cac4cc93b9ffc1c494698c2b330644da7987827d0a',
   'license-only':
-    '5a23d16b0bd22157c5108164f8dbd18c78e40433a656c804bcb083c13113c5e8',
+    '797b07b1bce90fa5a3ed9b4851b622588a513b2d2dd4552d19cf5bbc6fe81818',
   'directory+license-child-only':
-    '260370e3b9694d51ec16e4325c85ab1b7ab04f415ed9513f54d94f57de0f9c3d',
+    '4f73eb8c66ced9e88ad07a95c5377cc133cc2a9c4882b790b184355f62d54f88',
   'late-mutation':
-    '1107ef906e0c49a9c4ee3c3f73ad58322c3c82b91103b2573a02797b0f20e96b',
+    'ab6ca12fce74a87082d1e464cb7570a7d36988a030c46bf5d1ac3f9cd6697414',
   'late-facilitator':
-    '4fc1bb2defe72596c1c35091fe6d3195b32885e1082ad7b8cc7c8ddfadf0e099',
+    '8dda0bb9aed2d5c684f4ffaa5ffa647ea0ec23d602f74716c1eb2404c6f6c008',
 };
 
 // all-on の paths の key 順 (spread 順の固定)。

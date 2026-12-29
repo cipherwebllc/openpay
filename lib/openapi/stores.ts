@@ -31,7 +31,7 @@ export const VANILLA_STORES_OPENAPI_PATHS = {
           description:
             'Standard x402 payment challenge (USDC on Base, exact scheme, single transferWithAuthorization).',
         },
-        '503': { $ref: '#/components/responses/StorageUnavailable' },
+        '503': { $ref: '#/components/responses/UsdcUnavailable' },
       },
     },
   },
