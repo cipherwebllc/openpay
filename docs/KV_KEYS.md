@@ -111,6 +111,7 @@
 | `x402:redelivery:<sha256>` | string | 1800秒 (確定した時に張り直す) | 支払いごとの処理中の記録と、払い済みの再配信用の控え | × |
 | `x402:vanilla:claim:<sha256>` | string | 1800秒 (Arc は 900秒・settle の直前に 604900秒へ延長) | 署名 ↔ resource の束縛 | × |
 | `x402:relay:arc:v1:<sha256>` | string | 処理中 900秒 / 済み 604900秒 | 処理中か済みの印。済みには結果が分からない場合も入るので、決済の証拠には使えない | × |
+| `x402:arc:funds:v1:<sha256>` | hash | 330秒 | Arc の支払い者ごとの、処理中の金額 (field = nonce、値 = 期限・金額・持ち主・乱数)。鍵はハッシュで、アドレスは入れない | × |
 | `x402:hosted:<id>` | string | 無期限 | 出品者の商品 (持ち主・価格・販売状態) | ○ |
 | `x402:hosted:owner:<wallet>` | list | 無期限 | 出品者の商品一覧 | ○ |
 | `x402:hosted:<id>:content:<rev>` | string | 無期限 | 販売する本文 (購入者が受け取る物) | ○ |

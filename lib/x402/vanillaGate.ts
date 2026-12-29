@@ -30,9 +30,11 @@
 // 作らないため — first-party JPYC 経路 (app/api/paid/_shared.ts) と同じ位置。KV は money truth
 // ではないので、未構成・障害時は fail-open (warn のみ) で従来経路を止めない。
 
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
+import type { Address } from 'viem';
 import { logger } from '@/lib/logger';
 import { atomicToHuman, recordSettleLedgerAfterResponse } from '@/lib/x402/settleLedger';
+import { arcFundsClaim, holdArcFunds, releaseArcFunds, type ArcFundsClaim } from './arcFunds';
 import { generateCdpJwt } from './cdpJwt';
 import { ARC_GATEWAY_MAX_TIMEOUT_SECONDS, x402Config } from './config';
 import { kvExpire } from '@/lib/kv';
@@ -710,6 +712,18 @@ async function postGatewayFacilitator(
 }
 
 /**
+ * 決済が成立した Arc の支払いの枠を、応答のあとで消す。課金済みの応答を KV の遅れで待たせない (掟 12)。
+ * リクエストスコープ外 (テスト等) では after() が throw するため直接実行に落とす (funnel.ts と同じ)。
+ */
+function releaseFundsAfterResponse({ claim, hold }: { claim: ArcFundsClaim; hold: string }): void {
+  try {
+    after(() => releaseArcFunds(claim, hold));
+  } catch {
+    void releaseArcFunds(claim, hold);
+  }
+}
+
+/**
  * vanilla x402 の有料 GET を処理する。応答は一律 no-store (#277 と同じ判断)。
  * content は「支払い済みのときだけ呼ばれる」のではなく settle 前に呼ばれる点に注意 —
  * 4xx/5xx を返せば settle されない (買い手保護)。
@@ -806,15 +820,17 @@ async function handleVanillaPaidGetInner(
   // 断つ波及: 同額・別 resource への同時再利用で 2 本目のコンテンツ生成が済んでしまうこと。
   // verify の後に置くのは、署名を検証していない誰でも 30 分の KV キーを作れる未認証の
   // 書き込み経路を作らないため (first-party JPYC 経路 app/api/paid/_shared.ts と同じ位置)。
-  // identity を導出できない payload (nonce/署名を読めない形) は claim せず、判定は従来どおり
-  // facilitator に委ねる — 既存の応答・順序を 1 つも変えないため。
+  // identity を導出できない payload (nonce/署名を読めない形) は claim しない。Base は判定を従来どおり
+  // facilitator に委ね (既存の応答・順序を 1 つも変えないため)、Arc は下で断る。
   const claimIdentity = vanillaPaymentIdentity(facilitatorBody.paymentPayload);
   const claimBinding = vanillaResourceBinding(resource.resourceUrl, req.url);
   let ownedClaim: VanillaResourceClaimIdentity | null = null;
   if (!claimIdentity && rail === 'arc-gateway') {
-    // Arc の payload 形は Circle の scheme 由来。形が変わって identity を導けなくなると束縛が
-    // 無言で消えるので観測可能にする (挙動は従来どおり facilitator の判定に委ねる)。
+    // 支払い者と nonce を読めない Arc の支払いは、束縛も残高の確認 (arcFunds.ts) もできないので、content の前に断る
+    // (relay が同じ形を 400 で断るのと同じ)。形が変わったことに気づけるように記録する。
     logger.warn('x402.vanilla.claim_skipped', { rail, resource: resource.resourceUrl });
+    recordFunnelAfterResponse('invalid_payload', rail, url);
+    return paymentChallenge(resource, accepts, 'invalid_payment_payload');
   }
   if (claimIdentity) {
     const claim = await claimVanillaResource({
@@ -844,7 +860,11 @@ async function handleVanillaPaidGetInner(
     // 自分の request のときだけ、settle 前に落ちた場合の解放権を持つ。
     if (claim.kind === 'claimed') ownedClaim = claimIdentity;
   }
+  let funds: { claim: ArcFundsClaim; hold: string } | null = null;
   const releaseClaim = async (): Promise<void> => {
+    // 残高の枠 → 束縛の順 (理由は arcFunds.ts の 3)。
+    if (funds) await releaseArcFunds(funds.claim, funds.hold);
+    funds = null;
     if (!ownedClaim) return;
     await releaseVanillaResource({
       identity: ownedClaim,
@@ -852,6 +872,39 @@ async function handleVanillaPaidGetInner(
     });
     ownedClaim = null;
   };
+  // content を動かす前に、支払い者の残高を確かめる (arcFunds.ts)。通さないときは束縛を戻し、
+  // 入金や時間をおいたあとに同じ署名で再試行できるようにする。Base (CDP / payai) は通らない。
+  if (rail === 'arc-gateway' && claimIdentity) {
+    // from / nonce の形は vanillaPaymentIdentity が確かめている。
+    const { from, nonce } = (
+      facilitatorBody.paymentPayload.payload as { authorization: { from: Address; nonce: string } }
+    ).authorization;
+    const claim = arcFundsClaim({
+      network: facilitatorBody.paymentRequirements.network,
+      payer: from,
+      nonce,
+      amount: facilitatorBody.paymentRequirements.maxAmountRequired,
+      owner: ['vanilla', claimIdentity.credential, claimBinding],
+    });
+    const held = await holdArcFunds(claim);
+    if (held.status !== 'ok') {
+      await releaseClaim();
+      // logger.record: 残高の確認で断った支払いを本番で数えるため (断った購入 1 回に 1 行・支払い者は書かない)。
+      logger.record('x402.vanilla.arc_funds_refused', { resource: resource.resourceUrl, reason: held.status });
+      if (held.status === 'unavailable') {
+        recordFunnelAfterResponse('facilitator_unavailable', rail, url);
+        return facilitatorUnavailable('Payment verification failed. Please retry later.');
+      }
+      if (held.status === 'in_use') {
+        // 同じ nonce の枠が生きている (relay で処理中か、結果の分からない決済のあと)。上の 'match' と同じ扱い。
+        recordFunnelAfterResponse('settle_failed', rail, url);
+        return paymentChallenge(resource, accepts, 'authorization_already_submitted');
+      }
+      recordFunnelAfterResponse('verify_failed', rail, url);
+      return paymentChallenge(resource, accepts, 'insufficient_balance');
+    }
+    funds = { claim, hold: held.hold };
+  }
 
   let res: Awaited<ReturnType<typeof content>>;
   try {
@@ -913,6 +966,8 @@ async function handleVanillaPaidGetInner(
       typeof settle.body.errorReason === 'string'
         ? settle.body.errorReason
         : 'settlement_failed';
+    // 残高の枠は、Gateway が拒否を明言したときだけ消す (それ以外は期限まで残す)。
+    if (settle.body.success !== false) funds = null;
     // 第 9 回レビュー B-01: Arc の nonce_already_used は Gateway が「この authorization は使用済み」と明言した確定
     // シグナル。Gateway の verify は使用済み nonce を落とさない (2026-09-17 実測) ので、ここで claim を戻すと、
     // 買い手が Gateway へ直接 settle して 1 回だけ払った署名を何度でも送り、verify 通過 → content (RPC 読み・
@@ -922,6 +977,7 @@ async function handleVanillaPaidGetInner(
     // この request への応答は分岐が無いときと同じ 402 (reason も同じ)。延ばせなかった束縛 (上の kvExpire 失敗) は
     // 15 分で切れ、その後の再送は 15 分に 1 回まで content が動きうる (受容)。
     if (rail === 'arc-gateway' && settle.body.errorReason === 'nonce_already_used') {
+      if (funds) await releaseArcFunds(funds.claim, funds.hold);
       recordFunnelAfterResponse('settle_failed', rail, url);
       return paymentChallenge(resource, accepts, reason);
     }
@@ -971,5 +1027,6 @@ async function handleVanillaPaidGetInner(
     asset: 'USDC',
     tx: settlement.transaction,
   });
+  if (funds) releaseFundsAfterResponse(funds);
   return res;
 }

@@ -9,9 +9,10 @@
 // (circlefin/evm-gateway-contracts Burns.sol)。額 = 残高 − 手数料・maxFee = 手数料ちょうどで署名する。
 // Circle がこの maxFee を受け付けなければ /v1/transfer が拒否する (余裕を足して再署名はしない・user 裁定)。
 
-import { getAddress, parseAbi, parseAbiItem, parseUnits, toEventSelector, type Address, type Hex, type Log, type PublicClient, type WalletClient } from 'viem';
+import { getAddress, parseAbi, parseAbiItem, toEventSelector, type Address, type Hex, type Log, type PublicClient, type WalletClient } from 'viem';
 import { chainForSlug } from '../chains';
 import { deploymentForSlug } from '../tokens';
+import { parseGatewayUsdc, readArcGatewayBalance } from './arcGatewayBalance';
 import { CIRCLE_GATEWAY_API_BASE_URL, GATEWAY_MINTER_ADDRESS, GATEWAY_WALLET_ADDRESS } from './config';
 import { ensureWalletChain } from './executeShared';
 import type { SwitchChainFn } from './executeTypes';
@@ -36,50 +37,24 @@ function arcUsdcAddress(): Address {
   return deploymentForSlug('usdc', 'arc').address;
 }
 
-// /v1/balances・/v1/estimate は human USDC (小数 6 桁まで) の文字列。Number や丸めを経由しない。
-function parseUsdc(value: unknown, field: string): bigint {
-  if (typeof value !== 'string' || !/^\d+(?:\.\d{1,6})?$/.test(value)) {
-    throw new Error(`Invalid Gateway ${field}: expected an unsigned decimal with at most 6 decimal places`);
-  }
-  return parseUnits(value, 6);
-}
-
 export type ArcPayoutBalance =
   // pending = 精算待ち (pendingBatch)。Circle の文書に無い項目なので、応答に無ければ null (0 と決めつけない)。
   | { status: 'ok'; available: bigint; pending: bigint | null }
   | { status: 'error'; error: string };
 
-/**
- * 受取アドレスの Arc の Gateway 残高。取れないときは status:'error' (0 と表示させない)。
- * 別の domain・別のアドレスの行が混ざった応答は信用しない。
- */
+/** 受取アドレスの Arc の Gateway 残高。取れないときは status:'error' (0 と表示させない)。 */
 export async function readArcPayoutBalance(
   depositor: Address,
   opts: { fetch?: FetchLike; baseUrl?: string } = {},
 ): Promise<ArcPayoutBalance> {
-  const fetchImpl = opts.fetch ?? fetch;
-  const baseUrl = opts.baseUrl ?? CIRCLE_GATEWAY_API_BASE_URL;
-  // Circle の障害・形式違いを画面の例外にせず「取得できません」に閉じる (偽の 0 を出さない)。
+  const res = await readArcGatewayBalance(depositor, {
+    baseUrl: opts.baseUrl ?? CIRCLE_GATEWAY_API_BASE_URL,
+    ...(opts.fetch ? { fetch: opts.fetch } : {}),
+  });
+  if (res.status === 'error') return { status: 'error', error: res.error };
   try {
-    const res = await fetchImpl(`${baseUrl}/v1/balances`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: 'USDC', sources: [{ domain: CIRCLE_DOMAIN_ARC, depositor }] }),
-    });
-    if (!res.ok) return { status: 'error', error: `Circle Gateway /v1/balances HTTP ${res.status}` };
-    const json = (await res.json()) as { balances?: unknown };
-    const rows = Array.isArray(json.balances) ? json.balances : [];
-    if (rows.length !== 1) throw new Error('Unexpected Gateway balance rows');
-    const row = rows[0] as { domain?: unknown; depositor?: unknown; balance?: unknown; pendingBatch?: unknown };
-    if (row.domain !== CIRCLE_DOMAIN_ARC || typeof row.depositor !== 'string' ||
-        row.depositor.toLowerCase() !== depositor.toLowerCase()) {
-      throw new Error('Gateway balance row does not match the requested Arc depositor');
-    }
-    return {
-      status: 'ok',
-      available: parseUsdc(row.balance, 'balance'),
-      pending: row.pendingBatch === undefined ? null : parseUsdc(row.pendingBatch, 'pendingBatch'),
-    };
+    const pending = res.pendingBatch === undefined ? null : parseGatewayUsdc(res.pendingBatch, 'pendingBatch');
+    return { status: 'ok', available: res.available, pending };
   } catch (err) {
     return { status: 'error', error: err instanceof Error ? err.message : String(err) };
   }
@@ -133,8 +108,8 @@ export async function fetchArcPayoutFee(
   if (json.fees?.token !== 'USDC' || perIntent.length !== 1) throw new Error('Unexpected Gateway fee estimate');
   const fee = perIntent[0] as { domain?: unknown; baseFee?: unknown; transferFee?: unknown };
   if (fee.domain !== CIRCLE_DOMAIN_ARC) throw new Error('Gateway fee estimate is not for the Arc domain');
-  return parseUsdc(fee.baseFee, 'baseFee') +
-    (fee.transferFee === undefined ? 0n : parseUsdc(fee.transferFee, 'transferFee'));
+  return parseGatewayUsdc(fee.baseFee, 'baseFee') +
+    (fee.transferFee === undefined ? 0n : parseGatewayUsdc(fee.transferFee, 'transferFee'));
 }
 
 export type ArcPayoutPlan =

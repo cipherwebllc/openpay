@@ -70,7 +70,9 @@ vi.mock('@/lib/kv', async () => {
       kvHold.lastTtlSec = ttlSec;
       return { ok: true, value: null };
     },
-    kvEval: async (_script: string, keys: string[]) => {
+    kvEval: async (_script: string, keys: string[], args: string[]) => {
+      // 残高の枠 (lib/x402/arcFunds.ts) は、この file では自分の金額だけを返す (本物の Lua は arcFunds-lua.test.ts)。
+      if (keys[0].startsWith('x402:arc:funds:')) return { ok: true, value: args.length > 2 ? args[2] : 1 };
       const had = kvHold.store.delete(keys[0]);
       return { ok: true, value: had ? 1 : 0 };
     },
@@ -147,6 +149,12 @@ function gatewayOk(): void {
   }));
 }
 
+// 残高の確認 (lib/x402/arcFunds.ts) には、いつも足りる残高を返す。
+function ampleBalance(init?: RequestInit): Response {
+  const { sources } = JSON.parse(String(init?.body)) as { sources: [{ domain: number; depositor: string }] };
+  return Response.json({ token: 'USDC', balances: [{ ...sources[0], balance: '1000', pendingBatch: '0' }] });
+}
+
 beforeEach(() => {
   fetchMock.mockReset();
   ledger.record.mockReset();
@@ -158,7 +166,9 @@ beforeEach(() => {
   kvHold.expireOk = true;
   kvHold.claimDown = false;
   configHold.arcEnabled = true;
-  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) =>
+    url.endsWith('/v1/balances') ? Promise.resolve(ampleBalance(init)) : fetchMock(url, init),
+  );
   gatewayOk();
 });
 
