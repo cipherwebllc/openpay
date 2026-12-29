@@ -522,6 +522,7 @@ describe('setup-sentry-alerts: RULES schema', () => {
       'x402.facilitator.kv_required',
       'x402.facilitator.settlement_record_failed',
       'x402.vanilla.settle_unavailable',
+      'x402.dualrail.settle_unavailable',
       'x402.dualrail.misconfigured',
       'x402.payment_redelivery.promotion_failed',
       'x402.settle_ledger.record_failed',

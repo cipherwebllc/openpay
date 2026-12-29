@@ -7,6 +7,7 @@
 
 import { afterAll, describe, it, expect, beforeEach, vi } from 'vitest';
 import { getAddress } from 'viem';
+import { logger } from '@/lib/logger';
 import { closeRedisLuaEngine, createFakeRedisStore, fakeUpstashFetch, type FakeRedisStore } from '@/tests/_helpers/redisLua';
 
 const state = vi.hoisted(() => ({
@@ -599,6 +600,19 @@ describe('used-signature marks (Arc only, real Lua)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it('logs a verdict of settlement_pending as an unknown outcome, and leaves the response as it is', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const { arc } = await requirements();
+    const header = signatureHeader(arc!.v2Accept);
+    replies([200, { isValid: true }], [200, { success: false, errorReason: 'settlement_pending' }]);
+    await verify(header);
+    expect(await (await settle(header)).json()).toEqual({ success: false, errorReason: 'settlement_pending' });
+    expect(warn.mock.calls).toEqual([
+      ['x402.dualrail.settle_unavailable', { action: 'settle', rail: 'arc-gateway', resourceId: 'res-1', error: 'settlement_pending' }],
+    ]);
+    warn.mockRestore();
+  });
+
   it('pins the mark as settled when Gateway reports nonce_already_used', async () => {
     const { arc } = await requirements();
     const header = signatureHeader(arc!.v2Accept);
@@ -609,16 +623,21 @@ describe('used-signature marks (Arc only, real Lua)', () => {
   });
 
   it.each([
-    ['an empty 2xx body', () => replies([200, {}])],
-    ['a non-boolean success', () => replies([200, { success: 'true' }])],
-    ['a Gateway outage', () => replies([500, { error: 'down' }])],
-  ])('treats %s at settle as possibly settled: 503 and the mark stays', async (_, arrange) => {
+    ['an empty 2xx body', () => replies([200, {}]), 'indeterminate settle judgment'],
+    ['a non-boolean success', () => replies([200, { success: 'true' }]), 'indeterminate settle judgment'],
+    ['a Gateway outage', () => replies([500, { error: 'down' }]), expect.stringContaining('500')],
+  ])('treats %s at settle as possibly settled: 503, the mark stays, and the unknown outcome is logged', async (_, arrange, error) => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     const { arc } = await requirements();
     const header = signatureHeader(arc!.v2Accept);
     replies([200, { isValid: true }]);
     await verify(header);
     arrange();
     expect((await settle(header)).status).toBe(503);
+    expect(warn.mock.calls).toEqual([
+      ['x402.dualrail.settle_unavailable', { action: 'settle', rail: 'arc-gateway', resourceId: 'res-1', error }],
+    ]);
+    warn.mockRestore();
     expect(await (await verify(header)).json()).toEqual({ isValid: false, invalidReason: 'authorization_already_used' });
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });

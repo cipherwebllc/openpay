@@ -50,7 +50,10 @@ import {
   decodeVanillaPaymentHeaderWithRail,
   EXTENSION_RESPONSES_HEADER,
   FacilitatorRejectedError,
+  FacilitatorSettlementPendingError,
   postFacilitatorWithStatus,
+  SETTLEMENT_PENDING,
+  txHashOrNull,
   type FacilitatorExtensionResponses,
   type FacilitatorRail,
   type PreparedAccepts,
@@ -111,6 +114,42 @@ function withExtensionResponses(
         : null,
   });
   return res;
+}
+
+/**
+ * facilitator から判定をもらえなかったことの記録。settle は払われたかもしれず 1 件目で通知するので、お金の動かない
+ * verify と名前を分ける (scripts/setup-sentry-alerts.mjs)。
+ */
+function warnUnavailable(fields: {
+  action: 'verify' | 'settle';
+  rail?: 'arc-gateway';
+  resourceId: string;
+  error: string;
+  transaction?: string;
+}): void {
+  if (fields.action === 'settle') logger.warn('x402.dualrail.settle_unavailable', fields);
+  else logger.warn('x402.dualrail.facilitator_unavailable', fields);
+}
+
+function failureFields(e: unknown): { error: string; transaction?: string } {
+  return {
+    error: e instanceof Error ? e.message : String(e),
+    // 「送ったが未確定」の取引。支払いを確かめる手がかりになる。
+    ...(e instanceof FacilitatorSettlementPendingError ? { transaction: e.transaction } : {}),
+  };
+}
+
+/** settle の答えが届いたのに結果が分からないとき (まだ終わっていない・判定の形でない) の、記録する内容。分かれば null。 */
+function unresolvedFields(
+  judgment: Record<string, unknown>,
+): { error: string; transaction?: string } | null {
+  const pending = judgment.errorReason === SETTLEMENT_PENDING;
+  if (!pending && typeof judgment.success === 'boolean') return null;
+  const transaction = txHashOrNull(judgment.transaction);
+  return {
+    error: pending ? SETTLEMENT_PENDING : 'indeterminate settle judgment',
+    ...(transaction ? { transaction } : {}),
+  };
 }
 
 function jsonError(status: number, error: string): NextResponse {
@@ -397,12 +436,7 @@ async function relayArc(
   } catch (e) {
     // settle の結果が分からない (決済されたかもしれない) ので、印は決済済み側に倒す。
     if (action === 'settle') await markArcSettled(id);
-    logger.warn('x402.dualrail.facilitator_unavailable', {
-      action,
-      rail: 'arc-gateway',
-      resourceId: resource.id,
-      error: e instanceof Error ? e.message : String(e),
-    });
+    warnUnavailable({ action, rail: 'arc-gateway', resourceId: resource.id, ...failureFields(e) });
     return jsonError(503, 'facilitator_unavailable');
   }
 
@@ -431,6 +465,9 @@ async function relayArc(
     return noStore(NextResponse.json(judgment));
   }
 
+  const unresolved = unresolvedFields(judgment);
+  if (unresolved) warnUnavailable({ action, rail: 'arc-gateway', resourceId: resource.id, ...unresolved });
+
   if (judgment.success === true) {
     await Promise.all([markArcSettled(id), releaseSettledArcFunds(funds)]);
     const transaction =
@@ -453,12 +490,6 @@ async function relayArc(
   if (judgment.success !== false) {
     // 2xx でも判定の形をしていない応答。決済されたかもしれないので印は決済済み側に倒し、判定なし (503)。
     await markArcSettled(id);
-    logger.warn('x402.dualrail.facilitator_unavailable', {
-      action,
-      rail: 'arc-gateway',
-      resourceId: resource.id,
-      error: 'indeterminate settle judgment',
-    });
     return jsonError(503, 'facilitator_unavailable');
   }
   // nonce_already_used は Gateway が「使用済み」を明言した確定シグナル。消すと、決済済みの印の書き込みが
@@ -591,6 +622,9 @@ export async function handleDualRailRelay(
         tx: transaction,
       });
     }
+    // 応答は変えない (判定の解釈は出品者の責任)。
+    const unresolved = action === 'settle' ? unresolvedFields(judgment) : null;
+    if (unresolved) warnUnavailable({ action, resourceId: resource.id, ...unresolved });
     return withExtensionResponses(noStore(NextResponse.json(judgment)), extensionResponses, {
       action,
       resourceId: resource.id,
@@ -613,11 +647,7 @@ export async function handleDualRailRelay(
       // isFacilitatorPreBroadcastRejection と同じ考え) ので、応答は従来どおり 503。
       return jsonError(503, 'facilitator_unavailable');
     }
-    logger.warn('x402.dualrail.facilitator_unavailable', {
-      action,
-      resourceId: resource.id,
-      error: e instanceof Error ? e.message : String(e),
-    });
+    warnUnavailable({ action, resourceId: resource.id, ...failureFields(e) });
     return jsonError(503, 'facilitator_unavailable');
   }
 }
