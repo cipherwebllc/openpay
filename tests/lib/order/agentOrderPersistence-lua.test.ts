@@ -102,6 +102,30 @@ describe('A2b persistence and compatibility (real Lua)', () => {
     expect(orders()).toEqual([]);
   });
 
+  // 送信前に断られた (429) 支払いは、保存した予約から verify をやり直す。
+  it.each([
+    ['the payment is no longer valid', () => Response.json({ isValid: false, invalidReason: 'insufficient_balance', payer: PAYER }), 402, { error: 'insufficient_balance' }],
+    ['verify is rate limited', () => Response.json({ isValid: false, invalidReason: 'rate_limited' }, { status: 429 }), 429, { isValid: false, invalidReason: 'rate_limited' }],
+  ])('a proven-unsent retry does not settle when %s, and the same payment can settle later', async (_label, verdict, status, body) => {
+    h.settle.mockResolvedValueOnce(Response.json({ success: false, errorReason: 'rate_limited', network: 'eip155:80002', payer: PAYER }, { status: 429 }));
+    expect((await pay.GET(request())).status).toBe(429);
+    expect(h.verify).toHaveBeenCalledTimes(1); expect(h.settle).toHaveBeenCalledTimes(1);
+
+    h.verify.mockResolvedValueOnce(verdict());
+    const refused = await pay.GET(request());
+    expect(refused.status).toBe(status);
+    expect(await refused.json()).toMatchObject(body);
+    expect(h.verify).toHaveBeenCalledTimes(2); expect(h.settle).toHaveBeenCalledTimes(1);
+    expect(orders()).toEqual([]);
+
+    // 断ったときに再試行の印を戻しているので、同じ支払いをもう一度試せる。
+    const settled = await pay.GET(request());
+    expect(settled.status).toBe(200);
+    expect(await settled.json()).toMatchObject({ orderRegistered: true });
+    expect(h.settle).toHaveBeenCalledTimes(2);
+    expect(orders()).toHaveLength(1);
+  });
+
   it('agent list retains 200 newest orders with a sliding 72-hour TTL', async () => {
     h.db!.lists.set(listKey, Array.from({ length: 200 }, (_, i) => JSON.stringify({ orderId: 'old-' + i })));
     h.db!.setTtl(listKey, 1);

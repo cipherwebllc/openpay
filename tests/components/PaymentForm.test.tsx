@@ -3987,6 +3987,44 @@ describe('PaymentForm — 署名安心 P2 (standard ヒント / Circle usdc-perm
     expect(screen.queryByText(/Approve \(利用許可\) は求めません/)).toBeNull();
   });
 
+  it('Circle・金額なしの QR: 失敗した支払いの後に金額を打ち替えたら、新しい金額への案内 (見積もりの失敗) を出す', () => {
+    vi.mocked(resolvePaymasterMode).mockReturnValue('erc20');
+    vi.mocked(resolveUsdcGaslessProvider).mockReturnValue('circle');
+    setURL(`to=${MERCHANT}&token=usdc`);
+    setAccount({ connected: true, chainId: baseSepolia.id });
+    setBalance(200_000_000n);
+    setSmartAccount(true);
+    mockHook(useGasQuoteCircle, {
+      data: undefined,
+      error: new Error('quote failed'),
+      fetchStatus: 'idle',
+    } as Partial<ReturnType<typeof useGasQuoteCircle>>);
+    // 100 USDC の支払いがネットワーク上で失敗した後。
+    mockHook(useBatchPayment, {
+      mutate,
+      isPending: false,
+      isUnknown: false,
+      isSuccess: true,
+      isError: false,
+      error: null,
+      data: {
+        provider: 'circle',
+        userOpHash: `0x${'a'.repeat(64)}`,
+        txHash: `0x${'b'.repeat(64)}`,
+        blockNumber: 42n,
+        success: false,
+      },
+      variables: { saleAmount: 100_000_000n },
+    } as unknown as Partial<ReturnType<typeof useBatchPayment>>);
+    render(<PaymentForm />);
+    const quoteFailed = /ガス代見積の取得に失敗しました/;
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '100' } });
+    expect(screen.getByText(/送金がネットワーク上で失敗しました/)).toBeInTheDocument();
+    expect(screen.queryByText(quoteFailed)).toBeNull();
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '50' } });
+    expect(screen.getByText(quoteFailed)).toBeInTheDocument();
+  });
+
   it('Circle で split QR: transferCount で「N 件の送金 (分割受取)」を表示', () => {
     vi.mocked(resolvePaymasterMode).mockReturnValue('erc20');
     vi.mocked(resolveUsdcGaslessProvider).mockReturnValue('circle');

@@ -35,6 +35,16 @@ describe('A2c receipt attribution and downgrade fences', () => {
     expect(check(f, [...other.logs, ...f.logs])).toMatchObject({ ok: true, value: 50n * 10n ** 18n, sameSourceFeeValue: 13n * 10n ** 18n });
     expect(check(f, [...other.logs, ...f.logs.filter((_, i) => i !== 0)])).toEqual({ ok: false, reason: 'settlement_unmatched' });
   });
+  it('two settlements to the same merchant are never assigned to an order that carries no bind', () => {
+    vi.stubEnv('ENABLE_ORDER_BIND_ENFORCE', 'false');
+    const f = bindingFixture('recover', input, 50n * 10n ** 18n);
+    const other = bindingFixture('recover', { ...input, orderId: 'other' }, 9000n * 10n ** 18n);
+    const { bind: _bind, ...absent } = f.body;
+    // One settlement alone is attributable even without a bind; the second one makes it ambiguous, in either log order.
+    expect(check(f, f.logs, absent)).toMatchObject({ ok: true, value: 50n * 10n ** 18n, bindingMissing: true });
+    expect(check(f, [...f.logs, ...other.logs], absent)).toEqual({ ok: false, reason: 'settlement_unmatched' });
+    expect(check(f, [...other.logs, ...f.logs], absent)).toEqual({ ok: false, reason: 'settlement_unmatched' });
+  });
   it('a bound dust settlement cannot use another payment to reach the floor', () => {
     const f = bindingFixture('recover', input, 1n);
     const other = bindingFixture('recover', { ...input, orderId: 'other' });
