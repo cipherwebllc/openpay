@@ -495,6 +495,13 @@ export interface JpycGatePaymentResponse {
 }
 
 export interface VerifiedJpycPayment {
+  /**
+   * Call once, and return a `Response` to the buyer as is. `402`: this settlement was refused and
+   * not charged. `503` (`settlement_pending` / `settlement_unknown`): the payment may already have
+   * been settled, so the body has no payment terms; do not turn it into a `402`. A later `402` for
+   * the same signed payment does not mean that this one failed. Throws only when the USDC
+   * requirements, fetched again after a relay `409`, are unavailable or do not match your pins.
+   */
   settle(): Promise<Response | JpycGatePaymentResponse>;
 }
 

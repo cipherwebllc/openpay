@@ -66,8 +66,51 @@ async function myAccepts() {
 }`;
 }
 
+// settle の応答の読み分け。npm の openpay-x402-sdk (packages/x402-sdk/src/settlement.mjs) と同じ分け方。
+const SETTLE_SEGMENT = `// 決済 (settle) の応答を読む。402 は「払い直して」の意味になるので、断られたとはっきり分かるときだけ返す。
+// 応答がない・5xx・確定待ちは、もう払われたかもしれない。503 を返し、払い直しを求めない。
+async function readSettle(send, network) {
+  let status = null;
+  let body = null;
+  try {
+    const response = await send();
+    status = response.status;
+    body = await response.json();
+  } catch {
+    // 通信の失敗・時間切れ・読めない本文。受け取れた HTTP の状態だけで判定する
+  }
+  const reason = body?.errorReason;
+  const pending = status === 202 || reason === 'pending' || reason === 'settlement_pending';
+  if (!pending && status === 200 && body?.success === true) return { paid: body };
+  if (!pending && ((status === 200 && body?.success === false) || (status >= 400 && status < 500))) {
+    return { refused: reason || 'settlement_failed', status };
+  }
+  const outcome = pending ? 'pending' : 'unknown';
+  const tx = body?.transaction;
+  return {
+    unresolved: new Response(
+      JSON.stringify({
+        x402Version: 1,
+        error: 'settlement_' + outcome,
+        message:
+          'This payment may already have been settled. Do not sign a new payment for this resource ' +
+          'before you check it on chain or with the seller.',
+        settlement: {
+          status: outcome,
+          network,
+          transaction: typeof tx === 'string' && /^0x[0-9a-fA-F]{64}$/.test(tx) ? tx : null,
+        },
+      }),
+      { status: 503, headers: { 'content-type': 'application/json' } },
+    ),
+  };
+}`;
+
 function usageExamplesSegment(gateName: string): string {
-  return `/* ── Next.js App Router での使用例 ──────────────────────────
+  return `/* 上のコードは 1 つのファイル (例: ${gateName}.mjs) に保存し、
+   使う側のファイルから ${gateName} を import します (ESM)。Next.js の route ファイルに直接貼ると、
+   版や TypeScript の設定によってはビルドが通りません。
+── Next.js App Router での使用例 (route.js) ─────────────────
 export async function GET(request) {
   const gate = await ${gateName}(request);
   if (gate instanceof Response) return gate;
@@ -79,7 +122,8 @@ export async function GET(request) {
 app.get('/api/paid-thing', async (req, res) => {
   const gate = await ${gateName}({ headers: { get: (k) => req.get(k) } });
   if (gate instanceof Response) {
-    return res.status(gate.status).set('content-type', 'application/json').send(await gate.text());
+    gate.headers.forEach((value, name) => res.set(name, value)); // PAYMENT-REQUIRED も渡す
+    return res.status(gate.status).send(await gate.text());
   }
   res.set('X-PAYMENT-RESPONSE', gate.paymentResponseHeader);
   res.json({ your: 'paid content' });
@@ -91,7 +135,7 @@ function buildJpycOnlySnippet(resourceUrl: string, opts: SnippetOptions): string
   return `// OpenPay JPYC x402 ゲート (自己完結・Node 18+/Next.js/Express どこでも)
 // npm: openpay-x402-sdk の createJpycGate でも同等のゲートを import できます。
 // 使い方: 課金したいハンドラの先頭で await jpycGate(req) を呼び、
-//   - 戻り値が Response ならそれをそのまま返す (未払い 402 / 検証失敗)
+//   - 戻り値が Response ならそれをそのまま返す (未払い・検証失敗は 402 / 払われたか分からないときは 503)
 //   - { paymentResponseHeader } なら支払い済み — 本来の処理を続行し、レスポンスに receipt ヘッダを付ける
 ${jpycCoreSegment(resourceUrl, opts)}
 
@@ -100,6 +144,8 @@ const json402 = (accepts, error) =>
     status: 402,
     headers: { 'content-type': 'application/json' },
   });
+
+${SETTLE_SEGMENT}
 
 // 戻り値: Response (それを返す) | { paymentResponseHeader } (支払い済み — 解錠して良い)
 export async function jpycGate(request) {
@@ -124,17 +170,18 @@ export async function jpycGate(request) {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body,
-    }).then((r) => r.json());
+    });
 
-  const verify = await call('verify');
+  const verify = await (await call('verify')).json();
   if (verify.isValid !== true) return json402(accepts, verify.invalidReason || 'payment_invalid');
-  const settle = await call('settle');
-  if (settle.success !== true) return json402(accepts, settle.errorReason || 'settlement_failed');
+  const settle = await readSettle(() => call('settle'), accepts[0].network);
+  if (settle.unresolved) return settle.unresolved;
+  if (settle.refused) return json402(accepts, settle.refused);
 
   return {
     // 解錠 OK。応答にこのヘッダを付けると買い手が受領証明を受け取れる:
     //   'X-PAYMENT-RESPONSE': paymentResponseHeader
-    paymentResponseHeader: Buffer.from(JSON.stringify(settle)).toString('base64'),
+    paymentResponseHeader: Buffer.from(JSON.stringify(settle.paid)).toString('base64'),
   };
 }
 
@@ -145,7 +192,7 @@ function buildDualRailSnippet(resourceUrl: string, opts: SnippetOptions): string
   return `// OpenPay dual-rail x402 ゲート (JPYC + USDC/Base・自己完結・Node 18+/Next.js/Express どこでも)
 // JPYC は OpenPay facilitator、USDC (Base) は OpenPay の CDP リレー経由で精算します。
 // 使い方: 課金したいハンドラの先頭で await x402Gate(req) を呼び、
-//   - 戻り値が Response ならそれをそのまま返す (未払い 402 / 検証失敗)
+//   - 戻り値が Response ならそれをそのまま返す (未払い・検証失敗は 402 / 払われたか分からないときは 503)
 //   - それ以外なら支払い済み — 本来の処理を続行し、レスポンスに receipt ヘッダを付ける
 ${jpycCoreSegment(resourceUrl, opts)}
 const EXPECTED_USDC_RECIPIENT = ${JSON.stringify(opts.expectedUsdcRecipient ?? '')}; // 自分で設定した USDC 受取先 (JPYC と別のアドレスも可)
@@ -206,6 +253,8 @@ const json402 = (accepts, error, paymentRequiredHeader) =>
     },
   });
 
+${SETTLE_SEGMENT}
+
 // 戻り値: Response (それを返す) | { paymentResponseHeader } (支払い済み — 解錠して良い)
 export async function x402Gate(request) {
   const usdc = await usdcFace();
@@ -237,8 +286,8 @@ export async function x402Gate(request) {
 
   // ── USDC (Base) レール: v2 ヘッダ、または v1 ヘッダの network が USDC 面と一致 ──
   if (usdc && (sigHeader || (paymentPayload && paymentPayload.network === usdc.v1Accepts.network))) {
-    const relay = async (path) => {
-      const response = await fetch(OPENPAY + '/api/x402/relay/' + path, {
+    const relay = (path) =>
+      fetch(OPENPAY + '/api/x402/relay/' + path, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -247,23 +296,23 @@ export async function x402Gate(request) {
           ...(sigHeader ? { paymentSignatureHeader: sigHeader } : { paymentHeader: header }),
         }),
       });
-      if (response.status === 409) {
-        // 古い価格で停止し続けないよう再取得・pin 検証する。元の支払いは自動再送しない
-        usdcCache = null;
-        const fresh = await usdcFace();
-        if (!fresh) throw new Error('OpenPay USDC requirements unavailable');
-        return json402([...jpycAccepts, fresh.v1Accepts], 'requirements_mismatch', fresh.paymentRequiredHeader);
-      }
-      return response.json();
+    // 409 = 何も送られていない。古い価格で停止し続けないよう再取得・pin 検証する。元の支払いは自動再送しない
+    const requirementsMismatch = async () => {
+      usdcCache = null;
+      const fresh = await usdcFace();
+      if (!fresh) throw new Error('OpenPay USDC requirements unavailable');
+      return json402([...jpycAccepts, fresh.v1Accepts], 'requirements_mismatch', fresh.paymentRequiredHeader);
     };
-    const verify = await relay('verify');
-    if (verify instanceof Response) return verify;
+    const verified = await relay('verify');
+    if (verified.status === 409) return requirementsMismatch();
+    const verify = await verified.json();
     if (verify.isValid !== true) return challenge(verify.invalidReason || 'payment_invalid');
-    const settle = await relay('settle');
-    if (settle instanceof Response) return settle;
-    if (settle.success !== true) return challenge(settle.errorReason || 'settlement_failed');
+    const settle = await readSettle(() => relay('settle'), usdc.v2Accept.network);
+    if (settle.unresolved) return settle.unresolved;
+    if (settle.status === 409) return requirementsMismatch();
+    if (settle.refused) return challenge(settle.refused);
     return {
-      paymentResponseHeader: Buffer.from(JSON.stringify(settle)).toString('base64'),
+      paymentResponseHeader: Buffer.from(JSON.stringify(settle.paid)).toString('base64'),
     };
   }
 
@@ -279,17 +328,18 @@ export async function x402Gate(request) {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body,
-    }).then((r) => r.json());
+    });
 
-  const verify = await call('verify');
+  const verify = await (await call('verify')).json();
   if (verify.isValid !== true) return challenge(verify.invalidReason || 'payment_invalid');
-  const settle = await call('settle');
-  if (settle.success !== true) return challenge(settle.errorReason || 'settlement_failed');
+  const settle = await readSettle(() => call('settle'), jpycAccepts[0].network);
+  if (settle.unresolved) return settle.unresolved;
+  if (settle.refused) return challenge(settle.refused);
 
   return {
     // 解錠 OK。応答にこのヘッダを付けると買い手が受領証明を受け取れる:
     //   'X-PAYMENT-RESPONSE': paymentResponseHeader
-    paymentResponseHeader: Buffer.from(JSON.stringify(settle)).toString('base64'),
+    paymentResponseHeader: Buffer.from(JSON.stringify(settle.paid)).toString('base64'),
   };
 }
 

@@ -14,6 +14,7 @@
 import { createJpycGate } from './gate.mjs';
 import { createAuthorizationClaims, usdcAuthorizationClaim } from './authorizationClaims.mjs';
 import { assertSellerPins, SellerPinError, validateUsdcFace } from './sellerPins.mjs';
+import { readSettleReply, settleOutcome, unresolvedSettlement } from './settlement.mjs';
 
 const DEFAULT_OPENPAY_ORIGIN = 'https://open-pay.jp';
 const USDC_FACE_CACHE_MS = 5 * 60_000;
@@ -172,8 +173,8 @@ export function createDualGate({
       const claimed = claimAuthorization(authorization);
       if (!claimed.ok) return usdcChallenge(usdc, jpycAccepts, claimed.reason);
 
-      const relay = async (path) => {
-        const response = await fetchImpl(`${origin}/api/x402/relay/${path}`, {
+      const relay = (path) =>
+        fetchImpl(`${origin}/api/x402/relay/${path}`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
@@ -184,19 +185,19 @@ export function createDualGate({
               : { paymentHeader: v1Header }),
           }),
         });
-        if (response.status === 409) {
-          // A stale price must not wedge payments for the cache TTL. Re-pin fresh terms,
-          // then ask the buyer again without replaying the old authorization.
-          usdcCache = null;
-          const fresh = await usdcFace();
-          if (!fresh) throw new Error('OpenPay USDC requirements unavailable');
-          return usdcChallenge(fresh, jpycAccepts, 'requirements_mismatch');
-        }
-        return response.json();
+      // Relay 409: nothing was sent to the facilitator. A stale price must not wedge payments for
+      // the cache TTL. Re-pin fresh terms, then ask the buyer again without replaying the old
+      // authorization.
+      const requirementsMismatch = async () => {
+        usdcCache = null;
+        const fresh = await usdcFace();
+        if (!fresh) throw new Error('OpenPay USDC requirements unavailable');
+        return usdcChallenge(fresh, jpycAccepts, 'requirements_mismatch');
       };
       let verification;
       try {
-        verification = await relay('verify');
+        const response = await relay('verify');
+        verification = response.status === 409 ? await requirementsMismatch() : await response.json();
       } catch (error) {
         // Verify cannot settle or grant upstream work on failure; release only this tentative owner.
         releaseAuthorization(claimed.claim);
@@ -219,12 +220,14 @@ export function createDualGate({
       // even a definitive settle rejection cannot undo an already executed upstream call.
       return {
         async settle() {
-          const settlement = await relay('settle');
-          if (settlement instanceof Response) return settlement;
-          if (settlement.success !== true) {
-            return usdcChallenge(usdc, jpycAccepts, settlement.errorReason || 'settlement_failed');
+          const reply = await readSettleReply(() => relay('settle'));
+          const outcome = settleOutcome(reply);
+          if (outcome === 'settled') return { paymentResponseHeader: encodeBase64Json(reply.body) };
+          if (outcome === 'refused') {
+            if (reply.status === 409) return requirementsMismatch();
+            return usdcChallenge(usdc, jpycAccepts, reply.body?.errorReason || 'settlement_failed');
           }
-          return { paymentResponseHeader: encodeBase64Json(settlement) };
+          return unresolvedSettlement(outcome, reply.body, usdc.v2Accept.network);
         },
       };
     }

@@ -127,6 +127,27 @@ upstream work begins. A failed facilitator verification releases the tentative
 claim, while a successful verification keeps it through settlement so an
 unknown settlement result cannot expose the same authorization twice.
 
+#### When the outcome of a settlement is unknown
+
+When `settle()` returns a `Response`, return it to the buyer as is:
+
+- `402` — this settlement was refused and not charged.
+- `503` with `error` `settlement_pending` or `settlement_unknown` — the payment may already
+  have been settled: it is still pending, or OpenPay did not answer in time or gave no
+  verdict. The body has no `accepts`, so that the buyer does not pay twice. Do not turn it
+  into a `402`. `settlement.transaction` is the transaction hash when OpenPay reported one.
+
+The content is not delivered in either case. If the buyer sends the same signed payment
+again after a `503`, the gate answers with a `402` (`authorization_reserved`, or
+`insufficient_validity_window` close to its expiry) and does not verify or settle it again.
+That `402` does not mean that the first payment failed. When a buyer contacts you, check the
+payment on chain before you deliver the content or refund it.
+
+After a relay `409`, `settle()` fetches the USDC requirements again, and throws if they are
+unavailable or do not match your pins. Before 0.16.0 an unknown outcome was answered with a
+`402`, or threw. Pasted snippets do not update themselves: copy yours again from the
+dashboard to get the same behaviour.
+
 The JPYC facilitator reservation is an optional additional defense. The gate forwards
 its token when one is returned and continues on the established token-less wire
 when it is not. The JPYC local claim covers concurrent requests sharing one gate

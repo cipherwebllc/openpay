@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.16.0 — 2026-12-30
+
+**Behaviour change for sellers (`createJpycGate`, `createDualGate`):** when the outcome
+of a settlement is not known, the gate no longer answers with a `402`. A `402` tells
+the buyer to sign another payment, and the first one may already have been settled.
+
+`settle()` and `handle()` now read OpenPay's reply in this order:
+
+1. HTTP 202, or the reason `pending` or `settlement_pending`: a `503` with the error
+   `settlement_pending`.
+2. HTTP 200 with `success: true`: paid. No other reply counts as paid.
+3. HTTP 200 with `success: false`, or any other 4xx: refused, a `402` as before. A 4xx
+   whose body is not JSON used to throw, except for a relay `409`.
+4. Anything else (no response, 5xx, unreadable JSON, a `success` that is not a boolean): a
+   `503` with the error `settlement_unknown`.
+
+- The `503` has no `accepts`. Its body is `{ x402Version, error, message, settlement:
+  { status, network, transaction } }`; `transaction` is `null` unless OpenPay reported one.
+- `settle()` no longer throws when the request to OpenPay fails or its reply is not JSON.
+  It still throws when the USDC requirements, fetched again after a relay `409`, are
+  unavailable or do not match your pins.
+- Unchanged: `verify()`, what is sent to OpenPay, how long a payment is claimed, and
+  everything for buyers.
+
+Gate code that you pasted from OpenPay does not update itself. Copy it again from your
+dashboard to get the same behaviour.
+
 ## 0.15.0 — 2026-12-23
 
 - `pay(url, { maxTotalJpyc, signal })` accepts an `AbortSignal`, for callers that may
