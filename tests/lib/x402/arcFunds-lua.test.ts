@@ -484,15 +484,15 @@ describe('枠を戻す時', () => {
     expect([holds(), marks().length]).toEqual([0, marksLeft]);
   });
 
-  it.each<[string, () => Response, number]>([
-    ['5xx', () => new Response('down', { status: 503 }), 503],
-    ['空の 2xx', () => Response.json({}), 402],
-    ['真偽値でない success', () => Response.json({ success: 'true' }), 402],
-    ['success の無い nonce_already_used', () => Response.json({ errorReason: 'nonce_already_used' }), 402],
-  ])('first-party の settle の結果が分からない (%s) ときは、枠を期限まで残す', async (_, reply, status) => {
+  it.each<[string, () => Response]>([
+    ['5xx', () => new Response('down', { status: 503 })],
+    ['空の 2xx', () => Response.json({})],
+    ['真偽値でない success', () => Response.json({ success: 'true' })],
+    ['success の無い nonce_already_used', () => Response.json({ errorReason: 'nonce_already_used' })],
+  ])('first-party の settle の結果が分からない (%s) ときは、枠を期限まで残す', async (_, reply) => {
     setBalance(PRICE);
     gateway.settleReply = reply;
-    expect((await buy(1)).status).toBe(status);
+    expect((await buy(1)).status).toBe(503);
     expect(holds()).toBe(1);
     gateway.settleReply = null;
     // 残した枠は、別の nonce でも同じ署名の再試行でも使えない。

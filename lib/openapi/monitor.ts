@@ -13,18 +13,18 @@ import {
   USDC_SERVICE_MONITOR_BAZAAR,
 } from '@/lib/directory/usdcResource';
 import { paymentInfo, usdcPaymentChains, usdcPaymentInfo } from '@/lib/openapi/payment';
-import { JPYC_LIVE_402, schemaFromExample } from '@/lib/openapi/schema';
+import { JPYC_LIVE_402, schemaFromExample, SETTLEMENT_UNKNOWN_NOTE } from '@/lib/openapi/schema';
 
 const MONITOR_400 = {
   description:
     'Invalid monitor query (invalid_query): unknown query key, invalid changedSince calendar date (YYYY-MM-DD), or invalid limit (integer from 1 to 200).',
 };
 
-// USDC は vanillaGate の settle 例外も 503。JPYC は設定・preflight・予算の拒否が 503、
+// USDC は vanillaGate の settle の結果不明も 503。JPYC は設定・preflight・予算の拒否が 503、
 // broadcast 後の pending は 202。保証は今回の要求だけに限定し、過去の課金状態を断定しない。
 const USDC_MONITOR_503 = {
   description:
-    'The payment facility is temporarily unavailable (payment_facility_unavailable). Settlement may already have been submitted; check payment status before retrying.',
+    `The payment facility is temporarily unavailable (payment_facility_unavailable). ${SETTLEMENT_UNKNOWN_NOTE}`,
 };
 const JPYC_MONITOR_503 = {
   description:
@@ -87,7 +87,7 @@ export const VANILLA_DIRECTORY_OPENAPI_PATHS = {
         '402': JPYC_LIVE_402,
         '503': {
           description:
-            'Monitor storage is temporarily unavailable (storage_unavailable), or the payment facility is unavailable (payment_facility_unavailable). Storage failures skip settlement for this request. If payment settlement fails, settlement may already have been submitted; check payment status before retrying.',
+            `Monitor storage is temporarily unavailable (storage_unavailable), or the payment facility is unavailable (payment_facility_unavailable). Storage failures skip settlement for this request. ${SETTLEMENT_UNKNOWN_NOTE}`,
         },
       },
     },

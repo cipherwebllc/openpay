@@ -3,9 +3,11 @@
 //   - cdp: CDP URL + リクエストごとの Bearer JWT (uri claim が verify/settle に束縛)
 // wire body は両者で同一 (掟 12: 追加のみ・応答/順序を変えない)。
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import Ajv2020 from 'ajv/dist/2020';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import { NextResponse } from 'next/server';
 import { generateKeyPairSync } from 'node:crypto';
+import { BASE_OPENAPI_SCHEMAS } from '@/lib/openapi/components';
 
 vi.mock('server-only', () => ({}));
 // 運営台帳 (settleLedger) は settle 成功時に 1 回だけ呼ばれることを固定する (money-path 不変の付帯処理)。
@@ -859,6 +861,221 @@ describe('vanillaGate resource 束縛 claim', () => {
     });
     expect((await get(SUPPLY)).status).toBe(402);
     expect((await get(BALANCE)).status).toBe(409);
+  });
+
+  // 決済されたかもしれない支払いに、402 (払い直しの意味) も「再試行して」も返さない。
+  describe('settle の結果が分からないとき', () => {
+    const validateError = new Ajv2020({ strict: false }).compile(BASE_OPENAPI_SCHEMAS.Error);
+    const TX = `0x${'ab'.repeat(32)}`;
+    const PENDING = { success: false, errorReason: 'settlement_pending', transaction: TX, network: 'eip155:8453' };
+    const settlement = (over: Record<string, unknown> = {}) => ({
+      status: 'unknown',
+      network: 'eip155:8453',
+      payer: PAYER,
+      payTo: '0x1111111111111111111111111111111111111111',
+      amount: '2000',
+      authorizationNonce: NONCE,
+      validBefore: '9999999999',
+      transaction: null,
+      ...over,
+    });
+    const content = vi.fn(() => NextResponse.json({ secret: 'paid content' }));
+    const settles = () =>
+      fetchMock.mock.calls
+        .filter(([url]) => String(url).endsWith('/settle'))
+        .map(([, init]) => String((init as RequestInit).body));
+    let warn: ReturnType<typeof vi.spyOn>;
+
+    function useCdp(): void {
+      configHold.vanillaFacilitator = {
+        url: 'https://api.cdp.coinbase.com/platform/v2/x402',
+        cdpAuth: { keyId: 'org/key-1', keySecret: ed25519Secret() },
+      };
+    }
+    /** settle の応答を順に返す。verify はいつも通す。 */
+    function settleReplies(...replies: Array<() => Response>): void {
+      fetchMock.mockImplementation(async (url: string) =>
+        url.endsWith('/verify') ? Response.json({ isValid: true, payer: PAYER }) : replies.shift()!(),
+      );
+    }
+    async function expectUnknown(res: Response, over: Record<string, unknown> = {}): Promise<void> {
+      expect(res.status).toBe(503);
+      const body = await res.json();
+      expect(validateError(body)).toBe(true);
+      expect(body).toEqual({
+        x402Version: 1,
+        error: 'payment_facility_unavailable',
+        message: expect.stringMatching(/may already have been settled.*Do not sign a new payment/),
+        settlement: settlement(over),
+      });
+      expect(body.message).not.toMatch(/retry|try again/i);
+      const receipt = res.headers.get('PAYMENT-RESPONSE');
+      expect(receipt && JSON.parse(Buffer.from(receipt, 'base64').toString('utf8'))).toEqual(
+        over.transaction
+          ? { success: false, errorReason: 'settlement_pending', transaction: over.transaction, network: 'eip155:8453', payer: PAYER }
+          : null,
+      );
+      for (const header of ['PAYMENT-REQUIRED', 'X-PAYMENT-RESPONSE', 'Retry-After']) {
+        expect(res.headers.has(header)).toBe(false);
+      }
+      expect(res.headers.get('Cache-Control')).toBe('no-store');
+      expect(content).toHaveBeenCalledTimes(1);
+      expect(ledger.record).not.toHaveBeenCalled();
+      expect(warn.mock.calls).toEqual([
+        ['x402.vanilla.settle_unavailable', {
+          error: expect.any(String),
+          resource: SUPPLY.resourceUrl,
+          rail: 'base',
+          ...(over.transaction ? { transaction: over.transaction } : {}),
+        }],
+      ]);
+      // 使用済みかもしれない署名を、別 resource へ回させない。
+      expect((await get(BALANCE)).status).toBe(409);
+    }
+
+    beforeEach(() => {
+      content.mockClear();
+      warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    });
+    afterEach(() => warn.mockRestore());
+
+    it.each<[string, () => Response]>([
+      ['時間切れ', () => { throw new DOMException('timed out', 'TimeoutError'); }],
+      ['5xx', () => Response.json({ error: 'bad gateway' }, { status: 502 })],
+      ['JSON でない 2xx', () => new Response('<html>')],
+      ['空の 2xx', () => Response.json({})],
+      ['真偽値でない success', () => Response.json({ success: 'true', transaction: TX })],
+    ])('%s: 503 で、確かめるための情報を返す。再送はしない', async (_, reply) => {
+      settleReplies(reply);
+      await expectUnknown(await get(SUPPLY, { content }));
+      expect(settles()).toHaveLength(1);
+    });
+
+    it.each([200, 409])('「まだ終わっていない」が HTTP %s で届いても、失敗 (402) にしない', async (status) => {
+      useCdp();
+      settleReplies(() => Response.json(PENDING, { status }));
+      await expectUnknown(await get(SUPPLY, { content }), { status: 'pending', transaction: TX });
+      expect(settles()).toHaveLength(1);
+    });
+
+    it('CDP の settlement_pending は、同じ要求を 1 回だけ再送し、成功なら中身を渡す', async () => {
+      useCdp();
+      settleReplies(
+        () => Response.json(PENDING, { status: 500 }),
+        () => Response.json({ success: true, transaction: TX, network: 'eip155:8453', payer: PAYER }),
+      );
+      const record = vi.spyOn(logger, 'record').mockImplementation(() => undefined);
+      const listed = { ...SUPPLY, outputSchema: { input: { type: 'http', method: 'GET' } }, tags: ['jpyc'] };
+      const res = await get(listed, { content });
+      expect([res.status, await res.json()]).toEqual([200, { secret: 'paid content' }]);
+      expect(res.headers.has('PAYMENT-RESPONSE')).toBe(true);
+      const [first, second, ...rest] = settles();
+      expect(second).toBe(first);
+      expect(JSON.parse(first).paymentPayload.extensions.bazaar).toBeDefined();
+      expect(rest).toEqual([]);
+      // JWT は使い回さず、要求ごとに作る (期限 2 分)。
+      const tokens = fetchMock.mock.calls
+        .filter(([url]) => String(url).endsWith('/settle'))
+        .map(([, init]) => new Headers((init as RequestInit).headers).get('authorization'));
+      expect(new Set(tokens).size).toBe(2);
+      expect(content).toHaveBeenCalledTimes(1);
+      expect(ledger.record).toHaveBeenCalledTimes(1);
+      expect(ledger.record).toHaveBeenCalledWith(expect.objectContaining({ tx: TX }));
+      expect(warn).not.toHaveBeenCalled();
+      expect(record.mock.calls).toEqual([['x402.vanilla.settle_resent', { resource: SUPPLY.resourceUrl, transaction: TX }]]);
+      record.mockRestore();
+    });
+
+    it.each([{}, { transaction: '' }])('再送の成功に取引が無ければ (%o)、最初の取引を台帳に残す', async (over) => {
+      useCdp();
+      settleReplies(() => Response.json(PENDING, { status: 500 }), () => Response.json({ success: true, ...over }));
+      expect((await get(SUPPLY, { content })).status).toBe(200);
+      expect(ledger.record).toHaveBeenCalledWith(expect.objectContaining({ tx: TX }));
+    });
+
+    // 1 回目に「送った」と答えているので、再送への否定の答えを失敗の証拠にしない。
+    it.each<[string, () => Response]>([
+      ['まだ終わっていない', () => Response.json({ ...PENDING, transaction: `0x${'ef'.repeat(32)}` }, { status: 500 })],
+      ['時間切れ', () => { throw new DOMException('timed out', 'TimeoutError'); }],
+      ['400 の否定判定', () => Response.json({ success: false, errorReason: 'insufficient_balance' }, { status: 400 })],
+      ['200 の否定判定', () => Response.json({ success: false, errorReason: 'invalid_payload' })],
+      ['空の 2xx', () => Response.json({})],
+      ['success:true と混在した pending', () => Response.json({ ...PENDING, success: true, transaction: `0x${'ef'.repeat(32)}` })],
+    ])('再送の答えが %s なら、最初の取引を添えて結果不明のまま', async (_, reply) => {
+      useCdp();
+      settleReplies(() => Response.json(PENDING, { status: 500 }), reply);
+      await expectUnknown(await get(SUPPLY, { content }), { status: 'pending', transaction: TX });
+      expect(settles()).toHaveLength(2);
+      expect(warn.mock.calls[0][1].error).toMatch(/^(facilitator \/settle HTTP 500|settlement_pending)$/);
+    });
+
+    it.each([
+      ['ほかの理由', { ...PENDING, errorReason: 'unexpected_error' }],
+      ['取引なし', { ...PENDING, transaction: '' }],
+      ['形の違う取引', { ...PENDING, transaction: '0xtx' }],
+      ['success:true と混在', { ...PENDING, success: true }],
+    ])('CDP の 500 でも %s なら再送しない', async (_, body) => {
+      useCdp();
+      settleReplies(() => Response.json(body, { status: 500 }));
+      await expectUnknown(await get(SUPPLY, { content }));
+      expect(settles()).toHaveLength(1);
+    });
+
+    it.each([502, 503, 504])('CDP でも HTTP %s なら再送しない (取引は伝える)', async (status) => {
+      useCdp();
+      settleReplies(() => Response.json(PENDING, { status }));
+      await expectUnknown(await get(SUPPLY, { content }), { status: 'pending', transaction: TX });
+      expect(settles()).toHaveLength(1);
+    });
+
+    it.each([409, 500])('CDP 以外の facilitator には再送しない (HTTP %s・取引は伝える)', async (status) => {
+      settleReplies(() => Response.json(PENDING, { status }));
+      await expectUnknown(await get(SUPPLY, { content }), { status: 'pending', transaction: TX });
+      expect(settles()).toHaveLength(1);
+    });
+
+    it('200 でも success:true と settlement_pending が混在したら中身を渡さない', async () => {
+      settleReplies(() => Response.json({ ...PENDING, success: true }));
+      await expectUnknown(await get(SUPPLY, { content }), { status: 'pending', transaction: TX });
+    });
+
+    it('額は、要求額ではなく署名した額を返す', async () => {
+      settleReplies(() => Response.json({}));
+      const header = JSON.parse(Buffer.from(paidHeader(), 'base64').toString('utf8'));
+      header.payload.authorization.value = '2500';
+      const res = await get(SUPPLY, { content, header: Buffer.from(JSON.stringify(header)).toString('base64') });
+      expect((await res.json()).settlement).toEqual(settlement({ amount: '2500' }));
+    });
+
+    it('verify が使えないときの 503 は今までどおり (課金していないので settlement を付けない)', async () => {
+      useCdp();
+      fetchMock.mockResolvedValue(Response.json(PENDING, { status: 500 }));
+      const res = await get(SUPPLY, { content });
+      expect([res.status, await res.json()]).toEqual([503, {
+        x402Version: 1,
+        error: 'payment_facility_unavailable',
+        message: 'Payment verification failed. Please retry later.',
+      }]);
+      expect(content).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(
+        'x402.vanilla.verify_unavailable',
+        expect.objectContaining({ error: 'facilitator /verify HTTP 500' }),
+      );
+    });
+
+    it.each([
+      ['無い', v1PaymentHeader()],
+      ['形が違う', Buffer.from(JSON.stringify({
+        x402Version: 1, scheme: 'exact', network: 'base',
+        payload: { signature: SIGNATURE, authorization: { from: '0xabc', value: '2,000', validBefore: 'soon', nonce: '0x12' } },
+      })).toString('base64')],
+    ])('署名の識別子が%s支払いは、読めた欄だけを返す', async (_, header) => {
+      settleReplies(() => Response.json({}));
+      const res = await get(SUPPLY, { content, header });
+      expect((await res.json()).settlement).toEqual(
+        settlement({ payer: null, amount: null, authorizationNonce: null, validBefore: null }),
+      );
+    });
   });
 
   // record は sha256 束縛 + fingerprint の固定長。生の query を保存していた頃は 4KB 超の

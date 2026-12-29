@@ -36,6 +36,15 @@ OpenPay includes **experimental** x402 protocol support for per-request paid API
 
 OpenPay verifies + settles via an external facilitator (`X402_FACILITATOR_URL`; production uses payai — x402.org cannot settle Base mainnet) before returning content.
 
+**When the outcome of a settlement is unknown** (the facilitator timed out, gave no verdict, or reported `settlement_pending`), these USDC endpoints answer `503 payment_facility_unavailable` without payment terms and add a `settlement` object: `status` (`pending` when the transaction is known, otherwise `unknown`), `network`, `payer`, `payTo`, `amount` (the signed amount, atomic units), `authorizationNonce`, `validBefore`, `transaction`. The payment may already have been settled, so **check it before you sign a new one**:
+
+- Base: look up `transaction`, or call `authorizationState(payer, authorizationNonce)` on the USDC contract. `true` means the authorization was used (or cancelled by its payer). `false` rules the payment out only when you read it at a finalized block whose timestamp is `validBefore` or later; until then, treat the outcome as unknown.
+- Arc: `GET https://gateway-api.circle.com/v1/x402/transfers?from=<payer>&nonce=<authorizationNonce>` (`gateway-api-testnet.circle.com` for Arc testnet).
+
+Sending the same signed header again cannot charge you twice (a nonce can be used only once), but a `402` in reply to it does not mean that the first payment failed. A newly signed payment is a separate charge. If the payment was settled and you did not receive the content, contact info@cipher-web.com with the `settlement` object.
+
+A `503` from the endpoint without `settlement` means that this request did not submit a payment. If you get no answer at all, or a gateway error (`502`, `504`) without this JSON body, treat the outcome as unknown too. The answer to a paid request can take a minute or more.
+
 The same vanilla path also sells `GET /api/paid/usdc/japan-web3-directory[/search|/:slug]` and `GET /api/paid/usdc/stores` in USDC on Base (no OpenPay fee; listed on x402scan).
 
 Setting `X402_VANILLA_FACILITATOR=cdp` (with `CDP_API_KEY_ID`/`CDP_API_KEY_SECRET`) routes verify/settle for these USDC endpoints through the Coinbase CDP facilitator instead, which auto-indexes discoverable endpoints into the x402 Bazaar and agentic.market; unset, behavior is unchanged.

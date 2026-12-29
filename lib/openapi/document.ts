@@ -30,6 +30,7 @@ import {
   JPYC_DIRECTORY_MONITOR_OPENAPI_PATHS,
   VANILLA_DIRECTORY_OPENAPI_PATHS,
 } from '@/lib/openapi/monitor';
+import { SETTLEMENT_UNKNOWN_NOTE } from '@/lib/openapi/schema';
 import { SHOPS_OPENAPI_PATHS, SHOPS_OPENAPI_SCHEMAS } from '@/lib/openapi/shops';
 import { VANILLA_STORES_OPENAPI_PATHS } from '@/lib/openapi/stores';
 import { VANILLA_OPENAPI_PATHS, vanillaHelloPath } from '@/lib/openapi/vanilla';
@@ -119,6 +120,12 @@ export function buildOpenApiDocument(): Record<string, unknown> | null {
               example: { ok: false, error: 'storage_unavailable' },
             },
           },
+        },
+        // 自社の USDC 有料 API (vanillaGate) だけの 503。JPYC と無料の API は StorageUnavailable。
+        UsdcUnavailable: {
+          description:
+            `Required data or storage is temporarily unavailable (storage_unavailable), a signed product cannot be signed right now (signer_unavailable), or the payment facility is unavailable (payment_facility_unavailable). The first two do not settle the payment. ${SETTLEMENT_UNKNOWN_NOTE}`,
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } },
         },
       },
       ...(facilitatorEnabled ? { securitySchemes: LISTING_OPENAPI_SECURITY_SCHEMES } : {}),

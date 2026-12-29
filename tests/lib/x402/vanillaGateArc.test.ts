@@ -595,6 +595,36 @@ describe('vanillaGate Arc rail (Circle Gateway)', () => {
     expect(ledger.record).not.toHaveBeenCalled();
   });
 
+  it.each<[string, () => Response]>([
+    ['時間切れ', () => { throw new DOMException('timed out', 'TimeoutError'); }],
+    ['判定の形でない 2xx', () => Response.json({ status: 'accepted' })],
+    ['判定として届いた settlement_pending', () => Response.json({ success: false, errorReason: 'settlement_pending' })],
+    ['settlement_pending の 500', () =>
+      Response.json({ success: false, errorReason: 'settlement_pending', transaction: `0x${'ab'.repeat(32)}` }, { status: 500 })],
+  ])('settle の結果が分からない (%s) → 503・claim は長い期限のまま残す・再送しない', async (_, reply) => {
+    fetchMock.mockImplementation(async (url: string) =>
+      url.endsWith('/verify') ? Response.json({ isValid: true, payer: PAYER }) : reply(),
+    );
+    const res = await pay(ARC_ACCEPT, '0x14');
+    expect(res.status).toBe(503);
+    expect(res.headers.has('PAYMENT-REQUIRED')).toBe(false);
+    expect((await res.json()).settlement).toEqual({
+      status: 'unknown',
+      network: 'eip155:5042002',
+      payer: PAYER,
+      payTo: PAY_TO,
+      amount: '1000',
+      authorizationNonce: nonceHex('0x14'),
+      validBefore: '9999999999',
+      transaction: null,
+    });
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/settle'))).toHaveLength(1);
+    expect(kvHold.store.size).toBe(1);
+    expect(kvHold.expires).toEqual([{ key: [...kvHold.store.keys()][0], ttlSec: 604_900 }]);
+    expect(funnel.record.mock.calls.at(-1)).toEqual(['facilitator_unavailable', 'arc-gateway', RESOURCE.resourceUrl]);
+    expect(ledger.record).not.toHaveBeenCalled();
+  });
+
   it('Gateway 4xx + {success:true} は判定として信じない → 503 (fail-open 封鎖)', async () => {
     fetchMock.mockImplementation(async (url: string) => {
       if (url.endsWith('/verify')) return { ok: true, status: 200, json: async () => ({ isValid: true, payer: PAYER }) };

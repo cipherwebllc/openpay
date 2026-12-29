@@ -32,6 +32,7 @@
 
 import { after, NextResponse } from 'next/server';
 import type { Address } from 'viem';
+import { LEGAL_ENTITY } from '@/lib/legal';
 import { logger } from '@/lib/logger';
 import { atomicToHuman, recordSettleLedgerAfterResponse } from '@/lib/x402/settleLedger';
 import { arcFundsClaim, holdArcFunds, releaseArcFunds, type ArcFundsClaim } from './arcFunds';
@@ -301,6 +302,68 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** x402 v2 仕様 §9 の、まだ終わっていない settle の理由 (送ったが、確定を見ていない)。`success:false` でも失敗ではない。 */
+const SETTLEMENT_PENDING = 'settlement_pending';
+const TX_HASH_RE = /^0x[0-9a-fA-F]{64}$/;
+
+function txHashOrNull(value: unknown): string | null {
+  return typeof value === 'string' && TX_HASH_RE.test(value) ? value : null;
+}
+
+/**
+ * settle の結果が分からないときの 503。決済されたかもしれないので、402 (「払い直して」の意味になる) にも「再試行して」にも
+ * しない。支払った本人が確かめられるように、本人が送ってきた署名の識別子と、分かれば取引を返す。
+ */
+function settlementUnknown(
+  body: FacilitatorV1Body,
+  network: string,
+  transaction: string | null,
+): NextResponse {
+  const { payload } = body.paymentPayload;
+  const signed = isRecord(payload) && isRecord(payload.authorization) ? payload.authorization : {};
+  // Base は形を読めない支払いも facilitator に委ねる (vanillaPaymentIdentity) ので、読めた値だけを返す。
+  const read = (value: unknown, shape: RegExp): string | null =>
+    typeof value === 'string' && shape.test(value) ? value : null;
+  const payer = read(signed.from, /^0x[0-9a-fA-F]{40}$/);
+  const res = NextResponse.json(
+    {
+      x402Version: 1,
+      error: 'payment_facility_unavailable',
+      message:
+        'The outcome of this payment is unknown: it may already have been settled. ' +
+        'Do not sign a new payment for this resource before you check it with the `settlement` object ' +
+        '(its transaction, or payer and authorizationNonce on that network). ' +
+        `If it was settled and you did not receive the content, contact ${LEGAL_ENTITY.contactEmail}.`,
+      settlement: {
+        status: transaction ? 'pending' : 'unknown',
+        network,
+        payer,
+        payTo: body.paymentRequirements.payTo,
+        // 実際に動く額は署名の value (facilitator は要求額以上なら通す)。
+        amount: read(signed.value, /^[0-9]+$/),
+        authorizationNonce: read(signed.nonce, TX_HASH_RE),
+        validBefore: read(signed.validBefore, /^[0-9]+$/),
+        transaction,
+      },
+    },
+    { status: 503 },
+  );
+  // 仕様は settlement_pending に取引を必須とするので、取引が分かるときだけ付ける。
+  if (transaction) {
+    res.headers.set(
+      'PAYMENT-RESPONSE',
+      encodePaymentResponseHeaderValue({
+        success: false,
+        errorReason: SETTLEMENT_PENDING,
+        transaction,
+        network,
+        ...(payer ? { payer } : {}),
+      }),
+    );
+  }
+  return res;
+}
+
 /** v1 X-PAYMENT ヘッダ (base64 JSON) → facilitator body。形が違えば null。 */
 function v1HeaderToBody(
   raw: string,
@@ -430,6 +493,22 @@ export class FacilitatorRejectedError extends Error {
     this.name = 'FacilitatorRejectedError';
     this.status = status;
     this.reason = reason;
+  }
+}
+
+/**
+ * settle が非 2xx で「送ったが、確定をまだ見ていない」(`settlement_pending` + 取引) と答えたときに投げる。
+ * message は従来の `facilitator /settle HTTP 500` のまま (Error の派生なので、中継と hosted の応答とログは変わらない)。
+ */
+class FacilitatorSettlementPendingError extends Error {
+  readonly transaction: string;
+  /** 同じ要求をもう 1 回送ってよいか。CDP が、HTTP 500 のこの答えについてだけ案内している手順。 */
+  readonly resendable: boolean;
+  constructor(status: number, transaction: string, resendable: boolean) {
+    super(`facilitator /settle HTTP ${status}`);
+    this.name = 'FacilitatorSettlementPendingError';
+    this.transaction = transaction;
+    this.resendable = resendable;
   }
 }
 
@@ -634,7 +713,7 @@ export async function postFacilitatorWithStatus(
   // 障害ではなく「否定判定が出た」状態なので結果として呼び出し側へ返す。
   // 非 2xx の肯定 body (相反する判定の混在を含む) が解錠・台帳記録へ波及するのを断つ。
   // 肯定判定を運べるのは上の 2xx 経路だけ。
-  // 5xx はこれまでどおり障害として throw → 503 (課金は発生しない)。
+  // 5xx はこれまでどおり障害として throw → 503 (verify は課金なし。settle は決済されたかもしれない)。
   if (
     cdpAuth &&
     res.status >= 400 &&
@@ -649,6 +728,17 @@ export async function postFacilitatorWithStatus(
   if (cdpAuth && res.status >= 400 && res.status < 500 && !FACILITATOR_4XX_NOT_REJECTION.has(res.status)) {
     throw new FacilitatorRejectedError(path, res.status, facilitatorRejectReason(parsed));
   }
+  if (
+    path === '/settle' &&
+    isRecord(parsed) &&
+    parsed.success === false &&
+    parsed.errorReason === SETTLEMENT_PENDING
+  ) {
+    const transaction = txHashOrNull(parsed.transaction);
+    // https://docs.cdp.coinbase.com/x402/seller/settlement-pending
+    const resendable = Boolean(cdpAuth) && res.status === 500;
+    if (transaction) throw new FacilitatorSettlementPendingError(res.status, transaction, resendable);
+  }
   throw new Error(`facilitator ${path} HTTP ${res.status}`);
 }
 
@@ -657,7 +747,8 @@ export async function postFacilitatorWithStatus(
  *   - 認証なし (`security: []`)・x402 v2 wire (CDP と同じ封筒形・Bazaar 拡張は載せない = CDP 専用)
  *   - accepted/paymentRequirements は Arc accept そのもの (CAIP-2・Gateway domain の extra)
  *   - 2xx の判定 body をそのまま返す。4xx は endpoint の否定判定 (verify isValid:false / settle success:false)
- *     で肯定語が混ざらないときだけ結果として返す (CDP と同じ扱い)。5xx / 形不明 / 混在は throw → 503 (課金なし)。
+ *     で肯定語が混ざらないときだけ結果として返す (CDP と同じ扱い)。5xx / 形不明 / 混在は throw → 503
+ *     (verify は課金なし。settle は決済されたかもしれない)。
  * Base の facilitator (CDP/payai) には一切触れない (掟 12)。
  */
 async function postGatewayFacilitator(
@@ -698,7 +789,7 @@ async function postGatewayFacilitator(
   // (isValid / success) のどちらも true でないときだけ** — CDP 分岐と同じ条件。4xx の `{success:true}`
   // (異形応答・プロキシ) や、否定と肯定が混在する body (`{isValid:false, success:true}` を settle が
   // 「否定判定」として通し、後段が success だけを見て解錠する) で解錠+台帳記録される fail-open を断つ
-  // (第 7 回レビュー B5)。それ以外の 4xx/5xx は障害 → 503 (課金なし)。
+  // (第 7 回レビュー B5)。それ以外の 4xx/5xx は障害 → 503。
   if (
     res.status < 500 &&
     isRecord(parsed) &&
@@ -937,9 +1028,8 @@ async function handleVanillaPaidGetInner(
     }
   }
 
-  let settle: { status: number; body: Record<string, unknown> };
-  try {
-    settle = await postFacilitatorWithStatus(
+  const postSettle = () =>
+    postFacilitatorWithStatus(
       '/settle',
       facilitatorBody,
       {
@@ -950,24 +1040,44 @@ async function handleVanillaPaidGetInner(
       },
       rail,
     );
-  } catch (e) {
+  // settle の結果が分からない。broadcast 済みの可能性がある = 署名が使用済みかもしれないので、claim と Arc の枠は
+  // **戻さない** (使用済みかもしれない authorization を別 resource へ流用させない)。
+  const outcomeUnknown = (error: string, transaction: string | null = null): NextResponse => {
     logger.warn('x402.vanilla.settle_unavailable', {
-      error: e instanceof Error ? e.message : String(e),
+      error,
       resource: resource.resourceUrl,
       rail,
+      ...(transaction ? { transaction } : {}),
     });
-    // settle 以降は broadcast 済みの可能性がある = 署名が使用済みかもしれない。claim は
-    // **戻さない** (使用済みかもしれない authorization を別 resource へ流用させない)。
     recordFunnelAfterResponse('facilitator_unavailable', rail, url);
-    return facilitatorUnavailable('Payment settlement failed. Please retry later.');
+    return settlementUnknown(facilitatorBody, railAccept.network, transaction);
+  };
+  let settle: { status: number; body: Record<string, unknown> };
+  let submitted: string | null = null;
+  try {
+    settle = await postSettle();
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    if (!(e instanceof FacilitatorSettlementPendingError)) return outcomeUnknown(error);
+    submitted = e.transaction;
+    // 再送で成功すると settle_unavailable が出ないので、起きた回数はここで数える (通知の対象ではない)。
+    if (e.resendable) logger.record('x402.vanilla.settle_resent', { resource: resource.resourceUrl, transaction: submitted });
+    // CDP は、同じ要求をもう 1 回だけ送ると、新しく送金せずに、送信済みの取引を確かめて答える。成功と答えたときだけ
+    // 中身を渡す。ほかの答えは、送信済みと分かっている支払いの失敗の証拠にしない (402 で払い直させない)。
+    const again = e.resendable ? await postSettle().catch(() => null) : null;
+    if (again?.body.success !== true) return outcomeUnknown(error, submitted);
+    settle = again;
   }
+  // 判定として届いた「まだ終わっていない」と、判定の形でない 2xx も、結果は分からない。
+  if (settle.body.errorReason === SETTLEMENT_PENDING) {
+    return outcomeUnknown(SETTLEMENT_PENDING, submitted ?? txHashOrNull(settle.body.transaction));
+  }
+  if (typeof settle.body.success !== 'boolean') return outcomeUnknown('indeterminate settle judgment');
   if (settle.body.success !== true) {
     const reason =
       typeof settle.body.errorReason === 'string'
         ? settle.body.errorReason
         : 'settlement_failed';
-    // 残高の枠は、Gateway が拒否を明言したときだけ消す (それ以外は期限まで残す)。
-    if (settle.body.success !== false) funds = null;
     // 第 9 回レビュー B-01: Arc の nonce_already_used は Gateway が「この authorization は使用済み」と明言した確定
     // シグナル。Gateway の verify は使用済み nonce を落とさない (2026-09-17 実測) ので、ここで claim を戻すと、
     // 買い手が Gateway へ直接 settle して 1 回だけ払った署名を何度でも送り、verify 通過 → content (RPC 読み・
@@ -998,7 +1108,10 @@ async function handleVanillaPaidGetInner(
   const settlement = {
     success: true,
     transaction:
-      typeof settle.body.transaction === 'string' ? settle.body.transaction : null,
+      // 再送の成功に取引が無い (空文字を含む) ときは、最初の答えの取引を使う。
+      submitted && !txHashOrNull(settle.body.transaction)
+        ? submitted
+        : typeof settle.body.transaction === 'string' ? settle.body.transaction : null,
     // Arc は network をローカルで確定済み (Gateway のエコーを信じない = 台帳/透明性集計が Base に
     // 化ける波及を断つ)。Base は従来どおり facilitator の値を優先 (挙動不変)。
     network:
