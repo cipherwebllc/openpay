@@ -1922,24 +1922,19 @@ C1 の変更 (2026-09-23) 自体は既存キーを移行・削除しない。`op
 成功した時点で最新 20,000 件に trim され、古い記録は失われる。残る oversized entry の
 内容は書き換えない。35 日 TTL は **最終書込からの key 単位**で、entry の年齢制限ではない。
 entry 単位の 90 日の期限は、日次の cron `/api/cron/payment-log-retention` (18:40 UTC・`lib/paymentLogRetention.ts`) が古い側から落として守る。
-旧日次キー `openpay:payments:log:YYYYMMDD` (2026-09-03〜09-23 UTC) は、同じ cron が完全一致の名前で `DEL` する。既に満杯だと次の LPUSH 自体が失敗し、trim にも進めない。
+旧日次キー `openpay:payments:log:YYYYMMDD` (2026-09-03〜09-23 UTC) はもう無い (2026-12-28 と 12-29 の cron が 21 個すべてに `DEL` を送り、どちらも消した数は 0。cron から外した)。
+既に満杯だと次の LPUSH 自体が失敗し、trim にも進めない。
 
 cron が落とした記録は元に戻せない (バックアップの対象外)。export した生の記録も同じ 90 日の約束の対象なので、
 期限を過ぎて手元に残さない (長く要るのは stats の集計)。KV の失敗か時間切れで見終えられなければ 503 と
 `payment-log.retention-incomplete` (warn) で出て、次の日の実行が続きを行う。成功は `payment-log.retention` に件数だけを残す。
-KV のコマンド (§14.9c の数え方) は 1 日に控えの DEL 21 + 500 行ごとに 2 (上限の 20,000 行で約 82) + 消した行数。
+KV のコマンド (§14.9c の数え方) は 1 日に 500 行ごとに 2 (上限の 20,000 行で約 82) + 消した行数。
 
-cron を待たずに行う場合の operator 手順 (本番での削除・trim は対象一覧と記録喪失の **user 承認後**):
-
-1. 認証済み KV 管理画面で `SCAN 0 MATCH openpay:payments:log:* COUNT 100` を実行し、返された
-   cursor で 0 に戻るまで続ける。名前が `openpay:payments:log:20260903`〜`20260923` の旧日次キーだけを選ぶ。
-2. 各候補の `TYPE` / `LLEN` / `TTL` / `MEMORY USAGE` を確認し、削除予定一覧と容量を記録する。
-   どれも 90 日を過ぎた記録なので、中身は退避せずに消す。現行の `kv-backup` allowlist は payment log を含まない。
-3. 承認された日次キーを完全名指定の `DEL` で削除する。wildcard 一括削除は使わず、legacy key や
-   SIWE / relay / settle 台帳には触れない。これは telemetry の複製削除であり決済の取消ではない。
-4. legacy list 自体の緊急縮小も承認された場合だけ、`LTRIM openpay:payments:log 0 19999` と
-   `EXPIRE openpay:payments:log 3024000` を実施する。容量・LLEN・TTL を再確認し、次の正規ログの保存と
-   認証付き stats / export の読み出しを確認する。deploy だけで容量が回復したとは判定しない。
+cron を待たずに、20,000 件を超えた list を縮める場合の operator 手順 (記録が失われるので **user 承認後**。20,000 件以下では何も
+消えないので、90 日を過ぎた行を急いで消す用途には使えない): 認証済み KV 管理画面で
+`TYPE` / `LLEN` / `TTL` / `MEMORY USAGE` を記録し、`LTRIM openpay:payments:log 0 19999` と
+`EXPIRE openpay:payments:log 3024000` を実施する。容量・LLEN・TTL を再確認し、次の正規ログの保存と
+認証付き stats / export の読み出しを確認する。SIWE / relay / settle 台帳には触れない。deploy だけで容量が回復したとは判定しない。
 
 #### チップのメッセージの 180 日の期限
 
