@@ -1174,6 +1174,26 @@ describe('agent-order pay route', () => {
     expect(redeliveryMocks.record).toMatchObject({ state: 'pending' });
   });
 
+  it('verify と settle へ、接続元を示す 4 つのヘッダだけを引き継ぐ (ほかのヘッダは渡さない)', async () => {
+    const forwarded = {
+      'x-forwarded-for': '203.0.113.7, 198.51.100.1',
+      'x-real-ip': '203.0.113.7',
+      'x-vercel-forwarded-for': '198.51.100.1',
+      'cf-connecting-ip': '203.0.113.7',
+    };
+    routeMocks.verify.mockResolvedValue(NextResponse.json({ isValid: true, payer: PAYER }));
+    routeMocks.settle.mockResolvedValue(
+      NextResponse.json({ success: false, errorReason: 'pending', transaction: TX_HASH, payer: PAYER }, { status: 202 }),
+    );
+    routeMocks.status.mockResolvedValue({ ok: true, chainId: AMOY, payer: PAYER, state: 'indeterminate' });
+    const { pay } = await load();
+    await pay.GET(payReq(`h=shop&cart=${CART}`, { 'X-PAYMENT': paymentHeader(), cookie: 'a=b', ...forwarded }));
+    for (const call of [routeMocks.verify.mock.calls[0], routeMocks.settle.mock.calls[0]]) {
+      const headers = Object.fromEntries((call[0] as Request).headers);
+      expect(headers).toEqual({ 'content-type': 'application/json', ...forwarded });
+    }
+  });
+
   // 本番の再試行の道 (予約の match → 再試行の印 → verify → settle) で関門の応答を受けたとき。この request は
   // pending の印を取っていないので、戻すのは再試行の印だけ。
   it.each([

@@ -2260,8 +2260,8 @@ relay の支払いの行の「受け付ける」は、receipt の中で支払い
   - `binding_rejected` と `binding_missing_stored` は、warn の件数がそのまま数になる (`bind_required` の数の意味は上の注意)。
   - request log の `/api/order/notify` の 429 は、公開の HTTP の notify の 429 の数 (warn は間引くので、総数には使わない)。
   - agent-order/pay の中の notify の呼び出し (2-4) は、request log に `/api/order/notify` として出ない。中で 429 になっても、
-    外側は `/api/agent-order/pay` の HTTP 200・`orderRegistered:false` (`app/api/agent-order/pay/route.ts:259-261`・
-    `:272-280`)。この 429 も warn `order.notify.rate_limited` と同じ処理を通る。ただし間引きの状態 (`rateLimitedWarn`・
+    外側は `/api/agent-order/pay` の HTTP 200・`orderRegistered:false` (`app/api/agent-order/pay/route.ts:250-252`・
+    `:263-277`)。この 429 も warn `order.notify.rate_limited` と同じ処理を通る。ただし間引きの状態 (`rateLimitedWarn`・
     `app/api/order/notify/route.ts:132`) は、実行中の module instance ごと。公開の route と内部の呼び出しで共有される保証はない
     (2 つの route は `maxDuration` も違い、別の function として動くことがある)。
   - 枠ごとの 429 は、その `limiter` の warn の件数と `suppressed` の合計を目安にする (どちらの枠に当たっているか・おおよその
@@ -2345,27 +2345,27 @@ relay の支払いの行の「受け付ける」は、receipt の中で支払い
 
 **2-4. 旧 agent-order/pay の `allowLegacy` 経路を使う相手がいないこと (N8)。**
 - agent-order/pay は、支払いを回復するときに予約が見つからない (`missing`) と `allowLegacy` を立てる
-  (`app/api/agent-order/pay/route.ts:313-317`)。
-- この経路は、束縛なしの通知を内部で `/api/order/notify` に送る (`:234-261`)。agent 注文は forwarder のあるチェーンだけで
+  (`app/api/agent-order/pay/route.ts:304-308`)。
+- この経路は、束縛なしの通知を内部で `/api/order/notify` に送る (`:225-252`)。agent 注文は forwarder のあるチェーンだけで
   受け (`:9`)、x402 の settle は forwarder を通るので relay の証拠がある。ON ではこの通知が 422 `order_binding_mismatch` になる。
-- この通知は関数の中の呼び出し (agent-order/pay は notify の `POST` を import して直接呼ぶ・`:63`・`:259`)。なので、request
+- この通知は関数の中の呼び出し (agent-order/pay は notify の `POST` を import して直接呼ぶ・`:64`・`:250`)。なので、request
   log には `/api/order/notify` の要求として出ない (外側は `/api/agent-order/pay` の 200)。
 - ただし、notify の route が書く warn は、この呼び出しでも出る。同じ txHash の `order.agent.legacy_unreserved` の後に出る
   (`tests/lib/order/agentOrderRecovery-lua.test.ts` で確かめている)。
   - ON: `order.notify.binding_rejected` (`reason: bind_required`・`bindPresent: false`)。
   - OFF: `order.notify.binding_missing_stored` (`orderIdAgentPrefix: true`・`orderId` は `agent-` と txHash の先頭 18 文字・
-    `app/api/agent-order/pay/route.ts:208`)。
+    `app/api/agent-order/pay/route.ts:199`)。
 - そのときの応答は、支払いは済んだまま `200`・`ok:true`・`orderRegistered:false`。`paymentSettled` と `repair`
-  (`do_not_pay_again`) は付かない (`:282-285` は、予約があるか `allowLegacy` が false のときだけ付ける)。注文は受注ボードに
+  (`do_not_pay_again`) は付かない (`:273-276` は、予約があるか `allowLegacy` が false のときだけ付ける)。注文は受注ボードに
   出ない。
 - 同じ tx の注文がもう登録済みなら、ON でも notify は束縛を見る前に 200 `duplicate` を返し、`orderRegistered:true` になる
   (`app/api/order/notify/route.ts:453-459`)。
 - 今のコードでは、新しい支払いは settle の前に必ず予約する。予約できなければ settle しない
-  (`app/api/agent-order/pay/route.ts:796-815`)。
+  (`app/api/agent-order/pay/route.ts:797-816`)。
 - この経路に入るのは、再配信の記録 (30 分・`PAYMENT_REDELIVERY_TTL_SEC`) が残っているのに、予約 (24 時間・
   `AGENT_RESERVATION_TTL_SEC`) が無いときだけ。予約の導入 (#586・2026-09-24) より前の記録は、30 分で消えている。
 - 確かめ方: Vercel → Logs (production) で、warn `order.agent.legacy_unreserved` が観測の期間に 0 件であること。この経路に
-  入るたびに 1 回出る (`app/api/agent-order/pay/route.ts:237`)。
+  入るたびに 1 回出る (`app/api/agent-order/pay/route.ts:228`)。
 - この 0 件は、warn が集まる設定 (既定の `NEXT_PUBLIC_LOG_LEVEL=warn` か、それより低い) が前提。`error` にしていると warn は
   出ないので、0 件でも使う相手がいないとは言えない (`lib/logger.ts:15-19`・`:59-60`)。
 
@@ -2790,7 +2790,7 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
   (`app/api/agent-order/pay/route.ts` の `allowLegacy`・§13.7 の 2-4)。新しい支払いは settle の前に必ず予約するので例外の経路で、
   再配信の記録は 30 分の TTL (作った時と promotion の時に張り直す) なので、予約の導入 (#586・2026-09-24 の merge) より前の記録は
   もう残っていない。この経路で登録に失敗すると、応答は `200`・
-  `orderRegistered:false` で、`paymentSettled` と `repair` は付かない (`route.ts:282-285` は予約があるか `allowLegacy` が
+  `orderRegistered:false` で、`paymentSettled` と `repair` は付かない (`route.ts:273-276` は予約があるか `allowLegacy` が
   false のときだけ付ける)。計画: `plans/a2b-agent-order-reservation.md`。
 - **フラグ (server-only・AND ゲート)**: `ENABLE_AGENT_ORDER` (NEXT_PUBLIC を付けない) + `NEXT_PUBLIC_ENABLE_X402_FACILITATOR`
   + `NEXT_PUBLIC_ENABLE_ORDER_RELAY` の 3 つが全 ON でなければ全 route 404。**既定 OFF = 完全 inert がロールバック先**。
