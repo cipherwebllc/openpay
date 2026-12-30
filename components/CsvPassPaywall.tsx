@@ -8,9 +8,9 @@
 //
 // 描画は共有スケルトン EntitlementPaywall に委譲し、本 wrapper は wallet chain 解決と CSV パス hook 呼出、
 // CSV パス tier の config 注入だけを担う (外枠/サインイン/確認→支払いフローは EntitlementPaywall が持つ)。
-// CSV パスは **ガスレス relay 対応** (supportsGasless=true) — relay 503 後のガスあり fallback・
+// CSV パスは **ガスレス relay 対応** — relay 503 後のガスあり fallback・
 // pending 再送信・payCtaGasless/noteGasless の出し分けは EntitlementPaywall が sub の gasless フィールド
-// から描画する (本 wrapper の hook が relayEndpoint + 署名 callback を渡してガスレス経路を有効化する)。
+// から描画する (ガスレスの可否は useJpycEntitlementPay が flag・対応 chain・受取先の設定で決める)。
 
 import { useMemo } from 'react';
 import { useAccount } from 'wagmi';
@@ -39,7 +39,6 @@ function formatDate(ms: number): string {
 
 const CSV_PASS_CONFIG: EntitlementPaywallConfig = {
   namespace: 'CsvPass',
-  supportsGasless: true,
   priceValues: { price: CSV_PASS_PRICE_JPYC, hours: CSV_PASS_GRANT_HOURS },
   ctaValues: { price: CSV_PASS_PRICE_JPYC },
   confirmItems: [

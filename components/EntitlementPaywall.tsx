@@ -6,10 +6,8 @@
 // SIWE サインイン・支払い前確認 <ul>・switchChain・成功/付与・subscribe 再検証・確認→支払いフロー・
 // payError・フッター note)。差分は config prop で注入する。設計: plans/csv-pass.md。
 //
-// **ガスレス relay サブフロー** (supportsGasless=true・CSV パス) は本体に内包する: relay 503 後の
-// ガスあり fallback (別途同意 gasPaidFallbackConfirmed)・pending(hash 無し) の retryRelay・payCtaGasless /
-// noteGasless の出し分け。supportsGasless=false (今は使う tier が無い) ではガスレス分岐を一切描画しない
-// (sub.gasless 等の gasless フィールドは undefined のままで分岐が all-false に畳まれる)。
+// **ガスレス relay サブフロー**は本体に内包する: relay 503 後のガスあり fallback (別途同意
+// gasPaidFallbackConfirmed)・pending(hash 無し) の retryRelay・payCtaGasless / noteGasless の出し分け。
 //
 // 確認ステートマシン (confirmed / gasPaidFallbackConfirmed) は本コンポーネントが所有する。
 
@@ -24,9 +22,7 @@ import { defaultDeploymentForSymbol, resolveDeployment } from '@/lib/tokens';
 // next-intl の翻訳引数 (price/days/hours/chain/reason/date)。tier ごとの i18n 値を config から差し込む。
 type MessageValues = Record<string, string | number>;
 
-// subscribe hook (useCsvPassSubscribe・useJpycEntitlementPay の wrapper) の返り値。ガスレス系フィールド
-// (gasless / gaslessUnavailable / canRetryRelay / retryRelay / startGasPaid) は optional
-// (supportsGasless=false の tier の hook は渡さない = undefined のまま、ガスありの表示に畳まれる)。
+// subscribe hook (useCsvPassSubscribe・useJpycEntitlementPay の wrapper) の返り値。
 export type EntitlementSubscription = {
   /** 既定の送金開始 (ガスレス可ならガスレス、不可ならガスあり)。 */
   start: () => void;
@@ -40,26 +36,24 @@ export type EntitlementSubscription = {
   /** 付与確定後の失効時刻 (ms)。未確定は null。 */
   expiresAt: number | null;
   error: Error | null;
-  // --- ガスレス relay サブフロー (supportsGasless=true のときだけ使う) ---
-  /** ガスレス可 (relay 構成 + 対応 chain + FEE_RECEIVER 設定)。 */
-  gasless?: boolean;
+  // --- ガスレス relay サブフロー ---
+  /** ガスレス可 (flag・対応 chain・受取先の設定)。relay が使えないことは 503 を受けて初めて分かる。 */
+  gasless: boolean;
   /** relay 未構成 (503) を検知。UI はガスあり fallback を提示する。 */
-  gaslessUnavailable?: boolean;
+  gaslessUnavailable: boolean;
   /** pending(hash 無し) の同一 payload 再 POST が可能か。 */
-  canRetryRelay?: boolean;
+  canRetryRelay: boolean;
   /** 再 POST の結果が不明。失敗と断定せず確認中を表示する。 */
-  isRelayUncertain?: boolean;
+  isRelayUncertain: boolean;
   /** pending(hash 無し) の relay 再試行 (同一署名を再送信・再署名しない)。 */
-  retryRelay?: () => void;
+  retryRelay: () => void;
   /** ガスあり送金開始 (relay 503 fallback)。 */
-  startGasPaid?: () => void;
+  startGasPaid: () => void;
 };
 
 export type EntitlementPaywallConfig = {
   /** useTranslations に渡す namespace。 */
   namespace: 'CsvPass';
-  /** ガスレス relay サブフローを描画するか。true=CSV パス / false=ガスありのみ。 */
-  supportsGasless: boolean;
   /** ヘッダ価格 t('price', priceValues) の引数 (CsvPass: {price,hours})。 */
   priceValues: MessageValues;
   /** reviewCta / payCta / payCtaGasless に渡す引数 ({price})。 */
@@ -68,11 +62,11 @@ export type EntitlementPaywallConfig = {
    *  config 側で組み立てず、`gasLineKey` で別途指定する (本体が gaslessMode で confirmGasGasless と
    *  切り替える)。confirm 系項目をここに順序どおり列挙する。 */
   confirmItems: ReadonlyArray<{ key: string; values?: MessageValues }>;
-  /** ガス行の i18n キー (gasless 不可時・通常)。supportsGasless=true のとき gaslessMode では
-   *  代わりに gaslessGasLineKey を使う。CSV パスの通常は 'confirmGas'。 */
+  /** ガス行の i18n キー (gasless 不可時・CSV パス: 'confirmGas')。gaslessMode では代わりに
+   *  gaslessGasLineKey を使う。 */
   gasLineKey: string;
-  /** gaslessMode 時のガス行 i18n キー (CSV パス: 'confirmGasGasless')。supportsGasless=true のみ使用。 */
-  gaslessGasLineKey?: string;
+  /** gaslessMode 時のガス行 i18n キー (CSV パス: 'confirmGasGasless')。 */
+  gaslessGasLineKey: string;
   /** 失効時刻 (ms) → 表示文字列 (CsvPass=日付+時刻)。granted の {date} に使う。 */
   formatExpiry: (ms: number) => string;
 };
@@ -96,7 +90,7 @@ export function EntitlementPaywall({
     useSiweSession();
   // 支払い前の最終確認を経たか (価格/期間/返金不可 等を提示してから署名させる)。
   const [confirmed, setConfirmed] = useState(false);
-  // relay 503 後のガスあり fallback は、ガスレス時の確認を流用せず別途同意を取る (CSV パスのみ)。
+  // relay 503 後のガスあり fallback は、ガスレス時の確認を流用せず別途同意を取る。
   const [gasPaidFallbackConfirmed, setGasPaidFallbackConfirmed] =
     useState(false);
 
@@ -106,28 +100,25 @@ export function EntitlementPaywall({
   const defaultJpyc = defaultDeploymentForSymbol('jpyc');
 
   // relay 未構成を検知したら両確認をリセットする (ガスレス前提の同意をガスあり fallback に流用しない)。
-  // supportsGasless=false は gaslessUnavailable が常に undefined なので no-op。
   useEffect(() => {
-    if (!config.supportsGasless || !sub.gaslessUnavailable) return;
+    if (!sub.gaslessUnavailable) return;
     setConfirmed(false);
     setGasPaidFallbackConfirmed(false);
-  }, [config.supportsGasless, sub.gaslessUnavailable]);
+  }, [sub.gaslessUnavailable]);
 
   const feeReceiverReady = env.feeReceiverConfigured;
-  // ガスレスで送れる状態か (relay 可 + まだ 503 を踏んでいない)。supportsGasless=false は常に false。
-  const gaslessMode =
-    config.supportsGasless && !!sub.gasless && !sub.gaslessUnavailable;
+  // ガスレスで送れる状態か (relay 可 + まだ 503 を踏んでいない)。
+  const gaslessMode = sub.gasless && !sub.gaslessUnavailable;
   // 現在アクティブな確認フラグ: 503 後はガスあり fallback 用の別同意、それ以外は通常の確認。
   const activeConfirmed = sub.gaslessUnavailable
     ? gasPaidFallbackConfirmed
     : confirmed;
-  const canRetryRelay = config.supportsGasless && !!sub.canRetryRelay;
+  const { canRetryRelay } = sub;
 
   // ガス行: gaslessMode のみ「当社負担」文言、それ以外は通常のガス代利用者負担文言。
-  const gasLine: ReactNode =
-    gaslessMode && config.gaslessGasLineKey
-      ? t(config.gaslessGasLineKey)
-      : t(config.gasLineKey);
+  const gasLine: ReactNode = t(
+    gaslessMode ? config.gaslessGasLineKey : config.gasLineKey,
+  );
 
   return (
     <div className="rounded-2xl border border-amber-300 bg-white p-5 shadow-sm">
@@ -220,11 +211,9 @@ export function EntitlementPaywall({
             </div>
           ) : (
             <div className="space-y-2">
-              {/* 未解決の署名済 relay payload がある間は通常の購入 CTA を隠す (Codex P1):
+              {/* 署名済 relay payload が未解決のまま止まったら (canRetryRelay) 通常の購入 CTA を隠す (Codex P1):
                   再署名 = 新 nonce = 二重支払いリスク。再試行 (同一署名の再送信) のみを提示する。
-                  engine 側 (startGasless/startGasPaid) にも同ガードがあり二重防御。
-                  supportsGasless=false は canRetryRelay/gaslessUnavailable が常に false なので
-                  「!confirmed → reviewCta / confirmed → payCta」の従来 2 分岐に畳まれる。 */}
+                  engine 側 (startGasless/startGasPaid) にも同ガードがあり二重防御。 */}
               {!activeConfirmed && !canRetryRelay ? (
                 <button
                   type="button"
@@ -297,22 +286,14 @@ export function EntitlementPaywall({
         </div>
       )}
 
-      {/* CSV パスの live region は常時 mount し、結果不明時だけ文言を入れて通知する。 */}
-      {config.supportsGasless && (
-        <p className="text-[11px] text-amber-700" role="status">
-          {canRetryRelay && sub.isRelayUncertain ? t('relayResultUnconfirmed') : ''}
-        </p>
-      )}
+      {/* live region は常時 mount し、結果不明時だけ文言を入れて通知する。 */}
+      <p className="text-[11px] text-amber-700" role="status">
+        {canRetryRelay && sub.isRelayUncertain ? t('relayResultUnconfirmed') : ''}
+      </p>
 
       <p className="mt-3 text-[10px] leading-relaxed text-slate-500">
-        {/* CSV パスは note の後に「当社負担/利用者負担」を付す。supportsGasless=false は note のみ。 */}
-        {config.supportsGasless ? (
-          <>
-            {t('note')} {gaslessMode ? t('noteGasless') : t('noteGasPaid')}
-          </>
-        ) : (
-          t('note')
-        )}
+        {/* note の後に「当社負担/利用者負担」を付す。 */}
+        {t('note')} {gaslessMode ? t('noteGasless') : t('noteGasPaid')}
       </p>
     </div>
   );

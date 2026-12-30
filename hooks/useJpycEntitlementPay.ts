@@ -8,11 +8,11 @@
 //
 // 送金の 2 経路:
 //   (A) ガスありの直接 transfer (writeContract・既存)。店主が POL/ETH を持つ前提。startGasPaid()。
-//   (B) ガスレス relay (EIP-3009 署名 → config.relayEndpoint POST)。POL 不要・署名のみ。relayEndpoint が
-//       与えられ、かつ env.enableJpycEip3009 && chainId ∈ EIP3009_RELAY_CHAINS && feeReceiverConfigured
-//       のときに **既定経路**。relay 未構成 (503) のときだけ (A) を fallback ボタンで提示する
+//   (B) ガスレス relay (EIP-3009 署名 → config.relayEndpoint POST)。POL 不要・署名のみ。
+//       env.enableJpycEip3009 && chainId ∈ EIP3009_RELAY_CHAINS && feeReceiverConfigured
+//       のときに **既定経路**。relay が使えない (503) と分かり、署名済みの支払いを
+//       保持していないときだけ (A) を fallback ボタンで提示する
 //       (自動フォールバックはしない・/pay と同方針)。
-//   relayEndpoint を渡さない tier (今は無い) は (B) を一切実行しない (A のみ)。
 //
 // 状態遷移: idle → paying (署名/送金) → mining (relay 応答 / receipt 待ち) → subscribing (検証中)
 //   → success / pay-error (送金失敗) / subscribe-error (送金確定済・subscribe 失敗・再試行可)。
@@ -110,18 +110,14 @@ export type JpycEntitlementPayConfig = {
   pendingStorageKey: string;
   /** 付与確定後に invalidate する react-query queryKey (例 ['csvpass'])。 */
   invalidateKey: readonly unknown[];
-  /**
-   * ガスレス relay の endpoint (例 '/api/csv-pass/relay')。**与えた tier だけ** EIP-3009 署名→relay の
-   * ガスレス経路が有効になる。未指定はガスあり writeContract 経路のみ。
-   */
-  relayEndpoint?: string;
+  /** ガスレス relay (EIP-3009 署名→relay) の endpoint (例 '/api/csv-pass/relay')。 */
+  relayEndpoint: string;
   /**
    * ガスレス署名関数。EIP-3009 transferWithAuthorization (to=FEE_RECEIVER・value=priceWei) を wallet で
    * 署名し relay POST 用 payload を返す (拒否/不能は null)。**wagmi の useWalletClient はこの callback の
    * 提供側 (CsvPass wrapper) が呼ぶ** — engine 本体は wallet client を直接参照しない。
-   * relayEndpoint とセットで渡す (片方だけでは gasless 経路は走らない)。
    */
-  signGaslessAuthorization?: (args: {
+  signGaslessAuthorization: (args: {
     chainId: number;
     from: Address;
     priceWei: bigint;
@@ -172,7 +168,7 @@ export function useJpycEntitlementPay(
   const qc = useQueryClient();
   const { address, chainId } = useAccount();
   const [phase, setPhase] = useState<EntitlementPayPhase>('idle');
-  // relay 未構成 (503/relay_not_configured) を検知したら true。UI はガスあり fallback を提示する。
+  // relay が使えない (503/relay_not_configured・再 POST で署名を保持する場合を除く) と分かったら true。UI はガスあり fallback を提示する。
   const [gaslessUnavailable, setGaslessUnavailable] = useState(false);
   // 署名済 payload の同一再 POST だけを許可する relay 契約エラー。通常の送金/subscribe error と
   // 分離し、CSV pass UI が生の payWrite error と取り違えないようにする。
@@ -186,11 +182,8 @@ export function useJpycEntitlementPay(
   // pending(hash 無し) の relay 再試行用に署名済 payload を保持 (再署名しない = 二重支払い防止)。
   const gaslessPayloadRef = useRef<GaslessSignResult | null>(null);
 
-  // ガスレス可否 (lib/jpycGaslessProvider と同基準・/pay と同じ)。relayEndpoint + 署名 callback を渡した
-  // tier 限定 (両方そろって初めて gasless 経路を走る)。
+  // ガスレス可否 (flag・対応 chain・受取先の設定)。
   const gaslessAvailable =
-    relayEndpoint !== undefined &&
-    signGaslessAuthorization !== undefined &&
     env.enableJpycEip3009 &&
     chainId !== undefined &&
     EIP3009_RELAY_CHAINS.has(chainId) &&
@@ -265,7 +258,7 @@ export function useJpycEntitlementPay(
       const isRePost = gaslessPayloadRef.current === payload;
       let res: Response;
       try {
-        res = await fetch(relayEndpoint as string, {
+        res = await fetch(relayEndpoint, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(payload),
@@ -415,14 +408,13 @@ export function useJpycEntitlementPay(
     if (
       !address ||
       chainId === undefined ||
-      !signGaslessAuthorization ||
       !env.feeReceiverConfigured
     ) {
       return;
     }
     const from = address as Address;
 
-    // **再署名ガード (Codex P1)**: 未解決の署名済 payload (pending-no-hash / ネットワーク断 / rejected)
+    // **再署名ガード (Codex P1)**: 未解決の署名済 payload (pending-no-hash / ネットワーク断 / 結果を確認できない応答)
     // が残っている間は、購入 CTA を再度押されても**再署名せず**同一 payload を再 POST する。
     // 再署名 = 新 nonce = 初回が実は broadcast 済みだった場合の二重支払い。再 POST は idem +
     // on-chain authorizationState で冪等・安全。
@@ -491,7 +483,7 @@ export function useJpycEntitlementPay(
     });
   }, [address, chainId, deployment.address, payWrite, subscribe, priceWei]);
 
-  // 既定の送金開始: ガスレス可ならガスレス、不可なら従来のガスあり。relayEndpoint 無しは常に gas-paid。
+  // 既定の送金開始: ガスレス可ならガスレス、不可なら従来のガスあり。
   const start = useCallback(() => {
     if (gaslessAvailable) {
       void startGasless();
@@ -535,10 +527,8 @@ export function useJpycEntitlementPay(
   }, [address, subscribeMutate, loadPending]);
 
   // txHash 未解決の署名済 authorization も再マウント時に同一 payload で自動再 POST する。
-  // relayEndpoint が無ければ storage を読まない。
   useEffect(() => {
     if (
-      relayEndpoint === undefined ||
       !address ||
       subscribeStartedRef.current ||
       phase !== 'idle'
@@ -561,7 +551,6 @@ export function useJpycEntitlementPay(
   }, [
     address,
     phase,
-    relayEndpoint,
     loadPendingSig,
     clearPendingSig,
     postGaslessRelay,
