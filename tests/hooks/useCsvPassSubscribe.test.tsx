@@ -1,7 +1,6 @@
-// useCsvPassSubscribe (汎用 useJpycEntitlementPay の thin wrapper) の config smoke test。
-// engine 本体 (耐久化/resume/terminal 区別/状態機械) は useProSubscribe.test が共有 hook 経由で
-// 担保済。ここでは CSV パス wrapper 固有の config — pending localStorage key と endpoint — が
-// 正しく差し替わっていることを resume 経路で実証する (Pro と非共有である回帰防止)。
+// useCsvPassSubscribe (汎用 useJpycEntitlementPay の thin wrapper) の test。
+// wrapper 固有の config (pending localStorage key と endpoint) と、engine 本体 (リロード後の resume・
+// 恒久的な失敗とやり直せる失敗の区別・ガスレスの状態機械) を、wagmi と fetch だけを mock して確かめる。
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
@@ -140,6 +139,40 @@ describe('useCsvPassSubscribe (wrapper config)', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     // Pro 用 key はそのまま残す (csvpass は触らない)。
     expect(window.localStorage.getItem(PRO_PENDING_KEY)).not.toBeNull();
+  });
+});
+
+describe('useCsvPassSubscribe 耐久性 (リロード後の resume)', () => {
+  const savePending = (wallet: string) => window.localStorage.setItem(
+    CSVPASS_PENDING_KEY,
+    JSON.stringify({ txHash: TX, chainId: 137, wallet }),
+  );
+
+  it('別 wallet の pending は claim せず、記録は残す (本人がログインすれば claim できる)', async () => {
+    savePending('0x000000000000000000000000000000000000FFFF');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    renderHook(() => useCsvPassSubscribe(deployment), { wrapper });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem(CSVPASS_PENDING_KEY)).not.toBeNull();
+  });
+
+  it.each([
+    { error: 'tx_reverted', status: 400, kept: false, label: '恒久的な失敗は pending を消す (無限に resume しない)' },
+    { error: 'verify_unavailable', status: 503, kept: true, label: 'やり直せる失敗は pending を残す' },
+    { error: 'already_processed', status: 409, kept: true, label: '4xx でも、やり直せる失敗は pending を残す' },
+  ])('$error → $label', async ({ error, status, kept }) => {
+    savePending(WALLET);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ ok: false, error }), { status }),
+    );
+    const { result } = renderHook(() => useCsvPassSubscribe(deployment), { wrapper });
+    await waitFor(() => expect(result.current.isSubscribeError).toBe(true));
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(window.localStorage.getItem(CSVPASS_PENDING_KEY) !== null).toBe(kept);
+    // 送金は確定済みなので、失敗しても署名や送金をやり直さない。
+    expect(signTypedDataMock).not.toHaveBeenCalled();
+    expect(writeContractMock).not.toHaveBeenCalled();
   });
 });
 
