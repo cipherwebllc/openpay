@@ -12,7 +12,13 @@ const h = vi.hoisted(() => ({
   account: { isConnected: true, chainId: 1 as number | undefined, connector: { id: 'metaMaskSDK' } },
   sub: {
     start: vi.fn(),
+    startGasPaid: vi.fn(),
     retrySubscribe: vi.fn(),
+    retryRelay: vi.fn(),
+    gasless: false, // 対応外のチェーンではガスレスも使えない (useJpycEntitlementPay)。
+    gaslessUnavailable: false,
+    canRetryRelay: false,
+    isRelayUncertain: false,
     isPaying: false,
     isSubscribing: false,
     isSuccess: false,

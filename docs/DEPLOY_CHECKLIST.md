@@ -202,7 +202,7 @@ permission + decode を経て数百 ms 後にしか発火しない (race window 
 発火した場合のみ「異常事象」として Issues 一覧で確認する運用とし、
 alert rule は設置しない。
 
-filter 構文の前提: `lib/logger.ts:35-58` の `reportToSentry` は `captureException` /
+filter 構文の前提: `lib/logger.ts` の `reportToSentry` は `captureException` /
 `captureMessage` 双方に `tags: { event: msg }` を set する (logger.test.ts で
 保証)。よって Sentry の Alert Rule で `tags[event]:"scan.*"` または UI 上では
 `event:"…"` で filter 可能。
@@ -334,7 +334,7 @@ Threshold より前に作ったデプロイには、古い画面からの要求�
 - **Root package**: `js-cookie@3.0.1`、affected range `<= 3.0.5`
 - **Propagation chain** (`npm ls js-cookie` で確認):
   ```
-  @account-kit/smart-contracts@4.88.2  ← lib/smartAccount/mav2.ts:35 で import
+  @account-kit/smart-contracts@4.88.2  ← lib/smartAccount/mav2.ts で import
     └─ @account-kit/infra@4.88.2
       └─ @account-kit/logging@4.88.2
         └─ @segment/analytics-next@1.74.0
@@ -1206,7 +1206,7 @@ DEPLOY_CHECKLIST §3.2 の Alert Rules はすべて Sentry が event を受信�
 
 | 環境変数 | 役割 | 未設定時の挙動 |
 |---|---|---|
-| `NEXT_PUBLIC_SENTRY_DSN` | client + server 双方の Sentry init key | `instrumentation.ts:27` / `instrumentation-client.ts:7` で early return、`Sentry.*` が no-op に degrade。**console fallback のみで Sentry には 1 件も送られない** |
+| `NEXT_PUBLIC_SENTRY_DSN` | client + server 双方の Sentry init key | `instrumentation.ts` / `instrumentation-client.ts` が `Sentry.init` を呼ばず、`Sentry.*` が no-op に degrade。**console fallback のみで Sentry には 1 件も送られない** |
 | `SENTRY_AUTH_TOKEN` | source map upload | 未設定でも runtime は動く、ただし stack trace が minified |
 
 **確認手順**:
@@ -1216,7 +1216,7 @@ vercel env ls production | grep SENTRY
 ```
 
 DSN 設定状況を未確認のまま deploy すると **alert rule が永遠に発火しない silent
-failure** に陥る。`lib/logger.ts` のコメント (line 5-6) と一致する degrade 設計
+failure** に陥る。`lib/logger.ts` 冒頭のコメント (DSN 未設定時) と一致する degrade 設計
 だが、deploy 前に必ず 1 度確認する。
 
 ## 9. Kaia chain (JPYC × chainId 8217) 投入 SOP
@@ -2163,19 +2163,20 @@ forwarderRecover を mock しているため、**実 on-chain 分割の実証は
 ### §13.7 受注通知の束縛の強制 (`ENABLE_ORDER_BIND_ENFORCE`) を点灯する前の確認 (第 9 回レビュー PR-17・2026-11-06)
 
 `ENABLE_ORDER_BIND_ENFORCE` は server だけの flag (既定 OFF)。`true` か `1` で ON、それ以外は OFF
-(`lib/order/orderBindingVerify.ts:10-12`)。ON にすると、モバイル注文の受注通知 (`POST /api/order/notify`) で、relay の
+(`lib/order/orderBindingVerify.ts` の `orderBindEnforced`)。ON にすると、モバイル注文の受注通知 (`POST /api/order/notify`) で、relay の
 支払いに注文の束縛 (`bind`) を必須にする。設計は A2c (#607・`plans/archive/a2c-human-checkout-binding.md` §2.4)。
 今は OFF のまま観測している。**点灯は user が決めて user が行う** (掟 15)。この節は、点灯の前に確かめることと、点灯後に
-見るものをまとめる (第 9 回レビュー PR-11 = #1004 の「点灯前の項目」をここへ移した・計画の Q3)。
+見るものをまとめる (第 9 回レビュー PR-11 = #1004 の「点灯前の項目」をここへ移した・計画の Q3)。コードの場所は、行番号でなく
+関数・理由・warn の名前で書く (行番号はコードの変更でずれる)。
 
 **1. 点灯で変わること**
 
-支払いの種類は receipt で決める (`receiptHasRelayEvidence`・`lib/order/orderBindingVerify.ts:18-25`)。JPYC の
+支払いの種類は receipt で決める (`lib/order/orderBindingVerify.ts` の `receiptHasRelayEvidence`)。JPYC の
 `AuthorizationUsed`・forwarder の `Settled`・forwarder を通る Transfer のどれかがあれば relay、どれも無ければ標準として扱う。
 body の `mode` は見ない。
 
 relay の支払いの行の「受け付ける」は、receipt の中で支払いが 1 つに対応づくことが前提。次のときは、OFF でも ON でも
-422 `order_binding_mismatch` になる (`lib/order/orderBindingVerify.ts:58`・`:81-82`・`:85-107`)。
+422 `order_binding_mismatch` になる (`lib/order/orderBindingVerify.ts` の `verifyOrderBinding`)。
 - receipt のログが読めない。
 - forwarder を通る送金なのに、合う `Settled` が 1 つでない (`Settled` が無い・合うものが複数)。
 - forwarder を通らない支払いで、`AuthorizationUsed` か Transfer が 1 つでない。
@@ -2190,78 +2191,81 @@ relay の支払いの行の「受け付ける」は、receipt の中で支払い
 | relay の証拠が無い支払い・`bind` つき | 422 `order_binding_mismatch` | 同じ |
 | `bind` なし・同じ tx の注文が登録済み / 処理中 | 200 `duplicate` / 409 `processing` (束縛を見る前に返す) | 同じ |
 
-- 根拠: `lib/order/orderBindingVerify.ts:59-68`・`app/api/order/notify/route.ts:453-459`・`:539-557`・`:610-614`。
+- 根拠: `lib/order/orderBindingVerify.ts` の `verifyOrderBinding` と、`app/api/order/notify/route.ts` の `POST` (登録済み / 処理中の
+  印を見るところ・`binding` で断るところ・`bindingMissing` / `unboundPayment` を付けるところ)。
 - ON で 422 にするときは、注文を作らず、txHash の処理中の印も戻す (`releaseClaim`)。route は断った理由を warn
   `order.notify.binding_rejected` に書く (下の「ログで数える 3 つの warn」)。
-- 今の画面 (`components/CheckoutForm.tsx`) は、自サイトの notify に送る relay の会計では必ず `bind` を付ける (`:1416-1436`)。
+- 今の画面 (`components/CheckoutForm.tsx`・通知は `hooks/useCheckoutOrderNotify.ts`) は、自サイトの notify に送る relay の会計では
+  必ず `bind` を付ける。
   なので、今の画面で払うお客様には、ON で変わることが無い。
 - ON で新しく 422 になるのは、束縛なしの relay 通知を出す次の 3 つだけ。
   - 旧 agent-order/pay の経路 (下の 2-4・N8)。
   - #607 (2026-09-25) より前の画面を開いたままのタブ。
   - 画面を通さない直接の POST (横取りを狙う第三者を含む)。
 - 束縛つきの通知が 422 になったとき (OFF でも同じ)、お客様の画面は「支払いは確認できましたが、注文を自動登録できません
-  でした。…」(`CheckoutForm.orderNotifyTooOld`) を出して終わる (`components/CheckoutForm.tsx:1027-1036`)。429・5xx・
+  でした。…」(`CheckoutForm.orderNotifyTooOld`) を出して終わる (`hooks/useCheckoutOrderNotify.ts`)。429・5xx・
   422 `tx_not_found`・通信エラーのときは、同じ文と「注文登録を再試行」のボタンを出す。自動で送り直すのは 409 `processing`
-  だけ (`:117-119`・`:135-153`・`:165-168`)。
+  だけ (同じ file の `postOrderNotify`・間隔は `ORDER_NOTIFY_PROCESSING_RETRY_MS`。応答があったときにボタンを出すかは
+  `isRetryableOrderNotify` が決め、通信エラーのときはいつも出す)。
 
 **ログで数える 3 つの warn (2026-11-07 に追加)**
 
 点灯の判断に使う数を、本番 KV を読まずにログで数えるための warn。どれも `app/api/order/notify/route.ts` が書く。応答
 (status・body)・制御の流れ・KV の操作の順番は変えていない (掟 12・追加のみ)。warn は Vercel → Logs の 1 行 (JSON・
-`msg` がイベント名) と、Sentry の event (tag `event` がイベント名) の両方に出る (`lib/logger.ts:52-56`・`:65-75`)。
+`msg` がイベント名) と、Sentry の event (tag `event` がイベント名) の両方に出る (`lib/logger.ts` の `reportToSentry`・`write`)。
 
 | warn | 出るとき | 項目 |
 |---|---|---|
-| `order.notify.binding_rejected` | 422 `order_binding_mismatch` を返すたびに 1 回 (`:543-557`) | `reason`・`enforce` (その要求で強制が効いていたか)・`bindPresent` (body に `bind` があったか)・`chainId`・`merchant`・`txHash` |
-| `order.notify.rate_limited` | 429 `rate_limited` を返すとき。プロセスごと・枠ごとに 1 分に 1 回だけ (`:126-148`・`:380-387`) | `limiter` (`tx` か `subnet`)・`ipPrefix` (IPv4 /24・IPv6 /64 に丸めた値)・`suppressed` |
-| `order.notify.binding_missing_stored` | 束縛なしの relay 注文 (`bindingMissing`) を KV に保存できたとき。保存 1 回につき 1 回 (`:697-709`) | `chainId`・`merchant`・`txHash`・`orderIdAgentPrefix` (`orderId` が `agent-` で始まるか) |
+| `order.notify.binding_rejected` | 422 `order_binding_mismatch` を返すたびに 1 回 | `reason`・`enforce` (その要求で強制が効いていたか)・`bindPresent` (body に `bind` があったか)・`chainId`・`merchant`・`txHash` |
+| `order.notify.rate_limited` | 429 `rate_limited` を返すとき。プロセスごと・枠ごとに 1 分に 1 回だけ (`warnRateLimited`) | `limiter` (`tx` か `subnet`)・`ipPrefix` (IPv4 /24・IPv6 /64 に丸めた値)・`suppressed` |
+| `order.notify.binding_missing_stored` | 束縛なしの relay 注文 (`bindingMissing`) を KV に保存できたとき。保存 1 回につき 1 回 | `chainId`・`merchant`・`txHash`・`orderIdAgentPrefix` (`orderId` が `agent-` で始まるか) |
 
-- `reason` は、`verifyOrderBinding` が断った位置ごとの名前 (`lib/order/orderBindingVerify.ts:27-41`)。応答には出さない。
+- `reason` は、`verifyOrderBinding` が断った位置ごとの名前 (`lib/order/orderBindingVerify.ts` の `OrderBindingRejectReason`)。応答には出さない。
   判定の順番と条件は変えていないので、1 つの条件にまとまっている理由は分けられない。
-  - `bind_required`: ON で、relay の証拠がある支払いの通知に `bind` が無い (`:68`)。OFF では出ない。この数は「`bind` が
+  - `bind_required`: ON で、relay の証拠がある支払いの通知に `bind` が無い。OFF では出ない。この数は「`bind` が
     無いことの関所で断った要求の数」。新しく壊れた支払いの数でも、OFF なら受け付けていた要求の数でもない。
-    - この関所は、受取の照合と 1 JPYC 未満の確認 (`:85-107`・`:81-82`) より前にある。なので、OFF でも後ろの理由で断られる
+    - この関所は、受取の照合と 1 JPYC 未満の確認より前にある。なので、OFF でも後ろの理由で断られる
       要求も、ON では `bind_required` に入る。例: `bind` が無く forwarder の `Settled` も無い recover の receipt は、OFF では
-      `free_ambiguous`、ON では `bind_required` (OFF は `tests/lib/orderBindingVerify.test.ts:43-46`・ON は同じ file の
-      `labels each remaining rejecting return …` の test)。
+      `free_ambiguous`、ON では `bind_required` (`tests/lib/orderBindingVerify.test.ts` の、OFF は
+      `recover missing Settled cannot downgrade …`・ON は `labels each remaining rejecting return …` の test)。
       後ろの理由は隠れて、`bind_required` に混ざる。
     - 要求ごとに数える。断った要求は処理中の印を戻す (`releaseClaim`) ので、同じ支払いの送り直しも、この関所まで到達して
-      再び断られれば、そのたびに 1 件になる。関所より前で返る送り直しは数に入らない (rate limit の 429・`app/api/order/notify/route.ts:378-386`、
-      すでにある印への 409 / 200・`:453-459`)。
+      再び断られれば、そのたびに 1 件になる。関所より前で返る送り直しは数に入らない (rate limit の 429 と、
+      すでにある印への 409 / 200)。
     - OFF なら受け付けていた数の目安は、点灯前の `binding_missing_stored` の件数 (保存 1 回につき 1 回) で取る (3 の 2)。
-  - `bind_malformed`: `bind` の形が壊れている (`:61`)。
-  - `order_malformed`: `bind` はあるが、注文の項目を正規化できない (`:72-78`)。
-  - `bind_on_standard`: relay の証拠が無い支払い (標準の送金) に `bind` が付いている (`:67`)。
-  - `settlement_unmatched`: forwarder を通る支払いで、合う `Settled` が 1 つでない (`:93`)。`bind` が合わないときもここに入る
+  - `bind_malformed`: `bind` の形が壊れている。
+  - `order_malformed`: `bind` はあるが、注文の項目を正規化できない。
+  - `bind_on_standard`: relay の証拠が無い支払い (標準の送金) に `bind` が付いている。
+  - `settlement_unmatched`: forwarder を通る支払いで、合う `Settled` が 1 つでない。`bind` が合わないときもここに入る
     (同じ条件なので分けない。`bind` の有無だけは `bindPresent` で分かる)。
-  - `settlement_transfer_unmatched`: 選んだ `Settled` と同じ額の、forwarder から店への Transfer が無い (`:95`)。
+  - `settlement_transfer_unmatched`: 選んだ `Settled` と同じ額の、forwarder から店への Transfer が無い。
   - `free_ambiguous`: `Settled` を使わない支払いで、`AuthorizationUsed` か Transfer が 1 つでない、または forwarder の
-    `Settled` が混じる (`:100-101`)。
+    `Settled` が混じる。
   - `free_unmatched`: `Settled` を使わない支払いで、Transfer の送り手・受け手が合わない、forwarder を通る、または `bind` が
-    合わない (`:104-106`)。
-  - `below_dust`: 対応づいた額が 1 JPYC 未満 (`:81-82`)。
-  - `receipt_logs_missing`: receipt のログが読めない (`:58`)。
+    合わない。
+  - `below_dust`: 対応づいた額が 1 JPYC 未満。
+  - `receipt_logs_missing`: receipt のログが読めない。
 - `bind` の中身 (secret)・署名・IP は、どの warn にも載せない。`orderId` は、お客様の入力なので丸ごとは載せない。`merchant`
   (受取の店のアドレス) は、route のほかの warn (`order.notify.verify_failed` など) と同じく載せる。公開の店の設定と
   オンチェーンの受け手にある値で、どの店の受注ボードの話かが分かる。`txHash` もオンチェーンで公開の値。
-- `rate_limited` を間引くのは、warn が 1 回ごとに Sentry の event になるため (`lib/logger.ts:73-75`)。拒否のたびに書くと、
+- `rate_limited` を間引くのは、warn が 1 回ごとに Sentry の event になるため (`lib/logger.ts` の `emit`)。拒否のたびに書くと、
   無認証のこの endpoint では、攻撃者が Sentry の event の量を決められる (`lib/agent/activityRateLimit.ts` と同じ型)。
   - 枠ごとに数えるので、片方の枠の拒否が、もう片方の枠の拒否を隠さない。
-  - `suppressed` は、同じプロセスで前の warn を書いてから、同じ枠で書かなかった 429 の累積 (`:137-147`)。見ている期間の
+  - `suppressed` は、同じプロセスで前の warn を書いてから、同じ枠で書かなかった 429 の累積 (`warnRateLimited`)。見ている期間の
     数ではない。期間の最初の warn には、期間より前に書かなかった分が入りうる。最後の warn の後に書かなかった分は、次の
     warn まで出ない (次の warn の前にプロセスが終われば、どこにも出ない)。
 - 数え方:
   - `binding_rejected` と `binding_missing_stored` は、warn の件数がそのまま数になる (`bind_required` の数の意味は上の注意)。
   - request log の `/api/order/notify` の 429 は、公開の HTTP の notify の 429 の数 (warn は間引くので、総数には使わない)。
   - agent-order/pay の中の notify の呼び出し (2-4) は、request log に `/api/order/notify` として出ない。中で 429 になっても、
-    外側は `/api/agent-order/pay` の HTTP 200・`orderRegistered:false` (`app/api/agent-order/pay/route.ts:250-252`・
-    `:263-277`)。この 429 も warn `order.notify.rate_limited` と同じ処理を通る。ただし間引きの状態 (`rateLimitedWarn`・
-    `app/api/order/notify/route.ts:132`) は、実行中の module instance ごと。公開の route と内部の呼び出しで共有される保証はない
+    外側は `/api/agent-order/pay` の HTTP 200・`orderRegistered:false` (`app/api/agent-order/pay/route.ts` の
+    `settledOrderResponse`)。この 429 も warn `order.notify.rate_limited` と同じ処理を通る。ただし間引きの状態 (`rateLimitedWarn`・
+    `app/api/order/notify/route.ts`) は、実行中の module instance ごと。公開の route と内部の呼び出しで共有される保証はない
     (2 つの route は `maxDuration` も違い、別の function として動くことがある)。
   - 枠ごとの 429 は、その `limiter` の warn の件数と `suppressed` の合計を目安にする (どちらの枠に当たっているか・おおよその
     比)。`suppressed` が期間の境目をまたぎ、最後の分が出ないので、期間の数の下限とも上限とも言えない。
 - 残る限界:
-  - `NEXT_PUBLIC_LOG_LEVEL=error` だと、3 つとも出ない (`lib/logger.ts:15-19`・`:59-60`)。既定の `warn` か、それより低い
+  - `NEXT_PUBLIC_LOG_LEVEL=error` だと、3 つとも出ない (`lib/logger.ts` の `readLevel`・`emit`)。既定の `warn` か、それより低い
     設定が前提。
   - ログと Sentry の保存期間はコードでは決まらない (Vercel・Sentry の設定による)。観測の期間が保存期間より長いときは、
     期間の途中で数える。
@@ -2271,13 +2275,13 @@ relay の支払いの行の「受け付ける」は、receipt の中で支払い
 **2. 点灯の前提 (4 つ)**
 
 **2-1. #1004 (第 9 回レビュー E-1) が本番に出ていること。**
-- txHash ごとの枠 (5 回/分・`checkRateLimit`) は検証の前に数え、拒否した試行も数える (`lib/relay/relayGuards.ts:94-113`)。
+- txHash ごとの枠 (5 回/分・`checkRateLimit`) は検証の前に数え、拒否した試行も数える (`lib/relay/relayGuards.ts`)。
 - txHash はオンチェーンで公開される。鍵が txHash だけだと、第三者が同じ txHash を先に 5 回送るだけで、お客様の正規の通知が
   429 になる。
 - OFF の間は、第三者は束縛なしの通知で先に登録できる (`bindingMissing` になる)。ON にするとその道が閉じ、残るのがこの枠の
   使い切り。
 - #1004 は `checkRateLimit` に渡す鍵を `order:tx:<小文字の txHash>:<hashIpBucket(clientIp(req)) ?? 'none'>` にした
-  (`app/api/order/notify/route.ts:378-379`)。KV の実際の鍵は、前に `relay:rl:` が付く (`lib/relay/relayGuards.ts:98`)。
+  (`app/api/order/notify/route.ts` の `POST` の `txIpBucket`)。KV の実際の鍵は、前に `relay:rl:` が付く (`lib/relay/relayGuards.ts`)。
   別の IP からの試行は、お客様の枠を使わない。
 - 確かめ方: 今 open-pay.jp に出ている deploy の commit が、merge commit `3c190b87` を含むこと。
   1. Vercel → Deployments で、Production の Current の deployment を開く。状態が Ready で、その commit の sha を控える。
@@ -2293,44 +2297,44 @@ relay の支払いの行の「受け付ける」は、receipt の中で支払い
   `3c190b87` を含む。
 
 **2-2. 本番に `IP_HASH_SECRET` (32 byte 以上) があること。**
-- 秘密値が無いか 32 byte 未満だと、`hashIpBucket` は null を返す (`lib/net/ipHash.ts:73-91`)。
+- 秘密値が無いか 32 byte 未満だと、`hashIpBucket` は null を返す (`lib/net/ipHash.ts` の `hashIp`)。
 - そのとき txHash の枠は、すべての要求で `'none'` の 1 つを共有する。鍵は #1004 の前と同じ広さになり、2-1 の手当てが
   効かない。
-- IP が取れない要求は、秘密値を見る前に null になり、warn も出さずに `'none'` に入る (`lib/net/ipHash.ts:73-77`・`:94-95`・
-  `:101-102`・`app/api/order/notify/route.ts:378`)。これは秘密値があっても同じ。
+- IP が取れない要求は、秘密値を見る前に null になり、warn も出さずに `'none'` に入る (`lib/net/ipHash.ts` の `hashIp`・`hashIpBucket`、
+  `app/api/order/notify/route.ts` の `POST` の `txIpBucket`)。これは秘密値があっても同じ。
 - 確かめ方 (値は読まない): レジの「お店の端末で送る」で QR が出ること。
-  - 受け渡しの id とトークンは同じ秘密値の HMAC で作り、32 byte 未満では作らない (`lib/storeHandoffDeps.ts:113-120`)。
+  - 受け渡しの id とトークンは同じ秘密値の HMAC で作り、32 byte 未満では作らない (`lib/storeHandoffDeps.ts` の `handoffMac`)。
     基準は `hashIp` と同じ 32 byte。QR が出れば、秘密値は 32 byte 以上ある。
-  - 作れないと 503 `handoff_unavailable` になる (`lib/storeHandoff.ts:250-253`)。ただしこの 503 は KV の障害でも出るので、
+  - 作れないと 503 `handoff_unavailable` になる (`lib/storeHandoff.ts` の `createHandoffSession`)。ただしこの 503 は KV の障害でも出るので、
     QR が出ないことだけでは、秘密値が無いとは言えない。
 - 補助: Vercel → Logs (production) に warn `ratelimit.ip_hash_disabled` (`reason: secret_missing` / `secret_too_short`)
-  が出ていないか見る (`lib/net/ipHash.ts:78-87`)。出ていれば秘密値が無いか短い。ただし、出ていないことだけでは確かめたことに
+  が出ていないか見る (`lib/net/ipHash.ts` の `hashIp`)。出ていれば秘密値が無いか短い。ただし、出ていないことだけでは確かめたことに
   ならない。
   - warn はプロセスごとに 1 回だけで、見ている期間より前に出ていれば、その後は出ない。
   - IP が取れない要求では出ない。
-  - `NEXT_PUBLIC_LOG_LEVEL=error` では warn 自体が出ない (`lib/logger.ts:15-19`・`:59-60`)。
+  - `NEXT_PUBLIC_LOG_LEVEL=error` では warn 自体が出ない (`lib/logger.ts` の `readLevel`・`emit`)。
 
 **2-3. 束縛なしの relay 注文 (`bindingMissing`) を観測すること。**
 - 数える場所は 2 つ。
   1. ログ: warn `order.notify.binding_missing_stored` の件数 (上の「ログで数える 3 つの warn」)。束縛なしの relay 注文を
      保存できたときに 1 回出る。KV を読まずに、全店の数を期間を通して数えられる。
-  2. 本番 KV の受注一覧 `order:list:<受取アドレスの小文字>` (`lib/orderRelay.ts:136-138`)。warn が本番に出る前の期間や、
+  2. 本番 KV の受注一覧 `order:list:<受取アドレスの小文字>` (`lib/orderRelay.ts` の `orderListKey`)。warn が本番に出る前の期間や、
      ログの保存期間を過ぎた期間は、こちらで数える。各要素は注文の JSON で、束縛なしの relay 注文は `"bindingMissing":true`
      を持つ。以下の 4 つ (KV を読むこと・一覧の上限と期限・読む間隔・重複の除き方) は、KV で数えるときの注意。
 - KV を読むのは user の操作 (読むだけ)。SCAN と LRANGE の回数だけ Upstash のコマンドを使う (§14.9c)。KV バックアップ
   (§16.6.1) の対象に `order:` は入っていない。
 - 一覧は店ごとに新しい 200 件まで (`ORDER_LIST_MAX`)。注文を保存するたびに、古いものから押し出す
-  (`app/api/order/notify/route.ts:722`)。一覧は最後の注文から 72 時間で消える (`ORDER_LIST_TTL_SEC`・保存のたびに張り直す・
-  `:723`)。72 時間より先に、200 件の上限で押し出されることがある。
+  (`app/api/order/notify/route.ts` の `POST` が呼ぶ `kvLtrim`)。一覧は最後の注文から 72 時間で消える (`ORDER_LIST_TTL_SEC`・保存のたびに張り直す・
+  同じところの `kvExpire`)。72 時間より先に、200 件の上限で押し出されることがある。
 - 期間を通して数えるなら、店ごとの注文の流量を見て、200 件に押し出される前に読む。72 時間より短い間隔でも読む。
 - 読んだ結果は、`chainId` と `txHash` の組で重複を除く (同じ注文が前回と今回の両方に入る)。
 - 読む間隔が空いて、取りこぼしが無いと言えない期間の観測は「0 件」と扱わない (数えられなかった期間として残す)。
 - 受注ボード (`/create` の「受注」タブ・`/orders/kitchen`・`/orders/hall`) では、その注文のカードに赤い注意
   「支払いと注文の結びつき未確認 — 受け渡し前に手動確認が必要」が出る (`components/OrderBindingNotice.tsx`)。
   ボードは店ごとなので、全店の数は warn か KV で数える。
-- ログで数えるのは warn `order.notify.binding_missing_stored` (`app/api/order/notify/route.ts:697-709`)。保存の info
-  `order.notify.stored` (`:760`) は `bindingMissing` を持たず、既定の `NEXT_PUBLIC_LOG_LEVEL=warn` では出ない
-  (`lib/logger.ts:15-19`) ので使わない。
+- ログで数えるのは warn `order.notify.binding_missing_stored` (`app/api/order/notify/route.ts`)。保存の info
+  `order.notify.stored` は `bindingMissing` を持たず、既定の `NEXT_PUBLIC_LOG_LEVEL=warn` では出ない
+  (`lib/logger.ts` の `readLevel`・`emit`) ので使わない。
 - 出どころの手がかり: warn の `orderIdAgentPrefix` が `true` (KV では `orderId` が `agent-` で始まる) で、同じ txHash の warn
   `order.agent.legacy_unreserved` があるものは、旧 agent 経路 (2-4)。それ以外は、古い画面か直接の POST。注文だけでは、
   お客様の正規の注文か横取りかは区別できない。
@@ -2339,29 +2343,28 @@ relay の支払いの行の「受け付ける」は、receipt の中で支払い
 
 **2-4. 旧 agent-order/pay の `allowLegacy` 経路を使う相手がいないこと (N8)。**
 - agent-order/pay は、支払いを回復するときに予約が見つからない (`missing`) と `allowLegacy` を立てる
-  (`app/api/agent-order/pay/route.ts:304-308`)。
-- この経路は、束縛なしの通知を内部で `/api/order/notify` に送る (`:225-252`)。agent 注文は forwarder のあるチェーンだけで
-  受け (`:9`)、x402 の settle は forwarder を通るので relay の証拠がある。ON ではこの通知が 422 `order_binding_mismatch` になる。
-- この通知は関数の中の呼び出し (agent-order/pay は notify の `POST` を import して直接呼ぶ・`:64`・`:250`)。なので、request
+  (`app/api/agent-order/pay/route.ts` の `recoverMatchedPayment`)。
+- この経路は、束縛なしの通知を内部で `/api/order/notify` に送る (同じ file の `settledOrderResponse`)。agent 注文は
+  forwarder のあるチェーンだけで受け、x402 の settle は forwarder を通るので relay の証拠がある。ON ではこの通知が
+  422 `order_binding_mismatch` になる。
+- この通知は関数の中の呼び出し (agent-order/pay は notify の `POST` を import して直接呼ぶ・`notifyOrder`)。なので、request
   log には `/api/order/notify` の要求として出ない (外側は `/api/agent-order/pay` の 200)。
 - ただし、notify の route が書く warn は、この呼び出しでも出る。同じ txHash の `order.agent.legacy_unreserved` の後に出る
   (`tests/lib/order/agentOrderRecovery-lua.test.ts` で確かめている)。
   - ON: `order.notify.binding_rejected` (`reason: bind_required`・`bindPresent: false`)。
-  - OFF: `order.notify.binding_missing_stored` (`orderIdAgentPrefix: true`・`orderId` は `agent-` と txHash の先頭 18 文字・
-    `app/api/agent-order/pay/route.ts:199`)。
-- そのときの応答は、支払いは済んだまま `200`・`ok:true`・`orderRegistered:false`。`paymentSettled` と `repair`
-  (`do_not_pay_again`) は付かない (`:273-276` は、予約があるか `allowLegacy` が false のときだけ付ける)。注文は受注ボードに
+  - OFF: `order.notify.binding_missing_stored` (`orderIdAgentPrefix: true`・`orderId` は `agent-` と txHash の先頭 18 文字)。
+- ON で断られたときの応答は、支払いは済んだまま `200`・`ok:true`・`orderRegistered:false`。`paymentSettled` と `repair`
+  (`do_not_pay_again`) は付かない (`settledOrderResponse` は、予約があるか `allowLegacy` が false のときだけ付ける)。注文は受注ボードに
   出ない。
-- 同じ tx の注文がもう登録済みなら、ON でも notify は束縛を見る前に 200 `duplicate` を返し、`orderRegistered:true` になる
-  (`app/api/order/notify/route.ts:453-459`)。
+- 同じ tx の注文がもう登録済みなら、ON でも notify は束縛を見る前に 200 `duplicate` を返し、`orderRegistered:true` になる。
 - 今のコードでは、新しい支払いは settle の前に必ず予約する。予約できなければ settle しない
-  (`app/api/agent-order/pay/route.ts:797-816`)。
+  (`app/api/agent-order/pay/route.ts` の `GET` の `reserveAgentOrder`)。
 - この経路に入るのは、再配信の記録 (30 分・`PAYMENT_REDELIVERY_TTL_SEC`) が残っているのに、予約 (24 時間・
   `AGENT_RESERVATION_TTL_SEC`) が無いときだけ。予約の導入 (#586・2026-09-24) より前の記録は、30 分で消えている。
 - 確かめ方: Vercel → Logs (production) で、warn `order.agent.legacy_unreserved` が観測の期間に 0 件であること。この経路に
-  入るたびに 1 回出る (`app/api/agent-order/pay/route.ts:228`)。
+  入るたびに 1 回出る。
 - この 0 件は、warn が集まる設定 (既定の `NEXT_PUBLIC_LOG_LEVEL=warn` か、それより低い) が前提。`error` にしていると warn は
-  出ないので、0 件でも使う相手がいないとは言えない (`lib/logger.ts:15-19`・`:59-60`)。
+  出ないので、0 件でも使う相手がいないとは言えない (`lib/logger.ts` の `readLevel`・`emit`)。
 
 **3. 点灯の手順 (user)**
 1. 2-1〜2-4 を確かめる。
@@ -2376,10 +2379,9 @@ relay の支払いの行の「受け付ける」は、receipt の中で支払い
    (Vercel の仕様で、コードでは確かめられない。ほかの server だけの flag も再 deploy で点灯・停止している: §14.8b の
    `ENABLE_X402_DUAL_RAIL_ARC`・§16.4 の `ENABLE_LICENSE_NFT_PUBLIC`)。
 5. 点灯後に見るもの:
-   - `/api/order/notify` の 422 `order_binding_mismatch`。warn `order.notify.binding_rejected` が、返すたびに 1 回出る
-     (`app/api/order/notify/route.ts:543-557`)。ほかの 422 (送金の検証の失敗・`tx_too_old`) は、warn
-     `order.notify.verify_failed` が出る (`:487-492`・`:523-529`)。どちらも warn が集まる設定が前提 (既定の
-     `NEXT_PUBLIC_LOG_LEVEL=warn`・`error` だと出ない・`lib/logger.ts:15-19`・`:59-60`)。
+   - `/api/order/notify` の 422 `order_binding_mismatch`。warn `order.notify.binding_rejected` が、返すたびに 1 回出る。
+     ほかの 422 (送金の検証の失敗・`tx_too_old`) は、warn `order.notify.verify_failed` が出る。どちらも warn が集まる
+     設定が前提 (既定の `NEXT_PUBLIC_LOG_LEVEL=warn`・`error` だと出ない・`lib/logger.ts` の `readLevel`・`emit`)。
    - `bind` が無いことの関所で断った要求の数は、`reason: bind_required` の件数 (ON でだけ出る)。前は受け付けていた要求の数
      ではない。OFF でも後ろの理由で断られた要求と、同じ支払いの送り直しも入る (「ログで数える 3 つの warn」の注意)。前は
      受け付けていた数は、基準の `binding_missing_stored` の件数と比べて見る。
@@ -2392,14 +2394,14 @@ relay の支払いの行の「受け付ける」は、receipt の中で支払い
      Tx を見て手で受ける。
    - warn `order.agent.legacy_unreserved` が出たら、その agent 注文は登録されていないかもしれない (2-4)。txHash で受注一覧を
      確かめる。
-   - 429。warn `order.notify.rate_limited` の `limiter` で、どちらの枠かを分ける (`:380-387`)。warn はプロセスごと・枠ごとに
+   - 429。warn `order.notify.rate_limited` の `limiter` で、どちらの枠かを分ける。warn はプロセスごと・枠ごとに
      1 分に 1 回だけで、`suppressed` は前の warn からの累積なので、枠ごとの数は目安。公開の HTTP の 429 の数は request log で
      数える。agent-order/pay の中の呼び出しの 429 は request log に出ず、warn にだけ入る (「ログで数える 3 つの warn」)。
      - txHash の枠 (`limiter: tx`): 同じ txHash と IP bucket (IPv4 /32・IPv6 /64) の組で、直近 60 秒の 6 回目以降
-       (`:378-383`・`lib/relay/relayGuards.ts:94-113`)。同じ IP bucket の第三者は、E-1 の手当ての後も使い切れる (#1004 で
+       (`lib/relay/relayGuards.ts` の `checkRateLimit`)。同じ IP bucket の第三者は、E-1 の手当ての後も使い切れる (#1004 で
        受け入れた残り)。
      - subnet の枠 (`limiter: subnet`): txHash をまたいで、IPv4 /24・IPv6 /64 ごとに、60 秒の固定窓で 120 回まで
-       (`:368-370`・`:384-387`・`lib/relay/relayGuards.ts:124-136`・`lib/net/ipPrefix.ts:9-19`)。
+       (`app/api/order/notify/route.ts` が `lib/relay/relayGuards.ts` の `checkReadRateLimit` を呼ぶところ・`lib/net/ipPrefix.ts` の `anonymizedIpPrefix`)。
      - `limiter: tx` が基準より増えたら、txHash の枠の使い切りを疑う。`limiter: subnet` だけが増えたなら、同じ /24 (IPv6 は
        /64) からの多くの通知 (flood か、大きな NAT)。`ipPrefix` で送り元の範囲が分かる (warn を書いた 1 件目の分だけ)。
    - お客様のブラウザの warn `checkout.webhook.non_ok` (Sentry) も目安になる。`status` と `statusText` を持つ。束縛なしの
@@ -2421,9 +2423,9 @@ relay の支払いの行の「受け付ける」は、receipt の中で支払い
   付けて受け付ける。
 - 戻して効くのは、ON の間に `bind` が無いことだけを理由に断られた新しい通知だけ。その通知は注文を作らず、自分が置いた
   処理中の印も消している (`releaseClaim` は自分が置いた印だけを消し、ほかの要求の印は消さない・
-  `app/api/order/notify/route.ts:464`)。
+  `app/api/order/notify/route.ts`)。
 - その通知は、OFF に戻した後に同じ通知が届けば、ほかの条件を満たし、支払いの block から 30 分以内なら受け付ける。30 分を
-  過ぎると 422 `tx_too_old` (`:523-529`)。
+  過ぎると 422 `tx_too_old`。
 - 壊れた `bind`・合わない `bind` の通知は、OFF に戻しても 422 のまま (OFF でも断る)。
 - 落ちた通知を自動で送り直す仕組みは無い。旧 agent 経路は、同じ署名ヘッダが再送されたとき (再配信の記録が残る 30 分の間)
   だけ通知を出し直す。30 分を過ぎた注文は、お店がお客様の Tx を見て手で受ける。
@@ -2784,7 +2786,7 @@ flag ON + forwarder/JPYC 設定済の Amoy (80002) で 1 周する。route テ�
   (`app/api/agent-order/pay/route.ts` の `allowLegacy`・§13.7 の 2-4)。新しい支払いは settle の前に必ず予約するので例外の経路で、
   再配信の記録は 30 分の TTL (作った時と promotion の時に張り直す) なので、予約の導入 (#586・2026-09-24 の merge) より前の記録は
   もう残っていない。この経路で登録に失敗すると、応答は `200`・
-  `orderRegistered:false` で、`paymentSettled` と `repair` は付かない (`route.ts:273-276` は予約があるか `allowLegacy` が
+  `orderRegistered:false` で、`paymentSettled` と `repair` は付かない (応答を作る `settledOrderResponse` は、予約があるか `allowLegacy` が
   false のときだけ付ける)。計画: `plans/a2b-agent-order-reservation.md`。
 - **フラグ (server-only・AND ゲート)**: `ENABLE_AGENT_ORDER` (NEXT_PUBLIC を付けない) + `NEXT_PUBLIC_ENABLE_X402_FACILITATOR`
   + `NEXT_PUBLIC_ENABLE_ORDER_RELAY` の 3 つが全 ON でなければ全 route 404。**既定 OFF = 完全 inert がロールバック先**。
