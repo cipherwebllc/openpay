@@ -124,7 +124,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     );
   }
   // JSON の `null` も parse は成功し、分解代入で TypeError → 500 になっていた (第 6 回 B-R6f)。money-path なので
-  // null だけを 400 にする (文字列/数値の本文は従来どおり invalid_chain・pro/subscribe と同じ線)。
+  // null だけを 400 にする (文字列/数値の本文は従来どおり invalid_chain・csv-pass/subscribe と同じ線)。
   if (capped.value === null) {
     return NextResponse.json({ ok: false, error: 'invalid_json' }, { status: 400 });
   }
@@ -321,7 +321,7 @@ export async function POST(req: Request): Promise<NextResponse> {
       );
     }
 
-    // on-chain 検証後、付与前に Pro/CSV/order と共有する恒久 claim を NX 取得する。
+    // on-chain 検証後、付与前に CSV/order と共有する恒久 claim を NX 取得する。
     // 同じ billing wallet+period の値だけは crash/retry として続行し、他用途・他請求への二重利用を断つ。
     const globalClaim = await kvSet(globalClaimKey, globalClaimValue, {
       nx: true,
@@ -386,7 +386,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     if (!marked.ok) {
       await releaseClaim(usedKey, 'paid-marker-write-failed');
       // fee-current は既に付与済みなので global claim は恒久維持する。同じ billing
-      // wallet+period の retry だけを許し、Pro/CSV/order への二重利用波及を断つ。
+      // wallet+period の retry だけを許し、CSV/order への二重利用波及を断つ。
       logger.error('billing.settle.paid-marker-failed', {
         wallet: session.address,
         chainId,

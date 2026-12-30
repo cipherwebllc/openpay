@@ -32,7 +32,6 @@ const EXTS = ['.tsx', '.ts'];
 //  namespace は呼び出し元 3 form の namespace と同じなので追加不要。)
 const EXTRA_NAMESPACES = {
   'components/CsvPassPaywall.tsx': ['CsvPass'],
-  'components/ProPaywall.tsx': ['Pro'],
 };
 
 function resolveImport(spec, fromFile) {

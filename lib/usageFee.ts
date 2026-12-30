@@ -1,6 +1,5 @@
 // OpenPay 利用料 (a1): 月次・出来高連動の利用料を計算する純ロジック (client/server 両用)。
 // 課金根拠は lib/billingMeter (relay route がサーバ権威で記録した「中継した」gasless 出来高)。
-// 既存の「利用権 tier (basic/pro)」= lib/billing.ts とは **別系統** (あちらは固定額 tier・将来 Pro 用)。
 // 設計は docs/plans/merchant-gasless-fee-a1.md (S2)。
 //
 // 料率: アルファ (点灯前) = 0% / ベータ以降 = USAGE_FEE_BPS_DEFAULT (=100 = 1%)。

@@ -1,4 +1,4 @@
-// FEE_RECEIVER 宛 JPYC tx の用途横断 claim。Pro / CSV / 月次清算 / standard 注文手数料が
+// FEE_RECEIVER 宛 JPYC tx の用途横断 claim。CSV / 月次清算 / standard 注文手数料が
 // 同じ chainId×txHash キーを共有し、1 本の送金を複数商品へ二重利用する競合を Redis NX/EVAL で断つ。
 
 const PAYMENT_CLAIMED_KEY_PREFIX = 'payment:claimed:';
@@ -6,6 +6,7 @@ const PAYMENT_CLAIM_PENDING_PREFIX = 'p:';
 const PAYMENT_CLAIM_RESULT_PREFIX = 'r:';
 
 export type PaymentClaimKind =
+  // 廃止した OpenPay Pro。書く route は無い。lib/entitlementPayment.ts の分岐を変えないために残す。
   | 'pro'
   | 'csvpass'
   | 'billing'
@@ -28,7 +29,7 @@ export function legacyBillingPaymentKey(
 }
 
 /**
- * Pro / CSV の既存 production 値 `p:{"tier":...,"owner":...}` を byte 同等に保つ。
+ * CSV などの既存 production 値 `p:{"tier":...,"owner":...}` を byte 同等に保つ。
  * 新用途も同じ envelope を共有し、旧 reader は未知 tier を確定 claim と誤認しない。
  */
 export function paymentClaimPendingValue(
@@ -41,7 +42,7 @@ export function paymentClaimPendingValue(
   })}`;
 }
 
-/** Pro / CSV の既存 production 値 `r:pro` / `r:csvpass` を byte 同等に保つ。 */
+/** 既存 production 値 (`r:csvpass` など) を byte 同等に保つ。 */
 export function paymentClaimResultValue(kind: PaymentClaimKind): string {
   return `${PAYMENT_CLAIM_RESULT_PREFIX}${kind}`;
 }

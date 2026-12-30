@@ -49,7 +49,7 @@ export const runtime = 'nodejs';
 const respond = makeRespond('csvpass.relay');
 
 export async function POST(req: Request): Promise<NextResponse> {
-  // flag-off は **認証より前** に 404 (subscribe/pro/billing と同型・inert を最優先)。
+  // flag-off は **認証より前** に 404 (subscribe/billing と同型・inert を最優先)。
   if (!env.enableCsvPass) {
     return NextResponse.json(
       { ok: false, error: 'csvpass_disabled' },

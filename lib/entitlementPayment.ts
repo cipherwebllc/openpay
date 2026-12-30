@@ -1,8 +1,8 @@
-// 期限付き利用権 (Pro / CSV パス等) の **加入処理エンジン** (server 専用)。店主が JPYC を FEE_RECEIVER
+// 期限付き利用権 (今は CSV パスだけ) の **加入処理エンジン** (server 専用)。店主が JPYC を FEE_RECEIVER
 // へ送金 → txHash を自己申告 → on-chain で「セッション wallet → 受領アドレス・JPYC・tier 額一致」を
 // 照合 → **支払い tx の block timestamp + 付与期間** を期限として決定論的に付与する。二重付与は txHash
 // idempotency (KV nx・短ロック→結果昇格) で防止し、別 wallet による同 txHash 再提出は拒否する。
-// 設計: plans/csv-pass.md (Pro: plans/pro-plan.md)。
+// 設計: plans/csv-pass.md。
 //
 // from 束縛が肝: from=session に固定するので、recover の forwarder→feeReceiver 転送 (from=forwarder)
 // を加入支払いと**絶対に誤認しない**。各 tier の差分 (flag / used-key prefix / 価格 / 付与期間 / grant /
@@ -43,6 +43,7 @@ const FIRST_CLAIM_MAX_AGE_MS = 7 * 86_400_000;
 const PAYMENT_FUTURE_SKEW_MS = 60_000;
 
 type EntitlementResult = { wallet: string; expiresAt: number };
+// 'pro' (廃止した OpenPay Pro) を書く route は無い。別 tier の claim を断る分岐を変えないために残す。
 export type EntitlementTier = 'pro' | 'csvpass';
 
 // 認証済みセッション (requireSession の成功形)。route が requireSession を呼び address を渡す。
@@ -53,7 +54,7 @@ export type EntitlementPaymentConfig = {
   enabled: boolean;
   /** FEE_RECEIVER 設定済か (未設定なら 503・未設定の宛先へ送金させない)。 */
   feeReceiverConfigured: boolean;
-  /** idempotency ロック/結果 key の prefix (例 'pro:used:' / 'csvpass:used:')。tier 間で非共有。 */
+  /** idempotency ロック/結果 key の prefix (例 'csvpass:used:')。tier 間で非共有。 */
   usedKeyPrefix: string;
   /** cross-tier txHash claim に保存する tier 名。 */
   tier: EntitlementTier;
@@ -61,7 +62,7 @@ export type EntitlementPaymentConfig = {
   priceWei: bigint;
   /** 1 支払いで付与する時間 (ms)。target = blockTs*1000 + grantMs。 */
   grantMs: number;
-  /** 付与関数 (atomic max・決定論)。route が grantPro / grantCsvPass を渡す。 */
+  /** 付与関数 (atomic max・決定論)。route が grantCsvPass を渡す。 */
   grant: (
     wallet: Address,
     targetExpiresAtMs: number,
@@ -74,7 +75,7 @@ export type EntitlementPaymentConfig = {
     txHash: string;
     paidAtMs: number;
   }) => Promise<void>;
-  /** logger event の prefix (例 'pro.subscribe' / 'csvpass.subscribe')。観測上の tier 識別。 */
+  /** logger event の prefix (例 'csvpass.subscribe')。観測上の tier 識別。 */
   logPrefix: string;
 };
 

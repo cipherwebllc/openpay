@@ -18,7 +18,7 @@ describe('paymentClaim', () => {
     );
   });
 
-  it('既存 Pro/CSV pending/result の production value を維持する', () => {
+  it('既存の pending/result の production value を維持する', () => {
     expect(paymentClaimPendingValue('pro', 'owner')).toBe(
       'p:{"tier":"pro","owner":"owner"}',
     );

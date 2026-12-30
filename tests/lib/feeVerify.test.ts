@@ -232,7 +232,7 @@ describe('verifyJpycFeeOnChain', () => {
     expect(publicClient.getTransactionReceipt).toHaveBeenCalledWith({ hash: txHash });
   });
 
-  it('status=success → 成功時に receipt の blockNumber を載せる (Pro 付与の決定論用)', async () => {
+  it('status=success → 成功時に receipt の blockNumber を載せる (CSV パスの付与の決定論用)', async () => {
     const publicClient = {
       getTransactionReceipt: vi.fn().mockResolvedValue({
         status: 'success',

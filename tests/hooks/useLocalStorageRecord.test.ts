@@ -1,6 +1,6 @@
 // useLocalStorageRecord (P6-7 抽出) の focused unit test。二重支払い防止 resume 層が依存する
 // 「round-trip / fail-safe null / key 分離 / storage-blocked no-throw」の契約を検証する。
-// 実際の resume 挙動 (useJpycEntitlementPay 経由) は useProSubscribe / useCsvPassSubscribe test が担保。
+// 実際の resume 挙動 (useJpycEntitlementPay 経由) は useCsvPassSubscribe test が担保。
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';

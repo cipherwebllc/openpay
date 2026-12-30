@@ -33,7 +33,6 @@ vi.mock('@/hooks/useSiweSession', () => ({
 const flags = vi.hoisted(() => ({
   enableFreeeSync: true,
   enableUsageFee: false,
-  enablePro: false,
   enableCsvPass: false,
   enablePushNotify: false,
   enableTipMessage: false,
@@ -52,9 +51,6 @@ vi.mock('@/lib/env', async (importOriginal) => {
       },
       get enableUsageFee() {
         return flags.enableUsageFee;
-      },
-      get enablePro() {
-        return flags.enablePro;
       },
       get enableCsvPass() {
         return flags.enableCsvPass;
@@ -163,7 +159,6 @@ beforeEach(() => {
   setSiwe();
   flags.enableFreeeSync = true; // 既定: SIWE 機能 ON → ログイン UI を出す
   flags.enableUsageFee = false;
-  flags.enablePro = false;
   flags.enableCsvPass = false;
   flags.enablePushNotify = false;
   flags.enableTipMessage = false;
@@ -321,7 +316,6 @@ describe('WalletBadge: SIWE サインイン', () => {
   it('SIWE 機能の flag が全 OFF → ログイン UI を出さない (切断のみ)', () => {
     flags.enableFreeeSync = false;
     flags.enableUsageFee = false;
-    flags.enablePro = false;
     flags.enableCsvPass = false;
     flags.enablePushNotify = false;
     flags.enableTipMessage = false;
@@ -365,7 +359,6 @@ describe('WalletBadge: SIWE サインイン', () => {
     // サインインできず PushNotifyPanel が不到達になる (CsvPassPaywall と同型の教訓)。
     flags.enableFreeeSync = false;
     flags.enableUsageFee = false;
-    flags.enablePro = false;
     flags.enableCsvPass = false;
     flags.enablePushNotify = true;
     setConnected();
@@ -380,7 +373,6 @@ describe('WalletBadge: SIWE サインイン', () => {
   it('チップ質問 inbox のみ ON → ログイン UI を出す (閲覧にサインインが要る)', () => {
     flags.enableFreeeSync = false;
     flags.enableUsageFee = false;
-    flags.enablePro = false;
     flags.enableCsvPass = false;
     flags.enablePushNotify = false;
     flags.enableTipMessage = true;
@@ -396,7 +388,6 @@ describe('WalletBadge: SIWE サインイン', () => {
   it('Creator Store UI のみ ON → 出品管理用のログイン UI を出す', () => {
     flags.enableFreeeSync = false;
     flags.enableUsageFee = false;
-    flags.enablePro = false;
     flags.enableCsvPass = false;
     flags.enablePushNotify = false;
     flags.enableTipMessage = false;
@@ -410,27 +401,11 @@ describe('WalletBadge: SIWE サインイン', () => {
     ).toBeInTheDocument();
   });
 
-  it('Pro のみ ON (freee/利用権 OFF) → ログイン UI を出す (Pro 加入にサインインが要る)', () => {
-    // 回帰防止: siweEnabled に enablePro を含めないと、Pro 単独構成でヘッダーからサインイン
-    // できず、Pro ゲート (ProPaywall) が不到達になる。Pro だけでもログイン導線を出す。
-    flags.enableFreeeSync = false;
-    flags.enableUsageFee = false;
-    flags.enablePro = true;
-    setConnected();
-    setSiwe({ isSignedIn: false });
-    renderWithIntl(<WalletBadge />);
-    const details = openDropdown('0x52d4…cA81');
-    expect(
-      within(details).getByRole('menuitem', { name: 'ログイン (署名)' }),
-    ).toBeInTheDocument();
-  });
-
-  it('CSVパスのみ ON (freee/利用権/Pro OFF) → ログイン UI を出す (パス購入にサインインが要る)', () => {
+  it('CSVパスのみ ON (freee/利用権 OFF) → ログイン UI を出す (パス購入にサインインが要る)', () => {
     // 回帰防止: siweEnabled に enableCsvPass を含めないと、CSV パス単独構成 (= 現行の CSV ゲート)
     // でヘッダーからサインインできず、CSV パスゲート (CsvPassPaywall) が不到達になる。
     flags.enableFreeeSync = false;
     flags.enableUsageFee = false;
-    flags.enablePro = false;
     flags.enableCsvPass = true;
     setConnected();
     setSiwe({ isSignedIn: false });

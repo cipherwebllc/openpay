@@ -118,8 +118,7 @@ export function HistoryView() {
   // ロックして CsvPassPaywall を出す。**未サインインもパス保持ではありえないのでロック**し、Paywall が
   // 接続→サインイン→100 JPYC のファネルを出す (サインイン導線がここにしか無いため isSignedIn 必須に
   // すると ゲート自体が不到達になる)。bypass(アルファ) 中は status が active=true を返すのでロックしない。
-  // **履歴閲覧はぼかさない** (a1 の blur とは別系統・パスは CSV のみ)。Pro ⊃ CSV: server 側 status が
-  // pro:exp も見て active を返す (Pro 加入者はパス無しでも解放)。
+  // **履歴閲覧はぼかさない** (a1 の blur とは別系統・パスは CSV のみ)。
   const passActive = env.enableCsvPass;
   const passStatus = useCsvPassStatus(isSignedIn && passActive);
   // 読込中 (セッション確認中 or サインイン済で status 取得中) はロック判定を保留し、既保持者に

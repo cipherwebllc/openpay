@@ -1,5 +1,5 @@
 // @vitest-environment node
-// 用途横断の支払い claim (FEE_RECEIVER 宛 tx を Pro / CSV / 月次清算 / 注文手数料 / 登録料で二重利用させない) の
+// 用途横断の支払い claim (FEE_RECEIVER 宛 tx を CSV / 月次清算 / 注文手数料 / 登録料で二重利用させない) の
 // Lua を本物の Lua で実行する (第 7 回レビュー F10)。呼び出し側 (entitlementPayment・registerFeeClaim・
 // billing/settle) と同じ KEYS/ARGV の並びで、正常系・冪等・競合を確かめる。
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';

@@ -1,5 +1,5 @@
 // useCsvPassStatus の実コードを検証。fetch のみ境界モックし、/api/csv-pass/status の応答パース・
-// enabled ゲート・エラー伝播を実際に通す (useProStatus.test と同型)。
+// enabled ゲート・エラー伝播を実際に通す。
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';

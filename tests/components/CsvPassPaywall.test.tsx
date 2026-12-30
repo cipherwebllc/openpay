@@ -35,7 +35,7 @@ const wording = vi.hoisted(() => ({ locale: null as 'ja' | 'en' | null }));
 vi.mock('next-intl', async (importOriginal) => {
   const actual = await importOriginal<typeof import('next-intl')>();
   return {
-    useTranslations: (namespace: 'Pro' | 'CsvPass') => wording.locale
+    useTranslations: (namespace: 'CsvPass') => wording.locale
       ? actual.createTranslator({
           locale: wording.locale,
           messages: wording.locale === 'ja' ? ja : en,
@@ -122,9 +122,9 @@ describe('CsvPassPaywall: サインインから支払い・確認まで', () => 
   });
 
   it.each([
-    { gasless: true, cta: 'payCtaGasless', gas: 'confirmGasGasless', note: 'note noteGasless', hidden: ['confirmGas', 'payCta'] },
-    { gasless: false, cta: 'payCta', gas: 'confirmGas', note: 'note noteGasPaid', hidden: ['confirmGasGasless', 'payCtaGasless'] },
-  ])('gasless=$gasless: 確認項目と合うガス代の説明を出し、確認してから $cta で start を呼ぶ', ({ gasless, cta, gas, note, hidden }) => {
+    { gasless: true, cta: 'payCtaGasless', gas: 'confirmGasGasless', note: 'note noteGasless', hidden: ['confirmGas', 'payCta'], hiddenNote: /noteGasPaid/ },
+    { gasless: false, cta: 'payCta', gas: 'confirmGas', note: 'note noteGasPaid', hidden: ['confirmGasGasless', 'payCtaGasless'], hiddenNote: /noteGasless/ },
+  ])('gasless=$gasless: 確認項目と合うガス代の説明を出し、確認してから $cta で start を呼ぶ', ({ gasless, cta, gas, note, hidden, hiddenNote }) => {
     sub.gasless = gasless;
     render(<CsvPassPaywall />);
     for (const key of ['confirmPrice', 'confirmNoAutoRenew', 'confirmNoRefund', 'confirmNoStacking', 'confirmOverpay', gas]) {
@@ -132,6 +132,7 @@ describe('CsvPassPaywall: サインインから支払い・確認まで', () => 
     }
     // 返金不可・自動更新なしの注記 (note) と、送り方に合うガス代の補足を並べて出す。
     expect(screen.getByText(note)).toBeInTheDocument();
+    expect(screen.queryByText(hiddenNote)).toBeNull();
 
     // 確認の前は支払いのボタンを出さない。
     expect(screen.queryByRole('button', { name: cta })).toBeNull();

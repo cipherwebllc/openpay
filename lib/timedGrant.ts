@@ -1,7 +1,7 @@
-// 期限付き利用権 (Pro / CSV パス等) の **DETERMINISTIC + ATOMIC** な付与プリミティブ (server 専用・KV)。
+// 期限付き利用権 (今は CSV パスだけ) の **DETERMINISTIC + ATOMIC** な付与プリミティブ (server 専用・KV)。
 // 値 = expiresAt(ms) の素の数値文字列 (例 "1750000000000")・KV TTL = ceil((expiresAt-now)/1000) で
-// 自然失効する。proPlan / csvPass がそれぞれ自分の key 名前空間で本関数を流用する (Lua の atomic max を
-// 1 箇所に集約し、read-modify-write の不可分性を全 tier で共有する)。設計: plans/csv-pass.md。
+// 自然失効する。csvPass が自分の key 名前空間で本関数を使う (read-modify-write を Lua の atomic max で
+// 不可分にする)。設計: plans/csv-pass.md。
 
 import { kvEval } from './kv';
 

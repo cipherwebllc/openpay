@@ -88,10 +88,10 @@ function config(tier: EntitlementTier, overrides: Partial<EntitlementPaymentConf
   const cfg: EntitlementPaymentConfig = {
     enabled: true,
     feeReceiverConfigured: true,
-    usedKeyPrefix: tier === 'pro' ? 'pro:used:' : 'csvpass:used:',
+    usedKeyPrefix: `${tier}:used:`,
     tier,
-    priceWei: tier === 'pro' ? 500n * JPYC : 100n * JPYC,
-    grantMs: tier === 'pro' ? 30 * 86_400_000 : 86_400_000,
+    priceWei: 100n * JPYC,
+    grantMs: 86_400_000,
     grant,
     recordRevenue,
     logPrefix: `${tier}.subscribe`,
@@ -117,17 +117,17 @@ beforeEach(() => {
   h.store.clear();
   h.blockTimestampSec = 1_750_000_000;
   h.verify.mockReset();
-  h.verify.mockResolvedValue({ ok: true, value: 500n * JPYC, blockNumber: 42n });
+  h.verify.mockResolvedValue({ ok: true, value: 100n * JPYC, blockNumber: 42n });
   h.eval.mockReset();
 });
 
 describe('processEntitlementPayment cross-tier claim', () => {
   it('same txHash submitted to two different tiers → second is rejected as used_by_other_tier', async () => {
-    const pro = config('pro');
-    // Keep cross-tier coverage even if product prices coincide in the future.
-    const csv = config('csvpass', { priceWei: pro.cfg.priceWei });
+    // 'pro' を書く route は無い。別 tier の claim を断る分岐の相手役としてだけ使う。
+    const other = config('pro');
+    const csv = config('csvpass');
 
-    const first = await pay(pro.cfg);
+    const first = await pay(other.cfg);
     expect(first.status).toBe(200);
     expect(await first.json()).toMatchObject({ ok: true, wallet: WALLET });
 
@@ -139,16 +139,16 @@ describe('processEntitlementPayment cross-tier claim', () => {
   });
 
   it('same tier retry returns the prior expiry without re-granting', async () => {
-    const pro = config('pro');
-    const first = await pay(pro.cfg);
+    const csv = config('csvpass');
+    const first = await pay(csv.cfg);
     const prior = await first.json();
     expect(first.status).toBe(200);
 
     // Completed results remain replayable after the first-claim freshness window.
     vi.spyOn(Date, 'now').mockReturnValue(1_750_000_000_000 + 8 * 86_400_000);
-    pro.grant.mockClear();
+    csv.grant.mockClear();
     h.verify.mockClear();
-    const retry = await pay(pro.cfg);
+    const retry = await pay(csv.cfg);
     expect(retry.status).toBe(200);
     expect(await retry.json()).toMatchObject({
       ok: true,
@@ -156,7 +156,7 @@ describe('processEntitlementPayment cross-tier claim', () => {
       expiresAt: prior.expiresAt,
       wallet: WALLET,
     });
-    expect(pro.grant).not.toHaveBeenCalled();
+    expect(csv.grant).not.toHaveBeenCalled();
     expect(h.verify).not.toHaveBeenCalled();
   });
 
@@ -170,15 +170,15 @@ describe('processEntitlementPayment cross-tier claim', () => {
         `payment:claimed:${AMOY}:${TXHASH.toLowerCase()}`,
         claimedValue,
       );
-      const pro = config('pro');
+      const csv = config('csvpass');
 
-      const res = await pay(pro.cfg);
+      const res = await pay(csv.cfg);
       expect(res.status).toBe(409);
       expect(await res.json()).toEqual({
         ok: false,
         error: 'already_processed',
       });
-      expect(pro.grant).not.toHaveBeenCalled();
+      expect(csv.grant).not.toHaveBeenCalled();
     },
   );
 
@@ -187,30 +187,30 @@ describe('processEntitlementPayment cross-tier claim', () => {
       `billing:settled:${AMOY}:${TXHASH.toLowerCase()}`,
       `r:${JSON.stringify({ period: '2026-06', expiresAt: 1 })}`,
     );
-    const pro = config('pro');
+    const csv = config('csvpass');
 
-    const res = await pay(pro.cfg);
+    const res = await pay(csv.cfg);
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({
       ok: false,
       error: 'already_processed',
     });
-    expect(pro.grant).not.toHaveBeenCalled();
+    expect(csv.grant).not.toHaveBeenCalled();
     expect(
       h.store.has(`payment:claimed:${AMOY}:${TXHASH.toLowerCase()}`),
     ).toBe(false);
   });
 
   it('grant-then-failure never releases the cross-tier marker', async () => {
-    const pro = config('pro', {
+    const csv = config('csvpass', {
       recordRevenue: vi.fn(async () => {
         throw new Error('ledger_down');
       }),
     });
 
-    const res = await pay(pro.cfg);
+    const res = await pay(csv.cfg);
     expect(res.status).toBe(503);
-    expect(h.store.get(`payment:claimed:${AMOY}:${TXHASH.toLowerCase()}`)).toBe('r:pro');
+    expect(h.store.get(`payment:claimed:${AMOY}:${TXHASH.toLowerCase()}`)).toBe('r:csvpass');
     expect(
       h.eval.mock.calls.filter(
         (call) => (call[1] as string[]).length === 1,

@@ -7,7 +7,7 @@
 // 無効化する (未設定の宛先へ 100 JPYC を送らせない)。設計: plans/csv-pass.md。
 //
 // 描画は共有スケルトン EntitlementPaywall に委譲し、本 wrapper は wallet chain 解決と CSV パス hook 呼出、
-// CSV パス tier の config 注入だけを担う (Pro と共通の外枠/サインイン/確認→支払いフローを共有)。
+// CSV パス tier の config 注入だけを担う (外枠/サインイン/確認→支払いフローは EntitlementPaywall が持つ)。
 // CSV パスは **ガスレス relay 対応** (supportsGasless=true) — relay 503 後のガスあり fallback・
 // pending 再送信・payCtaGasless/noteGasless の出し分けは EntitlementPaywall が sub の gasless フィールド
 // から描画する (本 wrapper の hook が relayEndpoint + 署名 callback を渡してガスレス経路を有効化する)。

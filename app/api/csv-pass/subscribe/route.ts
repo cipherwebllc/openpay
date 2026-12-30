@@ -7,7 +7,7 @@
 //
 // from 束縛が肝: from=session に固定するので、recover の forwarder→feeReceiver 転送
 // (from=forwarder) をパス購入と**絶対に誤認しない**。
-// core ロジック (ロック→検証→付与→昇格→収益) は lib/entitlementPayment に共有 (Pro と共通)。
+// core ロジック (ロック→検証→付与→昇格→収益) は lib/entitlementPayment にある。
 import { NextResponse } from 'next/server';
 import { rejectCrossOriginWrite } from '@/lib/net/crossOriginWrite';
 import { isHex } from 'viem';
@@ -27,7 +27,7 @@ const SUBSCRIBE_BODY_MAX_BYTES = 4096;
 
 export async function POST(req: Request): Promise<NextResponse> {
   const requestedAtMs = Date.now();
-  // flag-off は認証/KV より前に 404 (pro/billing と同型・inert を最優先)。
+  // flag-off は認証/KV より前に 404 (billing と同型・inert を最優先)。
   if (!env.enableCsvPass) {
     return NextResponse.json(
       { ok: false, error: 'csvpass_disabled' },
