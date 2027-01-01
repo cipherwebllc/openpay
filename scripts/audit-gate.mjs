@@ -158,7 +158,7 @@ const ALLOWED_ADVISORIES = {
     summary: 'glob: includeChildMatches:false builds its ignore pattern from an unescaped directory name (>=10.4.0 <=15.0.4)',
     chain: '@sentry/nextjs → @sentry/bundler-plugins → glob@13.0.7',
     reason:
-      '成立しない: includeChildMatches: false を渡したときだけの不具合で、このオプションを使うコードは node_modules の中で glob 自身のほかに無い。glob を呼ぶのは next build のときの Sentry の bundler plugin だけで、渡すのは absolute・nodir・ignore・root だけ。app・lib・hooks・components・packages・scripts に glob の import はゼロ。修正版 15.0.5 以降は @sentry/bundler-plugins の依存範囲 (10 系の最新 10.78.3 は ^13.0.6・11.30.0 は ^14.0.6) の外で、override は §7.19 と同じ理由で見送り、@sentry/nextjs の更新を待つ。',
+      '成立しない: includeChildMatches: false を渡したときだけの不具合で、このオプションを使うコードは node_modules の中で glob 自身のほかに無い。glob を呼ぶのは next build のときの Sentry の bundler plugin だけで、渡すのは absolute・nodir・ignore だけ (root は rollup 用の呼出だけ)。app・lib・hooks・components・packages・scripts に glob の import はゼロ。修正版 15.0.5 以降は @sentry/bundler-plugins の依存範囲 (10 系の最新 10.78.3 は ^13.0.6・11.30.0 は ^14.0.6) の外で、override は §7.19 と同じ理由で見送り、@sentry/nextjs の更新を待つ。',
     docRef: 'docs/DEPLOY_CHECKLIST.md §7.24',
     reviewTriggers: [
       '@sentry/nextjs の bundler-plugins が glob>=15.0.5 を取る版を出す → lockfile を更新し、audit で ph72 が消えたら allowlist 削除',

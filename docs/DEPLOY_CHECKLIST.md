@@ -1075,7 +1075,9 @@ universal-provider (sign-client は core 経由) だが、配布物 (dist) は e
 **対応**: §7.20 の overrides を `ws@>=7.0.0 <7.5.16` → `7.5.16`・`ws@>=8.0.0 <8.23.4` → `8.23.4` に上げた (本体・`packages/x402-mcp`・
 `tools/lighthouse` の 3 つの lockfile)。変わるのは ws の版だけ。7.5.16 と 8.23.4 は 2026-12-18 公開。到達性は §7.20 と同じ
 (app・lib・hooks・components・packages の src・scripts に ws / isows の import と viem の webSocket transport はゼロ・2027-01-01 grep)。
-§7.20 の「npm の override では置き換わらない同梱の ws」も同じ扱い (手元か CI の開発用だけ)
+§7.20 の「npm の override では置き換わらない同梱の ws」は今回も残る。Next.js と Playwright のほか、開発用の道具 (vite・vitest) と、
+Node 用の WebSocket の部品 (crossws の `adapters/node`) も ws を取り込んでいる。本番のサーバーで読む経路は無い (2027-01-01 確認:
+crossws の `adapters/node` を import するコードは node_modules にも OpenPay にも無い)
 
 **`glob`**: [GHSA-ph72-6qx5-m2gq](https://github.com/advisories/GHSA-ph72-6qx5-m2gq) (MODERATE・2026-12-30 公開・glob >=10.4.0 <=15.0.4)。
 `includeChildMatches: false` を渡したとき、一致したフォルダの名前をエスケープせずに除外のパターンへ入れるので、名前に `[` や `{` などがあると
@@ -1083,13 +1085,14 @@ universal-provider (sign-client は core 経由) だが、配布物 (dist) は e
 
 - **修正版の有無** (2027-01-01 確認): 修正は 15.0.5 以降だけ。@sentry/bundler-plugins は 10 系の最新 10.78.3 が glob ^13.0.6、`latest` の 11.30.0 も
   ^14.0.6 で、どちらも範囲の外。override を見送る理由は §7.19 と同じ (Sentry の宣言範囲を越える組み合わせを、ソースマップの処理に入れない)
-- **Reachability for OpenPay**: 成立しない。glob を呼ぶのは next build のときの Sentry の bundler plugin だけで (§7.19)、渡すのは `absolute`・`nodir`・
-  `ignore`・`root` だけ。`includeChildMatches` を使うコードは、入れた node_modules の中で glob 自身のほかに無い (2027-01-01 grep)。
+- **Reachability for OpenPay**: 成立しない。glob を呼ぶのは next build のときの Sentry の bundler plugin だけで (§7.19)、渡すのは `absolute`・`nodir` と、
+  ソースマップを集めるときの `ignore` だけ (`root` を渡すのは rollup 用の呼出で、next build では通らない)。`includeChildMatches` を使うコードは、入れた node_modules の中で glob 自身のほかに無い (2027-01-01 grep)。
   OpenPay のコードは glob を import しない → 上流の更新を待つ accepted risk (2027-01-01・PR の merge で user が承認)
 
 **Reassess triggers**:
 - @sentry/nextjs の bundler-plugins が glob ^15.0.5 以降を取る版を出す → 更新して、`npm audit` で ph72 が消えたら allowlist から外す
 - サーバーの処理で glob を使う変更、`includeChildMatches` を使う変更 (**その PR で即再評価**)
+- サーバーで WebSocket を受ける・crossws の `adapters/node` を使う変更 (**その PR で即再評価**・取り込み済みの ws は audit に出ない)
 - viem などを、ws>=8.23.4 を指定する版 (viem は 2.58.19 が ws 8.23.4) へ上げる → overrides を外せるか確かめる (§7.20 と同じ)
 
 ### 7.7 CI gate: allowlist 方式 (`scripts/audit-gate.mjs`)
