@@ -149,7 +149,9 @@ export function SiteFooter() {
           </a>
         )}
       </nav>
-      <p className="mt-3 text-slate-500">
+      {/* 年は、先に作っておく HTML ではページを作った年・ブラウザでは今の年になる。年をまたぐと文字が食い違い、React が
+          ページ全体を描き直すので、この行だけ食い違いを許す (開いたときの表示は HTML の年のまま)。 */}
+      <p suppressHydrationWarning className="mt-3 text-slate-500">
         {t('copyright', {
           year: yearLabel,
           company: LEGAL_ENTITY.companyName,
