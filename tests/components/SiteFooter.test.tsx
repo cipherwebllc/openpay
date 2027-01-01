@@ -1,5 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
-import { screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
+import { NextIntlClientProvider } from 'next-intl';
+import { hydrateRoot, type Root } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
+import jaMessages from '@/messages/ja.json';
 import { renderWithIntl } from '../_helpers/i18n';
 import { SiteFooter } from '@/components/SiteFooter';
 import { LEGAL_ENTITY } from '@/lib/legal';
@@ -260,6 +264,37 @@ describe('SiteFooter', () => {
       );
     } finally {
       vi.restoreAllMocks();
+    }
+  });
+
+  // 先に作っておく HTML はページを作った年、ブラウザは今の年で描く。年が変わった後も、フッターの食い違いだけで
+  // ページ全体を描き直さない (2027-01-01 に手元の build で確認した React #418)。
+  it('HTML を作った年とブラウザの年が違っても hydration に失敗しない', async () => {
+    const tree = (
+      <NextIntlClientProvider locale="ja" messages={jaMessages}>
+        <SiteFooter />
+      </NextIntlClientProvider>
+    );
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const errors: unknown[] = [];
+    let root: Root | undefined;
+    const year = vi.spyOn(Date.prototype, 'getFullYear').mockReturnValue(LEGAL_ENTITY.copyrightStartYear);
+    try {
+      container.innerHTML = renderToString(tree);
+      const footer = container.querySelector('footer');
+      expect(footer?.textContent).toContain(`© ${LEGAL_ENTITY.copyrightStartYear} `);
+      year.mockReturnValue(LEGAL_ENTITY.copyrightStartYear + 1);
+      await act(async () => {
+        root = hydrateRoot(container, tree, { onRecoverableError: (error) => errors.push(error) });
+      });
+      expect(errors).toEqual([]);
+      // 描き直していない = HTML の要素がそのまま残る。
+      expect(container.querySelector('footer')).toBe(footer);
+    } finally {
+      await act(async () => root?.unmount());
+      container.remove();
+      year.mockRestore();
     }
   });
 
