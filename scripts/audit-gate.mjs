@@ -38,6 +38,7 @@ const ALLOWED_ADVISORIES = {
   // - GHSA-qjx8-664m-686j (js-cookie) — @segment/analytics-next が js-cookie>=3.0.6 採用 (2026-05 頃)
   // - GHSA-58qx-3vcg-4xpx (ws) — viem が ws>=8.20.1 に bump
   // - GHSA-37g9-w4hg-h9qr (ws) — allowlist に入れず、overrides で 7.5.14 / 8.23.0 へ (本体・x402-mcp・tools/lighthouse・2026-12-02・§7.20)
+  // - GHSA-rx28-c24h-x234・GHSA-w7p6-25gg-jppr・GHSA-8862-65x6-997w・GHSA-25qv-j4h4-x525 (ws) — allowlist に入れず、overrides を 7.5.16 / 8.23.4 へ (2027-01-01・§7.24)
   // - GHSA-6746-99mh-37fc (axios)・GHSA-mc5p-3gj7-h877 (es-toolkit) — allowlist に入れず、overrides で ^1.21.0 / ^1.53.1 へ (2026-12-23・§7.23)
 // - GHSA-8988-4f7v-96qf (@opentelemetry/core) — @sentry/nextjs 10.53.2+ が otel core>=2.8.0 を採用 (2026-07-22 npm update で解消)
   // 過去の受容理由は git log scripts/audit-gate.mjs で参照可。
@@ -150,6 +151,18 @@ const ALLOWED_ADVISORIES = {
     reviewTriggers: [
       '10 系で glob>=14.0.6 を取れる版が出る、または @sentry/nextjs 11.11.0 以降 (bundler-plugins が glob ^14.0.3) へ移る → lockfile を更新し、audit で qxr8 が消えたら allowlist 削除',
       'サーバーの処理で glob を使う変更・next.config に sourcemaps.ignore を足す変更 (その PR で即再評価)',
+    ],
+  },
+  'GHSA-ph72-6qx5-m2gq': {
+    pkg: 'glob',
+    summary: 'glob: includeChildMatches:false builds its ignore pattern from an unescaped directory name (>=10.4.0 <=15.0.4)',
+    chain: '@sentry/nextjs → @sentry/bundler-plugins → glob@13.0.7',
+    reason:
+      '成立しない: includeChildMatches: false を渡したときだけの不具合で、このオプションを使うコードは node_modules の中で glob 自身のほかに無い。glob を呼ぶのは next build のときの Sentry の bundler plugin だけで、渡すのは absolute・nodir・ignore・root だけ。app・lib・hooks・components・packages・scripts に glob の import はゼロ。修正版 15.0.5 以降は @sentry/bundler-plugins の依存範囲 (10 系の最新 10.78.3 は ^13.0.6・11.30.0 は ^14.0.6) の外で、override は §7.19 と同じ理由で見送り、@sentry/nextjs の更新を待つ。',
+    docRef: 'docs/DEPLOY_CHECKLIST.md §7.24',
+    reviewTriggers: [
+      '@sentry/nextjs の bundler-plugins が glob>=15.0.5 を取る版を出す → lockfile を更新し、audit で ph72 が消えたら allowlist 削除',
+      'サーバーの処理で glob を使う変更・includeChildMatches を使う変更 (その PR で即再評価)',
     ],
   },
   'GHSA-g3hv-75wg-m249': {
